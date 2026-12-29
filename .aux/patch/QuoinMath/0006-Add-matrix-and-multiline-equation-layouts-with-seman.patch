@@ -1,0 +1,379 @@
+From 5a48948f3580aae6ecbda69284bdfc218aa48255 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 29 Dec 2026 20:06:59 +0200
+Subject: [PATCH 6/7] Add matrix and multiline equation layouts with semantic
+ numbering and references
+
+---
+ quoinstone/document/compiler.cpp              | 82 ++++++++++++++++++-
+ quoinstone/document/consolidation.cpp         | 47 ++++++++++-
+ quoinstone/document/math.cpp                  | 14 +++-
+ quoinstone/document/render.cpp                | 12 ++-
+ quoinstone/latex/format.cpp                   |  2 +-
+ .../postscript/include/postscript/math.hpp    |  2 +-
+ quoinstone/postscript/src/math.cpp            | 14 +++-
+ quoinstone/postscript/src/math_layout.hpp     | 24 +++++-
+ 8 files changed, 181 insertions(+), 16 deletions(-)
+
+diff --git a/quoinstone/document/compiler.cpp b/quoinstone/document/compiler.cpp
+index 06c58ecf..106c8039 100644
+--- a/quoinstone/document/compiler.cpp
++++ b/quoinstone/document/compiler.cpp
+@@ -180,7 +180,7 @@ struct Reader {
+     std::string optional(){spaces();if(i==ts.size()||ts[i].text!="["||ts[i].cat!=Cat::other)return {};++i;std::string s;while(i<ts.size()&&ts[i].text!="]"){if(ts[i].cat==Cat::control)throw SourceError(ts[i],"control sequence in option");s+=ts[i++].text;}if(i==ts.size())throw SourceError(ts.back().offset,"unclosed option");++i;return s;}
+     m::SyntaxList seq(bool group,std::string env,std::string_view math={}){
+         if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"document nesting limit");
+-        bool enter=!math.empty()||(!env.empty()&&envs.contains(env)&&(envs.at(env)=="math"||envs.at(env)=="displaymath"));
++        bool enter=!math.empty()||env=="equation"||env=="equation*"||(!env.empty()&&envs.contains(env)&&(envs.at(env)=="math"||envs.at(env)=="displaymath"));
+         if(enter)++math_depth;
+         struct MathScope {size_t& depth;bool entered;~MathScope(){if(entered)--depth;}} scope{math_depth,enter};
+         m::SyntaxList out;
+@@ -201,6 +201,59 @@ struct Reader {
+         }
+         finish_run();--depth;if(group||!env.empty()||!math.empty())throw SourceError(ts.empty()?0:ts.back().offset,"unterminated group, environment or math");return out;
+     }
++    Syntax math_grid(const std::string& env,const std::string& spec,const std::string& mode){
++        if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"math alignment nesting limit");
++        ++math_depth;
++        struct GridScope{size_t& depth;size_t& math;~GridScope(){--depth;--math;}} guard{depth,math_depth};
++        m::SyntaxList rows,cells,field;
++        auto finish_cell=[&]{
++            if(cells.size()>=64)throw SourceError(i<ts.size()?ts[i].offset:0,"math alignment column limit");
++            cells.push_back(form("group",std::move(field)));field.clear();
++        };
++        auto finish_row=[&]{
++            finish_cell();if(rows.size()>=256)throw SourceError(i<ts.size()?ts[i].offset:0,"math alignment row limit");
++            rows.push_back(form("math-row",std::move(cells)));cells.clear();
++        };
++        auto has_material=[&]{return !cells.empty()||std::any_of(field.begin(),field.end(),[](const auto& n){return n.kind!=m::SyntaxKind::atom||!trim(n.text).empty();});};
++        bool closed=false;
++        while(i<ts.size()){
++            const auto& t=ts[i];
++            if(is(t,"end")){
++                ++i;auto actual=trim(text(arg()));if(actual!=env)throw SourceError(t,"expected end{"+env+"}, got "+actual);
++                if(has_material()||rows.empty())finish_row();closed=true;break;
++            }
++            if(t.cat==Cat::align){++i;finish_cell();continue;}
++            if(is(t,"\\")){
++                ++i;finish_row();spaces();
++                if(i<ts.size()&&ts[i].cat==Cat::other&&ts[i].text=="[")throw SourceError(t,"optional math row spacing is unsupported");
++                continue;
++            }
++            field.push_back(item());
++        }
++        if(!closed)throw SourceError(i?ts[i-1].offset:0,"unterminated math alignment "+env);
++        size_t cols=0;for(auto& r:rows)cols=std::max(cols,r.children.size());
++        std::string align=spec;
++        if(align.empty()){
++            if(env=="cases")align="ll";
++            else if(env=="gather"||env=="gather*"||env=="gathered")align="c";
++            else if(env=="align"||env=="align*"||env=="aligned"||env=="split"){
++                if(cols%2)++cols;for(size_t j=0;j<cols;++j)align+=j%2?'l':'r';
++            }else align.assign(cols,'c');
++        }
++        if(align.empty()||align.size()>64||!std::all_of(align.begin(),align.end(),[](char c){return c=='l'||c=='c'||c=='r';}))throw SourceError(i?ts[i-1].offset:0,"unsupported math column specification");
++        for(auto& row:rows){
++            if(row.children.size()>align.size())throw SourceError(i?ts[i-1].offset:0,"too many math alignment columns");
++            while(row.children.size()<align.size())row.children.push_back(form("group"));
++        }
++        m::SyntaxList children{Syntax::atom(align),Syntax::atom(mode)};
++        for(auto& row:rows)children.push_back(std::move(row));
++        auto table=form("math-table",std::move(children));
++        std::string left,right;
++        if(env=="pmatrix"){left="(";right=")";}else if(env=="bmatrix"){left="[";right="]";}else if(env=="Bmatrix"){left="{";right="}";}
++        else if(env=="vmatrix"){left="|";right="|";}else if(env=="Vmatrix"){left="‖";right="‖";}else if(env=="cases"){left="{";right=".";}
++        if(!left.empty())return form("group",{form("left-fence",{Syntax::atom(left)}),std::move(table),form("right-fence",{Syntax::atom(right)})});
++        return table;
++    }
+     std::string nonspace_delimiter(){
+         spaces();auto t=take();
+         static const std::map<std::string,std::string> named={{"{","{"},{"}","}"},{"langle","⟨"},{"rangle","⟩"},{"lbrace","{"},{"rbrace","}"},{"vert","|"},{"Vert","‖"},{"|","‖"}};
+@@ -223,7 +276,28 @@ struct Reader {
+         if(t.cat!=Cat::control&&t.cat!=Cat::active){if(t.cat==Cat::parameter)throw SourceError(t,"parameter marker outside macro");return Syntax::atom(t.text);}
+         auto n=t.text;
+         if(n=="("||n=="[")return form(n=="("?"math":"displaymath",seq(false,{},n=="("?")":"]"));
+-        if(n=="begin"){auto env=trim(text(arg()));auto e=envs.find(env);if(e==envs.end())throw SourceError(t,"unsupported environment "+env);return form(e->second,seq(false,env));}
++        if(n=="begin"){
++            auto env=trim(text(arg()));
++            if(declarations){
++                static const std::set<std::string> grids={"array","matrix","pmatrix","bmatrix","Bmatrix","vmatrix","Vmatrix","cases","aligned","split","gathered"};
++                if(grids.count(env)){
++                    if(!math_depth)throw SourceError(t,"inline math alignment outside math");
++                    auto spec=env=="array"?trim(text(arg())):std::string{};
++                    if(env=="array"&&spec.empty())throw SourceError(t,"array needs a column specification");
++                    return math_grid(env,spec,"inline");
++                }
++                if(env=="align"||env=="align*"||env=="gather"||env=="gather*"){
++                    if(math_depth)throw SourceError(t,"nested display alignment");
++                    return form("displaymath",{math_grid(env,{},env.ends_with("*")?"unnumbered":"numbered")});
++                }
++                if(env=="equation"||env=="equation*"){
++                    if(math_depth)throw SourceError(t,"nested equation");
++                    return form(env=="equation"?"math-equation":"math-equation-star",seq(false,env));
++                }
++            }
++            auto e=envs.find(env);if(e==envs.end())throw SourceError(t,"unsupported environment "+env);
++            return form(e->second,seq(false,env));
++        }
+ 
+         if(n=="qtexhskip"||n=="qtexvskip"||n=="qtexkern"||n=="qtexpenalty")return form(n,{arg()});
+         if(n=="qtexdrawing")return form("drawing",{drawing_field(),drawing_field(),drawing_field(),drawing_field()});
+@@ -244,6 +318,8 @@ struct Reader {
+             return form("math-style",{Syntax::atom(n=="dfrac"?"display":"text"),form("frac",{arg(),arg()})});
+         if(math_depth&&(n=="hat"||n=="widehat"||n=="tilde"||n=="widetilde"||n=="vec"||n=="dot"||n=="ddot"||n=="bar"||n=="overline"||n=="underline"))
+             return form("math-accent",{Syntax::atom(n),arg()});
++        if(math_depth&&n=="tag")return form("math-tag",{arg()});
++        if(math_depth&&(n=="notag"||n=="nonumber"))return form("math-notag");
+         if(n=="mathchoice")return form("math-choice",{arg(),arg(),arg(),arg()});
+         if(n=="genfrac")return form("math-genfrac",{arg(),arg(),arg(),arg(),arg(),arg()});
+         if(n=="dbinom"||n=="tbinom"){
+@@ -359,7 +435,7 @@ f::Contract document_contract(){
+     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker","drawing"})c[k]={0,0};
+     for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
+     c["hbox"]={1,1};c["vbox"]={1,1};
+-    c["math-accent"]={2,2};c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
++    c["math-table"]={3,258};c["math-row"]={1,64};c["math-equation"]={};c["math-equation-star"]={};c["math-tag"]={1,1};c["math-notag"]={0,0};c["math-accent"]={2,2};c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
+     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
+     return c;
+ }
+diff --git a/quoinstone/document/consolidation.cpp b/quoinstone/document/consolidation.cpp
+index 165e07b2..af376749 100644
+--- a/quoinstone/document/consolidation.cpp
++++ b/quoinstone/document/consolidation.cpp
+@@ -35,7 +35,50 @@ void resolve_extensions(Document &d){
+     std::vector<std::pair<std::string,std::string>> headings;
+     unsigned a=0,b=0,c=0;
+     std::string number,title;
++    unsigned equation=0;
++    auto number_equation=[&](DocumentNode& target,bool automatic,bool allow_metadata){
++        std::vector<std::string> labels;std::string tag;bool suppress=false;
++        auto extract=[&](auto&& self,DocumentNode& current)->void{
++            if(current.kind=="math-table")return; // nested table has its own row scope
++            std::vector<DocumentNode> kept;
++            for(auto& child:current.children){
++                if(child.kind=="label"){
++                    if(!allow_metadata)throw std::runtime_error("equation labels require a numbered display");
++                    auto key=trim(content(child)); // content(label) deliberately hides labels
++                    key.clear();for(auto& arg:child.children)key+=content(arg);key=trim(key);
++                    if(!safe_name(key))throw std::runtime_error("invalid equation label "+key);
++                    labels.push_back(key);
++                }else if(child.kind=="math-tag"){
++                    if(!allow_metadata||!tag.empty())throw std::runtime_error("duplicate or misplaced equation tag");
++                    tag=trim(content(child));if(tag.empty()||tag.size()>128)throw std::runtime_error("invalid equation tag");
++                }else if(child.kind=="math-notag"){
++                    if(!allow_metadata)throw std::runtime_error("misplaced equation number suppression");
++                    suppress=true;
++                }else{self(self,child);kept.push_back(std::move(child));}
++            }
++            current.children=std::move(kept);
++        };
++        extract(extract,target);
++        if(suppress&&!tag.empty())throw std::runtime_error("equation tag conflicts with notag");
++        if(tag.empty()&&automatic&&!suppress)tag=std::to_string(++equation);
++        if(tag.empty()&&!labels.empty())throw std::runtime_error("label on unnumbered equation");
++        if(!tag.empty())target.tags["equation-number"]=tag;
++        for(const auto& key:labels){
++            if(references.contains_label(key))throw std::runtime_error("duplicate equation label "+key);
++            references.define_label(key,tag);references.define_title(key,tag);
++            target.tags["math-anchors"]+=key+" ";
++        }
++    };
+     auto collect=[&](auto &&self,DocumentNode &n)->void{
++        if(n.kind=="math-equation"||n.kind=="math-equation-star"){
++            bool automatic=n.kind=="math-equation";n.kind="displaymath";
++            number_equation(n,automatic,true);
++        }
++        if(n.kind=="math-table"){
++            if(n.children.size()<3)throw std::runtime_error("invalid math alignment");
++            auto mode=content(n.children[1]);
++            for(size_t i=2;i<n.children.size();++i)number_equation(n.children[i],mode=="numbered",mode!="inline");
++        }
+         if(n.kind=="h1"){++a;b=c=0;number=std::to_string(a);}
+         else if(n.kind=="h2"){++b;c=0;number=std::to_string(a)+"."+std::to_string(b);}
+         else if(n.kind=="h3"){++c;number=std::to_string(a)+"."+std::to_string(b)+"."+std::to_string(c);}
+@@ -75,10 +118,10 @@ void resolve_extensions(Document &d){
+     };
+     collect(collect,d.root);
+     auto finish=[&](auto&& self,DocumentNode& n)->void{
+-        if(n.kind=="ref"||n.kind=="nameref"){
++        if(n.kind=="ref"||n.kind=="nameref"||n.kind=="eqref"){
+             auto key=trim(content(n));
+             if(!references.contains_label(key))throw std::runtime_error("unresolved reference: "+key);
+-            n.text=n.kind=="nameref"?references.nameref(key):references.ref(key);
++            n.text=n.kind=="nameref"?references.nameref(key):n.kind=="eqref"?"("+references.ref(key)+")":references.ref(key);
+             n.kind="ref";n.tags["target"]=key;n.children.clear();
+         }else if(n.kind=="toc"){
+             for(auto& h:headings)n.children.emplace_back("tocentry",h.second,std::vector<DocumentNode>{},
+diff --git a/quoinstone/document/math.cpp b/quoinstone/document/math.cpp
+index 68bf8d94..e66d465c 100644
+--- a/quoinstone/document/math.cpp
++++ b/quoinstone/document/math.cpp
+@@ -47,6 +47,18 @@ q::Node node(const DocumentNode& n,size_t depth){
+     if(n.kind=="group")return row(n.children,depth+1);
+     if(n.kind=="text"){if(!n.children.empty())throw std::runtime_error("math text has children");std::vector<q::Node> a;chars(a,n.text);return a.size()==1?std::move(a[0]):make(q::Kind::row,std::move(a));}
+     if(n.kind=="mathtext"){if(n.children.size()!=1)throw std::runtime_error("math text requires one argument");auto value=atom(q::Kind::text,plain_text(n));q::validate(value);return value;}
++    if(n.kind=="math-table"){
++        if(n.children.size()<3)fail(n,"empty math table");
++        std::vector<q::Node> rows;
++        for(size_t i=2;i<n.children.size();++i){
++            const auto& r=n.children[i];if(r.kind!="math-row")fail(r,"invalid math row");
++            std::vector<q::Node> cells;for(auto& c:r.children)cells.push_back(node(c,depth+1));
++            auto number=r.tags.find("equation-number");
++            rows.push_back({q::Kind::table_row,number==r.tags.end()?std::string{}:number->second,std::move(cells)});
++        }
++        return {q::Kind::table,plain_text(n.children[0]),std::move(rows)};
++    }
++    if(n.kind=="ref"){auto value=atom(q::Kind::text,n.text);q::validate(value);return value;}
+     if(n.kind=="math-space"){if(n.children.size()!=1)fail(n,"invalid math spacing");return atom(q::Kind::space,plain_text(n.children[0]));}
+     if(n.kind=="math-genfrac"){
+         if(n.children.size()!=6)fail(n,"genfrac requires six arguments");
+@@ -147,6 +159,6 @@ q::Node row(const std::vector<DocumentNode>& children,size_t level){
+     return make(q::Kind::row,std::move(out));
+ }
+ }
+-q::Formula math_formula(const DocumentNode& n){try{if(n.kind!="math"&&n.kind!="displaymath")throw std::runtime_error("math formula node expected");check_tree(n);q::Formula f{row(n.children),n.kind=="displaymath"};q::validate(f.root);return f;}catch(const LocatedMathError&){throw;}catch(const std::runtime_error& e){fail(n,e.what());}}
++q::Formula math_formula(const DocumentNode& n){try{if(n.kind!="math"&&n.kind!="displaymath")throw std::runtime_error("math formula node expected");check_tree(n);q::Formula f{row(n.children),n.kind=="displaymath"};if(auto tag=n.tags.find("equation-number");tag!=n.tags.end())f.root={q::Kind::numbered,tag->second,{std::move(f.root)}};q::validate(f.root);return f;}catch(const LocatedMathError&){throw;}catch(const std::runtime_error& e){fail(n,e.what());}}
+ std::vector<q::Formula> math_formulas(const DocumentNode& root){std::vector<q::Formula> out;std::vector<const DocumentNode*> pending{&root};size_t count=0;while(!pending.empty()){auto n=pending.back();pending.pop_back();if(++count>65536)fail(*n,"document math traversal limit");if(n->kind=="math"||n->kind=="displaymath"){if(out.size()>=4096)fail(*n,"math formula count limit");out.push_back(math_formula(*n));}else {if(n->kind=="left-fence"||n->kind=="right-fence"||n->kind=="over"||n->kind=="atop"||n->kind=="mathtext"||n->kind=="root"||n->kind.starts_with("math-"))fail(*n,"math-only command outside math");for(auto i=n->children.rbegin();i!=n->children.rend();++i)pending.push_back(&*i);}}return out;}
+ }
+diff --git a/quoinstone/document/render.cpp b/quoinstone/document/render.cpp
+index 9dc5310f..fe74522a 100644
+--- a/quoinstone/document/render.cpp
++++ b/quoinstone/document/render.cpp
+@@ -66,7 +66,17 @@ std::string html_node(const DocumentNode& n,bool math=false){
+     if(k=="ref")return tag("a",xml(n.text)," href=\"#"+xml(n.tags.at("target"))+"\"");
+     if(k=="break")return "<br/>";
+     if(k=="pagebreak")return "<div class=\"pagebreak\"></div>";
+-    if(k=="math"||k=="displaymath")return postscript::math::mathml(math_formula(n));
++    if(k=="math"||k=="displaymath"){
++        std::string anchors;
++        auto visit=[&](auto&& self,const DocumentNode& node)->void{
++            if(auto it=node.tags.find("math-anchors");it!=node.tags.end()){
++                std::istringstream labels(it->second);std::string id;
++                while(labels>>id)anchors+="<span id=\""+xml(id)+"\"></span>";
++            }
++            for(const auto& child:node.children)self(self,child);
++        };
++        visit(visit,n);return anchors+postscript::math::mathml(math_formula(n));
++    }
+     if(k=="href"||k=="url"){auto url=plain_text(n.children[0]);auto body=k=="href"?html_node(n.children[1]):xml(url);return safe_url(url)?tag("a",body," href=\""+xml(url)+"\""):body;}
+     if(k=="footnote")return tag("span"," ("+children(n,false)+")"," class=\"footnote\"");
+     if(k=="cite")return "["+children(n,false)+"]";
+diff --git a/quoinstone/latex/format.cpp b/quoinstone/latex/format.cpp
+index 480067c8..2d287471 100644
+--- a/quoinstone/latex/format.cpp
++++ b/quoinstone/latex/format.cpp
+@@ -7,7 +7,7 @@ void install(tex::Engine& e){
+     e.enable_format_declarations();
+     for(auto [name,node]:std::map<std::string,std::string>{{"textbf","strong"},{"textit","em"},{"emph","em"},{"texttt","mono"},{"underline","underline"},{"section","h1"},{"chapter","h1"},{"subsection","h2"},{"subsubsection","h3"},{"textsuperscript","sup"},{"textsubscript","sub"}})
+         e.define_node(name,node,1);
+-    for(auto name:{"title","author","date","language","label","ref","url","footnote","cite"})e.define_node(name,name,1);
++    for(auto name:{"title","author","date","language","label","ref","eqref","url","footnote","cite"})e.define_node(name,name,1);
+     e.define_node("href","href",2);
+     e.define_node("item","item-marker",0);
+     e.define_node("maketitle","maketitle",0);
+diff --git a/quoinstone/postscript/include/postscript/math.hpp b/quoinstone/postscript/include/postscript/math.hpp
+index 6aa25778..50b6d0dd 100644
+--- a/quoinstone/postscript/include/postscript/math.hpp
++++ b/quoinstone/postscript/include/postscript/math.hpp
+@@ -10,7 +10,7 @@ namespace quoinstone::postscript::math {
+ // The first thirteen discriminants are the immutable QuoinMath/1 wire values.
+ enum class Kind { row, identifier, number, oper, text, fraction, stack, radical,
+     sub, sup, subsup, root, fenced,
+-    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction };
++    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction, numbered };
+ enum class Style { display, text, script, scriptscript };
+ enum class AtomClass { ord, op, bin, rel, open, close, punct, inner };
+ struct MathStyle {
+diff --git a/quoinstone/postscript/src/math.cpp b/quoinstone/postscript/src/math.cpp
+index 3a70b5e4..5da4788b 100644
+--- a/quoinstone/postscript/src/math.cpp
++++ b/quoinstone/postscript/src/math.cpp
+@@ -71,7 +71,8 @@ void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind p
+         if(n.text.empty()||n.text.size()>64||!std::all_of(n.text.begin(),n.text.end(),[](char c){return c=='l'||c=='c'||c=='r';}))throw std::runtime_error("invalid math column alignment");
+         for(const auto& row:n.children)if(row.kind!=Kind::table_row||row.children.size()!=n.text.size())throw std::runtime_error("nonrectangular math table");
+         break;
+-    case Kind::table_row:min=1;max=64;if(parent!=Kind::table)throw std::runtime_error("orphan math table row");break;
++    case Kind::numbered:min=max=1;payload=true;if(n.text.empty()||n.text.size()>128)throw std::runtime_error("invalid equation number");break;
++    case Kind::table_row:min=1;max=64;payload=true;if(n.text.size()>128)throw std::runtime_error("invalid equation row number");if(parent!=Kind::table)throw std::runtime_error("orphan math table row");break;
+     default:throw std::runtime_error("unknown math node");
+     }
+     if(n.children.size()<min||n.children.size()>max||(!payload&&!n.text.empty()))throw std::runtime_error("invalid math arity");
+@@ -135,9 +136,13 @@ std::string markup(const Node& n,MathStyle st) {
+         bool under=n.text=="underline",stretchy=one_of(n.text,{"widehat","widetilde","vec","overline","underline"});
+         return wrap(under?"munder":"mover",markup(n.children[0],{st.level,true})+wrap("mo",glyph,stretchy?" stretchy=\"true\"":" stretchy=\"false\""),under?" accentunder=\"true\"":" accent=\"true\"");
+     }
++    case Kind::numbered:return wrap("mtable",wrap("mtr",wrap("mtd",markup(n.children[0],st))+wrap("mtd",wrap("mtext","("+xml(n.text)+")")))," columnalign=\"center right\"");
+     case Kind::table:{
+         std::string align;for(char c:n.text){if(!align.empty())align+=' ';align+=c=='l'?"left":c=='r'?"right":"center";}
+-        return wrap("mtable",children({Style::text,false})," columnalign=\""+align+"\"");
++        bool numbered=std::any_of(n.children.begin(),n.children.end(),[](auto& r){return !r.text.empty();});
++        if(numbered)align+=" right";
++        std::string rows;for(auto& r:n.children){std::string cells;for(auto& c:r.children)cells+=wrap("mtd",markup(c,{Style::text,false}));if(numbered)cells+=wrap("mtd",r.text.empty()?"":wrap("mtext","("+xml(r.text)+")"));rows+=wrap("mtr",cells);}
++        return wrap("mtable",rows," columnalign=\""+align+"\"");
+     }
+     case Kind::table_row:{std::string out;for(auto& c:n.children)out+=wrap("mtd",markup(c,st));return wrap("mtr",out);}
+     }
+@@ -148,7 +153,7 @@ void pack(std::string& o,const Node& n){o+=char(n.kind);u32(o,n.text.size());o+=
+ struct Reader{std::string_view s;size_t i=0,count=0;unsigned version=1;
+     unsigned byte(){if(i==s.size())throw std::runtime_error("truncated math record");return static_cast<unsigned char>(s[i++]);}
+     size_t num(){size_t n=0;for(int j=0;j<4;++j)n=(n<<8)|byte();if(n>limit)throw std::runtime_error("math record limit");return n;}
+-    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::rule_fraction))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
++    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::numbered))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
+ };
+ }
+ FontParameters FontParameters::defaults(){
+@@ -205,6 +210,7 @@ std::string linear_impl(const Node& n,MathStyle st) {
+     if(n.kind==Kind::style)return linear_impl(n.children[0],{parse_style(n.text),false});
+     if(n.kind==Kind::choice)return c(static_cast<unsigned>(st.level));
+     if(n.kind==Kind::accent)return n.text+"("+c(0)+")";
++    if(n.kind==Kind::numbered)return c(0)+" ("+n.text+")";
+     if(n.children.empty())return n.text;
+     switch(n.kind){
+     case Kind::fraction:case Kind::stack:case Kind::rule_fraction:return "("+linear_impl(n.children[0],fraction_style(st,false))+")/("+linear_impl(n.children[1],fraction_style(st,true))+")";
+@@ -213,7 +219,7 @@ std::string linear_impl(const Node& n,MathStyle st) {
+     case Kind::sub:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true))+")";
+     case Kind::sup:return c(0)+"^("+linear_impl(n.children[1],script_style(st,false))+")";
+     case Kind::subsup:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true))+")^("+linear_impl(n.children[2],script_style(st,false))+")";
+-    default:{std::string s;for(size_t i=0;i<n.children.size();++i){if(i&&(n.kind==Kind::table||n.kind==Kind::table_row))s+=n.kind==Kind::table?"; ":", ";s+=c(i);}return s;}
++    default:{std::string s;for(size_t i=0;i<n.children.size();++i){if(i&&(n.kind==Kind::table||n.kind==Kind::table_row))s+=n.kind==Kind::table?"; ":", ";s+=c(i);}if(n.kind==Kind::table_row&&!n.text.empty())s+=" ("+n.text+")";return s;}
+     }
+ }
+ }
+diff --git a/quoinstone/postscript/src/math_layout.hpp b/quoinstone/postscript/src/math_layout.hpp
+index 8000e638..e5c22c6a 100644
+--- a/quoinstone/postscript/src/math_layout.hpp
++++ b/quoinstone/postscript/src/math_layout.hpp
+@@ -226,12 +226,30 @@ public:
+                 b.accent_attachment=anchor-left;b.has_attachment=true;b.italic_correction=ic;
+             }break;
+         }
++        case Kind::numbered:{
++            auto a=at(0,st),tag=atom("("+n.text+")",s,false);double width=a.metrics.width;
++            place(b,std::move(a),0,0);place(b,std::move(tag),width+s*2,0);break;
++        }
+         case Kind::table:{
+-            size_t cols=n.text.size();std::vector<double> widths(cols),as,ds;std::vector<std::vector<Box>> cells;
+-            for(auto& row:n.children){std::vector<Box> line;double a=0,d=0;for(size_t j=0;j<cols;++j){auto c=make(row.children[j],{Style::text,false});widths[j]=std::max(widths[j],c.metrics.width);a=std::max(a,c.metrics.ascent);d=std::max(d,c.metrics.descent);line.push_back(std::move(c));}as.push_back(a);ds.push_back(d);cells.push_back(std::move(line));}
++            size_t cols=n.text.size();std::vector<double> widths(cols),as,ds;std::vector<std::vector<Box>> cells;std::vector<Box> tags;double tag_width=0;
++            bool numbered=std::any_of(n.children.begin(),n.children.end(),[](auto& row){return !row.text.empty();});
++            for(auto& row:n.children){
++                std::vector<Box> line;double a=0,d=0;
++                for(size_t j=0;j<cols;++j){
++                    auto c=make(row.children[j],{Style::text,false});
++                    widths[j]=std::max(widths[j],c.metrics.width);a=std::max(a,c.metrics.ascent);d=std::max(d,c.metrics.descent);line.push_back(std::move(c));
++                }
++                Box tag;if(!row.text.empty()){tag=atom("("+row.text+")",base,false);tag_width=std::max(tag_width,tag.metrics.width);a=std::max(a,tag.metrics.ascent);d=std::max(d,tag.metrics.descent);}tags.push_back(std::move(tag));
++                as.push_back(a);ds.push_back(d);cells.push_back(std::move(line));
++            }
+             double total=0;for(size_t j=0;j<as.size();++j)total+=as[j]+ds[j]+(j?s*.3:0);
+             double top=v(1,st)+total/2;
+-            for(size_t i=0;i<cells.size();++i){double y=top-as[i],x=0;for(size_t j=0;j<cols;++j){auto& c=cells[i][j];double off=n.text[j]=='l'?0:n.text[j]=='r'?widths[j]-c.metrics.width:(widths[j]-c.metrics.width)/2;place(b,std::move(c),x+off,y);x+=widths[j]+s*.8;}top=y-ds[i]-s*.3;}
++            for(size_t i=0;i<cells.size();++i){
++                double y=top-as[i],x=0;
++                for(size_t j=0;j<cols;++j){auto& c=cells[i][j];double off=n.text[j]=='l'?0:n.text[j]=='r'?widths[j]-c.metrics.width:(widths[j]-c.metrics.width)/2;place(b,std::move(c),x+off,y);x+=widths[j]+(j+1<cols?s*.8:0);}
++                if(numbered){double off=tag_width-tags[i].metrics.width;place(b,std::move(tags[i]),x+s*2+off,y);}
++                top=y-ds[i]-s*.3;
++            }
+             break;
+         }
+         case Kind::table_row:throw std::runtime_error("orphan math table row");

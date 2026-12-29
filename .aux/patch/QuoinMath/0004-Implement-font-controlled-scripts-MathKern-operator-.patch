@@ -1,0 +1,314 @@
+From 7464b0bb1215d0459fe5f8fdcc1dfa98fd1356ea Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 29 Dec 2026 20:03:40 +0200
+Subject: [PATCH 4/7] Implement font-controlled scripts, MathKern, operator
+ limits and generalized fractions
+
+---
+ quoinstone/document/compiler.cpp              | 10 ++-
+ quoinstone/document/math.cpp                  | 36 +++++++++-
+ .../postscript/include/postscript/math.hpp    |  2 +-
+ quoinstone/postscript/src/math.cpp            | 18 +++--
+ quoinstone/postscript/src/math_layout.hpp     | 71 ++++++++++++++-----
+ 5 files changed, 108 insertions(+), 29 deletions(-)
+
+diff --git a/quoinstone/document/compiler.cpp b/quoinstone/document/compiler.cpp
+index 3cbe8c1d..fc2e8ff0 100644
+--- a/quoinstone/document/compiler.cpp
++++ b/quoinstone/document/compiler.cpp
+@@ -243,6 +243,12 @@ struct Reader {
+         if(n=="dfrac"||n=="tfrac")
+             return form("math-style",{Syntax::atom(n=="dfrac"?"display":"text"),form("frac",{arg(),arg()})});
+         if(n=="mathchoice")return form("math-choice",{arg(),arg(),arg(),arg()});
++        if(n=="genfrac")return form("math-genfrac",{arg(),arg(),arg(),arg(),arg(),arg()});
++        if(n=="dbinom"||n=="tbinom"){
++            auto f=form("group",{form("left-fence",{Syntax::atom("(")}),arg(),form("atop"),arg(),form("right-fence",{Syntax::atom(")")})});
++            return form("math-style",{Syntax::atom(n=="dbinom"?"display":"text"),std::move(f)});
++        }
++        if(n=="choose"||n=="brack"||n=="brace")return form("math-infix-"+n);
+         if(n=="limits"||n=="nolimits"||n=="displaylimits")return form("math-limits",{Syntax::atom(n)});
+         if(n=="mathord"||n=="mathop"||n=="mathbin"||n=="mathrel"||n=="mathopen"||n=="mathclose"||n=="mathpunct"||n=="mathinner")
+             return form("math-class",{Syntax::atom(n.substr(4)),arg()});
+@@ -270,7 +276,7 @@ struct Reader {
+         if(n=="ldots"||n=="dots")return Syntax::atom("…");
+         if(declarations&&(n=="documentclass"||n=="usepackage")){auto o=optional();auto value=arg();return form(n,{std::move(value),Syntax::atom(o)});}
+ 
+-        static const std::map<std::string,std::string> symbols={{"alpha","α"},{"beta","β"},{"gamma","γ"},{"delta","δ"},{"theta","θ"},{"lambda","λ"},{"pi","π"},{"sigma","σ"},{"omega","ω"},{"infty","∞"},{"times","×"},{"cdot","·"},{"le","≤"},{"ge","≥"},{"neq","≠"},{"pm","±"},{"rightarrow","→"},{"sum","∑"},{"int","∫"}};
++        static const std::map<std::string,std::string> symbols={{"alpha","α"},{"beta","β"},{"gamma","γ"},{"delta","δ"},{"theta","θ"},{"lambda","λ"},{"pi","π"},{"sigma","σ"},{"omega","ω"},{"infty","∞"},{"times","×"},{"cdot","·"},{"le","≤"},{"ge","≥"},{"neq","≠"},{"pm","±"},{"rightarrow","→"},{"sum","∑"},{"int","∫"},{"langle","⟨"},{"rangle","⟩"},{"lbrace","{"},{"rbrace","}"},{"vert","|"},{"Vert","‖"}};
+         if(auto p=symbols.find(n);p!=symbols.end())return Syntax::atom(p->second);
+         bool extension=false;size_t arity=0;
+         if(auto p=arities.find(n);p!=arities.end())arity=p->second;
+@@ -351,7 +357,7 @@ f::Contract document_contract(){
+     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker","drawing"})c[k]={0,0};
+     for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
+     c["hbox"]={1,1};c["vbox"]={1,1};
+-    c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
++    c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
+     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
+     return c;
+ }
+diff --git a/quoinstone/document/math.cpp b/quoinstone/document/math.cpp
+index eb75307f..55ce4474 100644
+--- a/quoinstone/document/math.cpp
++++ b/quoinstone/document/math.cpp
+@@ -1,5 +1,7 @@
+ #include <quoinstone/math.hpp>
+ #include <stdexcept>
++#include "tex_layout.hpp"
++#include <charconv>
+ namespace quoinstone::document {
+ namespace q=postscript::math;
+ namespace {
+@@ -46,6 +48,29 @@ q::Node node(const DocumentNode& n,size_t depth){
+     if(n.kind=="text"){if(!n.children.empty())throw std::runtime_error("math text has children");std::vector<q::Node> a;chars(a,n.text);return a.size()==1?std::move(a[0]):make(q::Kind::row,std::move(a));}
+     if(n.kind=="mathtext"){if(n.children.size()!=1)throw std::runtime_error("math text requires one argument");auto value=atom(q::Kind::text,plain_text(n));q::validate(value);return value;}
+     if(n.kind=="math-space"){if(n.children.size()!=1)fail(n,"invalid math spacing");return atom(q::Kind::space,plain_text(n.children[0]));}
++    if(n.kind=="math-genfrac"){
++        if(n.children.size()!=6)fail(n,"genfrac requires six arguments");
++        auto field=[&](size_t i){auto text=plain_text(n.children[i]);auto a=text.find_first_not_of(" \t\n\r");return a==text.npos?std::string{}:text.substr(a,text.find_last_not_of(" \t\n\r")-a+1);};
++        auto left=field(0),right=field(1),thickness=field(2),style=field(3);
++        q::Node fraction=make(q::Kind::fraction,{node(n.children[4],depth+1),node(n.children[5],depth+1)});
++        if(!thickness.empty()){
++            auto split=thickness.find_first_not_of("0123456789.+-");
++            if(split==std::string::npos)fail(n,"genfrac rule requires a physical dimension");
++            auto sp=texlayout::dimension(thickness.substr(0,split),thickness.substr(split));
++            if(sp<0)fail(n,"negative fraction rule thickness");
++            fraction.kind=q::Kind::rule_fraction;
++            char buf[64];auto result=std::to_chars(buf,buf+sizeof buf,texlayout::bp(sp));if(result.ec!=std::errc{})fail(n,"invalid rule thickness");
++            fraction.text.assign(buf,result.ptr);
++        }
++        auto delimiter=[&](const std::string& d){if(d.empty()||d==".")return make(q::Kind::row,{});if(d!="("&&d!=")"&&d!="["&&d!="]"&&d!="{"&&d!="}"&&d!="|"&&d!="‖"&&d!="⟨"&&d!="⟩")fail(n,"invalid genfrac delimiter");return atom(q::Kind::oper,d);};
++        if(!left.empty()||!right.empty())fraction=make(q::Kind::fenced,{delimiter(left),std::move(fraction),delimiter(right)});
++        if(!style.empty()){
++            if(style.size()!=1||style[0]<'0'||style[0]>'3')fail(n,"invalid genfrac style");
++            const char* names[]={"display","text","script","scriptscript"};
++            fraction={q::Kind::style,names[style[0]-'0'],{std::move(fraction)}};
++        }
++        return fraction;
++    }
+     if(n.kind=="math-style"||n.kind=="math-class"){
+         if(n.children.size()!=2)throw std::runtime_error("invalid math modifier arity");
+         return {n.kind=="math-style"?q::Kind::style:q::Kind::atom_class,plain_text(n.children[0]),{node(n.children[1],depth+1)}};
+@@ -70,10 +95,15 @@ q::Node node(const DocumentNode& n,size_t depth){
+ q::Node row(const std::vector<DocumentNode>& children,size_t level){
+     if(level>128)throw std::runtime_error("math nesting limit");
+     size_t fence_depth=0;
+-    for(size_t i=0;i<children.size();++i){if(children[i].kind=="left-fence"){++fence_depth;continue;}if(children[i].kind=="right-fence"){if(!fence_depth)throw std::runtime_error("unmatched right delimiter");--fence_depth;continue;}if(fence_depth||(children[i].kind!="over"&&children[i].kind!="atop"))continue;
++    for(size_t i=0;i<children.size();++i){if(children[i].kind=="left-fence"){++fence_depth;continue;}if(children[i].kind=="right-fence"){if(!fence_depth)throw std::runtime_error("unmatched right delimiter");--fence_depth;continue;}if(fence_depth||(children[i].kind!="over"&&children[i].kind!="atop"&&!children[i].kind.starts_with("math-infix-")))continue;
+         std::vector<DocumentNode> a(children.begin(),children.begin()+i),b(children.begin()+i+1,children.end());
+-        size_t depth=0;for(auto& c:b){if(c.kind=="left-fence")++depth;else if(c.kind=="right-fence"&&depth)--depth;else if(!depth&&(c.kind=="over"||c.kind=="atop"))throw std::runtime_error("ambiguous generalized fraction");}
+-        return make(children[i].kind=="over"?q::Kind::fraction:q::Kind::stack,{row(a,level+1),row(b,level+1)});
++        size_t depth=0;for(auto& c:b){if(c.kind=="left-fence")++depth;else if(c.kind=="right-fence"&&depth)--depth;else if(!depth&&(c.kind=="over"||c.kind=="atop"||c.kind.starts_with("math-infix-")))throw std::runtime_error("ambiguous generalized fraction");}
++        auto f=make(children[i].kind=="over"?q::Kind::fraction:q::Kind::stack,{row(a,level+1),row(b,level+1)});
++        if(children[i].kind.starts_with("math-infix-")){
++            auto k=children[i].kind;
++            return make(q::Kind::fenced,{atom(q::Kind::oper,k=="math-infix-choose"?"(":k=="math-infix-brack"?"[":"{"),std::move(f),atom(q::Kind::oper,k=="math-infix-choose"?")":k=="math-infix-brack"?"]":"}")});
++        }
++        return f;
+     }
+     std::vector<q::Node> out;
+     for(size_t i=0;i<children.size();++i){auto& n=children[i];
+diff --git a/quoinstone/postscript/include/postscript/math.hpp b/quoinstone/postscript/include/postscript/math.hpp
+index 21e43eb1..8e460824 100644
+--- a/quoinstone/postscript/include/postscript/math.hpp
++++ b/quoinstone/postscript/include/postscript/math.hpp
+@@ -10,7 +10,7 @@ namespace quoinstone::postscript::math {
+ // The first thirteen discriminants are the immutable QuoinMath/1 wire values.
+ enum class Kind { row, identifier, number, oper, text, fraction, stack, radical,
+     sub, sup, subsup, root, fenced,
+-    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch };
++    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction };
+ enum class Style { display, text, script, scriptscript };
+ enum class AtomClass { ord, op, bin, rel, open, close, punct, inner };
+ struct MathStyle {
+diff --git a/quoinstone/postscript/src/math.cpp b/quoinstone/postscript/src/math.cpp
+index 27302340..3a70b5e4 100644
+--- a/quoinstone/postscript/src/math.cpp
++++ b/quoinstone/postscript/src/math.cpp
+@@ -53,6 +53,9 @@ void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind p
+     case Kind::radical:min=max=1;break;
+     case Kind::identifier:case Kind::number:case Kind::oper:case Kind::text:case Kind::large_operator:
+         payload=true;if(n.text.empty())throw std::runtime_error("empty math atom");break;
++    case Kind::rule_fraction:min=max=2;payload=true;
++        {double width=0;auto r=std::from_chars(n.text.data(),n.text.data()+n.text.size(),width);
++        if(r.ec!=std::errc{}||r.ptr!=n.text.data()+n.text.size()||!std::isfinite(width)||width<0||width>144)throw std::runtime_error("invalid fraction rule thickness");}break;
+     case Kind::style:min=max=1;payload=true;(void)parse_style(n.text);break;
+     case Kind::style_switch:payload=true;(void)parse_style(n.text);if(parent!=Kind::row)throw std::runtime_error("orphan math style declaration");break;
+     case Kind::atom_class:min=max=1;payload=true;(void)parse_class(n.text);break;
+@@ -111,8 +114,8 @@ std::string markup(const Node& n,MathStyle st) {
+     case Kind::space:{auto length=std::to_string(mu(n.text)/18)+"em";
+         return mu(n.text)<0?"<mpadded width=\""+length+"\"><mrow/></mpadded>":"<mspace width=\""+length+"\"/>";}
+     case Kind::choice:return markup(n.children[static_cast<unsigned>(st.level)],st);
+-    case Kind::fraction:case Kind::stack:
+-        return wrap("mfrac",markup(n.children[0],fraction_style(st,false))+markup(n.children[1],fraction_style(st,true)),n.kind==Kind::stack?" linethickness=\"0\"":"");
++    case Kind::fraction:case Kind::stack:case Kind::rule_fraction:
++        return wrap("mfrac",markup(n.children[0],fraction_style(st,false))+markup(n.children[1],fraction_style(st,true)),n.kind==Kind::stack?" linethickness=\"0\"":n.kind==Kind::rule_fraction?" linethickness=\""+xml(n.text)+"pt\"":"");
+     case Kind::radical:return wrap("msqrt",markup(n.children[0],{st.level,true}));
+     case Kind::root:return wrap("mroot",markup(n.children[0],{st.level,true})+markup(n.children[1],{Style::scriptscript,false}));
+     case Kind::fenced:{
+@@ -145,7 +148,7 @@ void pack(std::string& o,const Node& n){o+=char(n.kind);u32(o,n.text.size());o+=
+ struct Reader{std::string_view s;size_t i=0,count=0;unsigned version=1;
+     unsigned byte(){if(i==s.size())throw std::runtime_error("truncated math record");return static_cast<unsigned char>(s[i++]);}
+     size_t num(){size_t n=0;for(int j=0;j<4;++j)n=(n<<8)|byte();if(n>limit)throw std::runtime_error("math record limit");return n;}
+-    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::style_switch))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
++    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::rule_fraction))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
+ };
+ }
+ FontParameters FontParameters::defaults(){
+@@ -157,14 +160,14 @@ FontParameters FontParameters::defaults(){
+     c[39]=.08;c[40]=.045;c[41]=.05;c[42]=.08;c[43]=.045;c[44]=.05;c[45]=.08;c[46]=.12;c[47]=.045;c[48]=.05;
+     return p;
+ }
+-void validate(const Node& n){size_t count=0,bytes=0;validate_impl(n,0,count,bytes,Kind::row);}
++void validate(const Node& n){size_t count=0,bytes=0;validate_impl(n,0,count,bytes,Kind::identifier);}
+ AtomClass atom_class(const Node& n) {
+     switch(n.kind){
+     case Kind::atom_class:return parse_class(n.text);
+     case Kind::large_operator:return AtomClass::op;
+     case Kind::sub:case Kind::sup:case Kind::subsup:case Kind::style:case Kind::limits:
+         {const Node* cur=&n;unsigned depth=0;while(cur->kind==Kind::sub||cur->kind==Kind::sup||cur->kind==Kind::subsup||cur->kind==Kind::style||cur->kind==Kind::limits){if(cur->children.empty()||++depth>128)return AtomClass::ord;cur=&cur->children.front();}return atom_class(*cur);}
+-    case Kind::fraction:case Kind::stack:case Kind::fenced:case Kind::table:return AtomClass::inner;
++    case Kind::fraction:case Kind::stack:case Kind::rule_fraction:case Kind::fenced:case Kind::table:return AtomClass::inner;
+     case Kind::oper:
+         if(one_of(n.text,{"+","-","−","×","·","*","÷","±","∓","∗","∪","∩","⊕","⊗"}))return AtomClass::bin;
+         if(one_of(n.text,{"=","<",">","≤","≥","≠","≈","≡","→","←","↔","∈","∉","⊂","⊆","∼","∝"}))return AtomClass::rel;
+@@ -180,7 +183,8 @@ MathStyle script_style(MathStyle p,bool sub){return {p.level<=Style::text?Style:
+ MathStyle fraction_style(MathStyle p,bool den){return {p.level==Style::display?Style::text:p.level==Style::text?Style::script:Style::scriptscript,den||p.cramped};}
+ bool uses_limits(const Node& n,MathStyle st){
+     if(n.kind==Kind::limits)return n.text=="limits"||(n.text=="displaylimits"&&st.level==Style::display);
+-    if(n.kind==Kind::style||n.kind==Kind::atom_class)return !n.children.empty()&&uses_limits(n.children[0],st);
++    if(n.kind==Kind::style)return !n.children.empty()&&uses_limits(n.children[0],{parse_style(n.text),false});
++    if(n.kind==Kind::atom_class)return atom_class(n)==AtomClass::op&&st.level==Style::display;
+     return atom_class(n)==AtomClass::op&&st.level==Style::display&&n.text!="∫"&&n.text!="∮";
+ }
+ Box typeset(const Node& n,double size,const Measure& measure){return typeset(Formula{n,false},size,measure);}
+@@ -203,7 +207,7 @@ std::string linear_impl(const Node& n,MathStyle st) {
+     if(n.kind==Kind::accent)return n.text+"("+c(0)+")";
+     if(n.children.empty())return n.text;
+     switch(n.kind){
+-    case Kind::fraction:case Kind::stack:return "("+linear_impl(n.children[0],fraction_style(st,false))+")/("+linear_impl(n.children[1],fraction_style(st,true))+")";
++    case Kind::fraction:case Kind::stack:case Kind::rule_fraction:return "("+linear_impl(n.children[0],fraction_style(st,false))+")/("+linear_impl(n.children[1],fraction_style(st,true))+")";
+     case Kind::radical:return "√("+c(0)+")";
+     case Kind::root:return "root("+linear_impl(n.children[1],{Style::scriptscript,false})+","+c(0)+")";
+     case Kind::sub:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true))+")";
+diff --git a/quoinstone/postscript/src/math_layout.hpp b/quoinstone/postscript/src/math_layout.hpp
+index 9689cca1..b894a949 100644
+--- a/quoinstone/postscript/src/math_layout.hpp
++++ b/quoinstone/postscript/src/math_layout.hpp
+@@ -7,6 +7,9 @@
+ #include <utility>
+ namespace quoinstone::postscript::math::detail {
+ inline void place(Box& b,Box child,double x,double y){
++    constexpr size_t limit=262144;
++    if(b.text.size()+b.rules.size()+b.glyphs.size()+child.text.size()+child.rules.size()+child.glyphs.size()>limit)
++        throw std::runtime_error("math mark budget");
+     b.metrics.width=std::max(b.metrics.width,x+child.metrics.width);
+     b.metrics.ascent=std::max(b.metrics.ascent,y+child.metrics.ascent);
+     b.metrics.descent=std::max(b.metrics.descent,child.metrics.descent-y);
+@@ -55,7 +58,10 @@ class Builder {
+     void check(const Box& box)const{
+         auto m=box.metrics;
+         if(!valid(m.width)||!valid(m.ascent)||!valid(m.descent)||m.width<0||m.ascent<0||m.descent<0||
+-           box.text.size()+box.rules.size()+box.glyphs.size()>262144)throw std::runtime_error("invalid or oversized math box");
++           box.text.size()+box.rules.size()+box.glyphs.size()>262144||!valid(box.italic_correction)||!valid(box.accent_attachment))throw std::runtime_error("invalid or oversized math box");
++        for(const auto& g:box.glyphs)if(!g.id||!valid(g.x)||!valid(g.y)||!valid(g.size)||g.size<=0||!valid(g.advance))throw std::runtime_error("invalid math glyph mark");
++        for(const auto& g:box.text)if(!valid(g.x)||!valid(g.y)||!valid(g.size)||g.size<=0)throw std::runtime_error("invalid math text mark");
++        for(const auto& r:box.rules)if(!valid(r.x)||!valid(r.y)||!valid(r.width)||!valid(r.height)||r.width<0||r.height<0)throw std::runtime_error("invalid math rule mark");
+     }
+     Box atom(std::string_view text,double s,bool italic)const{
+         if(!std::isfinite(s)||s<=0||s>1440)throw std::runtime_error("math glyph size limit");
+@@ -93,6 +99,8 @@ public:
+         case Kind::choice:return at(static_cast<unsigned>(st.level),st);
+         case Kind::space:{double mu=0;std::from_chars(n.text.data(),n.text.data()+n.text.size(),mu);b.metrics.width=std::max(0.,mu*s/18);return b;}
+         case Kind::row:{
++            if(n.children.size()==1&&n.children[0].kind!=Kind::space&&n.children[0].kind!=Kind::style_switch)
++                return make(n.children[0],st);
+             double x=0,min_x=0;
+             for(auto item:row_plan(n,st)){
+                 const auto& c=n.children[item.index];double em=size(item.style);
+@@ -102,16 +110,23 @@ public:
+             }
+             if(min_x<0){for(auto& m:b.text)m.x-=min_x;for(auto& m:b.glyphs)m.x-=min_x;for(auto& m:b.rules)m.x-=min_x;b.metrics.width-=min_x;x-=min_x;}
+             b.metrics.width=std::max(b.metrics.width,x);
+-            // Preserve a single glyph's script and accent attachment metadata.
+-            if(n.children.size()==1&&n.children[0].kind!=Kind::space&&n.children[0].kind!=Kind::style_switch)return make(n.children[0],st);
+             break;
+         }
+-        case Kind::fraction:case Kind::stack:{
++        case Kind::fraction:case Kind::stack:case Kind::rule_fraction:{
+             auto a=at(0,fraction_style(st,false)),d=at(1,fraction_style(st,true));
+             double axis=v(1,st),thick=n.kind==Kind::fraction?std::max(0.,v(34,st)):0;
+-            double ay=std::max(v(disp?29:28,st),axis+thick/2+std::max(0.,v(disp?33:32,st))+a.metrics.descent);
+-            double dy=-std::max(v(disp?31:30,st),d.metrics.ascent-axis+thick/2+std::max(0.,v(disp?36:35,st)));
+-            double w=std::max(a.metrics.width,d.metrics.width)+s*.3,ax=(w-a.metrics.width)/2,dx=(w-d.metrics.width)/2;
++            if(n.kind==Kind::rule_fraction)std::from_chars(n.text.data(),n.text.data()+n.text.size(),thick);
++            double ay,dy;
++            if(thick==0){
++                ay=std::max(v(disp?19:18,st),axis+a.metrics.descent);
++                dy=-std::max(v(disp?21:20,st),d.metrics.ascent-axis);
++                double shortage=std::max(0.,v(disp?23:22,st)-(ay-a.metrics.descent-dy-d.metrics.ascent));
++                ay+=shortage/2;dy-=shortage/2;
++            }else{
++                ay=std::max(v(disp?29:28,st),axis+thick/2+std::max(0.,v(disp?33:32,st))+a.metrics.descent);
++                dy=-std::max(v(disp?31:30,st),d.metrics.ascent-axis+thick/2+std::max(0.,v(disp?36:35,st)));
++            }
++            double w=std::max(a.metrics.width,d.metrics.width)+s*.24,ax=(w-a.metrics.width)/2,dx=(w-d.metrics.width)/2;
+             place(b,std::move(a),ax,ay);place(b,std::move(d),dx,dy);b.metrics.width=w;
+             if(thick>0){b.rules.push_back({0,axis-thick/2,w,thick});b.metrics.ascent=std::max(b.metrics.ascent,axis+thick/2);b.metrics.descent=std::max(b.metrics.descent,-axis+thick/2);}
+             break;
+@@ -136,22 +151,46 @@ public:
+             }break;
+         }
+         case Kind::sub:case Kind::sup:case Kind::subsup:{
+-            auto a=at(0,st);double asc=a.metrics.ascent,desc=a.metrics.descent,w=a.metrics.width;
++            auto a=at(0,st);double asc=a.metrics.ascent,desc=a.metrics.descent,w=a.metrics.width,ic=a.italic_correction;
+             Box sub,sup;bool hs=n.kind!=Kind::sup,hp=n.kind!=Kind::sub;
+             if(hs)sub=at(1,script_style(st,true));
+             if(hp)sup=at(n.kind==Kind::sup?1:2,script_style(st,false));
+             if(uses_limits(n.children[0],st)){
+-                double width=std::max({w,sub.metrics.width,sup.metrics.width});
+-                place(b,std::move(a),(width-w)/2,0);
+-                if(hs){double x=(width-sub.metrics.width)/2,y=-std::max(v(16,st),desc+sub.metrics.ascent+v(15,st));place(b,std::move(sub),x,y);}
+-                if(hp){double x=(width-sup.metrics.width)/2,y=std::max(v(15-1,st),asc+sup.metrics.descent+v(14-1,st));place(b,std::move(sup),x,y);}
++                // Italic correction is divided between the upper/lower limits.
++                double sx=(w-sub.metrics.width)/2-ic/2,px=(w-sup.metrics.width)/2+ic/2;
++                double left=std::min({0.,hs?sx:0.,hp?px:0.});
++                place(b,std::move(a),-left,0);
++                if(hs){double y=-std::max(v(17,st),desc+sub.metrics.ascent+std::max(0.,v(16,st)));place(b,std::move(sub),sx-left,y);}
++                if(hp){double y=std::max(v(15,st),asc+sup.metrics.descent+std::max(0.,v(14,st)));place(b,std::move(sup),px-left,y);}
+             }else{
+-                place(b,std::move(a),0,0);
+                 double sy=hs?-std::max({v(4,st),desc+v(6,st),sub.metrics.ascent-v(5,st)}):0;
+                 double py=hp?std::max({v(st.cramped?8:7,st),asc-v(10,st),sup.metrics.descent+v(9,st)}):0;
+-                if(hs&&hp)sy-=std::max(0.,v(11,st)-(py-sup.metrics.descent-sy-sub.metrics.ascent));
+-                if(hs)place(b,std::move(sub),w+s*.05,sy);
+-                if(hp)place(b,std::move(sup),w+s*.05,py);
++                if(hs&&hp){
++                    double shortage=std::max(0.,v(11,st)-(py-sup.metrics.descent-sy-sub.metrics.ascent));
++                    double raise=std::min(shortage,std::max(0.,v(12,st)-(py-sup.metrics.descent)));
++                    py+=raise;sy-=shortage-raise;
++                }
++                // Compare both correction heights specified by OpenType MATH.
++                auto kern_at=[&](const Box& box,KernCorner corner,double h){
++                    if(!font.kern||box.glyphs.size()!=1||!box.rules.empty())return 0.;
++                    const auto& g=box.glyphs.front();return font.kern(g.id,g.size,corner,h-g.y);
++                };
++                double sk=0,pk=0;
++                if(hs){
++                    auto c1=kern_at(a,KernCorner::bottom_right,sy+sub.metrics.ascent)+kern_at(sub,KernCorner::top_left,sub.metrics.ascent);
++                    auto c2=kern_at(a,KernCorner::bottom_right,-desc)+kern_at(sub,KernCorner::top_left,-desc-sy);
++                    sk=std::min(c1,c2);
++                }
++                if(hp){
++                    auto c1=kern_at(a,KernCorner::top_right,py-sup.metrics.descent)+kern_at(sup,KernCorner::bottom_left,-sup.metrics.descent);
++                    auto c2=kern_at(a,KernCorner::top_right,asc)+kern_at(sup,KernCorner::bottom_left,asc-py);
++                    pk=std::min(c1,c2);
++                }
++                if(!valid(sk)||!valid(pk)||!valid(ic))throw std::runtime_error("invalid math kerning");
++                place(b,std::move(a),0,0);
++                if(hs)place(b,std::move(sub),std::max(0.,w+sk),sy);
++                if(hp)place(b,std::move(sup),std::max(0.,w+ic+pk),py);
++                b.metrics.width+=std::max(0.,v(13,st));
+             }break;
+         }
+         case Kind::accent:{

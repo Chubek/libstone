@@ -1,0 +1,509 @@
+From e9b1486dbf7cf7b0da975b83e519d1b72650e7bc Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 29 Dec 2026 20:01:04 +0200
+Subject: [PATCH 2/7] Use Millstone MATH constants and exact HarfBuzz math-face
+ glyphs in document layout
+
+---
+ quoinstone/CMakeLists.txt                  |   7 +-
+ quoinstone/Makefile                        |  12 +-
+ quoinstone/document/layout.cpp             |  29 ++++-
+ quoinstone/document/main.cpp               |   2 +
+ quoinstone/document/math_font_provider.hpp | 104 +++++++++++++++++
+ quoinstone/document/render.cpp             |   1 +
+ quoinstone/fonts/math_typeset.cpp          | 129 +++------------------
+ quoinstone/fonts/math_typeset.h            |  10 +-
+ quoinstone/fonts/math_typeset_test.cpp     |   2 +-
+ quoinstone/include/quoinstone/document.hpp |   3 +-
+ quoinstone/include/quoinstone/tex_c.h      |   1 +
+ quoinstone/sdk/tex_c.cpp                   |   7 ++
+ 12 files changed, 182 insertions(+), 125 deletions(-)
+ create mode 100644 quoinstone/document/math_font_provider.hpp
+
+diff --git a/quoinstone/CMakeLists.txt b/quoinstone/CMakeLists.txt
+index ea9f971f..8f1b87c9 100644
+--- a/quoinstone/CMakeLists.txt
++++ b/quoinstone/CMakeLists.txt
+@@ -16,7 +16,7 @@ elseif(QUOINSTONE_BUILD_POSTSCRIPT)
+   add_subdirectory(postscript)
+ endif()
+ add_library(quoinstone_document STATIC
+- document/token_machine.cpp document/compiler.cpp document/script_job.cpp document/functions.cpp document/records.cpp document/layout.cpp document/render.cpp document/math.cpp document/kernels.c document/typography.cpp core/hyphenation.cpp packages/manifest.cpp document/consolidation.cpp document/package_loader.cpp extensions/crossref.cpp extensions/index.cpp sdk/tex_c.cpp
++ document/token_machine.cpp document/compiler.cpp document/script_job.cpp document/functions.cpp document/records.cpp document/layout.cpp document/render.cpp document/math.cpp fonts/math_font.cpp fonts/math_typeset.cpp document/kernels.c document/typography.cpp core/hyphenation.cpp packages/manifest.cpp document/consolidation.cpp document/package_loader.cpp extensions/crossref.cpp extensions/index.cpp sdk/tex_c.cpp
+  $<TARGET_OBJECTS:quoinstone_dvi>)
+ add_library(Quoinstone::Document ALIAS quoinstone_document)
+ set_target_properties(quoinstone_document PROPERTIES EXPORT_NAME Document C_STANDARD 11 C_STANDARD_REQUIRED ON)
+@@ -196,10 +196,13 @@ if(QUOINSTONE_BUILD_TESTS)
+   add_executable(quoinstone_math_semantics_test document/tests/math_semantics_test.cpp document/math.cpp)
+   target_link_libraries(quoinstone_math_semantics_test PRIVATE Quoinstone::Document)
+   add_test(NAME quoinstone.math_semantics COMMAND quoinstone_math_semantics_test)
++  add_executable(quoinstone_math_typeset_test fonts/math_typeset_test.cpp)
++  target_link_libraries(quoinstone_math_typeset_test PRIVATE Quoinstone::Document)
++  add_test(NAME quoinstone.math_typeset COMMAND quoinstone_math_typeset_test "${CMAKE_CURRENT_SOURCE_DIR}/texlib/semantic-fonts/NotoSansMath-Regular.ttf")
+   add_executable(quoinstone_math_font_test fonts/math_font_test.cpp fonts/math_font.cpp)
+   target_include_directories(quoinstone_math_font_test PRIVATE ../millstone/kernels)
+   target_link_libraries(quoinstone_math_font_test PRIVATE Quoinstone::Document)
+-  add_test(NAME quoinstone.math_font COMMAND quoinstone_math_font_test)
++  add_test(NAME quoinstone.math_font COMMAND quoinstone_math_font_test "${CMAKE_CURRENT_SOURCE_DIR}/texlib/semantic-fonts/NotoSansMath-Regular.ttf")
+   add_executable(quoinstone_unicode_test integrations/unicode_text_test.cpp integrations/unicode_text.cpp integrations/unicode_text_test_kernels.c)
+   target_include_directories(quoinstone_unicode_test PRIVATE ../millstone/kernels)
+   target_compile_features(quoinstone_unicode_test PRIVATE cxx_std_20)
+diff --git a/quoinstone/Makefile b/quoinstone/Makefile
+index 61d74f9a..b4a7d4df 100644
+--- a/quoinstone/Makefile
++++ b/quoinstone/Makefile
+@@ -22,7 +22,7 @@ SHEENBIDI = ../third_party/sheenbidi
+ TYPOGRAPHY_CPPFLAGS = $(ICU_CPPFLAGS) -isystem $(HARFBUZZ)/src -isystem $(UTF8PROC) -isystem $(SHEENBIDI)/Headers
+ FT_SOURCES = base/ftbase base/ftinit base/ftsystem base/ftdebug type1/type1 psaux/psaux psnames/psnames
+ FT_OBJECTS = $(addprefix $(BUILD)/ft/,$(addsuffix .o,$(FT_SOURCES)))
+-OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
++OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/math_font.o $(BUILD)/math_typeset.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
+ 
+ all: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/domtex $(BUILD)/domlatex $(BUILD)/quoinps
+ 
+@@ -106,7 +106,7 @@ $(BUILD)/typography.o: document/typography.cpp document/typography.hpp
+ 	mkdir -p $(BUILD)
+ 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) -c document/typography.cpp -o $@
+ 
+-$(BUILD)/layout.o: document/layout.cpp document/typography.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp layout/smt_line_break.h ../headstone/SMTLIB2/include/smtlib2/lia_solver.hpp
++$(BUILD)/layout.o: document/layout.cpp document/math_font_provider.hpp fonts/math_typeset.h fonts/math_font.h document/typography.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp layout/smt_line_break.h ../headstone/SMTLIB2/include/smtlib2/lia_solver.hpp
+ 	mkdir -p $(BUILD)
+ 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) -c document/layout.cpp -o $@
+ 
+@@ -126,6 +126,14 @@ $(BUILD)/libquoinstone.a: $(OBJECTS) Makefile
+ 	tmp=$$(mktemp -d "$@.XXXXXX"); trap 'rm -f "$$tmp/archive"; rmdir "$$tmp"' EXIT; \
+ 	    $(AR) rcs "$$tmp/archive" $(OBJECTS) && mv "$$tmp/archive" $@
+ 
++$(BUILD)/math_font.o: fonts/math_font.cpp fonts/math_font.h
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c fonts/math_font.cpp -o $@
++
++$(BUILD)/math_typeset.o: fonts/math_typeset.cpp fonts/math_typeset.h fonts/math_font.h postscript/include/postscript/math.hpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c fonts/math_typeset.cpp -o $@
++
+ $(BUILD)/math.o: document/math.cpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp
+ 	mkdir -p $(BUILD)
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/math.cpp -o $@
+diff --git a/quoinstone/document/layout.cpp b/quoinstone/document/layout.cpp
+index 5d8bd60a..df3c5ae3 100644
+--- a/quoinstone/document/layout.cpp
++++ b/quoinstone/document/layout.cpp
+@@ -1,6 +1,7 @@
+ #include <quoinstone/document.hpp>
+ #include <quoinstone/math.hpp>
+ #include "typography.hpp"
++#include "math_font_provider.hpp"
+ #include "tex_layout.hpp"
+ #include <charconv>
+ #include <postscript/dvi.hpp>
+@@ -108,6 +109,21 @@ struct Fonts {
+     std::map<std::string,typography::Font> cache;
+     std::vector<std::string> candidates;
+     bool scanned=false;
++    std::unique_ptr<detail::MathFont> math_face;
++    std::string math_path;
++    detail::MathFont& math(){
++        if(!math_face){
++            math_path=o.math_font;
++            if(math_path.empty()){
++                auto data=o.texlib.empty()?postscript::bundled_texlib():std::filesystem::path(o.texlib);
++                auto path=data/"semantic-fonts"/"NotoSansMath-Regular.ttf";
++                if(!std::filesystem::is_regular_file(path)&&!o.texlib.empty())path=postscript::bundled_texlib()/"semantic-fonts"/"NotoSansMath-Regular.ttf";
++                math_path=path.string();
++            }
++            math_face=std::make_unique<detail::MathFont>(get(math_path));
++        }
++        return *math_face;
++    }
+     explicit Fonts(const Options& opts):o(opts){}
+     std::string path(Style s)const{
+         if(o.font_provider){auto p=o.font_provider(s.bold,s.italic,s.mono);if(p.empty())throw std::runtime_error("font provider returned empty primary path");return p;}
+@@ -232,11 +248,16 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
+             }
+             if(s.math){
+                 if(s.a+3!=s.b)throw std::runtime_error("split math object");
+-                auto leaf=[&](std::string_view text,double size,bool italic){Block tmp;auto st=s.style;st.size=size;st.italic=italic;st.under=false;append(tmp,text,st);return shape(fonts,tmp,0,tmp.text.size(),lang);};
+-                auto box=qm::typeset(*s.math,s.style.size,[&](std::string_view text,double size,bool italic){auto l=leaf(text,size,italic);return qm::Metrics{l.width,size*.85,size*.25};});
+-                for(auto& mark:box.text){auto l=leaf(mark.text,mark.size,mark.italic);for(auto& r:l.line.runs){for(auto& g:r.glyphs){g.x+=out.width+mark.x;g.y+=mark.y;}out.line.runs.push_back(std::move(r));}}
++                auto& face=fonts.math();
++                auto box=qm::typeset(*s.math,s.style.size,{},face.services());
++                for(auto& mark:box.glyphs){
++                    if(out.line.runs.empty()||out.line.runs.back().font_path!=fonts.math_path||out.line.runs.back().size!=mark.size)
++                        out.line.runs.push_back({fonts.math_path,mark.size,{}});
++                    out.line.runs.back().glyphs.push_back({mark.id,out.width+mark.x,mark.y,mark.advance,std::move(mark.logical)});
++                }
++                if(!box.text.empty())throw std::runtime_error("math layout returned unresolved text marks");
+                 for(auto& r:box.rules)out.line.rules.push_back({out.width+r.x,r.y,r.width,r.height});
+-                out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;continue;
++                out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;out.line.has_math=true;continue;
+             }
+             auto items=font_parts(fonts,b,s,lang);if(rtl)std::reverse(items.begin(),items.end());
+             double startx=out.width;
+diff --git a/quoinstone/document/main.cpp b/quoinstone/document/main.cpp
+index 5ba0f7f5..cae492c1 100644
+--- a/quoinstone/document/main.cpp
++++ b/quoinstone/document/main.cpp
+@@ -34,6 +34,7 @@ int run_cli(int argc,char** argv,Compiler compiler){
+               "  --format-script PATH    load a .qlua or .qtxl format initializer\n"
+                "  --semantic              compatibility option (semantic renderer is the default)\n"
+               "  --font PATH             regular TrueType font\n"
++              "  --math-font PATH        OpenType MATH TrueType font\n"
+               "  --bold-font PATH        bold TrueType font\n"
+               "  --italic-font PATH      italic TrueType font\n"
+               "  --bold-italic-font PATH bold italic TrueType font\n"
+@@ -56,6 +57,7 @@ int run_cli(int argc,char** argv,Compiler compiler){
+             else if(a=="--format-script")opts.format_script=value();
+             else if(a=="--semantic")opts.semantic=true;
+             else if(a=="--font")opts.font=value();
++            else if(a=="--math-font")opts.math_font=value();
+             else if(a=="--bold-font")opts.bold_font=value();
+             else if(a=="--italic-font")opts.italic_font=value();
+             else if(a=="--bold-italic-font")opts.bold_italic_font=value();
+diff --git a/quoinstone/document/math_font_provider.hpp b/quoinstone/document/math_font_provider.hpp
+new file mode 100644
+index 00000000..f641a4a1
+--- /dev/null
++++ b/quoinstone/document/math_font_provider.hpp
+@@ -0,0 +1,104 @@
++#pragma once
++#include "../fonts/math_typeset.h"
++#include <hb.h>
++#include <hb-ot.h>
++#include <mulib-sfnt.h>
++#include <mulib-utf8.h>
++#include <algorithm>
++#include <cmath>
++#include <memory>
++#include <stdexcept>
++#include <string>
++#include <vector>
++
++namespace quoinstone::document::detail {
++namespace qm=postscript::math;
++// Owns no font; Fonts keeps the exact HarfBuzz face alive throughout a job.
++class MathFont {
++    hb_font_t* font_;
++    qm::FontParameters parameters_;
++    static uint32_t italic_codepoint(uint32_t c){
++        if(c>='A'&&c<='Z')return 0x1D434 + c-'A';
++        if(c=='h')return 0x210E;
++        if(c>='a'&&c<='z')return 0x1D44E + c-'a';
++        if(c>=0x391&&c<=0x3A9&&c!=0x3A2)return 0x1D6E2 + c-0x391;
++        if(c>=0x3B1&&c<=0x3C9)return 0x1D6FC + c-0x3B1;
++        switch(c){case 0x2202:return 0x1D715;case 0x3F5:return 0x1D716;case 0x3D1:return 0x1D717;case 0x3F0:return 0x1D718;case 0x3D5:return 0x1D719;case 0x3F1:return 0x1D71A;case 0x3D6:return 0x1D71B;default:return c;}
++    }
++    hb_codepoint_t nominal(uint32_t cp)const {
++        hb_codepoint_t id=0;if(!hb_font_get_nominal_glyph(font_,cp,&id))return 0;return id;
++    }
++    void ink(qm::Box& b,hb_codepoint_t glyph,double x,double y,double size)const{
++        hb_glyph_extents_t ext{};
++        if(!hb_font_get_glyph_extents(font_,glyph,&ext))throw std::runtime_error("missing math glyph extents");
++        double k=size/1000.,a=y+ext.y_bearing*k,d=a+ext.height*k;
++        b.metrics.ascent=std::max(b.metrics.ascent,std::max(a,d));
++        b.metrics.descent=std::max(b.metrics.descent,-std::min(a,d));
++        b.metrics.width=std::max(b.metrics.width,x+std::max(ext.x_bearing,ext.x_bearing+ext.width)*k);
++    }
++    void single_metadata(qm::Box& b,hb_codepoint_t glyph,double size,double x=0)const{
++        b.italic_correction=hb_ot_math_get_glyph_italics_correction(font_,glyph)*size/1000.;
++        b.accent_attachment=x+hb_ot_math_get_glyph_top_accent_attachment(font_,glyph)*size/1000.;
++        b.has_attachment=true;
++    }
++public:
++    explicit MathFont(hb_font_t* font):font_(font){
++        if(!font||!hb_ot_math_has_data(hb_font_get_face(font)))throw std::runtime_error("selected math font has no OpenType MATH table");
++        std::unique_ptr<hb_blob_t,decltype(&hb_blob_destroy)> blob(hb_face_reference_blob(hb_font_get_face(font)),hb_blob_destroy);
++        unsigned len=0;const char* data=hb_blob_get_data(blob.get(),&len);
++        if(!data||len==0||len>32*1024*1024)throw std::runtime_error("invalid math font size");
++        std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(data),len);
++        mulib_sfnt_font_t sf{};mulib_typecore_slice_t glyf{};
++        if(!mulib_sfnt_open(&sf,data,len)||!mulib_sfnt_table(&sf,"glyf",&glyf))
++            throw std::runtime_error("math font must be a standalone TrueType outline font");
++        quotex::math_font::MathConstants c{};uint16_t units=0;
++        auto code=quotex::math_font::read_font(bytes,0,c,units);
++        if(code!=quotex::math_font::Result::ok)throw std::runtime_error("invalid or unsupported OpenType MATH constants");
++        if(units!=hb_face_get_upem(hb_font_get_face(font)))throw std::runtime_error("math font units mismatch");
++        parameters_=quotex::math_font::parameters(c,units);
++    }
++    qm::Box shape(std::string_view text,double size,bool italic)const{
++        qm::Box b;if(text.empty())return b;
++        std::vector<uint32_t> cps;std::string shaped;std::vector<std::pair<unsigned,std::string>> source;
++        for(size_t i=0;i<text.size();){
++            size_t used=0;uint32_t cp=0;
++            if(!mulib_utf8_decode(reinterpret_cast<const unsigned char*>(text.data()+i),text.size()-i,&cp,&used))throw std::runtime_error("invalid math UTF-8");
++            auto original=std::string(text.substr(i,used));i+=used;
++            uint32_t mapped=italic?italic_codepoint(cp):cp;
++            if(mapped!=cp&&!nominal(mapped))mapped=cp;
++            unsigned char encoded[4];auto n=mulib_utf8_encode(mapped,encoded,sizeof encoded);
++            if(!n)throw std::runtime_error("invalid math character");
++            source.emplace_back(unsigned(shaped.size()),std::move(original));shaped.append(reinterpret_cast<const char*>(encoded),n);
++        }
++        std::unique_ptr<hb_buffer_t,decltype(&hb_buffer_destroy)> buf(hb_buffer_create(),hb_buffer_destroy);
++        hb_buffer_add_utf8(buf.get(),shaped.data(),int(shaped.size()),0,int(shaped.size()));
++        hb_buffer_guess_segment_properties(buf.get());
++        if(!hb_shape_full(font_,buf.get(),nullptr,0,nullptr)||!hb_buffer_allocation_successful(buf.get()))throw std::runtime_error("math shaping failed");
++        unsigned count=0;auto infos=hb_buffer_get_glyph_infos(buf.get(),&count);auto pos=hb_buffer_get_glyph_positions(buf.get(),nullptr);
++        if(count>65536)throw std::runtime_error("math glyph count limit");
++        std::vector<unsigned> cluster;for(unsigned i=0;i<count;++i)cluster.push_back(infos[i].cluster);
++        cluster.push_back(unsigned(shaped.size()));std::sort(cluster.begin(),cluster.end());cluster.erase(std::unique(cluster.begin(),cluster.end()),cluster.end());
++        double x=0,min_x=0,k=size/1000.;unsigned previous=~0u;
++        for(unsigned i=0;i<count;++i){
++            auto id=infos[i].codepoint;auto at=infos[i].cluster;if(!id||at>=shaped.size())throw std::runtime_error("math font lacks glyph for "+std::string(text));
++            std::string logical;if(at!=previous){auto next=*std::upper_bound(cluster.begin(),cluster.end(),at);for(auto& part:source)if(part.first>=at&&part.first<next)logical+=part.second;}previous=at;
++            auto gx=x+pos[i].x_offset*k,gy=pos[i].y_offset*k,advance=pos[i].x_advance*k;
++            hb_glyph_extents_t ext{};if(hb_font_get_glyph_extents(font_,id,&ext))min_x=std::min(min_x,gx+std::min(ext.x_bearing,ext.x_bearing+ext.width)*k);
++            b.glyphs.push_back({id,std::move(logical),gx,gy,size,advance});ink(b,id,gx,gy,size);x+=advance;
++        }
++        if(min_x<0){for(auto& g:b.glyphs)g.x-=min_x;b.metrics.width-=min_x;x-=min_x;}
++        b.metrics.width=std::max(b.metrics.width,x);
++        if(count==1)single_metadata(b,infos[0].codepoint,size,b.glyphs[0].x);
++        return b;
++    }
++    qm::FontServices services()const{
++        qm::FontServices s;s.parameters=parameters_;
++        s.glyphs=[this](std::string_view text,double size,bool italic){return shape(text,size,italic);};
++        s.kern=[this](uint32_t glyph,double size,qm::KernCorner corner,double height){
++            const hb_ot_math_kern_t corners[]{HB_OT_MATH_KERN_TOP_RIGHT,HB_OT_MATH_KERN_TOP_LEFT,HB_OT_MATH_KERN_BOTTOM_RIGHT,HB_OT_MATH_KERN_BOTTOM_LEFT};
++            return hb_ot_math_get_glyph_kerning(font_,glyph,corners[static_cast<unsigned>(corner)],hb_position_t(std::clamp(height*1000./size,-1000000.,1000000.)))*size/1000.;
++        };
++        return s;
++    }
++};
++}
+diff --git a/quoinstone/document/render.cpp b/quoinstone/document/render.cpp
+index d86c8e50..9dc5310f 100644
+--- a/quoinstone/document/render.cpp
++++ b/quoinstone/document/render.cpp
+@@ -505,6 +505,7 @@ std::string render_dvi(const DisplayIR& display) {
+         put(paper.size());
+         result += paper;
+         for (const auto& line : page.lines) {
++            if(line.has_math)throw std::runtime_error("DVI cannot represent OpenType mathematical glyphs; use PDF or PostScript");
+             if (!line.drawings.empty())
+                 throw std::runtime_error("DVI does not support inline drawings; use PDF or PostScript");
+             for (const auto& run : line.runs) for (const auto& glyph : run.glyphs) {
+diff --git a/quoinstone/fonts/math_typeset.cpp b/quoinstone/fonts/math_typeset.cpp
+index 59a13b56..79722303 100644
+--- a/quoinstone/fonts/math_typeset.cpp
++++ b/quoinstone/fonts/math_typeset.cpp
+@@ -25,118 +25,23 @@ Result read_font(std::span<const std::uint8_t> font, unsigned face_index,
+     return Result::ok;
+ }
+ 
+-namespace {
+-void place(qm::Box& b, qm::Box child, double x, double y) {
+-    b.metrics.width = std::max(b.metrics.width, x + child.metrics.width);
+-    b.metrics.ascent = std::max(b.metrics.ascent, y + child.metrics.ascent);
+-    b.metrics.descent = std::max(b.metrics.descent, child.metrics.descent - y);
+-    for (auto& m : child.text) { m.x += x; m.y += y; b.text.push_back(std::move(m)); }
+-    for (auto& r : child.rules) { r.x += x; r.y += y; b.rules.push_back(r); }
++qm::FontParameters parameters(const MathConstants& c,std::uint16_t units_per_em){
++    if(units_per_em<16||units_per_em>16384||c.script_percent_scale_down<=0||
++       c.script_percent_scale_down>100||c.script_script_percent_scale_down<=0||
++       c.script_script_percent_scale_down>c.script_percent_scale_down)
++        throw std::runtime_error("invalid OpenType MATH constants");
++    qm::FontParameters p;
++    p.script_scale=c.script_percent_scale_down/100.;
++    p.scriptscript_scale=c.script_script_percent_scale_down/100.;
++    p.delimiter_min=c.delimited_sub_formula_min_height/double(units_per_em);
++    p.display_operator_min=c.display_operator_min_height/double(units_per_em);
++    p.radical_degree_raise=c.radical_degree_bottom_raise_percent/100.;
++    for(size_t i=0;i<c.values.size();++i)p.constants[i]=c.values[i]/double(units_per_em);
++    return p;
+ }
+-
+-struct Builder {
+-    const qm::Measure& measure;
+-    const MathConstants& c;
+-    double root_size, upem;
+-    bool display;
+-    double size(unsigned level) const {
+-        return root_size * (level == 0 ? 1.0 : level == 1
+-            ? c.script_percent_scale_down / 100.0
+-            : c.script_script_percent_scale_down / 100.0);
+-    }
+-    double value(std::size_t index, unsigned level) const {
+-        return c.values.at(index) * size(level) / upem;
+-    }
+-    qm::Box make(const qm::Node& n, unsigned level) const {
+-        qm::Box b;
+-        const double s = size(level);
+-        switch (n.kind) {
+-        case qm::Kind::identifier: case qm::Kind::number:
+-        case qm::Kind::oper: case qm::Kind::text: {
+-            bool italic = n.kind == qm::Kind::identifier;
+-            b.metrics = measure(n.text, s, italic);
+-            if (!std::isfinite(b.metrics.width) || !std::isfinite(b.metrics.ascent) ||
+-                !std::isfinite(b.metrics.descent) || b.metrics.width < 0 ||
+-                b.metrics.ascent < 0 || b.metrics.descent < 0)
+-                throw std::runtime_error("invalid math metrics");
+-            b.text.push_back({n.text, 0, 0, s, italic});
+-            break;
+-        }
+-        case qm::Kind::row: {
+-            double x = 0;
+-            for (std::size_t i = 0; i < n.children.size(); ++i) {
+-                if (i && (n.children[i].kind == qm::Kind::oper ||
+-                          n.children[i-1].kind == qm::Kind::oper)) x += s * .12;
+-                auto a = make(n.children[i], level);
+-                double w = a.metrics.width;
+-                place(b, std::move(a), x, 0); x += w;
+-            }
+-            break;
+-        }
+-        case qm::Kind::fraction: {
+-            auto a = make(n.children[0], level + 1);
+-            auto d = make(n.children[1], level + 1);
+-            bool disp = display && level == 0;
+-            double axis = value(1, level), thick = value(34, level);
+-            double ngap = value(disp ? 33 : 32, level);
+-            double dgap = value(disp ? 36 : 35, level);
+-            if (thick < 0 || ngap < 0 || dgap < 0)
+-                throw std::runtime_error("invalid fraction MATH constants");
+-            double ay = std::max(value(disp ? 29 : 28, level),
+-                                 axis + thick / 2 + ngap + a.metrics.descent);
+-            double dy = -std::max(value(disp ? 31 : 30, level),
+-                                   d.metrics.ascent - axis + thick / 2 + dgap);
+-            double w = std::max(a.metrics.width, d.metrics.width) + s * .3;
+-            double ax = (w - a.metrics.width) / 2, dx = (w - d.metrics.width) / 2;
+-            place(b, std::move(a), ax, ay); place(b, std::move(d), dx, dy);
+-            b.metrics.width = w;
+-            b.rules.push_back({0, axis - thick / 2, w, thick});
+-            b.metrics.ascent = std::max(b.metrics.ascent, axis + thick / 2);
+-            b.metrics.descent = std::max(b.metrics.descent, -axis + thick / 2);
+-            break;
+-        }
+-        case qm::Kind::sub: case qm::Kind::sup: case qm::Kind::subsup: {
+-            auto base = make(n.children[0], level);
+-            double x = base.metrics.width + s * .05;
+-            double asc = base.metrics.ascent, desc = base.metrics.descent;
+-            place(b, std::move(base), 0, 0);
+-            qm::Box sub, sup;
+-            bool has_sub = n.kind != qm::Kind::sup, has_sup = n.kind != qm::Kind::sub;
+-            double sub_y = 0, sup_y = 0;
+-            if (has_sub) {
+-                sub = make(n.children[1], level + 1);
+-                sub_y = -std::max({value(4, level), desc + value(6, level),
+-                                    sub.metrics.ascent - value(5, level)});
+-            }
+-            if (has_sup) {
+-                sup = make(n.children[n.kind == qm::Kind::subsup ? 2 : 1], level + 1);
+-                sup_y = std::max({value(7, level), asc - value(10, level),
+-                                  sup.metrics.descent + value(9, level)});
+-            }
+-            if (has_sub && has_sup) {
+-                double gap = sup_y - sup.metrics.descent - (sub_y + sub.metrics.ascent);
+-                sub_y -= std::max(0.0, value(11, level) - gap);
+-            }
+-            if (has_sub) place(b, std::move(sub), x, sub_y);
+-            if (has_sup) place(b, std::move(sup), x, sup_y);
+-            break;
+-        }
+-        default: throw std::runtime_error("font-aware math construct unsupported");
+-        }
+-        return b;
+-    }
+-};
+-}
+-
+-qm::Box typeset(const qm::Formula& formula, double size, const qm::Measure& measure,
+-                const MathConstants& constants, std::uint16_t units_per_em) {
+-    qm::validate(formula.root);
+-    if (!measure || !std::isfinite(size) || size <= 0 || size > 144 ||
+-        units_per_em < 16 || units_per_em > 16384 ||
+-        constants.script_percent_scale_down <= 0 || constants.script_percent_scale_down > 100 ||
+-        constants.script_script_percent_scale_down <= 0 ||
+-        constants.script_script_percent_scale_down > 100)
+-        throw std::runtime_error("invalid font-aware math parameters");
+-    return Builder{measure, constants, size, double(units_per_em), formula.display}.make(formula.root, 0);
++qm::Box typeset(const qm::Formula& formula,double size,const qm::Measure& measure,
++                const MathConstants& constants,std::uint16_t units_per_em){
++    qm::FontServices services;services.parameters=parameters(constants,units_per_em);
++    return qm::typeset(formula,size,measure,services);
+ }
+ } // namespace quotex::math_font
+diff --git a/quoinstone/fonts/math_typeset.h b/quoinstone/fonts/math_typeset.h
+index c6b39c4f..cc2f1aed 100644
+--- a/quoinstone/fonts/math_typeset.h
++++ b/quoinstone/fonts/math_typeset.h
+@@ -10,9 +10,13 @@ namespace quotex::math_font {
+ Result read_font(std::span<const std::uint8_t> font, unsigned face_index,
+                  MathConstants& constants, std::uint16_t& units_per_em);
+ 
+-// A deliberately limited font-aware semantic typesetter. Supports atoms, rows,
+-// fractions and scripts; other constructs throw. Metrics and marks are in the
+-// same units as size. The measure callback must shape with this same font face.
++// Convert design units to the shared layout's em-based parameters.
++quoinstone::postscript::math::FontParameters parameters(
++    const MathConstants& constants, std::uint16_t units_per_em);
++
++// Compatibility adapter using the same builder as the modern engine.
++// The measurement callback must measure the same font. For exact glyph IDs,
++// variants and assemblies, supply FontServices to postscript::math::typeset.
+ quoinstone::postscript::math::Box typeset(
+     const quoinstone::postscript::math::Formula& formula, double size,
+     const quoinstone::postscript::math::Measure& measure,
+diff --git a/quoinstone/fonts/math_typeset_test.cpp b/quoinstone/fonts/math_typeset_test.cpp
+index 1b37703c..8debdeac 100644
+--- a/quoinstone/fonts/math_typeset_test.cpp
++++ b/quoinstone/fonts/math_typeset_test.cpp
+@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
+     bool threw = false;
+     try { (void)typeset(f, 10, measure, constants, units); }
+     catch (const std::runtime_error&) { threw = true; }
+-    assert(threw);
++    assert(!threw);
+     if (argc > 1) {
+         std::ifstream in(argv[1], std::ios::binary);
+         assert(in);
+diff --git a/quoinstone/include/quoinstone/document.hpp b/quoinstone/include/quoinstone/document.hpp
+index 6f6343bc..d4b6b02a 100644
+--- a/quoinstone/include/quoinstone/document.hpp
++++ b/quoinstone/include/quoinstone/document.hpp
+@@ -40,6 +40,7 @@ struct ResourcePolicy {
+ struct Options {
+     Format format=Format::pdf;
+     std::string font, bold_font, italic_font, bold_italic_font, mono_font;
++    std::string math_font; // Explicit standalone TrueType OpenType MATH face; default bundled Noto Sans Math.
+     std::string language="en";
+     double page_width=612, page_height=792, margin=72, font_size=11;
+     bool use_document_geometry=true, use_document_font_size=true, justify=true, verify_smt=false;
+@@ -58,7 +59,7 @@ struct Glyph { unsigned id; double x,y,advance; std::string logical; };
+ struct GlyphRun { std::string font_path; double size; std::vector<Glyph> glyphs; };
+ struct Rule { double x,y,width,height; };
+ using PlacedDrawing = graphics::PlacedDrawing;
+-struct DisplayLine { std::string logical_text; std::vector<GlyphRun> runs; std::vector<Rule> rules; std::size_t semantic_id=0; std::string semantic_role="P"; std::vector<PlacedDrawing> drawings; };
++struct DisplayLine { std::string logical_text; std::vector<GlyphRun> runs; std::vector<Rule> rules; std::size_t semantic_id=0; std::string semantic_role="P"; std::vector<PlacedDrawing> drawings; bool has_math=false; };
+ struct DisplayPage { double width,height; std::vector<DisplayLine> lines; };
+ struct DisplayIR { std::vector<DisplayPage> pages; };
+ struct Result {
+diff --git a/quoinstone/include/quoinstone/tex_c.h b/quoinstone/include/quoinstone/tex_c.h
+index a4504292..ea13a4b2 100644
+--- a/quoinstone/include/quoinstone/tex_c.h
++++ b/quoinstone/include/quoinstone/tex_c.h
+@@ -64,6 +64,7 @@ quointex_v1_status quointex_v1_options_set_geometry(quointex_v1_options *options
+ quointex_v1_status quointex_v1_options_set_max_pages(quointex_v1_options *options,
+     size_t max_pages);
+ /* Nonzero selects Quoinstone's semantic PDF/PostScript renderer. */
++quointex_v1_status quointex_v1_options_set_math_font(quointex_v1_options *,const char *path);
+ quointex_v1_status quointex_v1_options_set_semantic(quointex_v1_options *options, int enabled);
+ 
+ /* Additive ABI-1 embedding callbacks. Pointer lifetimes are synchronous:
+diff --git a/quoinstone/sdk/tex_c.cpp b/quoinstone/sdk/tex_c.cpp
+index 33c2a63b..e3fc25ab 100644
+--- a/quoinstone/sdk/tex_c.cpp
++++ b/quoinstone/sdk/tex_c.cpp
+@@ -174,6 +174,13 @@ quointex_v1_status quointex_v1_options_set_max_pages(quointex_v1_options *option
+     return QUOINTEX_V1_OK;
+ }
+ 
++quointex_v1_status quointex_v1_options_set_math_font(quointex_v1_options *options,const char *path) {
++    if(!options||!path)return QUOINTEX_V1_INVALID_ARGUMENT;
++    try{std::string value(path);options->options.math_font.swap(value);return QUOINTEX_V1_OK;}
++    catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}
++    catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
++}
++
+ quointex_v1_status quointex_v1_options_set_semantic(quointex_v1_options *options, int enabled) {
+     if (!options) return QUOINTEX_V1_INVALID_ARGUMENT;
+     options->options.semantic = enabled != 0;
