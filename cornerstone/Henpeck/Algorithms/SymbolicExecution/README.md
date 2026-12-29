@@ -162,7 +162,8 @@ Exhaustion and unresolved obligations are explicit.
 | Invariant-based forward paths and backward Hoare obligations | IMPLEMENTED |
 | Checked bounded expansion and per-activation iteration bounds | IMPLEMENTED |
 | Concrete unsafe execution replay | IMPLEMENTED |
-| Mechanized program-to-HOL soundness or general termination checking | NOT IMPLEMENTED |
+| Checked total correctness with per-loop lexicographic ranks and rank discovery | IMPLEMENTED |
+| Mechanized soundness meta-theorem or unrestricted termination decision | NOT IMPLEMENTED |
 
 Focused build and test from the repository root (GCC 16.2.1, Debug: 1/1
 CTest passed):
@@ -178,3 +179,24 @@ Coverage includes nested expansion, zero and insufficient bounds, tampered
 cutoff evidence, a foreign theory, invalid commands and inputs, resource
 limits, unsafe witness replay, and a comparison of 100 seeded acyclic
 programs on all 2-bit/Boolean inputs against an independent scalar oracle.
+
+## Total correctness and automatic loop ranking
+
+`Termination.hpp` adds `plan_total`, `verify_total`, `check_total` and
+`discover_total`. Every syntactic loop has an exact location and an explicit
+nonempty Int ranking tuple; missing and extraneous loop annotations fail.
+For each symbolic loop entrance, the checker proves nonnegative coordinates
+under the invariant and guard. Every possible completed iteration must
+decrease the tuple strictly in lexicographic order. Nested loops are checked
+independently before their summaries can justify an outer loop's termination.
+All existing invariant, assertion and postcondition obligations must also
+replay, so a failed assertion is not silently treated as correct termination.
+
+Discovery enumerates signed integer variables, sums/differences and
+lexicographic pairs under a budget and checks every branch's obligations.
+The final total correctness consumer regenerates the entire set of exact
+obligations and independently replays all FSP1 certificates. The result is a
+certificate-backed verification result for the existing deterministic
+mathematical scalar command language (not for arbitrary C or foreign code).
+A failed ranking search is Unknown, not evidence of divergence. The
+semantic soundness meta-theorem for the C++ implementation remains open.

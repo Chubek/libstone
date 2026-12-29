@@ -16,6 +16,7 @@
 #include "ModelChecking/CTLHOL.hpp"
 #include "ModelChecking/TemporalWire.hpp"
 #include "SymbolicExecution/SymbolicExecution.hpp"
+#include "SymbolicExecution/Termination.hpp"
 #include "Synthesis/Synthesis.hpp"
 #include "Synthesis/Exhaustive.hpp"
 #include "Synthesis/GrammarText.hpp"

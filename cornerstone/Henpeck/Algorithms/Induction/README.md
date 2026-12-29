@@ -125,7 +125,8 @@ exhaustion or a missing branch proof does not admit a theorem.
 | Mutual indexed structural induction in the admitted FHI1 profile | IMPLEMENTED |
 | Guarded lexicographic decrease evidence for declared transitions | IMPLEMENTED |
 | Finite ranked induction and serialized HOL replay | IMPLEMENTED |
-| Automatic measure discovery, call coverage, general well-founded recursion | NOT IMPLEMENTED |
+| Automatic loop rank discovery and exact loop coverage | IMPLEMENTED in SymbolicExecution/Termination.hpp |
+| General well-founded recursive-term admission | NOT IMPLEMENTED |
 
 The regression suite covers mutual indexed computation, lexicographic
 decrease, malformed certificates and nondecreasing edges. The ranked replay

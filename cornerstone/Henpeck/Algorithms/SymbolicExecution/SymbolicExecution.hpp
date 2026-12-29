@@ -14,6 +14,7 @@ struct Program {
     fp::Term postcondition;
 };
 using Location=std::vector<std::size_t>;
+using Rankings=std::map<Location,std::vector<fp::Term>>;
 enum class Event {Assign,Assert,BranchTrue,BranchFalse,LoopHavoc,LoopEnter,LoopExit};
 struct Step {
     Location location;
@@ -29,7 +30,7 @@ struct Path {
         return a.store==b.store&&a.condition==b.condition&&a.trace==b.trace&&a.summarized==b.summarized;
     }
 };
-enum class Origin {Assertion,Postcondition,InvariantEntry,InvariantPreservation,WeakestPrecondition,LoopBound};
+enum class Origin {Assertion,Postcondition,InvariantEntry,InvariantPreservation,WeakestPrecondition,LoopBound,RankNonnegative,RankDecrease};
 struct Obligation {
     Origin origin;
     Location location;
@@ -119,6 +120,8 @@ class Executor {
     const Program& p_;
     fp::Budget b_;
     const std::optional<std::size_t> unroll_;
+    const Rankings* rankings_;
+    std::set<Location> seen_ranks_;
     Plan plan_;
     std::size_t objects_=0,bytes_=0,fresh_=0;
     void byte_count(std::size_t n){
@@ -234,8 +237,33 @@ class Executor {
             path.condition.insert(value(t[1],path));
             auto guard=value(t[0],path);auto body=path;
             body.condition.insert(guard);event(body,loc,Event::LoopEnter);
-            for(const auto& tail:execute(c.children()[0],std::move(body),child(loc,0),depth+1))
+            std::vector<fp::Term> ranks,before;
+            if(rankings_){
+                auto it=rankings_->find(loc);
+                fp::require(it!=rankings_->end(),"loop lacks ranking tuple");
+                fp::bounded(!it->second.empty()&&it->second.size()<=16,"ranking arity limit");
+                seen_ranks_.insert(loc);ranks=it->second;
+                for(const auto& r:ranks){
+                    theory_.validate(r,b_);scalar_expression(r,p_,b_);
+                    fp::require(r.type()==fp::Type::integer(),"ranking coordinates must be mathematical Int");
+                    before.push_back(value(r,body));
+                    add(Origin::RankNonnegative,loc,"loop rank nonnegative at entry",body,
+                        fp::binary(fp::Op::Le,fp::integer(0),before.back()));
+                }
+            }
+            for(const auto& tail:execute(c.children()[0],std::move(body),child(loc,0),depth+1)){
                 add(Origin::InvariantPreservation,loc,"loop invariant preservation",tail,value(t[1],tail));
+                if(rankings_){
+                    auto lex=fp::Term::truth(false);
+                    for(std::size_t i=ranks.size();i>0;--i){
+                        auto after=value(ranks[i-1],tail);
+                        auto less=fp::binary(fp::Op::Lt,after,before[i-1]);
+                        if(i==ranks.size())lex=less;
+                        else lex=fp::disjunction(less,fp::conjunction(fp::equal(after,before[i-1]),lex));
+                    }
+                    add(Origin::RankDecrease,loc,"loop rank strictly decreases",tail,lex);
+                }
+            }
             path.condition.insert(fp::negate(guard));event(path,loc,Event::LoopExit);
             append(out,std::move(path));return out;
         }
@@ -243,10 +271,11 @@ class Executor {
         throw fp::Error("unknown symbolic command");
     }
 public:
-    Executor(const fp::Theory& t,const Program& p,fp::Limits limits,std::optional<std::size_t> unroll)
-        :theory_(t),p_(p),b_(limits),unroll_(unroll){}
+    Executor(const fp::Theory& t,const Program& p,fp::Limits limits,std::optional<std::size_t> unroll,const Rankings* rankings=nullptr)
+        :theory_(t),p_(p),b_(limits),unroll_(unroll),rankings_(rankings){}
     Plan run(Mode mode){
         validate(theory_,p_,b_);
+        fp::require(!rankings_||(!unroll_&&mode!=Mode::WeakestPrecondition),"ranking proof requires summarized forward paths");
         if(mode!=Mode::WeakestPrecondition){
             Path start;start.condition.insert(p_.precondition);
             for(const auto& v:p_.variables)start.store.emplace(v,v);
@@ -262,6 +291,7 @@ public:
                 plan_.obligations.push_back({Origin::WeakestPrecondition,{},vc.role,{},false,std::move(vc.judgment)});
             }
         }
+        fp::require(!rankings_||seen_ranks_.size()==rankings_->size(),"ranking for nonexistent loop");
         return std::move(plan_);
     }
 };
