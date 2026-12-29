@@ -1,0 +1,18 @@
+# Each algorithm family is a distinct, independently testable public
+# module. New family patches register their focused test automatically.
+if(BUILD_TESTING)
+  file(GLOB algorithm_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/test.cpp")
+  foreach(test_source IN LISTS algorithm_tests)
+    get_filename_component(test_dir "${test_source}" DIRECTORY)
+    get_filename_component(family "${test_dir}" NAME)
+    string(TOLOWER "${family}" family_slug)
+    set(test_target "hp_algorithm_${family_slug}")
+    add_executable("${test_target}" "${test_source}")
+    target_link_libraries("${test_target}" PRIVATE Henpeck::henpeck)
+    hp_warnings("${test_target}")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options("${test_target}" PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME "henpeck.algorithm.${family_slug}" COMMAND "${test_target}")
+  endforeach()
+endif()

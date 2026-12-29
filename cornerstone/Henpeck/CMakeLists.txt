@@ -23,6 +23,7 @@ function(hp_warnings target)
 endfunction()
 add_subdirectory(Extensions)
 add_subdirectory(ChickenML)
+add_subdirectory(Algorithms)
 option(HENPECK_QUOINTEX_TEST "Test rendering through an installed Quoinstone SDK" OFF)
 if(HENPECK_QUOINTEX_TEST)
   find_package(Quoinstone CONFIG REQUIRED)
@@ -131,7 +132,7 @@ install(TARGETS henpeck_core henpeck_embedding EXPORT HenpeckTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS henpeck chicken-replay RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-foreach(dir IN ITEMS Core Frontend Inductives Extraction Logics Solvers SDK Plugins Extensions ChickenML)
+foreach(dir IN ITEMS Core Frontend Inductives Extraction Logics Solvers SDK Plugins Extensions ChickenML Algorithms)
   install(DIRECTORY "${dir}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/henpeck"
     FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN tests EXCLUDE PATTERN examples EXCLUDE)
 endforeach()
