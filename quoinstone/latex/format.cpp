@@ -29,6 +29,8 @@ void install(tex::Engine& e){
     // package options remain unsupported.
     e.register_package("amsmath",[](tex::Engine& session){
         // Display and text fraction styles are recognized by the shared math parser.
+        session.define_node("dfrac","dfrac",2);
+        session.define_node("tfrac","tfrac",2);
         session.define("binom",2,[](const Syntax& s,m::ExpansionContext&)->std::optional<Syntax>{
             return Syntax::form("group",{
                 Syntax::form("left-fence",{Syntax::atom("(")}),

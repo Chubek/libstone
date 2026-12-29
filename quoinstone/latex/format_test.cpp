@@ -83,7 +83,8 @@ int main() {
                        d::Format::mathml);
         check(math.find("∅") != math.npos, "amssymb symbol");
         rejects(engine, R"($\varnothing$)");
-        rejects(engine, R"(\usepackage{amssymb}$\mathbb{R}$)");
+        math=compile(engine,R"(\usepackage{amssymb}$\mathbb{R}$)",d::Format::mathml);
+        check(math.find("mathvariant=\"double-struck\"")!=math.npos,"double-struck alphabet");
         rejects(engine, R"(\usepackage[anything]{amsmath}$x$)");
         rejects(engine, R"(\usepackage{hyperref}\autoref{missing})");
         std::cout << "latex format tests passed\n";

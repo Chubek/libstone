@@ -74,6 +74,7 @@ int main(int argc, char** argv) {
         assert(in);
         std::vector<std::uint8_t> real((std::istreambuf_iterator<char>(in)), {});
         assert(read_font(real, 0, constants, units) == Result::ok);
+        f.display=false;
         f.root = {qm::Kind::fraction, "", {a, d}};
         box = typeset(f, 10, measure, constants, units);
         assert(near(box.rules[0].height, 10.0 * constants.values[34] / units));

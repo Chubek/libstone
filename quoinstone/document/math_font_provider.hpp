@@ -60,6 +60,12 @@ public:
         if(units!=hb_face_get_upem(hb_font_get_face(font)))throw std::runtime_error("math font units mismatch");
         parameters_=quotex::math_font::parameters(c,units);
     }
+    bool supports(std::string_view text)const{
+        for(size_t i=0;i<text.size();){size_t n=0;uint32_t cp;
+            if(!mulib_utf8_decode(reinterpret_cast<const unsigned char*>(text.data()+i),text.size()-i,&cp,&n)||!nominal(cp))return false;
+            i+=n;
+        }return true;
+    }
     qm::Box shape(std::string_view text,double size,bool italic)const{
         qm::Box b;if(text.empty())return b;
         std::string shaped;std::vector<std::pair<unsigned,std::string>> source;
@@ -120,9 +126,11 @@ public:
         std::vector<hb_ot_math_glyph_variant_t> variants(total);
         n=total;if(total)hb_ot_math_get_glyph_variants(font_,id,dir,0,&n,variants.data());variants.resize(n);
         std::sort(variants.begin(),variants.end(),[](auto a,auto b){return a.advance<b.advance;});
-        for(auto v:variants)if(v.advance>=goal){
+        auto best=natural;
+        for(auto v:variants){
             auto box=glyph(v.glyph,std::string(text),size);
             if(extent(box)>=target-1e-6)return box;
+            if(extent(box)>extent(best))best=std::move(box);
         }
         // OpenType parts run bottom-to-top or left-to-right. Repeating every
         // extender equally and uniformly reducing connector overlap preserves
@@ -136,8 +144,7 @@ public:
         double minimum=hb_ot_math_get_min_connector_overlap(font_,dir);
         bool has_extender=false;
         for(auto p:parts){
-            if(!p.glyph||p.full_advance<=0||p.start_connector_length<0||p.end_connector_length<0||
-               p.start_connector_length>p.full_advance||p.end_connector_length>p.full_advance)
+            if(!p.glyph||p.full_advance<=0||p.start_connector_length<0||p.end_connector_length<0)
                 throw std::runtime_error("malformed math glyph assembly");
             has_extender|=(p.flags&HB_OT_MATH_GLYPH_PART_FLAG_EXTENDER)!=0;
         }
@@ -153,7 +160,7 @@ public:
             double sum=0;for(auto p:expanded)sum+=p.full_advance;
             std::vector<double> max_overlap;bool valid=true;
             for(size_t j=1;j<expanded.size();++j){
-                double limit=std::min(expanded[j-1].end_connector_length,expanded[j].start_connector_length);
+                double limit=std::min({expanded[j-1].end_connector_length,expanded[j].start_connector_length,expanded[j-1].full_advance,expanded[j].full_advance});
                 if(limit<minimum){valid=false;break;}max_overlap.push_back(limit);
             }
             double longest=sum-double(max_overlap.size())*minimum;
@@ -181,13 +188,20 @@ public:
                 b.italic_correction=italics*scale;b.accent_attachment=b.metrics.width/2;b.has_attachment=true;
                 return b;
             }
-            if(!has_extender)break;
+            if(!has_extender||(!valid&&repeat>=2))break;
         }
-        // Some faces lack constructions for specific characters. Fall back
-        // deliberately to a uniformly scaled glyph, never silently undersize.
-        double old=extent(natural);
-        if(old<=0||size*target/old>1440)throw std::runtime_error("math font cannot satisfy stretch extent");
-        return glyph(id,std::string(text),size*target/old);
+        // If a font has no sufficiently large construction, stretch its largest
+        // available outline ONLY along the requested axis. Uniform font scaling
+        // would make a wide accent disproportionately heavy and tall.
+        double old=extent(best),factor=target/old;
+        if(old<=0||!std::isfinite(factor)||factor>64)throw std::runtime_error("math font cannot satisfy stretch extent");
+        for(auto& g:best.glyphs){
+            if(vertical){g.y*=factor;g.scale_y*=factor;}
+            else{g.x*=factor;g.advance*=factor;g.scale_x*=factor;}
+        }
+        if(vertical){best.metrics.ascent*=factor;best.metrics.descent*=factor;best.ink_top*=factor;best.ink_bottom*=factor;}
+        else{best.metrics.width*=factor;best.accent_attachment*=factor;best.italic_correction*=factor;}
+        return best;
     }
     qm::FontServices services()const{
         qm::FontServices s;s.parameters=parameters_;

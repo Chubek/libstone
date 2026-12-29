@@ -138,7 +138,7 @@ $(BUILD)/math.o: document/math.cpp include/quoinstone/math.hpp postscript/includ
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/math.cpp -o $@
 
-$(BUILD)/ps-math.o: postscript/src/math.cpp postscript/src/math_layout.hpp postscript/include/postscript/math.hpp
+$(BUILD)/ps-math.o: postscript/src/math.cpp postscript/src/math_layout.hpp postscript/src/math_alphabet.hpp postscript/include/postscript/math.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c postscript/src/math.cpp -o $@
 
@@ -201,7 +201,14 @@ $(BUILD)/resources-diagnostics-test: document/tests/resources_diagnostics_test.c
 $(BUILD)/providers-test: sdk/tests/providers_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) sdk/tests/providers_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
 
-test: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test
+$(BUILD)/math-typography-test: document/tests/math_typography_test.cpp document/math_font_provider.hpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
+	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/math_typography_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
+
+test-math: $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/math-typography-test
+	$(BUILD)/math-typography-test "$(CURDIR)/texlib/semantic-fonts/NotoSansMath-Regular.ttf"
+	python3 document/tests/math_publishing.py $(BUILD)/quoinlatex $(BUILD)/quoinps
+
+test: test-math $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test
 	$(BUILD)/document-test
 	$(BUILD)/typography-test
 	$(BUILD)/records-test

@@ -35,3 +35,13 @@ strings valid until result destruction. C callbacks are synchronous and must
 not recursively destroy or compile using the same engine. The C ABI does not
 expose arbitrary native manifest registration or a glyph-level layout builder;
 those extensions are supported by the C++ SDK.
+
+
+## Mathematical font
+
+`Options::math_font` selects the exact standalone TrueType math face; an
+empty path selects the bundled Noto Sans Math. The ABI-1 C options setter
+`quointex_v1_options_set_math_font` copies the path (an empty string restores
+the default). The independent PSMath `FontServices` API also accepts host
+glyph metrics, explicit glyph IDs, directional stretch and MathKern
+callbacks. See [mathematical typography](../document/docs/mathematical-typography.md).

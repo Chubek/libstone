@@ -249,13 +249,19 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
             if(s.math){
                 if(s.a+3!=s.b)throw std::runtime_error("split math object");
                 auto& face=fonts.math();
-                auto box=qm::typeset(*s.math,s.style.size,{},face.services());
+                auto services=face.services();
+                auto leaf=[&](std::string_view text,double size){Block tmp;auto style=s.style;style.size=size;style.italic=false;style.under=false;append(tmp,text,style);return shape(fonts,tmp,0,tmp.text.size(),lang);};
+                services.inline_text=[&](std::string_view text,double size){
+                    if(face.supports(text))return face.shape(text,size,false);
+                    auto l=leaf(text,size);qm::Box b;b.metrics={l.width,l.ascent,l.descent};b.text.push_back({std::string(text),0,0,size,false});return b;
+                };
+                auto box=qm::typeset(*s.math,s.style.size,{},services);
                 for(auto& mark:box.glyphs){
                     if(out.line.runs.empty()||out.line.runs.back().font_path!=fonts.math_path||out.line.runs.back().size!=mark.size)
                         out.line.runs.push_back({fonts.math_path,mark.size,{}});
-                    out.line.runs.back().glyphs.push_back({mark.id,out.width+mark.x,mark.y,mark.advance,std::move(mark.logical)});
+                    out.line.runs.back().glyphs.push_back({mark.id,out.width+mark.x,mark.y,mark.advance,std::move(mark.logical),mark.scale_x,mark.scale_y});
                 }
-                if(!box.text.empty())throw std::runtime_error("math layout returned unresolved text marks");
+                for(auto& mark:box.text){auto l=leaf(mark.text,mark.size);for(auto& r:l.line.runs){for(auto& g:r.glyphs){g.x+=out.width+mark.x;g.y+=mark.y;}out.line.runs.push_back(std::move(r));}}
                 for(auto& r:box.rules)out.line.rules.push_back({out.width+r.x,r.y,r.width,r.height});
                 out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;out.line.has_math=true;continue;
             }
@@ -389,7 +395,7 @@ DisplayIR layout(const Document& d,const Options& options){
             for(const auto& line:page.lines){
                 for(const auto& run:line.runs){
                     if(run.font_path.empty()||!std::isfinite(run.size)||run.size<=0)throw std::runtime_error("invalid layout provider font run");
-                    for(const auto& glyph:run.glyphs)if(!std::isfinite(glyph.x)||!std::isfinite(glyph.y)||!std::isfinite(glyph.advance))throw std::runtime_error("invalid layout provider glyph geometry");
+                    for(const auto& glyph:run.glyphs)if(!std::isfinite(glyph.x)||!std::isfinite(glyph.y)||!std::isfinite(glyph.advance)||!std::isfinite(glyph.scale_x)||!std::isfinite(glyph.scale_y)||glyph.scale_x<=0||glyph.scale_y<=0||glyph.scale_x>64||glyph.scale_y>64)throw std::runtime_error("invalid layout provider glyph geometry");
                 }
                 for(const auto& rule:line.rules)if(!std::isfinite(rule.x)||!std::isfinite(rule.y)||!std::isfinite(rule.width)||!std::isfinite(rule.height)||rule.width<0||rule.height<0)throw std::runtime_error("invalid layout provider rule geometry");
                 for(const auto& drawing:line.drawings){

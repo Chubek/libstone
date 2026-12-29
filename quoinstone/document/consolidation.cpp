@@ -44,8 +44,7 @@ void resolve_extensions(Document &d){
             for(auto& child:current.children){
                 if(child.kind=="label"){
                     if(!allow_metadata)throw std::runtime_error("equation labels require a numbered display");
-                    auto key=trim(content(child)); // content(label) deliberately hides labels
-                    key.clear();for(auto& arg:child.children)key+=content(arg);key=trim(key);
+                    std::string key;for(auto& arg:child.children)key+=content(arg);key=trim(key);
                     if(!safe_name(key))throw std::runtime_error("invalid equation label "+key);
                     labels.push_back(key);
                 }else if(child.kind=="math-tag"){
@@ -77,7 +76,7 @@ void resolve_extensions(Document &d){
         if(n.kind=="math-table"){
             if(n.children.size()<3)throw std::runtime_error("invalid math alignment");
             auto mode=content(n.children[1]);
-            for(size_t i=2;i<n.children.size();++i)number_equation(n.children[i],mode=="numbered",mode!="inline");
+            for(size_t i=2;i<n.children.size();++i)number_equation(n.children[i],mode=="numbered",mode=="numbered"||mode=="unnumbered");
         }
         if(n.kind=="h1"){++a;b=c=0;number=std::to_string(a);}
         else if(n.kind=="h2"){++b;c=0;number=std::to_string(a)+"."+std::to_string(b);}

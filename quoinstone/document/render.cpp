@@ -316,7 +316,7 @@ std::string pdf(const Document& doc,const DisplayIR& display,const Options& opti
             auto [it,inserted]=fonts.try_emplace(run.font_path);auto& f=it->second;if(inserted){f.resource=fonts.size();f.object=p.add();}
             page_fonts[f.resource]=f.object;
             content+="BT /F"+std::to_string(f.resource)+" "+number(run.size)+" Tf\n";
-            for(auto&g:run.glyphs)content+="1 0 0 1 "+point(x+g.x,y+g.y)+"Tm <"+hex16(f.cid(g))+"> Tj\n";
+            for(auto&g:run.glyphs)content+=number(g.scale_x)+" 0 0 "+number(g.scale_y)+" "+point(x+g.x,y+g.y)+"Tm <"+hex16(f.cid(g))+"> Tj\n";
             content+="ET\n";
         };
         auto show_label=[&](const graphics::Text& label) {
@@ -429,14 +429,13 @@ std::string render_ps(const Document& doc,const DisplayIR& display,const Options
             if(!f.units)throw std::runtime_error("invalid PostScript font scale");
             f.number=unsigned(faces.size());
         }
-        const auto scale=number(r.size/f.units);
         for(const auto& g:r.glyphs){
             auto [glyph,added]=f.glyphs.try_emplace(g.id);
             if(added){
                 glyph->second="g"+std::to_string(f.number)+"_"+std::to_string(g.id);
                 s+="/"+glyph->second+" { newpath\n"+outline(f.font.get(),g.id)+"fill } bind def\n";
             }
-            content+="gsave "+point(x+g.x,y+g.y)+"translate "+scale+" "+scale+" scale "+glyph->second+" grestore\n";
+            content+="gsave "+point(x+g.x,y+g.y)+"translate "+number(r.size/f.units*g.scale_x)+" "+number(r.size/f.units*g.scale_y)+" scale "+glyph->second+" grestore\n";
         }
     };
     auto show_label=[&](const graphics::Text& label){

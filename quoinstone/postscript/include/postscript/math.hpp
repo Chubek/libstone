@@ -10,7 +10,7 @@ namespace quoinstone::postscript::math {
 // The first thirteen discriminants are the immutable QuoinMath/1 wire values.
 enum class Kind { row, identifier, number, oper, text, fraction, stack, radical,
     sub, sup, subsup, root, fenced,
-    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction, numbered };
+    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction, numbered, variant };
 enum class Style { display, text, script, scriptscript };
 enum class AtomClass { ord, op, bin, rel, open, close, punct, inner };
 struct MathStyle {
@@ -27,6 +27,7 @@ struct GlyphMark {
     std::uint32_t id=0;
     std::string logical;
     double x=0,y=0,size=0,advance=0;
+    double scale_x=1,scale_y=1; // fallback directional stretch, otherwise identity
 };
 struct Box {
     Metrics metrics;
@@ -52,6 +53,7 @@ struct FontServices {
     FontParameters parameters=FontParameters::defaults();
     // If provided, resolve text into real glyph marks and exact ink metrics.
     std::function<Box(std::string_view,double,bool)> glyphs;
+    std::function<Box(std::string_view,double)> inline_text;
     // Stretch to a requested extent in points (vertical: total height, horizontal: width).
     std::function<Box(std::string_view,double,double,bool)> stretch;
     std::function<double(std::uint32_t,double,KernCorner,double)> kern;

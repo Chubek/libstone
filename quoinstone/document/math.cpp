@@ -35,7 +35,7 @@ void chars(std::vector<q::Node>& out,std::string_view text){
         if(c==' '||c=='\t'||c=='\n'||c=='\r')continue;
         bool digit=c>='0'&&c<='9';
         bool letter=(c>='a'&&c<='z')||(c>='A'&&c<='Z');
-        bool op=(c<128&&!letter&&!digit)||s=="×"||s=="·"||s=="≤"||s=="≥"||s=="≠"||s=="±"||s=="→"||s=="∑"||s=="∫"||s=="∞"||s=="…"||s=="−";
+        bool op=(c<128&&!letter&&!digit)||s=="×"||s=="·"||s=="≤"||s=="≥"||s=="≠"||s=="±"||s=="→"||s=="∑"||s=="∫"||s=="∞"||s=="…"||s=="−"||s=="∀"||s=="∃"||s=="∄"||s=="¬"||s=="∧"||s=="∨"||s=="⇒"||s=="⇔"||s=="⇐"||s=="←"||s=="↔"||s=="↦"||s=="∈"||s=="∉"||s=="⊂"||s=="⊆"||s=="⊃"||s=="⊇"||s=="∪"||s=="∩"||s=="∖"||s=="≡"||s=="≈"||s=="∼"||s=="∝"||s=="÷"||s=="⊕"||s=="⊗"||s=="⟨"||s=="⟩"||s=="‖";
         auto value=atom(digit?q::Kind::number:op?q::Kind::oper:q::Kind::identifier,std::move(s));
         q::validate(value);
         out.push_back(std::move(value));
@@ -49,10 +49,11 @@ q::Node node(const DocumentNode& n,size_t depth){
     if(n.kind=="mathtext"){if(n.children.size()!=1)throw std::runtime_error("math text requires one argument");auto value=atom(q::Kind::text,plain_text(n));q::validate(value);return value;}
     if(n.kind=="math-table"){
         if(n.children.size()<3)fail(n,"empty math table");
+        auto mode=plain_text(n.children[1]);
         std::vector<q::Node> rows;
         for(size_t i=2;i<n.children.size();++i){
             const auto& r=n.children[i];if(r.kind!="math-row")fail(r,"invalid math row");
-            std::vector<q::Node> cells;for(auto& c:r.children)cells.push_back(node(c,depth+1));
+            std::vector<q::Node> cells;for(auto& c:r.children){auto cell=node(c,depth+1);if(mode!="inline")cell={q::Kind::style,"display",{std::move(cell)}};cells.push_back(std::move(cell));}
             auto number=r.tags.find("equation-number");
             rows.push_back({q::Kind::table_row,number==r.tags.end()?std::string{}:number->second,std::move(cells)});
         }
@@ -71,7 +72,7 @@ q::Node node(const DocumentNode& n,size_t depth){
             auto sp=texlayout::dimension(thickness.substr(0,split),thickness.substr(split));
             if(sp<0)fail(n,"negative fraction rule thickness");
             fraction.kind=q::Kind::rule_fraction;
-            char buf[64];auto result=std::to_chars(buf,buf+sizeof buf,texlayout::bp(sp));if(result.ec!=std::errc{})fail(n,"invalid rule thickness");
+            char buf[64];auto result=std::to_chars(buf,buf+sizeof buf,texlayout::bp(sp),std::chars_format::fixed,12);if(result.ec!=std::errc{})fail(n,"invalid rule thickness");
             fraction.text.assign(buf,result.ptr);
         }
         auto delimiter=[&](const std::string& d){if(d.empty()||d==".")return make(q::Kind::row,{});if(d!="("&&d!=")"&&d!="["&&d!="]"&&d!="{"&&d!="}"&&d!="|"&&d!="‖"&&d!="⟨"&&d!="⟩")fail(n,"invalid genfrac delimiter");return atom(q::Kind::oper,d);};
@@ -84,6 +85,15 @@ q::Node node(const DocumentNode& n,size_t depth){
         return fraction;
     }
     if(n.kind=="math-accent"){if(n.children.size()!=2)fail(n,"invalid math accent");return {q::Kind::accent,plain_text(n.children[0]),{node(n.children[1],depth+1)}};}
+    if(n.kind=="math-over-under"){
+        if(n.children.size()!=3)fail(n,"invalid math stack");
+        auto tag=plain_text(n.children[0]);
+        if(tag!="overset"&&tag!="underset"&&tag!="stackrel")fail(n,"invalid math stack operation");
+        auto base=q::Node{q::Kind::limits,"limits",{{q::Kind::atom_class,"op",{node(n.children[2],depth+1)}}}};
+        auto stack=q::Node{tag=="underset"?q::Kind::sub:q::Kind::sup,"",{std::move(base),node(n.children[1],depth+1)}};
+        return {q::Kind::atom_class,tag=="stackrel"?"rel":"ord",{std::move(stack)}};
+    }
+    if(n.kind=="math-variant"){if(n.children.size()!=2)fail(n,"invalid math variant");return {q::Kind::variant,plain_text(n.children[0]),{node(n.children[1],depth+1)}};}
     if(n.kind=="math-style"||n.kind=="math-class"){
         if(n.children.size()!=2)throw std::runtime_error("invalid math modifier arity");
         return {n.kind=="math-style"?q::Kind::style:q::Kind::atom_class,plain_text(n.children[0]),{node(n.children[1],depth+1)}};

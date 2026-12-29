@@ -56,6 +56,7 @@ void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind p
     case Kind::rule_fraction:min=max=2;payload=true;
         {double width=0;auto r=std::from_chars(n.text.data(),n.text.data()+n.text.size(),width);
         if(r.ec!=std::errc{}||r.ptr!=n.text.data()+n.text.size()||!std::isfinite(width)||width<0||width>144)throw std::runtime_error("invalid fraction rule thickness");}break;
+    case Kind::variant:min=max=1;payload=true;if(!one_of(n.text,{"normal","bold","italic","bold-italic","double-struck","script","fraktur","sans-serif","monospace"}))throw std::runtime_error("invalid mathematical alphabet");break;
     case Kind::style:min=max=1;payload=true;(void)parse_style(n.text);break;
     case Kind::style_switch:payload=true;(void)parse_style(n.text);if(parent!=Kind::row)throw std::runtime_error("orphan math style declaration");break;
     case Kind::atom_class:min=max=1;payload=true;(void)parse_class(n.text);break;
@@ -65,7 +66,7 @@ void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind p
     case Kind::space:payload=true;(void)mu(n.text);break;
     case Kind::choice:min=max=4;break;
     case Kind::accent:min=max=1;payload=true;
-        if(!one_of(n.text,{"hat","widehat","tilde","widetilde","vec","dot","ddot","bar","overline","underline"}))throw std::runtime_error("unknown math accent");
+        if(!one_of(n.text,{"hat","widehat","tilde","widetilde","vec","dot","ddot","bar","overline","underline","overbrace","underbrace"}))throw std::runtime_error("unknown math accent");
         break;
     case Kind::table:min=1;max=256;payload=true;
         if(n.text.empty()||n.text.size()>64||!std::all_of(n.text.begin(),n.text.end(),[](char c){return c=='l'||c=='c'||c=='r';}))throw std::runtime_error("invalid math column alignment");
@@ -82,15 +83,14 @@ void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind p
     if(n.kind==Kind::limits&&atom_class(n.children[0])!=AtomClass::op)throw std::runtime_error("limits require operator atom");
 }
 std::string xml(std::string_view s){std::string o;for(char c:s){switch(c){case '&':o+="&amp;";break;case '<':o+="&lt;";break;case '>':o+="&gt;";break;case '\r':o+="&#13;";break;default:o+=c;}}return o;}
-std::string markup(const Node& n,MathStyle st) {
-    auto children=[&](MathStyle style){std::string out;for(auto&c:n.children)out+=markup(c,style);return out;};
+std::string markup(const Node& n,MathStyle st,std::string_view variant={}) {
+    auto children=[&](MathStyle style){std::string out;for(auto&c:n.children)out+=markup(c,style,variant);return out;};
     auto wrap=[](std::string_view tag,std::string body,std::string attrs={}){return "<"+std::string(tag)+attrs+">"+body+"</"+std::string(tag)+">";};
     switch(n.kind) {
     case Kind::row:{
         std::string out;
         for(auto item:detail::row_plan(n,st)){
-            if(item.before!=0)out+="<mspace width=\""+std::to_string(item.before/18.)+"em\"/>";
-            auto rendered=markup(n.children[item.index],item.style);
+            auto rendered=(item.before!=0?"<mspace width=\""+std::to_string(item.before/18.)+"em\"/>":std::string{})+markup(n.children[item.index],item.style,variant);
             if(item.style.level!=st.level){
                 auto level=item.style.level;
                 rendered=wrap("mstyle",rendered," displaystyle=\""+std::string(level==Style::display?"true":"false")+"\" scriptlevel=\""+std::to_string(level==Style::script?1:level==Style::scriptscript?2:0)+"\"");
@@ -100,51 +100,52 @@ std::string markup(const Node& n,MathStyle st) {
         return wrap("mrow",out);
     }
     case Kind::style_switch:throw std::runtime_error("orphan math style declaration");
-    case Kind::identifier:return wrap("mi",xml(n.text));
-    case Kind::number:return wrap("mn",xml(n.text));
+    case Kind::identifier:return wrap("mi",xml(detail::variant_text(n.text,variant)),variant.empty()?"":variant=="italic"?" mathvariant=\"italic\"":" mathvariant=\"normal\"");
+    case Kind::number:return wrap("mn",xml(detail::variant_text(n.text,variant)));
     case Kind::oper:return wrap("mo",xml(n.text)," lspace=\"0em\" rspace=\"0em\"");
     case Kind::text:return wrap("mtext",xml(n.text));
-    case Kind::large_operator:return wrap("mo",xml(n.text)," largeop=\"true\" movablelimits=\"true\" lspace=\"0em\" rspace=\"0em\"");
+    case Kind::large_operator:return wrap("mo",xml(n.text)," largeop=\"true\" movablelimits=\"false\" lspace=\"0em\" rspace=\"0em\"");
+    case Kind::variant:return wrap("mstyle",markup(n.children[0],st,n.text)," mathvariant=\""+xml(n.text)+"\"");
     case Kind::style:{
-        auto level=parse_style(n.text);auto child=markup(n.children[0],{level,false});
+        auto level=parse_style(n.text);auto child=markup(n.children[0],{level,false},variant);
         auto scriptlevel=level==Style::script?1:level==Style::scriptscript?2:0;
         return wrap("mstyle",child," displaystyle=\""+std::string(level==Style::display?"true":"false")+"\" scriptlevel=\""+std::to_string(scriptlevel)+"\"");
     }
     case Kind::atom_class:return wrap("mrow",children(st));
-    case Kind::limits:return markup(n.children[0],st);
+    case Kind::limits:return markup(n.children[0],st,variant);
     case Kind::space:{auto length=std::to_string(mu(n.text)/18)+"em";
         return mu(n.text)<0?"<mpadded width=\""+length+"\"><mrow/></mpadded>":"<mspace width=\""+length+"\"/>";}
-    case Kind::choice:return markup(n.children[static_cast<unsigned>(st.level)],st);
+    case Kind::choice:return markup(n.children[static_cast<unsigned>(st.level)],st,variant);
     case Kind::fraction:case Kind::stack:case Kind::rule_fraction:
-        return wrap("mfrac",markup(n.children[0],fraction_style(st,false))+markup(n.children[1],fraction_style(st,true)),n.kind==Kind::stack?" linethickness=\"0\"":n.kind==Kind::rule_fraction?" linethickness=\""+xml(n.text)+"pt\"":"");
-    case Kind::radical:return wrap("msqrt",markup(n.children[0],{st.level,true}));
-    case Kind::root:return wrap("mroot",markup(n.children[0],{st.level,true})+markup(n.children[1],{Style::scriptscript,false}));
+        return wrap("mfrac",markup(n.children[0],fraction_style(st,false),variant)+markup(n.children[1],fraction_style(st,true),variant),n.kind==Kind::stack?" linethickness=\"0\"":n.kind==Kind::rule_fraction?" linethickness=\""+xml(n.text)+"pt\"":"");
+    case Kind::radical:return wrap("msqrt",markup(n.children[0],{st.level,true},variant));
+    case Kind::root:return wrap("mroot",markup(n.children[0],{st.level,true},variant)+markup(n.children[1],{Style::scriptscript,false},variant));
     case Kind::fenced:{
         auto fence=[&](const Node& d){return d.text.empty()?std::string{}:wrap("mo",xml(d.text)," fence=\"true\" stretchy=\"true\"");};
-        return wrap("mrow",fence(n.children[0])+markup(n.children[1],st)+fence(n.children[2]));
+        return wrap("mrow",fence(n.children[0])+markup(n.children[1],st,variant)+fence(n.children[2]));
     }
     case Kind::sub:case Kind::sup:case Kind::subsup:{
         bool lim=uses_limits(n.children[0],st);
         auto tag=n.kind==Kind::sub?(lim?"munder":"msub"):n.kind==Kind::sup?(lim?"mover":"msup"):(lim?"munderover":"msubsup");
-        std::string out=markup(n.children[0],st);
-        if(n.kind!=Kind::sup)out+=markup(n.children[1],script_style(st,true));
-        if(n.kind!=Kind::sub)out+=markup(n.children[n.kind==Kind::sup?1:2],script_style(st,false));
+        std::string out=markup(n.children[0],st,variant);
+        if(n.kind!=Kind::sup)out+=markup(n.children[1],script_style(st,true),variant);
+        if(n.kind!=Kind::sub)out+=markup(n.children[n.kind==Kind::sup?1:2],script_style(st,false),variant);
         return wrap(tag,std::move(out));
     }
     case Kind::accent:{
-        std::string glyph=n.text=="hat"||n.text=="widehat"?"^":n.text=="tilde"||n.text=="widetilde"?"~":n.text=="vec"?"→":n.text=="dot"?"˙":n.text=="ddot"?"¨":"¯";
-        bool under=n.text=="underline",stretchy=one_of(n.text,{"widehat","widetilde","vec","overline","underline"});
-        return wrap(under?"munder":"mover",markup(n.children[0],{st.level,true})+wrap("mo",glyph,stretchy?" stretchy=\"true\"":" stretchy=\"false\""),under?" accentunder=\"true\"":" accent=\"true\"");
+        std::string glyph=n.text=="hat"||n.text=="widehat"?"^":n.text=="tilde"||n.text=="widetilde"?"~":n.text=="vec"?"→":n.text=="dot"?"˙":n.text=="ddot"?"¨":n.text=="overbrace"?"⏞":n.text=="underbrace"?"⏟":"¯";
+        bool under=n.text=="underline"||n.text=="underbrace",stretchy=one_of(n.text,{"widehat","widetilde","vec","overline","underline","overbrace","underbrace"});
+        return wrap(under?"munder":"mover",markup(n.children[0],{st.level,true},variant)+wrap("mo",glyph,stretchy?" stretchy=\"true\"":" stretchy=\"false\""),under?" accentunder=\"true\"":" accent=\"true\"");
     }
-    case Kind::numbered:return wrap("mtable",wrap("mtr",wrap("mtd",markup(n.children[0],st))+wrap("mtd",wrap("mtext","("+xml(n.text)+")")))," columnalign=\"center right\"");
+    case Kind::numbered:return wrap("mtable",wrap("mtr",wrap("mtd",markup(n.children[0],st,variant))+wrap("mtd",wrap("mtext","("+xml(n.text)+")")))," columnalign=\"center right\"");
     case Kind::table:{
         std::string align;for(char c:n.text){if(!align.empty())align+=' ';align+=c=='l'?"left":c=='r'?"right":"center";}
         bool numbered=std::any_of(n.children.begin(),n.children.end(),[](auto& r){return !r.text.empty();});
         if(numbered)align+=" right";
-        std::string rows;for(auto& r:n.children){std::string cells;for(auto& c:r.children)cells+=wrap("mtd",markup(c,{Style::text,false}));if(numbered)cells+=wrap("mtd",r.text.empty()?"":wrap("mtext","("+xml(r.text)+")"));rows+=wrap("mtr",cells);}
+        std::string rows;for(auto& r:n.children){std::string cells;for(auto& c:r.children)cells+=wrap("mtd",markup(c,{st.level==Style::display?Style::text:st.level,false},variant));if(numbered)cells+=wrap("mtd",r.text.empty()?"":wrap("mtext","("+xml(r.text)+")"));rows+=wrap("mtr",cells);}
         return wrap("mtable",rows," columnalign=\""+align+"\"");
     }
-    case Kind::table_row:{std::string out;for(auto& c:n.children)out+=wrap("mtd",markup(c,st));return wrap("mtr",out);}
+    case Kind::table_row:{std::string out;for(auto& c:n.children)out+=wrap("mtd",markup(c,st,variant));return wrap("mtr",out);}
     }
     throw std::runtime_error("unknown math node");
 }
@@ -153,7 +154,7 @@ void pack(std::string& o,const Node& n){o+=char(n.kind);u32(o,n.text.size());o+=
 struct Reader{std::string_view s;size_t i=0,count=0;unsigned version=1;
     unsigned byte(){if(i==s.size())throw std::runtime_error("truncated math record");return static_cast<unsigned char>(s[i++]);}
     size_t num(){size_t n=0;for(int j=0;j<4;++j)n=(n<<8)|byte();if(n>limit)throw std::runtime_error("math record limit");return n;}
-    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::numbered))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
+    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::variant))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
 };
 }
 FontParameters FontParameters::defaults(){
@@ -170,12 +171,12 @@ AtomClass atom_class(const Node& n) {
     switch(n.kind){
     case Kind::atom_class:return parse_class(n.text);
     case Kind::large_operator:return AtomClass::op;
-    case Kind::sub:case Kind::sup:case Kind::subsup:case Kind::style:case Kind::limits:
-        {const Node* cur=&n;unsigned depth=0;while(cur->kind==Kind::sub||cur->kind==Kind::sup||cur->kind==Kind::subsup||cur->kind==Kind::style||cur->kind==Kind::limits){if(cur->children.empty()||++depth>128)return AtomClass::ord;cur=&cur->children.front();}return atom_class(*cur);}
+    case Kind::sub:case Kind::sup:case Kind::subsup:case Kind::style:case Kind::variant:case Kind::limits:
+        {const Node* cur=&n;unsigned depth=0;while(cur->kind==Kind::sub||cur->kind==Kind::sup||cur->kind==Kind::subsup||cur->kind==Kind::style||cur->kind==Kind::variant||cur->kind==Kind::limits){if(cur->children.empty()||++depth>128)return AtomClass::ord;cur=&cur->children.front();}return atom_class(*cur);}
     case Kind::fraction:case Kind::stack:case Kind::rule_fraction:case Kind::fenced:case Kind::table:return AtomClass::inner;
     case Kind::oper:
-        if(one_of(n.text,{"+","-","−","×","·","*","÷","±","∓","∗","∪","∩","⊕","⊗"}))return AtomClass::bin;
-        if(one_of(n.text,{"=","<",">","≤","≥","≠","≈","≡","→","←","↔","∈","∉","⊂","⊆","∼","∝"}))return AtomClass::rel;
+        if(one_of(n.text,{"+","-","−","×","·","*","÷","±","∓","∗","∪","∩","⊕","⊗","∧","∨","∖"}))return AtomClass::bin;
+        if(one_of(n.text,{"=","<",">","≤","≥","≠","≈","≡","→","←","↔","∈","∉","⊂","⊆","∼","∝","⇒","⇔","⇐","↦","⊃","⊇"}))return AtomClass::rel;
         if(one_of(n.text,{"(","[","{","⟨"}))return AtomClass::open;
         if(one_of(n.text,{")","]","}","⟩"}))return AtomClass::close;
         if(one_of(n.text,{",",";"}))return AtomClass::punct;
@@ -187,6 +188,7 @@ AtomClass atom_class(const Node& n) {
 MathStyle script_style(MathStyle p,bool sub){return {p.level<=Style::text?Style::script:Style::scriptscript,sub||p.cramped};}
 MathStyle fraction_style(MathStyle p,bool den){return {p.level==Style::display?Style::text:p.level==Style::text?Style::script:Style::scriptscript,den||p.cramped};}
 bool uses_limits(const Node& n,MathStyle st){
+    if(n.kind==Kind::accent&&(n.text=="overbrace"||n.text=="underbrace"))return true;
     if(n.kind==Kind::limits)return n.text=="limits"||(n.text=="displaylimits"&&st.level==Style::display);
     if(n.kind==Kind::style)return !n.children.empty()&&uses_limits(n.children[0],{parse_style(n.text),false});
     if(n.kind==Kind::atom_class)return atom_class(n)==AtomClass::op&&st.level==Style::display;
@@ -200,25 +202,26 @@ Box typeset(const Formula& f,double size,const Measure& measure,const FontServic
     return detail::Builder(measure,font,size).make(f.root,{f.display?Style::display:Style::text,false});
 }
 std::string mathml(const Formula& f){validate(f.root);return "<math xmlns=\"http://www.w3.org/1998/Math/MathML\""+std::string(f.display?" display=\"block\"":"")+">"+markup(f.root,{f.display?Style::display:Style::text,false})+"</math>";}
-std::string mathml_document(const std::vector<Formula>& f){if(f.empty())throw std::runtime_error("no semantic math records");if(f.size()==1)return mathml(f[0])+"\n";std::string s="<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Mathematics</title></head><body>";for(auto& x:f)s+=mathml(x);return s+"</body></html>\n";}
+std::string mathml_document(const std::vector<Formula>& f){if(f.empty())throw std::runtime_error("no semantic math records");if(f.size()==1)return mathml(f[0])+"\n";std::string s="<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Mathematics</title></head><body>";for(auto& x:f){s+=mathml(x);if(s.size()>64*limit)throw std::runtime_error("MathML output size limit");}return s+"</body></html>\n";}
 namespace {
-std::string linear_impl(const Node& n,MathStyle st) {
-    auto c=[&](size_t i){return linear_impl(n.children.at(i),st);};
+std::string linear_impl(const Node& n,MathStyle st,std::string_view variant={}) {
+    auto c=[&](size_t i){return linear_impl(n.children.at(i),st,variant);};
     if(n.kind==Kind::space)return mu(n.text)>0?" ":"";
-    if(n.kind==Kind::row){std::string out;for(auto item:detail::row_plan(n,st))out+=linear_impl(n.children[item.index],item.style);return out;}
+    if(n.kind==Kind::row){std::string out;for(auto item:detail::row_plan(n,st))out+=linear_impl(n.children[item.index],item.style,variant);return out;}
     if(n.kind==Kind::style_switch)return {};
-    if(n.kind==Kind::style)return linear_impl(n.children[0],{parse_style(n.text),false});
+    if(n.kind==Kind::style)return linear_impl(n.children[0],{parse_style(n.text),false},variant);
+    if(n.kind==Kind::variant)return linear_impl(n.children[0],st,n.text);
     if(n.kind==Kind::choice)return c(static_cast<unsigned>(st.level));
     if(n.kind==Kind::accent)return n.text+"("+c(0)+")";
     if(n.kind==Kind::numbered)return c(0)+" ("+n.text+")";
-    if(n.children.empty())return n.text;
+    if(n.children.empty())return n.kind==Kind::number||n.kind==Kind::identifier?detail::variant_text(n.text,variant):n.text;
     switch(n.kind){
-    case Kind::fraction:case Kind::stack:case Kind::rule_fraction:return "("+linear_impl(n.children[0],fraction_style(st,false))+")/("+linear_impl(n.children[1],fraction_style(st,true))+")";
+    case Kind::fraction:case Kind::stack:case Kind::rule_fraction:return "("+linear_impl(n.children[0],fraction_style(st,false),variant)+")/("+linear_impl(n.children[1],fraction_style(st,true),variant)+")";
     case Kind::radical:return "√("+c(0)+")";
-    case Kind::root:return "root("+linear_impl(n.children[1],{Style::scriptscript,false})+","+c(0)+")";
-    case Kind::sub:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true))+")";
-    case Kind::sup:return c(0)+"^("+linear_impl(n.children[1],script_style(st,false))+")";
-    case Kind::subsup:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true))+")^("+linear_impl(n.children[2],script_style(st,false))+")";
+    case Kind::root:return "root("+linear_impl(n.children[1],{Style::scriptscript,false},variant)+","+c(0)+")";
+    case Kind::sub:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true),variant)+")";
+    case Kind::sup:return c(0)+"^("+linear_impl(n.children[1],script_style(st,false),variant)+")";
+    case Kind::subsup:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true),variant)+")^("+linear_impl(n.children[2],script_style(st,false),variant)+")";
     default:{std::string s;for(size_t i=0;i<n.children.size();++i){if(i&&(n.kind==Kind::table||n.kind==Kind::table_row))s+=n.kind==Kind::table?"; ":", ";s+=c(i);}if(n.kind==Kind::table_row&&!n.text.empty())s+=" ("+n.text+")";return s;}
     }
 }

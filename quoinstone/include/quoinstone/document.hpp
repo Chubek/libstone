@@ -55,7 +55,7 @@ struct Options {
     std::function<std::vector<std::string>()> fallback_fonts_provider;
     std::function<std::string(const Document&,const Options&,std::size_t*)> output_provider;
 };
-struct Glyph { unsigned id; double x,y,advance; std::string logical; };
+struct Glyph { unsigned id; double x,y,advance; std::string logical; double scale_x=1,scale_y=1; };
 struct GlyphRun { std::string font_path; double size; std::vector<Glyph> glyphs; };
 struct Rule { double x,y,width,height; };
 using PlacedDrawing = graphics::PlacedDrawing;

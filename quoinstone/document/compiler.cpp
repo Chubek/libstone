@@ -220,7 +220,8 @@ struct Reader {
             const auto& t=ts[i];
             if(is(t,"end")){
                 ++i;auto actual=trim(text(arg()));if(actual!=env)throw SourceError(t,"expected end{"+env+"}, got "+actual);
-                if(has_material()||rows.empty())finish_row();closed=true;break;
+                if(has_material()||rows.empty())finish_row();
+                closed=true;break;
             }
             if(t.cat==Cat::align){++i;finish_cell();continue;}
             if(is(t,"\\")){
@@ -237,7 +238,8 @@ struct Reader {
             if(env=="cases")align="ll";
             else if(env=="gather"||env=="gather*"||env=="gathered")align="c";
             else if(env=="align"||env=="align*"||env=="aligned"||env=="split"){
-                if(cols%2)++cols;for(size_t j=0;j<cols;++j)align+=j%2?'l':'r';
+                if(cols%2)++cols;
+                for(size_t j=0;j<cols;++j)align+=j%2?'l':'r';
             }else align.assign(cols,'c');
         }
         if(align.empty()||align.size()>64||!std::all_of(align.begin(),align.end(),[](char c){return c=='l'||c=='c'||c=='r';}))throw SourceError(i?ts[i-1].offset:0,"unsupported math column specification");
@@ -260,6 +262,15 @@ struct Reader {
         if(t.cat==Cat::control){auto p=named.find(t.text);if(p!=named.end())return p->second;}
         else if(t.text=="("||t.text==")"||t.text=="["||t.text=="]"||t.text=="|"||t.text=="."||t.text=="<"||t.text==">")return t.text;
         throw SourceError(t,"unsupported math delimiter");
+    }
+    std::optional<Syntax> optional_math_index(){
+        spaces();if(i==ts.size()||ts[i].cat!=Cat::other||ts[i].text!="[")return std::nullopt;
+        ++i;m::SyntaxList value;
+        while(i<ts.size()){
+            if(ts[i].cat==Cat::other&&ts[i].text=="]"){++i;return form("group",std::move(value));}
+            value.push_back(item());
+        }
+        throw SourceError(ts.empty()?0:ts.back().offset,"unclosed radical index");
     }
     Syntax item(){
         auto begin=i;auto result=item_value();remember(result,begin,i);return result;
@@ -284,7 +295,7 @@ struct Reader {
                     if(!math_depth)throw SourceError(t,"inline math alignment outside math");
                     auto spec=env=="array"?trim(text(arg())):std::string{};
                     if(env=="array"&&spec.empty())throw SourceError(t,"array needs a column specification");
-                    return math_grid(env,spec,"inline");
+                    return math_grid(env,spec,(env=="aligned"||env=="split"||env=="gathered")?"inline-display":"inline");
                 }
                 if(env=="align"||env=="align*"||env=="gather"||env=="gather*"){
                     if(math_depth)throw SourceError(t,"nested display alignment");
@@ -307,19 +318,24 @@ struct Reader {
         if(n=="newpage")return form("pagebreak");
         if(n=="\\")return form("break");
         if(n==" "||n=="%"||n=="#"||n=="&"||n=="_"||n=="{"||n=="}"||n=="$")return Syntax::atom(n);
-        if(n=="sqrt"){auto index=optional();auto body=arg();if(index.empty())return form("sqrt",{std::move(body)});return form("root",{std::move(body),Syntax::atom(index)});}
+        if(n=="sqrt"){auto index=optional_math_index();auto body=arg();if(!index)return form("sqrt",{std::move(body)});return form("root",{std::move(body),std::move(*index)});}
         if(n=="left"||n=="right"){
             auto d=nonspace_delimiter();
             return form(n=="left"?"left-fence":"right-fence",{Syntax::atom(d)});
         }
         if(n=="displaystyle"||n=="textstyle"||n=="scriptstyle"||n=="scriptscriptstyle")
             return form("math-style-decl",{Syntax::atom(n.substr(0,n.size()-5))});
-        if(n=="dfrac"||n=="tfrac")
+        if((n=="dfrac"||n=="tfrac")&&arities.contains(n))
             return form("math-style",{Syntax::atom(n=="dfrac"?"display":"text"),form("frac",{arg(),arg()})});
-        if(math_depth&&(n=="hat"||n=="widehat"||n=="tilde"||n=="widetilde"||n=="vec"||n=="dot"||n=="ddot"||n=="bar"||n=="overline"||n=="underline"))
+        if(math_depth&&(n=="hat"||n=="widehat"||n=="tilde"||n=="widetilde"||n=="vec"||n=="dot"||n=="ddot"||n=="bar"||n=="overline"||n=="underline"||n=="overbrace"||n=="underbrace"))
             return form("math-accent",{Syntax::atom(n),arg()});
+        if(math_depth&&(n=="overset"||n=="underset"||n=="stackrel"))return form("math-over-under",{Syntax::atom(n),arg(),arg()});
         if(math_depth&&n=="tag")return form("math-tag",{arg()});
         if(math_depth&&(n=="notag"||n=="nonumber"))return form("math-notag");
+        if(math_depth){
+            static const std::map<std::string,std::string> variants={{"mathrm","normal"},{"mathbf","bold"},{"mathit","italic"},{"mathbb","double-struck"},{"mathcal","script"},{"mathfrak","fraktur"},{"mathsf","sans-serif"},{"mathtt","monospace"},{"boldsymbol","bold-italic"}};
+            if(auto v=variants.find(n);v!=variants.end())return form("math-variant",{Syntax::atom(v->second),arg()});
+        }
         if(n=="mathchoice")return form("math-choice",{arg(),arg(),arg(),arg()});
         if(n=="genfrac")return form("math-genfrac",{arg(),arg(),arg(),arg(),arg(),arg()});
         if(n=="dbinom"||n=="tbinom"){
@@ -354,7 +370,7 @@ struct Reader {
         if(n=="ldots"||n=="dots")return Syntax::atom("…");
         if(declarations&&(n=="documentclass"||n=="usepackage")){auto o=optional();auto value=arg();return form(n,{std::move(value),Syntax::atom(o)});}
 
-        static const std::map<std::string,std::string> symbols={{"alpha","α"},{"beta","β"},{"gamma","γ"},{"delta","δ"},{"theta","θ"},{"lambda","λ"},{"pi","π"},{"sigma","σ"},{"omega","ω"},{"infty","∞"},{"times","×"},{"cdot","·"},{"le","≤"},{"ge","≥"},{"neq","≠"},{"pm","±"},{"rightarrow","→"},{"sum","∑"},{"int","∫"},{"langle","⟨"},{"rangle","⟩"},{"lbrace","{"},{"rbrace","}"},{"vert","|"},{"Vert","‖"}};
+        static const std::map<std::string,std::string> symbols={{"alpha","α"},{"beta","β"},{"gamma","γ"},{"delta","δ"},{"theta","θ"},{"lambda","λ"},{"pi","π"},{"sigma","σ"},{"omega","ω"},{"infty","∞"},{"times","×"},{"cdot","·"},{"le","≤"},{"ge","≥"},{"neq","≠"},{"pm","±"},{"rightarrow","→"},{"sum","∑"},{"int","∫"},{"forall","∀"},{"exists","∃"},{"nexists","∄"},{"neg","¬"},{"land","∧"},{"lor","∨"},{"wedge","∧"},{"vee","∨"},{"implies","⇒"},{"iff","⇔"},{"leftrightarrow","↔"},{"Rightarrow","⇒"},{"Leftarrow","⇐"},{"Leftrightarrow","⇔"},{"leftarrow","←"},{"mapsto","↦"},{"in","∈"},{"notin","∉"},{"subset","⊂"},{"subseteq","⊆"},{"supset","⊃"},{"supseteq","⊇"},{"cup","∪"},{"cap","∩"},{"setminus","∖"},{"emptyset","∅"},{"equiv","≡"},{"approx","≈"},{"sim","∼"},{"propto","∝"},{"leq","≤"},{"geq","≥"},{"ne","≠"},{"partial","∂"},{"nabla","∇"},{"epsilon","ε"},{"varepsilon","ϵ"},{"phi","φ"},{"varphi","ϕ"},{"rho","ρ"},{"varrho","ϱ"},{"psi","ψ"},{"chi","χ"},{"tau","τ"},{"mu","μ"},{"nu","ν"},{"xi","ξ"},{"eta","η"},{"zeta","ζ"},{"kappa","κ"},{"upsilon","υ"},{"Gamma","Γ"},{"Delta","Δ"},{"Theta","Θ"},{"Lambda","Λ"},{"Pi","Π"},{"Sigma","Σ"},{"Phi","Φ"},{"Psi","Ψ"},{"Omega","Ω"},{"Xi","Ξ"},{"langle","⟨"},{"rangle","⟩"},{"lbrace","{"},{"rbrace","}"},{"vert","|"},{"Vert","‖"}};
         if(auto p=symbols.find(n);p!=symbols.end())return Syntax::atom(p->second);
         bool extension=false;size_t arity=0;
         if(auto p=arities.find(n);p!=arities.end())arity=p->second;
@@ -435,7 +451,7 @@ f::Contract document_contract(){
     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker","drawing"})c[k]={0,0};
     for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
     c["hbox"]={1,1};c["vbox"]={1,1};
-    c["math-table"]={3,258};c["math-row"]={1,64};c["math-equation"]={};c["math-equation-star"]={};c["math-tag"]={1,1};c["math-notag"]={0,0};c["math-accent"]={2,2};c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
+    c["math-table"]={3,258};c["math-row"]={1,64};c["math-equation"]={};c["math-equation-star"]={};c["math-tag"]={1,1};c["math-notag"]={0,0};c["math-over-under"]={3,3};c["math-variant"]={2,2};c["math-accent"]={2,2};c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
     return c;
 }

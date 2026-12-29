@@ -50,8 +50,8 @@ quoinstone/build/quoinps --dvi-pdf example.dvi > example.pdf
 The DVI driver handles standard TeX DVI (ID 2), with Type 1 font outlines,
 TFM advances, rules and `papersize` specials. Text in converted PDFs is
 outlined. Native DVI output uses Computer Modern and supports printable
-ASCII text and rules; use PDF or PostScript for Unicode text and full
-native font shaping. Native PDF contains searchable text.
+ASCII prose and rules. Mathematical text requires PDF or PostScript because
+the DVI adapter cannot preserve native OpenType math glyph IDs and variants. Native PDF contains searchable text.
 
 Quoinstone layout controls such as `--font`, `--page-width`, `--language`
 and `--verify-smt` apply directly. `--semantic` remains a compatibility option.
@@ -245,12 +245,13 @@ format files.
 - Article, book and report class profiles with 10/11/12 pt and A4/letter
   options; title, author, headings, lists, quotations, links, basic formatting,
   paragraphs, references, contents and explicit page breaks.
-- Two-dimensional fractions (`\frac`, `\over`, `\atop`), radicals
-  including indexed roots, paired scalable delimiters (`\left` / `\right`),
-  superscripts and subscripts in both inline and display math. The shared
-  QuoinPS math tree exports Presentation MathML in HTML/XHTML/EPUB or as a
-  standalone format. Paged output uses boxes with separate glyph baselines
-  and rule marks, not linearized expressions.
+- Integrated OpenType MATH typography: four math styles, eight atom classes,
+  signed mu kerns, font-driven fractions/scripts/limits, stretch variants and
+  extender assemblies, accents, matrices, cases, aligned/numbered equations,
+  mathematical alphabets, and semantic MathML. Select a standalone TrueType
+  MATH face with `--math-font PATH` (default Noto Sans Math). See
+  [mathematical typography](document/docs/mathematical-typography.md) for the
+  supported profile and explicit limits.
 - The built-in names amsmath, amssymb and hyperref are compatibility profiles
   for the corresponding **supported subset**, not the original packages.
   Additional packages can be registered using the C++ SDK. Package options
@@ -348,7 +349,7 @@ quoinstone/build/quoinlatex -f mathml quoinstone/examples/math-demo.tex
 
 The standalone QuoinPS interpreter also supports
 `quoin-ps --mathml < equations.ps`. Its converter reads the versioned
-`%%QuoinMath` records in emitted PostScript; the encoded payload is the
+`%%QuoinMath` records in emitted PostScript; the version 1 or 2 encoded payload is the
 validated typed math tree, not executable PostScript or arbitrary XML.
 The direct and PostScript round-trip MathML exports are identical. A
 single formula produces a MathML root. Multiple formulas produce a valid
@@ -374,11 +375,12 @@ transforms are enabled.
 The semantic pipeline implements a subset of TeX and LaTeX:
 there is no full TeX primitive set, optional macro argument defaults,
 traditional LaTeX `.sty` loader, LaTeX float/table/image engine, bibliography,
-persistent incremental build cache, automatic font fallback or full
-OpenType MATH-table-driven layout, alignment environments, TeX math glue,
-operator limits and the complete math font/style machinery. The current
-mathematical spacing and delimiter scaling use bounded approximations. Bidi is resolved per line; line breaks use
-spaces rather than the full Unicode break algorithm/hyphenation patterns.
+persistent incremental build cache, full TeX math family/TFM machinery,
+variable MATH adjustments, arbitrary array preambles or math line breaking.
+OpenType MATH layout is integrated; see the mathematical typography profile
+for supported constructs. Bidi is resolved by paragraph; ICU line breaking
+and Liang hyphenation are available for text, with a conservative fallback
+when ICU is unavailable.
 PDF embeds whole TrueType fonts, not subsets; PDF/A and PDF/UA have not
 been certified. Separate historical implementations remain available for
 experimentation with other capabilities.

@@ -71,6 +71,21 @@ int main() {
         rejects([] { (void)decode_comments("%%QuoinMathEnd\n"); });
         rejects([] { (void)mathml({{Kind::fraction, "", {}}, false}); });
         rejects([] { (void)mathml_document({}); });
+        // A mutated stream must either be rejected or round-trip into a valid
+        // canonical typed tree. Never interpret the surrounding PostScript.
+        unsigned rng=0x42421337;
+        auto next=[&]{rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;};
+        auto corpus=encode_comments({rich});
+        for(unsigned i=0;i<2048;++i){
+            auto altered=corpus;
+            altered[next()%altered.size()]=char(next()%128);
+            std::vector<Formula> decoded;
+            try{decoded=decode_comments(altered);}catch(const std::runtime_error&){continue;}
+            if(!decoded.empty()){
+                auto canonical=encode_comments(decoded);
+                check(encode_comments(decode_comments(canonical))==canonical,"mutated record canonical replay");
+            }
+        }
         std::cout << "semantic math tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

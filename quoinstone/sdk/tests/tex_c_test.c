@@ -48,6 +48,13 @@ int main(void) {
     assert(quointex_v1_compile_with_options(engine, source, sizeof(source)-1, options, &result) == QUOINTEX_V1_OK);
     assert(contains(quointex_v1_result_bytes(result), quointex_v1_result_size(result), "/MediaBox [0 0 500.000000 700.000000]"));
     quointex_v1_result_destroy(result);
+    assert(quointex_v1_options_set_math_font(options, NULL) == QUOINTEX_V1_INVALID_ARGUMENT);
+    assert(quointex_v1_options_set_math_font(options, "/nonexistent/math-font.ttf") == QUOINTEX_V1_OK);
+    assert(quointex_v1_compile_with_options(engine, "$x$", 3, options, &result) == QUOINTEX_V1_COMPILE_ERROR);
+    quointex_v1_result_destroy(result);
+    assert(quointex_v1_options_set_math_font(options, "") == QUOINTEX_V1_OK);
+    assert(quointex_v1_compile_with_options(engine, "$x$", 3, options, &result) == QUOINTEX_V1_OK);
+    quointex_v1_result_destroy(result);
     result = (quointex_v1_result *)engine;
     assert(quointex_v1_compile_with_options(engine, source, sizeof(source)-1, NULL, &result) == QUOINTEX_V1_INVALID_ARGUMENT && !result);
     quointex_v1_options_destroy(options);

@@ -34,8 +34,9 @@ int main(){
         auto d=plain.parse(R"($\frac{a}{b}$)");
         Options options;auto display=layout(d,options);
         auto& line=display.pages.at(0).lines.at(0);
-        check(!line.rules.empty()&&line.runs.size()>=2,"fraction rule and independent glyph runs");
-        check(line.runs.at(0).glyphs.at(0).y>line.runs.at(1).glyphs.at(0).y,"fraction vertical placement");
+        check(!line.rules.empty(),"fraction rule");
+        std::vector<double> ys;for(auto& run:line.runs)for(auto& glyph:run.glyphs)ys.push_back(glyph.y);
+        check(ys.size()>=2&&ys[0]>ys[1],"fraction vertical placement");
         auto fs=math_formulas(d.root);
         auto encoded=quoinstone::postscript::math::encode_comments(fs);
         check(quoinstone::postscript::math::mathml_document(fs)==quoinstone::postscript::math::mathml_document(quoinstone::postscript::math::decode_comments(encoded)),"QuoinPS semantic roundtrip");

@@ -1,5 +1,6 @@
 #pragma once
 #include <postscript/math.hpp>
+#include "math_alphabet.hpp"
 #include <algorithm>
 #include <cmath>
 #include <charconv>
@@ -58,8 +59,8 @@ class Builder {
     void check(const Box& box)const{
         auto m=box.metrics;
         if(!valid(m.width)||!valid(m.ascent)||!valid(m.descent)||m.width<0||m.ascent<0||m.descent<0||
-           box.text.size()+box.rules.size()+box.glyphs.size()>262144||!valid(box.italic_correction)||!valid(box.accent_attachment))throw std::runtime_error("invalid or oversized math box");
-        for(const auto& g:box.glyphs)if(!g.id||!valid(g.x)||!valid(g.y)||!valid(g.size)||g.size<=0||!valid(g.advance))throw std::runtime_error("invalid math glyph mark");
+           box.text.size()+box.rules.size()+box.glyphs.size()>262144||!valid(box.italic_correction)||!valid(box.accent_attachment)||!valid(box.ink_bottom)||!valid(box.ink_top)||box.ink_bottom>box.ink_top)throw std::runtime_error("invalid or oversized math box");
+        for(const auto& g:box.glyphs)if(!g.id||!valid(g.x)||!valid(g.y)||!valid(g.size)||g.size<=0||!valid(g.advance)||!valid(g.scale_x)||!valid(g.scale_y)||g.scale_x<=0||g.scale_y<=0||g.scale_x>64||g.scale_y>64)throw std::runtime_error("invalid math glyph mark");
         for(const auto& g:box.text)if(!valid(g.x)||!valid(g.y)||!valid(g.size)||g.size<=0)throw std::runtime_error("invalid math text mark");
         for(const auto& r:box.rules)if(!valid(r.x)||!valid(r.y)||!valid(r.width)||!valid(r.height)||r.width<0||r.height<0)throw std::runtime_error("invalid math rule mark");
     }
@@ -81,16 +82,19 @@ class Builder {
 public:
     Builder(const Measure& m,const FontServices& f,double root):measure(m),font(f),base(root){
         const auto& p=f.parameters;
-        if(!valid(p.script_scale)||!valid(p.scriptscript_scale)||p.script_scale<=0||p.script_scale>1||p.scriptscript_scale<=0||p.scriptscript_scale>p.script_scale)
+        if(!valid(p.delimiter_min)||p.delimiter_min<0||!valid(p.display_operator_min)||p.display_operator_min<0||!valid(p.radical_degree_raise)||p.radical_degree_raise<0||p.radical_degree_raise>1||!valid(p.script_scale)||!valid(p.scriptscript_scale)||p.script_scale<=0||p.script_scale>1||p.scriptscript_scale<=0||p.scriptscript_scale>p.script_scale)
             throw std::runtime_error("invalid math font scales");
         for(double c:p.constants)if(!valid(c)||std::abs(c)>100)throw std::runtime_error("invalid math font constant");
     }
-    Box make(const Node& n,MathStyle st)const {
+    Box make(const Node& n,MathStyle st,std::string_view variant={})const {
         Box b;double s=size(st);bool disp=st.level==Style::display;
-        auto at=[&](size_t i,MathStyle style){return make(n.children[i],style);};
+        auto at=[&](size_t i,MathStyle style){return make(n.children[i],style,variant);};
         switch(n.kind){
-        case Kind::identifier:case Kind::number:case Kind::oper:case Kind::text:
-            return atom(n.text,s,n.kind==Kind::identifier);
+        case Kind::identifier:case Kind::number:
+            return atom(variant_text(n.text,variant),s,n.kind==Kind::identifier&&(variant.empty()||variant=="italic"));
+        case Kind::oper:return atom(n.text,s,false);
+        case Kind::text:if(font.inline_text){auto text=font.inline_text(n.text,s);check(text);return text;}return atom(n.text,s,false);
+        case Kind::variant:return make(n.children[0],st,n.text);
         case Kind::large_operator:{
             auto op=disp?stretch(n.text,s,font.parameters.display_operator_min*s,true):atom(n.text,s,false);
             if(!disp)return op;
@@ -105,13 +109,13 @@ public:
         case Kind::space:{double mu=0;std::from_chars(n.text.data(),n.text.data()+n.text.size(),mu);b.metrics.width=std::max(0.,mu*s/18);return b;}
         case Kind::row:{
             if(n.children.size()==1&&n.children[0].kind!=Kind::space&&n.children[0].kind!=Kind::style_switch)
-                return make(n.children[0],st);
+                return make(n.children[0],st,variant);
             double x=0,min_x=0;
             for(auto item:row_plan(n,st)){
                 const auto& c=n.children[item.index];double em=size(item.style);
                 x+=item.before*em/18.;
                 if(c.kind==Kind::space){double amount=0;std::from_chars(c.text.data(),c.text.data()+c.text.size(),amount);x+=amount*em/18.;min_x=std::min(min_x,x);continue;}
-                auto a=make(c,item.style);double w=a.metrics.width;place(b,std::move(a),x,0);x+=w;
+                auto a=make(c,item.style,variant);double w=a.metrics.width;place(b,std::move(a),x,0);x+=w;
             }
             if(min_x<0){for(auto& m:b.text)m.x-=min_x;for(auto& m:b.glyphs)m.x-=min_x;for(auto& m:b.rules)m.x-=min_x;b.metrics.width-=min_x;x-=min_x;}
             b.metrics.width=std::max(b.metrics.width,x);
@@ -215,13 +219,14 @@ public:
                 b.metrics.ascent=std::max(b.metrics.ascent,y+th+(under?0:std::max(0.,v(41,st))));
                 b.metrics.descent=std::max(b.metrics.descent,-y+(under?std::max(0.,v(44,st)):0));
             }else{
-                auto text=n.text=="hat"||n.text=="widehat"?"̂":n.text=="tilde"||n.text=="widetilde"?"̃":n.text=="vec"?"⃗":n.text=="dot"?"̇":n.text=="ddot"?"̈":"̄";
-                bool wide=n.text=="widehat"||n.text=="widetilde"||n.text=="vec";
+                auto text=n.text=="hat"||n.text=="widehat"?"̂":n.text=="tilde"||n.text=="widetilde"?"̃":n.text=="vec"?"⃗":n.text=="dot"?"̇":n.text=="ddot"?"̈":n.text=="overbrace"?"⏞":n.text=="underbrace"?"⏟":"̄";
+                bool wide=n.text=="widehat"||n.text=="widetilde"||n.text=="vec"||n.text=="overbrace"||n.text=="underbrace";
                 auto mark=font.stretch?stretch(text,s,wide?w:0,false):atom(text,s,false);
                 double attach=mark.has_attachment?mark.accent_attachment:mark.metrics.width/2;
                 double mark_x=anchor-attach,left=std::min(0.,mark_x);
                 double bottom=mark.has_ink?mark.ink_bottom:-mark.metrics.descent;
                 double y=std::max(0.,asc-v(2,st));y=std::max(y,asc-bottom+s*.015);
+                if(n.text=="underbrace")y=-desc-s*.05-(mark.has_ink?mark.ink_top:mark.metrics.ascent);
                 place(b,std::move(a),-left,0);place(b,std::move(mark),mark_x-left,y);
                 b.accent_attachment=anchor-left;b.has_attachment=true;b.italic_correction=ic;
             }break;
@@ -236,7 +241,7 @@ public:
             for(auto& row:n.children){
                 std::vector<Box> line;double a=0,d=0;
                 for(size_t j=0;j<cols;++j){
-                    auto c=make(row.children[j],{Style::text,false});
+                    auto c=make(row.children[j],{st.level==Style::display?Style::text:st.level,false},variant);
                     widths[j]=std::max(widths[j],c.metrics.width);a=std::max(a,c.metrics.ascent);d=std::max(d,c.metrics.descent);line.push_back(std::move(c));
                 }
                 Box tag;if(!row.text.empty()){tag=atom("("+row.text+")",base,false);tag_width=std::max(tag_width,tag.metrics.width);a=std::max(a,tag.metrics.ascent);d=std::max(d,tag.metrics.descent);}tags.push_back(std::move(tag));
@@ -246,7 +251,7 @@ public:
             double top=v(1,st)+total/2;
             for(size_t i=0;i<cells.size();++i){
                 double y=top-as[i],x=0;
-                for(size_t j=0;j<cols;++j){auto& c=cells[i][j];double off=n.text[j]=='l'?0:n.text[j]=='r'?widths[j]-c.metrics.width:(widths[j]-c.metrics.width)/2;place(b,std::move(c),x+off,y);x+=widths[j]+(j+1<cols?s*.8:0);}
+                for(size_t j=0;j<cols;++j){auto& c=cells[i][j];double off=n.text[j]=='l'?0:n.text[j]=='r'?widths[j]-c.metrics.width:(widths[j]-c.metrics.width)/2;place(b,std::move(c),x+off,y);x+=widths[j]+(j+1<cols?s*(n.text[j]=='r'&&n.text[j+1]=='l'?5./18.:n.text[j]=='l'&&n.text[j+1]=='r'?1.5:.8):0);}
                 if(numbered){double off=tag_width-tags[i].metrics.width;place(b,std::move(tags[i]),x+s*2+off,y);}
                 top=y-ds[i]-s*.3;
             }
