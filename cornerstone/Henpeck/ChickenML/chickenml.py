@@ -46,6 +46,7 @@ class Budget:
     def __init__(self, fuel=MAX_FUEL):
         require(type(fuel) is int and 0 < fuel <= MAX_FUEL, "invalid fuel")
         self.fuel = fuel
+        self.calls = 0
 
     def tick(self, count=1, depth=0):
         self.fuel -= count
@@ -214,6 +215,9 @@ def ident(n):
 
 def lower(source, root):
     budget = Budget()
+    # Nominal stamps are allocated deterministically from the declaration's
+    # source span. The syntax frontend never guesses constructor capitalization.
+    constructors, datatypes = {}, {}
     def token_op(n):
         if n.kind != "vid_exp": return False
         # Explicit op escapes the infix role, including whitespace/comments.
@@ -285,6 +289,10 @@ def lower(source, root):
         if k == "scon_pat": return ("lit", literal(cs[0]))
         if k == "vid_pat":
             name = ident(n)
+            if name in constructors:
+                tag, payload = constructors[name]
+                require(not payload, "constructor pattern requires a payload")
+                return ("constructor", tag, None)
             if name in ("true", "false"): return ("lit", name == "true")
             if name == "nil": return ("list", ())
             require("." not in name and name not in INFIX, "unsupported constructor or infix pattern")
@@ -294,6 +302,10 @@ def lower(source, root):
         if k == "typed_pat": return ("annot", p(cs[0]), annotation(cs[1], depth+1))
         if k == "as_pat": return ("as", p(cs[0]), p(cs[1]))
         if k == "app_pat":
+            if len(cs) == 2 and cs[0].kind == "vid_pat" and ident(cs[0]) in constructors:
+                tag, payload = constructors[ident(cs[0])]
+                require(payload, "nullary constructor applied in pattern")
+                return ("constructor", tag, p(cs[1]))
             require(len(cs) >= 3 and len(cs) % 2 == 1 and all(c.kind == "vid_pat" and ident(c) == "::" for c in cs[1::2]),
                     "unsupported constructor pattern")
             result = p(cs[-1])
@@ -301,16 +313,25 @@ def lower(source, root):
             return result
         raise Error(f"unsupported ChickenML pattern {k} at byte {n.begin}")
 
-    def annotation(n, depth):
+    def annotation(n, depth, params=None):
         budget.tick(depth=depth)
         cs, k = n.children, n.kind
-        if k == "paren_ty": return annotation(cs[0], depth+1)
-        if k in ("fn_ty", "tuple_ty"): return ("fn" if k == "fn_ty" else "tuple", *tuple(annotation(c, depth+1) for c in cs))
+        if k == "tyvar_ty":
+            name = cs[0].text
+            require(params is not None and name in params, "unbound datatype type parameter")
+            return ("param", params[name])
+        if k == "paren_ty": return annotation(cs[0], depth+1, params)
+        if k in ("fn_ty", "tuple_ty"): return ("fn" if k == "fn_ty" else "tuple", *tuple(annotation(c, depth+1, params) for c in cs))
         if k == "tycon_ty":
             parts = cs[-1].children
             name = ".".join(x.text for x in parts)
             if name == "list" and len(cs) == 2 and cs[0].kind == "tyseq" and len(cs[0].children) == 1:
-                return ("list", annotation(cs[0].children[0], depth+1))
+                return ("list", annotation(cs[0].children[0], depth+1, params))
+            if name in datatypes:
+                tag, arity = datatypes[name]
+                args = () if len(cs) == 1 else tuple(annotation(c, depth+1, params) for c in cs[0].children)
+                require(len(cs) in (1,2) and len(args) == arity, "datatype type argument arity")
+                return (tag, *args)
             require(len(cs) == 1 and name in ("bool", "int", "string", "unit", "Henpeck.tactic", "Henpeck.goal"), "unsupported type annotation")
             return (name,)
         raise Error(f"unsupported type annotation {k}")
@@ -318,20 +339,62 @@ def lower(source, root):
     def decl(n, depth=0):
         budget.tick(depth=depth)
         cs, k = n.children, n.kind
+        if k == "datatype_dec":
+            # Module-level (possibly mutually recursive) parametric datatypes.
+            # Local generative type escape requires additional module machinery.
+            require(depth == 0, "local datatype declaration is unsupported")
+            groups, seen_types = [], set()
+            for item in cs:
+                require(item.kind == "datbind" and item.children, "unsupported datatype declaration")
+                fields = list(item.children)
+                params = []
+                if fields[0].kind == "tyvarseq":
+                    params = [x.text for x in fields.pop(0).children]
+                require(len(set(params)) == len(params) and all(x.startswith("'") and not x.startswith("''") for x in params), "invalid datatype parameters")
+                require(fields and fields[0].kind == "tycon", "invalid datatype name")
+                name = fields.pop(0).text
+                require(name not in seen_types and name not in ("int","bool","string","unit","list"), "duplicate or reserved datatype")
+                seen_types.add(name)
+                tag = "adt:" + str(item.begin) + ":" + name
+                datatypes[name] = (tag, len(params))
+                groups.append((tag, params, fields))
+            out, seen_ctors = [], set()
+            for tag, params, fields in groups:
+                members = []
+                for item in fields:
+                    require(item.kind == "conbind" and len(item.children) in (1,2) and item.children[0].kind == "vid", "invalid datatype constructor")
+                    name = item.children[0].text
+                    require(name not in seen_ctors and name not in INFIX and name not in ("true","false","nil"), "duplicate or reserved constructor")
+                    seen_ctors.add(name)
+                    stamp = tag + ":" + name
+                    payload = annotation(item.children[1], depth+1, dict(zip(params,range(len(params))))) if len(item.children)==2 else None
+                    constructors[name] = (stamp, payload is not None)
+                    members.append((name, stamp, payload))
+                require(bool(members), "empty datatype declaration")
+                out.append((tag, len(params), tuple(members)))
+            return ("datatypes", tuple(out))
         if k == "val_dec":
-            bindings = []
+            bindings, recursive = [], []
+            mode = None
             for c in cs:
                 require(c.kind == "valbind" and len(c.children) == 2, "unsupported val declaration")
-                require(not source[c.begin:c.children[0].begin].strip(), "val rec not supported; use fun")
-                bindings.append((pat(c.children[0], depth+1), expr(c.children[1], depth+1)))
-            return ("vals", tuple(bindings))
+                prefix = source[c.begin:c.children[0].begin].strip()
+                require(prefix in (b"",b"rec"), "unsupported val binding modifier")
+                if mode is None: mode = prefix == b"rec"
+                require(mode or prefix == b"", "mixed recursive value binding")
+                pattern, body = pat(c.children[0], depth+1), expr(c.children[1], depth+1)
+                if mode:
+                    require(pattern[0]=="bind" and body[0]=="fn", "val rec requires a variable and a function")
+                    recursive.append((pattern[1],body[1],body[2]))
+                else: bindings.append((pattern,body))
+            return ("funs",tuple(recursive)) if mode else ("vals", tuple(bindings))
         if k == "fun_dec":
             functions = []
             for c in cs:
                 require(c.kind == "fvalbind" and bool(c.children), "unsupported fun declaration")
                 name = c.children[0].children[0].text
                 require(name and name not in INFIX, "infix fun declarations unsupported")
-                require(name not in ("true", "false", "nil"), "cannot rebind a constructor")
+                require(name not in ("true", "false", "nil") and name not in constructors, "cannot rebind a constructor")
                 clauses = []
                 for clause in c.children:
                     fields = clause.children
@@ -369,6 +432,8 @@ class Infer:
         self.next = 0
         self.sub = {}
         self.eq = set()
+        self.constructors = {}
+        self.datatype_equality = {}
         self.budget = Budget()
 
     def fresh(self, eq=False):
@@ -395,7 +460,7 @@ class Infer:
         t = self.prune(t)
         if isinstance(t, int): self.eq.add(t)
         else:
-            require(t[0] in ("int", "bool", "string", "unit", "tuple", "list"), "not an equality type")
+            require(t[0] in ("int", "bool", "string", "unit", "tuple", "list") or self.datatype_equality.get(t[0],False), "not an equality type")
             for c in t[1:]: self.equality(c, depth+1)
 
     def unify(self, a, b, depth=0):
@@ -432,12 +497,24 @@ class Infer:
         if t[0] == "fn": return f"({self.show(t[1], depth+1)} -> {self.show(t[2], depth+1)})"
         if t[0] == "tuple": return "(" + " * ".join(self.show(c, depth+1) for c in t[1:]) + ")"
         if t[0] == "list": return self.show(t[1], depth+1) + " list"
+        if t[0].startswith("adt:"):
+            args = [self.show(x,depth+1) for x in t[1:]]
+            prefix = "" if not args else (args[0] if len(args)==1 else "("+", ".join(args)+")")+" "
+            return prefix+t[0].split(":")[-1]
         return t[0]
 
     def pattern(self, p, expected, bindings, depth=0):
         self.budget.tick(depth=depth)
         k = p[0]
         if k == "wild": return
+        if k == "constructor":
+            require(p[1] in self.constructors,"unknown constructor stamp")
+            ty = self.instantiate(self.constructors[p[1]])
+            if p[2] is None: self.unify(expected,ty)
+            else:
+                arg=self.fresh();self.unify(ty,fn(arg,expected))
+                self.pattern(p[2],arg,bindings,depth+1)
+            return
         if k == "bind":
             require(p[1] not in bindings, f"duplicate pattern variable {p[1]}")
             bindings[p[1]] = expected; return
@@ -502,6 +579,32 @@ class Infer:
         for dec in decls:
             self.budget.tick(depth=depth)
             bindings = {}
+            if dec[0] == "datatypes":
+                # Greatest fixed point of admits-equality across recursive
+                # declarations. All actual type arguments must be equality types.
+                for tag, _, _ in dec[1]: self.datatype_equality[tag]=True
+                def admissible(ty, dep=0):
+                    self.budget.tick(depth=dep)
+                    if ty[0]=="param": return True
+                    return (ty[0] in ("int","bool","string","unit","tuple","list") or self.datatype_equality.get(ty[0],False)) and all(admissible(x,dep+1) for x in ty[1:])
+                changed=True
+                while changed:
+                    changed=False
+                    for tag,_,members in dec[1]:
+                        if self.datatype_equality[tag] and any(ty is not None and not admissible(ty) for _,_,ty in members):
+                            self.datatype_equality[tag]=False;changed=True
+                for tag,count,members in dec[1]:
+                    for name,stamp,payload in members:
+                        vs=[self.fresh() for _ in range(count)]
+                        def convert(ty,dep=0):
+                            self.budget.tick(depth=dep)
+                            if ty[0]=="param": return vs[ty[1]]
+                            return (ty[0],*(convert(x,dep+1) for x in ty[1:]))
+                        result=(tag,*vs)
+                        ty=result if payload is None else fn(convert(payload),result)
+                        scheme=(set(vs),ty)
+                        self.constructors[stamp]=scheme;env[name]=scheme
+                continue
             if dec[0] == "vals":
                 for pat, expr in dec[1]: self.pattern(pat, self.expr(expr, env, depth+1), bindings, depth+1)
             else:
@@ -568,6 +671,13 @@ class ListValue:
 
 
 @dc.dataclass(frozen=True)
+class ConstructorValue:
+    stamp: str
+    payload: object = None
+    has_payload: bool = False
+
+
+@dc.dataclass(frozen=True)
 class Builtin:
     call: object
 
@@ -587,6 +697,8 @@ class Runtime:
         self.budget.tick(depth=depth)
         k = p[0]
         if k == "wild": return True
+        if k == "constructor":
+            return isinstance(v,ConstructorValue) and v.stamp==p[1] and v.has_payload==(p[2] is not None) and (p[2] is None or self.match(p[2],v.payload,out,depth+1))
         if k == "bind": out[p[1]] = v; return True
         if k == "lit": return structural_equal(p[1], v, self.budget, depth)
         if k == "unit": return v == ()
@@ -603,7 +715,14 @@ class Runtime:
         raise Error("invalid pattern")
 
     def apply(self, f, x, depth=0):
-        self.budget.tick(depth=depth)
+        self.budget.calls += 1
+        try:
+            self.budget.tick(depth=max(depth,self.budget.calls))
+            return self._apply(f,x,depth)
+        finally:
+            self.budget.calls -= 1
+
+    def _apply(self, f, x, depth=0):
         if isinstance(f, Builtin): return f.call(x, self.budget)
         require(isinstance(f, Closure), "not a function")
         args = f.args + (x,)
@@ -637,7 +756,11 @@ class Runtime:
         for dec in decls:
             self.budget.tick(depth=depth)
             bindings = {}
-            if dec[0] == "vals":
+            if dec[0] == "datatypes":
+                for _,_,members in dec[1]:
+                    for name,stamp,payload in members:
+                        bindings[name]=ConstructorValue(stamp) if payload is None else Builtin(lambda x,b,stamp=stamp:ConstructorValue(stamp,x,True))
+            elif dec[0] == "vals":
                 for p, expr in dec[1]:
                     require(self.match(p, self.expr(expr, env, depth+1), bindings, depth+1), "nonexhaustive value binding")
             else:
@@ -679,6 +802,8 @@ def string_predicate(name, test):
 def structural_equal(x, y, budget, depth=0):
     budget.tick(depth=depth)
     if type(x) is not type(y): return False
+    if isinstance(x,ConstructorValue):
+        return x.stamp==y.stamp and x.has_payload==y.has_payload and (not x.has_payload or structural_equal(x.payload,y.payload,budget,depth+1))
     if isinstance(x, ListValue): return structural_equal(x.items, y.items, budget, depth+1)
     if isinstance(x, tuple): return len(x) == len(y) and all(structural_equal(a, b, budget, depth+1) for a,b in zip(x,y))
     if isinstance(x, str):
@@ -720,6 +845,31 @@ def basis(infer):
     binary("::", t,listof(t),listof(t),cons,(t,)); binary("@",listof(t),listof(t),listof(t),append,(t,))
     unary("List.length",listof(t),INT,lambda x,budget:len(x.items),(t,))
     unary("List.null",listof(t),BOOL,lambda x,budget:not x.items,(t,))
+    u=infer.fresh()
+    def list_map(f,budget):
+        def run(xs,budget):
+            runtime=Runtime(budget);budget.tick(len(xs.items))
+            return ListValue(tuple(runtime.apply(f,x) for x in xs.items))
+        return Builtin(run)
+    unary("List.map",fn(t,u),fn(listof(t),listof(u)),list_map,(t,u))
+    def list_filter(f,budget):
+        def run(xs,budget):
+            runtime=Runtime(budget);budget.tick(len(xs.items))
+            return ListValue(tuple(x for x in xs.items if runtime.apply(f,x)))
+        return Builtin(run)
+    unary("List.filter",fn(t,BOOL),fn(listof(t),listof(t)),list_filter,(t,))
+    def folding(f,right):
+        def initial(z,budget):
+            def run(xs,budget):
+                runtime=Runtime(budget);acc=z;budget.tick(len(xs.items))
+                for x in (reversed(xs.items) if right else xs.items): acc=runtime.apply(f,(x,acc))
+                return acc
+            return Builtin(run)
+        return Builtin(initial)
+    unary("List.foldl",fn(pair(t,u),u),fn(u,fn(listof(t),u)),lambda f,b:folding(f,False),(t,u))
+    unary("List.foldr",fn(pair(t,u),u),fn(u,fn(listof(t),u)),lambda f,b:folding(f,True),(t,u))
+    unary("List.rev",listof(t),listof(t),lambda x,b:(b.tick(len(x.items)) or ListValue(x.items[::-1])),(t,))
+
     for name in PLAN_ATOMS:
         entry("Henpeck." + name, TACTIC, Plan(name))
     binary("Henpeck.thenAll",TACTIC,TACTIC,TACTIC,lambda a,b,budget:Plan("thenAll", (a,b)))
@@ -790,6 +940,9 @@ def show_value(v, depth=0, budget=None):
     if type(v) is str:
         import json
         budget.tick(len(v)); return json.dumps(v)
+    if isinstance(v,ConstructorValue):
+        name=v.stamp.split(":")[-1]
+        return name+(" "+show_value(v.payload,depth+1,budget) if v.has_payload else "")
     if isinstance(v, ListValue): return "["+", ".join(show_value(x,depth+1,budget) for x in v.items)+"]"
     if isinstance(v, tuple): return "("+", ".join(show_value(x,depth+1,budget) for x in v)+")"
     if isinstance(v, (Closure,Builtin)): return "<fn>"

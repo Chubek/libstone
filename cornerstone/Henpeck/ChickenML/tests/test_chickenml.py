@@ -51,6 +51,23 @@ class ChickenMLTest(unittest.TestCase):
         self.assertEqual(self.run_ml("val main = (fn x => x)(\"abc\\n\")"),"abc\n")
         self.assertTrue(self.run_ml("val same = fn x => x=x; val main = same [1,2] andalso same (true,\"x\")"))
 
+    def test_datatypes_and_higher_order_basis(self):
+        tree = """datatype 'a tree = Leaf of 'a | Node of 'a tree * 'a tree
+        fun size (Leaf _) = 1 | size (Node (l,r)) = size l + size r
+        val main = (size (Node (Leaf 2, Leaf 3)), size (Leaf true),
+                    Node(Leaf 2,Leaf 3)=Node(Leaf 2,Leaf 3))"""
+        self.assertEqual(self.run_ml(tree),(2,1,True))
+        self.assertEqual(self.run_ml("datatype even = E0 | ES of odd and odd = OS of even; fun e E0=0 | e (ES o')=1+o o' and o (OS x)=1+e x; val main=e(ES(OS E0))"),2)
+        self.assertEqual(self.run_ml("datatype ('a,'b) p = P of 'a * 'b; val main : (int,bool) p = P(1,true)").payload,(1,True))
+        self.assertEqual(self.run_ml("val rec f = fn 0 => 1 | n => n*f(n-1); val main=f 5"),120)
+        self.assertEqual(self.run_ml("val main=List.foldl (fn (x,a)=>x+a) 0 (List.filter (fn x=>x>2) (List.map (fn x=>x*2) [1,2,3]))"),10)
+        self.assertEqual(self.run_ml("datatype t = C of int; val v=C 1; datatype t = C of bool; val main=C true").payload,True)
+        for code in ("datatype t = C of int; val main=C true", "datatype t = C of int; val main=case C 1 of C=>0",
+                     "datatype t = C of int->int; val main=C(fn x=>x)=C(fn x=>x)",
+                     "datatype t = C; val old=C; datatype t = C; val main=old=C",
+                     "val rec x = 1", "val main=let datatype t=C in C end"):
+            with self.subTest(code=code), self.assertRaises(ml.Error): self.run_ml(code)
+
     def test_invalid_or_unsupported(self):
         invalid=["val main = if true then 1 else false", "val main = (fn x => x x)",
                  "val main = (fn x => x) = (fn y => y)", "val main = [1,true]", "val main = unbound",

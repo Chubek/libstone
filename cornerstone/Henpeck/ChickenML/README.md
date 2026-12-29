@@ -81,8 +81,8 @@ fun main goal =
   provided as explicit bindings.
 
 This is an executable **subset**, not full Standard ML '97 static/dynamic
-semantics. User-defined datatypes/constructors, refs, exceptions, paths,
-modules/functors, custom fixity, type-variable annotations, `val rec`, records,
+semantics. Local generative datatypes, refs, exceptions, paths,
+modules/functors, custom fixity, arbitrary free type-variable annotations, records,
 character/word/real literals, overloaded numeric operators, the full Basis
 and native ML FFI are outside this version. Valid SML outside the subset is
 rejected explicitly. `fun` supports recursive computations with finite fuel;
@@ -212,3 +212,25 @@ the embedding host, never by the extension. The parent must still treat the
 native interpreter executable and its environment as trusted, and use OS
 sandboxing for untrusted arbitrary executables. `--snapshot-stdin` and
 `--filter-stdin` are the corresponding bounded process entry points.
+
+## Parametric algebraic datatypes and recursive values
+
+ChickenML now supports module-level nominal, parametric algebraic datatypes,
+including mutually recursive families, constructor payloads, typed patterns
+and structural equality where the carried types admit equality. Constructors
+are resolved from declarations, not capitalization conventions. Every nominal
+type has a unique identity, so shadowed declarations cannot be confused.
+Constructor schemes are freshly instantiated by the Hindley–Milner checker.
+
+    datatype 'a tree = Leaf of 'a | Node of 'a tree * 'a tree
+    fun size (Leaf _) = 1 | size (Node (l,r)) = size l + size r
+    val rec count = fn 0 => 0 | n => 1 + count (n-1)
+    val main = size (Node (Leaf 2, Leaf 3))
+
+Pure higher-order Basis functions `List.map`, `List.filter`, `List.foldl`,
+`List.foldr` and `List.rev` use the same runtime fuel and call-depth counter
+as ordinary functions. Mutually recursive `val rec` function bindings use
+the same checked closure machinery as `fun`. Local datatype escape,
+references, exceptions, full modules/functors and unrestricted SML Basis
+remain outside the pure metalanguage; unsupported syntax never bypasses
+type checking or native theorem replay.
