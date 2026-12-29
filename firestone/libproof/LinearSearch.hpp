@@ -5,6 +5,16 @@ namespace Firestone::proof {
 // inequalities. Carries the nonnegative integer combination of source rows.
 // Failure to find a certificate is not satisfiability.
 inline std::optional<std::vector<Integer>> find_linear_weights(const Judgment& j,Budget& budget){
+    if(j.conclusion.op()==Op::Equal){
+        const auto& a=j.conclusion.args()[0];const auto& b=j.conclusion.args()[1];
+        require(a.type()==Type::integer()&&b.type()==Type::integer(),"linear equality requires Int");
+        auto left=find_linear_weights({j.assumptions,binary(Op::Le,a,b)},budget);
+        if(!left)return {};
+        auto right=find_linear_weights({j.assumptions,binary(Op::Le,b,a)},budget);
+        if(!right)return {};
+        bounded(left->size()<=budget.limits().nodes&&right->size()<=budget.limits().nodes-left->size(),"linear equality weight limit");
+        left->insert(left->end(),right->begin(),right->end());return left;
+    }
     struct Row {Affine affine;std::vector<Integer> weights;};
     auto initial=linear_rows(j,budget);auto n=initial.size();
     bounded(n<=budget.limits().nodes&&(!n||n<=1000000/n),"linear search matrix limit");

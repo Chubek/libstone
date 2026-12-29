@@ -9,7 +9,7 @@ int main(){
     auto n=p::Term::free("n",p::Type::integer()),m=p::Term::free("m",p::Type::integer());
     auto zero=p::integer(0),one=p::integer(1),nn=p::binary(p::Op::Le,zero,n);
     auto guard=p::binary(p::Op::Lt,zero,n);auto dec=Command::assign(n,p::binary(p::Op::Sub,n,one));
-    a::Program program{{n},nn,Command::loop(guard,nn,dec),p::negate(guard)};
+    a::Program program{{n},nn,Command::loop(guard,nn,dec),p::equal(n,zero)};
     a::Rankings ranks{{{}, {n}}};
     auto r=a::verify_total(t,program,ranks);
     if(r.diagnostic.status!=p::Status::Checked)std::cerr<<r.diagnostic.message<<"\n";

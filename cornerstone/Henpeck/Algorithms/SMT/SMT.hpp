@@ -137,13 +137,15 @@ class Reasoner {
         fp::Context out;
         for(const auto& f:facts_){
             budget_.tick();
-            const auto& t=f.first;
+            const auto& original=f.first;
+            const auto& t=original.op()==fp::Op::Not&&!options_.integer_order?original.args()[0]:original;
             if((t.op()!=fp::Op::Equal&&t.op()!=fp::Op::Le&&t.op()!=fp::Op::Lt)||
+                (original.op()==fp::Op::Not&&t.op()==fp::Op::Equal)||
                 t.args()[0].type()!=fp::Type::integer())continue;
             try{
                 (void)fp::affine(t.args()[0],budget_);
                 (void)fp::affine(t.args()[1],budget_);
-                out.insert(t);
+                out.insert(original);
             }catch(const fp::Error& e){
                 if(e.status()==fp::Status::ResourceLimit)throw;
             }
@@ -200,6 +202,12 @@ class Reasoner {
         try{
             auto weights=fp::find_linear_weights(j,budget_);
             if(!weights)return {};
+            if(target.op()==fp::Op::Equal){
+                auto root=add({fp::Rule::Linear,{},fp::certificate_terms(j),{},{},std::move(*weights)});
+                for(const auto& a:positive)root=add({fp::Rule::ImpIntro,{root},{a}});
+                for(auto i=positive.rbegin();i!=positive.rend();++i)root=add({fp::Rule::ImpElim,{root,facts_.at(*i)}});
+                return root;
+            }
             // This local proof is composed from existing positively proved
             // facts. All inference nodes are replayed in the final conflict.
             // Remove unused input rows before building the proof. Equality
@@ -253,7 +261,7 @@ class Reasoner {
         if(!positive.empty())if(auto id=linear(positive,fp::Term::truth(false)))return id;
         for(const auto& n:negatives){
             const auto& p=n.args()[0];
-            if(p.op()!=fp::Op::Le&&p.op()!=fp::Op::Lt)continue;
+            if(p.op()!=fp::Op::Le&&p.op()!=fp::Op::Lt&&(p.op()!=fp::Op::Equal||options_.integer_order))continue;
             if(p.args()[0].type()!=fp::Type::integer())continue;
             if(auto id=linear(positive,p))return add({fp::Rule::NotElim,{facts_.at(n),*id}});
         }
@@ -304,18 +312,19 @@ class Reasoner {
         return changed;
     }
     bool arithmetic_equalities(){
-        if(!options_.integer_order)return false;
         using L=IntegerOrderSignature::Law;
-        const auto& order=*options_.integer_order;
-        const auto name=order.name(L::Antisymmetry);
-        auto found=theory_.axioms().find(name);
-        if(found==theory_.axioms().end()||!policy_.allowed_axioms.count(name)||
-            found->second!=order.formula(L::Antisymmetry,budget_))return false;
+        if(options_.integer_order){
+            const auto& order=*options_.integer_order;
+            const auto name=order.name(L::Antisymmetry);
+            auto found=theory_.axioms().find(name);
+            if(found==theory_.axioms().end()||!policy_.allowed_axioms.count(name)||
+                found->second!=order.formula(L::Antisymmetry,budget_))return false;
+        }
         auto positive=affine_facts();if(positive.empty())return false;
         std::set<fp::Term> terms;
         // Only exchange terms participating in positive affine rows or
         // equality atoms; do not generate arbitrary expression combinations.
-        for(const auto& p:positive)for(const auto& side:p.args()){
+        for(const auto& p:positive)for(const auto& side:(p.op()==fp::Op::Not?p.args()[0]:p).args()){
             auto a=fp::affine(side,budget_);
             for(const auto& term:a.coefficients)terms.insert(term.first);
         }
@@ -326,6 +335,10 @@ class Reasoner {
             if(facts_.count(eq)||facts_.count(fp::equal(*b,*a)))continue;
             if(pairs_>=options_.exchange_pairs){limited_=true;return progress;}
             ++pairs_;
+            if(!options_.integer_order){
+                if(auto id=linear(positive,eq)){remember(eq,*id);progress=true;}
+                continue;
+            }
             auto lr=fp::binary(fp::Op::Le,*a,*b),rl=fp::binary(fp::Op::Le,*b,*a);
             auto first=linear(positive,lr);if(!first)continue;
             auto second=linear(positive,rl);if(!second)continue;
@@ -340,7 +353,7 @@ class Reasoner {
     bool exchange(){
         auto positive=affine_facts();
         std::set<fp::Term> symbols;
-        for(const auto& p:positive)for(const auto& side:p.args()){
+        for(const auto& p:positive)for(const auto& side:(p.op()==fp::Op::Not?p.args()[0]:p).args()){
             auto a=fp::affine(side,budget_);
             for(const auto& term:a.coefficients)symbols.insert(term.first);
         }

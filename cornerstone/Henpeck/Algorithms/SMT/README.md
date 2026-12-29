@@ -63,3 +63,14 @@ The tests exercise multi-round Boolean refinement, affine/EUF/BV/array
 interactions, both directions of equality exchange when the order schemas
 are allowed, exact claim/policy replay, adversarial provider rejection,
 resource failure and concrete BV witnesses.
+
+## Built-in signed Int order and equality
+
+Default DPLL(T) now includes signed Int order facts directly in the checked
+linear certificate and exchanges equalities established by two independent
+linear combinations. This discharges multiple negative inequalities and
+arithmetic-to-EUF equalities without adding any named order axioms.
+The explicit `IntegerOrderSignature` path remains available for compatibility
+and retains its original named-axiom policy and provenance. Array store
+semantics are still explicit named assumptions. This is not a complete
+unbounded integer solver or a proof of Nelson–Oppen completeness.
