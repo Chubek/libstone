@@ -45,6 +45,7 @@ q::Node node(const DocumentNode& n,size_t depth){
     if(n.kind=="group")return row(n.children,depth+1);
     if(n.kind=="text"){if(!n.children.empty())throw std::runtime_error("math text has children");std::vector<q::Node> a;chars(a,n.text);return a.size()==1?std::move(a[0]):make(q::Kind::row,std::move(a));}
     if(n.kind=="mathtext"){if(n.children.size()!=1)throw std::runtime_error("math text requires one argument");auto value=atom(q::Kind::text,plain_text(n));q::validate(value);return value;}
+    if(n.kind=="math-space"){if(n.children.size()!=1)fail(n,"invalid math spacing");return atom(q::Kind::space,plain_text(n.children[0]));}
     if(n.kind=="math-style"||n.kind=="math-class"){
         if(n.children.size()!=2)throw std::runtime_error("invalid math modifier arity");
         return {n.kind=="math-style"?q::Kind::style:q::Kind::atom_class,plain_text(n.children[0]),{node(n.children[1],depth+1)}};
@@ -90,8 +91,7 @@ q::Node row(const std::vector<DocumentNode>& children,size_t level){
         }
         if(n.kind=="math-style-decl"){
             if(n.children.size()!=1)fail(n,"invalid math style");
-            std::vector<DocumentNode> rest(children.begin()+i+1,children.end());
-            out.push_back({q::Kind::style,plain_text(n.children[0]),{row(rest,level+1)}});break;
+            out.push_back({q::Kind::style_switch,plain_text(n.children[0]),{}});continue;
         }
         if(n.kind=="math-limits"){
             if(out.empty()||n.children.size()!=1)fail(n,"limits require a preceding operator");
@@ -104,7 +104,7 @@ q::Node row(const std::vector<DocumentNode>& children,size_t level){
         }
         if(n.kind=="text"){if(!n.children.empty())fail(n,"math text has children");try{chars(out,n.text);}catch(const std::runtime_error& e){fail(n,e.what());}continue;}
         if(n.kind=="sup"||n.kind=="sub"){
-            if(out.empty()||n.children.size()!=1)fail(n,"script requires a base and one argument");
+            if(out.empty()||out.back().kind==q::Kind::style_switch||out.back().kind==q::Kind::space||n.children.size()!=1)fail(n,"script requires a base and one argument");
             auto base=std::move(out.back());out.pop_back();auto arg=node(n.children[0],level+1);
             bool sub=n.kind=="sub";
             if(base.kind==q::Kind::subsup||(sub&&base.kind==q::Kind::sub)||(!sub&&base.kind==q::Kind::sup))fail(n,"duplicate math script");

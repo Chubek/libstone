@@ -54,6 +54,7 @@ void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind p
     case Kind::identifier:case Kind::number:case Kind::oper:case Kind::text:case Kind::large_operator:
         payload=true;if(n.text.empty())throw std::runtime_error("empty math atom");break;
     case Kind::style:min=max=1;payload=true;(void)parse_style(n.text);break;
+    case Kind::style_switch:payload=true;(void)parse_style(n.text);if(parent!=Kind::row)throw std::runtime_error("orphan math style declaration");break;
     case Kind::atom_class:min=max=1;payload=true;(void)parse_class(n.text);break;
     case Kind::limits:min=max=1;payload=true;
         if(!one_of(n.text,{"limits","nolimits","displaylimits"}))throw std::runtime_error("invalid limits policy");
@@ -81,12 +82,25 @@ std::string markup(const Node& n,MathStyle st) {
     auto children=[&](MathStyle style){std::string out;for(auto&c:n.children)out+=markup(c,style);return out;};
     auto wrap=[](std::string_view tag,std::string body,std::string attrs={}){return "<"+std::string(tag)+attrs+">"+body+"</"+std::string(tag)+">";};
     switch(n.kind) {
-    case Kind::row:return wrap("mrow",children(st));
+    case Kind::row:{
+        std::string out;
+        for(auto item:detail::row_plan(n,st)){
+            if(item.before!=0)out+="<mspace width=\""+std::to_string(item.before/18.)+"em\"/>";
+            auto rendered=markup(n.children[item.index],item.style);
+            if(item.style.level!=st.level){
+                auto level=item.style.level;
+                rendered=wrap("mstyle",rendered," displaystyle=\""+std::string(level==Style::display?"true":"false")+"\" scriptlevel=\""+std::to_string(level==Style::script?1:level==Style::scriptscript?2:0)+"\"");
+            }
+            out+=rendered;
+        }
+        return wrap("mrow",out);
+    }
+    case Kind::style_switch:throw std::runtime_error("orphan math style declaration");
     case Kind::identifier:return wrap("mi",xml(n.text));
     case Kind::number:return wrap("mn",xml(n.text));
-    case Kind::oper:return wrap("mo",xml(n.text));
+    case Kind::oper:return wrap("mo",xml(n.text)," lspace=\"0em\" rspace=\"0em\"");
     case Kind::text:return wrap("mtext",xml(n.text));
-    case Kind::large_operator:return wrap("mo",xml(n.text)," largeop=\"true\" movablelimits=\"true\"");
+    case Kind::large_operator:return wrap("mo",xml(n.text)," largeop=\"true\" movablelimits=\"true\" lspace=\"0em\" rspace=\"0em\"");
     case Kind::style:{
         auto level=parse_style(n.text);auto child=markup(n.children[0],{level,false});
         auto scriptlevel=level==Style::script?1:level==Style::scriptscript?2:0;
@@ -94,7 +108,8 @@ std::string markup(const Node& n,MathStyle st) {
     }
     case Kind::atom_class:return wrap("mrow",children(st));
     case Kind::limits:return markup(n.children[0],st);
-    case Kind::space:return "<mspace width=\""+std::to_string(mu(n.text)/18)+"em\"/>";
+    case Kind::space:{auto length=std::to_string(mu(n.text)/18)+"em";
+        return mu(n.text)<0?"<mpadded width=\""+length+"\"><mrow/></mpadded>":"<mspace width=\""+length+"\"/>";}
     case Kind::choice:return markup(n.children[static_cast<unsigned>(st.level)],st);
     case Kind::fraction:case Kind::stack:
         return wrap("mfrac",markup(n.children[0],fraction_style(st,false))+markup(n.children[1],fraction_style(st,true)),n.kind==Kind::stack?" linethickness=\"0\"":"");
@@ -130,7 +145,7 @@ void pack(std::string& o,const Node& n){o+=char(n.kind);u32(o,n.text.size());o+=
 struct Reader{std::string_view s;size_t i=0,count=0;unsigned version=1;
     unsigned byte(){if(i==s.size())throw std::runtime_error("truncated math record");return static_cast<unsigned char>(s[i++]);}
     size_t num(){size_t n=0;for(int j=0;j<4;++j)n=(n<<8)|byte();if(n>limit)throw std::runtime_error("math record limit");return n;}
-    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::table_row))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
+    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::style_switch))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
 };
 }
 FontParameters FontParameters::defaults(){
@@ -181,6 +196,8 @@ namespace {
 std::string linear_impl(const Node& n,MathStyle st) {
     auto c=[&](size_t i){return linear_impl(n.children.at(i),st);};
     if(n.kind==Kind::space)return mu(n.text)>0?" ":"";
+    if(n.kind==Kind::row){std::string out;for(auto item:detail::row_plan(n,st))out+=linear_impl(n.children[item.index],item.style);return out;}
+    if(n.kind==Kind::style_switch)return {};
     if(n.kind==Kind::style)return linear_impl(n.children[0],{parse_style(n.text),false});
     if(n.kind==Kind::choice)return c(static_cast<unsigned>(st.level));
     if(n.kind==Kind::accent)return n.text+"("+c(0)+")";

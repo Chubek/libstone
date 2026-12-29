@@ -146,7 +146,7 @@ using OriginMap=std::map<OriginKey,std::optional<f::Span>>;
 struct Reader {
     const Tokens& ts; const std::map<std::string,size_t>& arities, ext;
     const std::map<std::string,std::string>& envs;bool declarations;
-    size_t i=0,depth=0;
+    size_t i=0,depth=0,math_depth=0;
     OriginMap origins{};
     void remember(const Syntax& n,std::size_t begin,std::size_t end){
         auto [it,inserted]=origins.emplace(OriginKey{n.kind,n.text},std::nullopt);
@@ -180,6 +180,9 @@ struct Reader {
     std::string optional(){spaces();if(i==ts.size()||ts[i].text!="["||ts[i].cat!=Cat::other)return {};++i;std::string s;while(i<ts.size()&&ts[i].text!="]"){if(ts[i].cat==Cat::control)throw SourceError(ts[i],"control sequence in option");s+=ts[i++].text;}if(i==ts.size())throw SourceError(ts.back().offset,"unclosed option");++i;return s;}
     m::SyntaxList seq(bool group,std::string env,std::string_view math={}){
         if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"document nesting limit");
+        bool enter=!math.empty()||(!env.empty()&&envs.contains(env)&&(envs.at(env)=="math"||envs.at(env)=="displaymath"));
+        if(enter)++math_depth;
+        struct MathScope {size_t& depth;bool entered;~MathScope(){if(entered)--depth;}} scope{math_depth,enter};
         m::SyntaxList out;
         std::size_t run_begin=0,run_end=0;bool merged=false;
         auto finish_run=[&]{if(merged&&!out.empty())remember(out.back(),run_begin,run_end);merged=false;};
@@ -248,6 +251,20 @@ struct Reader {
         if(auto op=big_ops.find(n);op!=big_ops.end())return form("math-large",{Syntax::atom(op->second)});
         static const std::set<std::string> names={"lim","limsup","liminf","sup","inf","max","min","sin","cos","tan","log","ln","exp","det","gcd"};
         if(names.count(n))return form("math-name",{Syntax::atom(n)});
+        if(math_depth){
+            static const std::map<std::string,std::string> spacing={{",","3"},{":","4"},{">","4"},{";","5"},{"!","-3"},{"quad","18"},{"qquad","36"},{"thinspace","3"},{"medspace","4"},{"thickspace","5"},{"negthinspace","-3"}};
+            if(auto sp=spacing.find(n);sp!=spacing.end())return form("math-space",{Syntax::atom(sp->second)});
+            if(n=="mkern"||n=="mskip"){
+                spaces();std::string value;
+                while(i<ts.size()&&ts[i].cat==Cat::other&&ts[i].text.size()==1&&std::string_view("0123456789.+-").find(ts[i].text)!=std::string_view::npos)value+=ts[i++].text;
+                if(value.starts_with("+"))value.erase(0,1);
+                spaces();if(i+1>=ts.size()||ts[i].text!="m"||ts[i+1].text!="u"||ts[i].cat==Cat::control||ts[i+1].cat==Cat::control)throw SourceError(t,"math kern requires a numeric mu unit");
+                i+=2;spaces();
+                auto word=[&](std::string_view w){if(w.size()>ts.size()-i)return false;for(size_t j=0;j<w.size();++j)if(ts[i+j].text!=w.substr(j,1)||ts[i+j].cat!=Cat::letter)return false;return true;};
+                if(n=="mskip"&&(word("plus")||word("minus")))throw SourceError(t,"stretchable math glue is not supported");
+                return form("math-space",{Syntax::atom(value)});
+            }
+        }
         if(n=="quad")return Syntax::atom("  ");
         if(n=="qquad")return Syntax::atom("    ");
         if(n=="ldots"||n=="dots")return Syntax::atom("…");
@@ -334,7 +351,7 @@ f::Contract document_contract(){
     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker","drawing"})c[k]={0,0};
     for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
     c["hbox"]={1,1};c["vbox"]={1,1};
-    c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
+    c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
     return c;
 }

@@ -14,6 +14,37 @@ inline void place(Box& b,Box child,double x,double y){
     for(auto& m:child.glyphs){m.x+=x;m.y+=y;b.glyphs.push_back(std::move(m));}
     for(auto& m:child.rules){m.x+=x;m.y+=y;b.rules.push_back(m);}
 }
+inline Style style_level(std::string_view s){return s=="display"?Style::display:s=="text"?Style::text:s=="script"?Style::script:Style::scriptscript;}
+struct RowItem {size_t index;MathStyle style;double before;};
+inline std::vector<RowItem> row_plan(const Node& n,MathStyle st){
+    std::vector<RowItem> out;std::vector<size_t> atoms;std::vector<AtomClass> classes;
+    for(size_t i=0;i<n.children.size();++i){
+        const auto& c=n.children[i];
+        if(c.kind==Kind::style_switch){st={style_level(c.text),false};continue;}
+        out.push_back({i,st,0});
+        if(c.kind!=Kind::space){atoms.push_back(out.size()-1);classes.push_back(atom_class(c));}
+    }
+    using C=AtomClass;
+    // TeX's contextual binary-noad reclassification, ignoring explicit mu kerns.
+    for(size_t i=0;i<classes.size();++i)if(classes[i]==C::bin){
+        if(!i||classes[i-1]==C::bin||classes[i-1]==C::op||classes[i-1]==C::rel||classes[i-1]==C::open||classes[i-1]==C::punct||
+           i+1==classes.size()||classes[i+1]==C::rel||classes[i+1]==C::close||classes[i+1]==C::punct)classes[i]=C::ord;
+    }
+    // 1: unconditional thin, 2: conditional medium, 3: conditional thick,
+    // 4: conditional thin. Invalid bin pairs have been reclassified above.
+    constexpr int spacing[8][8]={
+        {0,1,2,3,0,0,0,4},{1,1,0,3,0,0,0,4},
+        {2,2,0,0,2,0,0,2},{3,3,0,0,3,0,0,3},
+        {0,0,0,0,0,0,0,0},{0,1,2,3,0,0,0,4},
+        {4,4,0,4,4,4,4,4},{4,1,2,3,4,0,4,4}};
+    for(size_t i=1;i<atoms.size();++i){
+        auto& current=out[atoms[i]];
+        int glue=spacing[unsigned(classes[i-1])][unsigned(classes[i])];
+        if(glue==1||current.style.level<=Style::text)
+            current.before=glue==1||glue==4?3:glue==2?4:glue==3?5:0;
+    }
+    return out;
+}
 class Builder {
     const Measure& measure;const FontServices& font;double base;
     double size(MathStyle st) const {
@@ -40,7 +71,7 @@ class Builder {
         if(extent>0&&extent<target)b=atom(text,s*target/extent,false);
         return b;
     }
-    static Style parse(std::string_view s){return s=="display"?Style::display:s=="text"?Style::text:s=="script"?Style::script:Style::scriptscript;}
+
 public:
     Builder(const Measure& m,const FontServices& f,double root):measure(m),font(f),base(root){
         const auto& p=f.parameters;
@@ -56,17 +87,24 @@ public:
             return atom(n.text,s,n.kind==Kind::identifier);
         case Kind::large_operator:
             return disp?stretch(n.text,s,font.parameters.display_operator_min*s,true):atom(n.text,s,false);
-        case Kind::style:return at(0,{parse(n.text),false});
+        case Kind::style:return at(0,{style_level(n.text),false});
+        case Kind::style_switch:throw std::runtime_error("orphan math style declaration");
         case Kind::atom_class:case Kind::limits:return at(0,st);
         case Kind::choice:return at(static_cast<unsigned>(st.level),st);
         case Kind::space:{double mu=0;std::from_chars(n.text.data(),n.text.data()+n.text.size(),mu);b.metrics.width=std::max(0.,mu*s/18);return b;}
         case Kind::row:{
-            double x=0;
-            for(size_t i=0;i<n.children.size();++i){
-                const auto& c=n.children[i];if(i&&(atom_class(c)!=AtomClass::ord||atom_class(n.children[i-1])!=AtomClass::ord))x+=s*.12;
-                auto a=make(c,st);double w=a.metrics.width;place(b,std::move(a),x,0);x+=w;
+            double x=0,min_x=0;
+            for(auto item:row_plan(n,st)){
+                const auto& c=n.children[item.index];double em=size(item.style);
+                x+=item.before*em/18.;
+                if(c.kind==Kind::space){double amount=0;std::from_chars(c.text.data(),c.text.data()+c.text.size(),amount);x+=amount*em/18.;min_x=std::min(min_x,x);continue;}
+                auto a=make(c,item.style);double w=a.metrics.width;place(b,std::move(a),x,0);x+=w;
             }
-            b.metrics.width=std::max(b.metrics.width,x);break;
+            if(min_x<0){for(auto& m:b.text)m.x-=min_x;for(auto& m:b.glyphs)m.x-=min_x;for(auto& m:b.rules)m.x-=min_x;b.metrics.width-=min_x;x-=min_x;}
+            b.metrics.width=std::max(b.metrics.width,x);
+            // Preserve a single glyph's script and accent attachment metadata.
+            if(n.children.size()==1&&n.children[0].kind!=Kind::space&&n.children[0].kind!=Kind::style_switch)return make(n.children[0],st);
+            break;
         }
         case Kind::fraction:case Kind::stack:{
             auto a=at(0,fraction_style(st,false)),d=at(1,fraction_style(st,true));
