@@ -1,0 +1,346 @@
+From b72471137d3e4dacf17e6adb5f310f9f5ce1a0e3 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 16:29:04 +0200
+Subject: [PATCH 01/15] Henpeck: stratify checked natural deduction and proof
+ DAG composition
+
+---
+ cornerstone/Henpeck/Algorithms/CMakeLists.txt |  18 ++
+ .../NaturalDeduction/NaturalDeduction.hpp     | 166 ++++++++++++++++++
+ .../Algorithms/NaturalDeduction/README.md     |  37 ++++
+ .../Algorithms/NaturalDeduction/test.cpp      |  62 +++++++
+ cornerstone/Henpeck/CMakeLists.txt            |   3 +-
+ 5 files changed, 285 insertions(+), 1 deletion(-)
+ create mode 100644 cornerstone/Henpeck/Algorithms/CMakeLists.txt
+ create mode 100644 cornerstone/Henpeck/Algorithms/NaturalDeduction/NaturalDeduction.hpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/NaturalDeduction/README.md
+ create mode 100644 cornerstone/Henpeck/Algorithms/NaturalDeduction/test.cpp
+
+diff --git a/cornerstone/Henpeck/Algorithms/CMakeLists.txt b/cornerstone/Henpeck/Algorithms/CMakeLists.txt
+new file mode 100644
+index 0000000..cdc28cb
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/CMakeLists.txt
+@@ -0,0 +1,18 @@
++# Each algorithm family is a distinct, independently testable public
++# module. New family patches register their focused test automatically.
++if(BUILD_TESTING)
++  file(GLOB algorithm_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/test.cpp")
++  foreach(test_source IN LISTS algorithm_tests)
++    get_filename_component(test_dir "${test_source}" DIRECTORY)
++    get_filename_component(family "${test_dir}" NAME)
++    string(TOLOWER "${family}" family_slug)
++    set(test_target "hp_algorithm_${family_slug}")
++    add_executable("${test_target}" "${test_source}")
++    target_link_libraries("${test_target}" PRIVATE Henpeck::henpeck)
++    hp_warnings("${test_target}")
++    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++      target_compile_options("${test_target}" PRIVATE -UNDEBUG)
++    endif()
++    add_test(NAME "henpeck.algorithm.${family_slug}" COMMAND "${test_target}")
++  endforeach()
++endif()
+diff --git a/cornerstone/Henpeck/Algorithms/NaturalDeduction/NaturalDeduction.hpp b/cornerstone/Henpeck/Algorithms/NaturalDeduction/NaturalDeduction.hpp
+new file mode 100644
+index 0000000..7952793
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/NaturalDeduction/NaturalDeduction.hpp
+@@ -0,0 +1,166 @@
++#pragma once
++#include <libproof/LibProof.hpp>
++
++namespace henpeck::algorithms::natural_deduction {
++namespace fp = Firestone::proof;
++
++// The producer holds no theorem-construction privilege. Each new root is
++// transactionally replayed, and whole-theorem export replays again. IDs name
++// checked inferences in this particular arena, not globally valid theorems.
++class Arena {
++    fp::Theory theory_;
++    fp::Policy policy_;
++    fp::Limits limits_;
++    fp::Budget budget_;
++    std::vector<fp::ProofNode> nodes_;
++    std::map<fp::ProofId,fp::Judgment> judgments_;
++
++    void check_cost(std::size_t n){budget_.tick(n);}
++    void validate(const fp::Certificate& cert){
++        auto local=limits_;
++        local.steps=limits_.steps-budget_.used();
++        auto result=fp::Kernel().check(theory_,cert,policy_,local);
++        check_cost(std::max<std::size_t>(result.steps,1));
++        if(!result)throw fp::Error(result.diagnostic.message,result.diagnostic.status);
++    }
++    fp::Certificate compact(fp::ProofId root,const fp::Judgment& j){
++        // Account for whole-arena traversal even if only a few nodes are live.
++        check_cost(nodes_.size()+1);
++        return fp::compact_certificate(theory_,nodes_,root,j,limits_);
++    }
++public:
++    explicit Arena(fp::Theory t,fp::Policy p={},fp::Limits l={})
++      :theory_(std::move(t)),policy_(std::move(p)),limits_(l),budget_(l){}
++    const fp::Theory& theory()const noexcept{return theory_;}
++    const fp::Policy& policy()const noexcept{return policy_;}
++    const fp::Judgment& judgment(fp::ProofId id)const{
++        auto i=judgments_.find(id);fp::require(i!=judgments_.end(),"unknown checked natural deduction node");return i->second;
++    }
++    std::size_t node_count()const noexcept{return nodes_.size();}
++    std::size_t checked_count()const noexcept{return judgments_.size();}
++    std::size_t used_steps()const noexcept{return budget_.used();}
++    // Generic exact inference for advanced consumers. Inference shape,
++    // assumptions, theory identity, side conditions and axiom policy are
++    // all reconstructed by the existing LibProof LCF checker.
++    fp::ProofId derive(fp::ProofNode node,fp::Judgment claim){
++        for(auto p:node.premises)(void)judgment(p);
++        fp::bounded(nodes_.size()<limits_.nodes,"natural deduction node limit");
++        auto root=nodes_.size();nodes_.push_back(std::move(node));
++        try{
++            auto cert=compact(root,claim);validate(cert);
++            judgments_.emplace(root,std::move(claim));
++            return root;
++        }catch(...){nodes_.pop_back();throw;}
++    }
++    // Import a checked proof artifact, not a proof ID or a theorem flag.
++    // The full claimed judgment must equal the caller's expected judgment.
++    fp::ProofId import(const fp::Certificate& cert,const fp::Judgment& expected){
++        fp::require(cert.claim==expected,"import judgment mismatch");
++        fp::bounded(cert.nodes.size()<=limits_.nodes-nodes_.size(),"natural deduction import limit");
++        validate(cert);
++        const auto offset=nodes_.size();
++        try{
++            for(auto node:cert.nodes){for(auto& id:node.premises)id+=offset;nodes_.push_back(std::move(node));}
++            auto root=offset+cert.root;
++            judgments_.emplace(root,expected);return root;
++        }catch(...){nodes_.erase(nodes_.begin()+static_cast<std::ptrdiff_t>(offset),nodes_.end());throw;}
++    }
++    fp::Certificate certificate(fp::ProofId id){
++        auto result=compact(id,judgment(id));validate(result);return result;
++    }
++    fp::ProofId assume(fp::Term p){return derive({fp::Rule::Assume,{}, {p}},{{p},p});}
++    fp::ProofId truth(){return derive({fp::Rule::Truth},{{},fp::Term::truth(true)});}
++    fp::ProofId weaken(fp::ProofId id,const fp::Context& expected){
++        const auto& j=judgment(id);
++        fp::require(std::includes(expected.begin(),expected.end(),j.assumptions.begin(),j.assumptions.end()),"weakening cannot remove assumptions");
++        if(j.assumptions==expected)return id;
++        return derive({fp::Rule::Weaken,{id},std::vector<fp::Term>(expected.begin(),expected.end())},{expected,j.conclusion});
++    }
++    fp::ProofId false_elim(fp::ProofId id,fp::Term target){
++        return derive({fp::Rule::FalseElim,{id},{target}},{judgment(id).assumptions,target});
++    }
++    fp::ProofId imp_intro(fp::ProofId id,const fp::Term& p){
++        auto g=judgment(id);g.assumptions.erase(p);g.conclusion=fp::implies(p,g.conclusion);
++        return derive({fp::Rule::ImpIntro,{id},{p}},std::move(g));
++    }
++    fp::ProofId imp_elim(fp::ProofId function,fp::ProofId arg){
++        auto f=judgment(function);auto a=judgment(arg);
++        fp::require(f.conclusion.op()==fp::Op::Imp,"implication expected");
++        return derive({fp::Rule::ImpElim,{function,arg}},
++            {fp::merge(std::move(f.assumptions),a.assumptions),f.conclusion.args()[1]});
++    }
++    fp::ProofId and_intro(fp::ProofId l,fp::ProofId r){
++        auto a=judgment(l),b=judgment(r);
++        return derive({fp::Rule::AndIntro,{l,r}},
++            {fp::merge(std::move(a.assumptions),b.assumptions),fp::conjunction(a.conclusion,b.conclusion)});
++    }
++    fp::ProofId and_elim(fp::ProofId id,bool left){
++        auto j=judgment(id);fp::require(j.conclusion.op()==fp::Op::And,"conjunction expected");
++        return derive({left?fp::Rule::AndLeft:fp::Rule::AndRight,{id}},
++                      {std::move(j.assumptions),j.conclusion.args()[left?0:1]});
++    }
++    fp::ProofId or_intro(fp::ProofId id,const fp::Term& other,bool left){
++        auto j=judgment(id);
++        return derive({left?fp::Rule::OrLeft:fp::Rule::OrRight,{id},{other}},
++            {std::move(j.assumptions),left?fp::disjunction(j.conclusion,other):fp::disjunction(other,j.conclusion)});
++    }
++    fp::ProofId or_elim(fp::ProofId disj,fp::ProofId left,fp::ProofId right){
++        auto d=judgment(disj),l=judgment(left),r=judgment(right);
++        fp::require(d.conclusion.op()==fp::Op::Or,"disjunction expected");
++        l.assumptions.erase(d.conclusion.args()[0]);r.assumptions.erase(d.conclusion.args()[1]);
++        return derive({fp::Rule::OrElim,{disj,left,right}},
++            {fp::merge(std::move(d.assumptions),fp::merge(std::move(l.assumptions),r.assumptions)),l.conclusion});
++    }
++    fp::ProofId not_intro(fp::ProofId id,const fp::Term& p){
++        auto j=judgment(id);j.assumptions.erase(p);
++        return derive({fp::Rule::NotIntro,{id},{p}},{std::move(j.assumptions),fp::negate(p)});
++    }
++    fp::ProofId not_elim(fp::ProofId n,fp::ProofId p){
++        auto a=judgment(n),b=judgment(p);
++        return derive({fp::Rule::NotElim,{n,p}},{fp::merge(std::move(a.assumptions),b.assumptions),fp::Term::truth(false)});
++    }
++    fp::ProofId forall_intro(fp::ProofId id,const fp::Term& variable){
++        auto j=judgment(id);
++        auto claim=fp::abstract(fp::Op::Forall,variable,j.conclusion,budget_);
++        return derive({fp::Rule::ForallIntro,{id},{variable}},{std::move(j.assumptions),claim});
++    }
++    fp::ProofId forall_elim(fp::ProofId id,const fp::Term& value){
++        auto j=judgment(id);
++        auto claim=fp::instantiate(j.conclusion,value,budget_);
++        return derive({fp::Rule::ForallElim,{id},{value}},{std::move(j.assumptions),claim});
++    }
++    fp::ProofId exists_intro(fp::ProofId id,const fp::Term& exists,const fp::Term& value){
++        return derive({fp::Rule::ExistsIntro,{id},{exists,value}},{judgment(id).assumptions,exists});
++    }
++    fp::ProofId exists_elim(fp::ProofId exists,fp::ProofId branch,const fp::Term& variable){
++        auto e=judgment(exists),b=judgment(branch);
++        b.assumptions.erase(fp::instantiate(e.conclusion,variable,budget_));
++        return derive({fp::Rule::ExistsElim,{exists,branch},{variable}},
++                      {fp::merge(std::move(b.assumptions),e.assumptions),b.conclusion});
++    }
++    fp::ProofId refl(const fp::Term& t){return derive({fp::Rule::Refl,{}, {t}},{{},fp::equal(t,t)});}
++    fp::ProofId convert(const fp::Term& a,const fp::Term& b){
++        return derive({fp::Rule::Convert,{}, {a,b}},{{},fp::equal(a,b)});
++    }
++    fp::ProofId eq_subst(fp::ProofId eq,fp::ProofId proof,const fp::Term& motive){
++        auto e=judgment(eq),p=judgment(proof);
++        fp::require(e.conclusion.op()==fp::Op::Equal,"equality expected");
++        auto claim=fp::instantiate(motive,e.conclusion.args()[1],budget_);
++        return derive({fp::Rule::EqSubst,{eq,proof},{motive}},
++                      {fp::merge(std::move(e.assumptions),p.assumptions),std::move(claim)});
++    }
++    fp::ProofId excluded_middle(const fp::Term& p){
++        return derive({fp::Rule::ExcludedMiddle,{}, {p}},{{},fp::disjunction(p,fp::negate(p))});
++    }
++    fp::ProofId definition(const std::string& n){
++        const auto& defs=theory_.definitions();auto i=defs.find(n);
++        fp::require(i!=defs.end(),"unknown definition");
++        return derive({fp::Rule::Definition,{},{},n},{{},fp::equal(fp::Term::constant(n,i->second.type()),i->second)});
++    }
++    fp::ProofId axiom(const std::string& n){
++        const auto& axioms=theory_.axioms();auto i=axioms.find(n);
++        fp::require(i!=axioms.end(),"unknown axiom");
++        return derive({fp::Rule::Axiom,{},{},n},{{},i->second});
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Algorithms/NaturalDeduction/README.md b/cornerstone/Henpeck/Algorithms/NaturalDeduction/README.md
+new file mode 100644
+index 0000000..238125b
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/NaturalDeduction/README.md
+@@ -0,0 +1,37 @@
++# Natural deduction
++
++`Arena` is a checked, compositional producer layered on Firestone LibProof's
++existing natural-deduction kernel. It is not a second authority for HOL.
++
++- Typed convenience operations for introduction/elimination of implications,
++  conjunction, disjunction, negation, quantifiers, identity, equality
++  substitution, definitions and policy-controlled axioms.
++- Structural contexts are sets, as in LibProof (weakening/contraction allowed).
++  Forall/exists eigenvariable conditions and exact assumptions are checked by
++  the kernel, not by a name-based heuristic.
++- Every local derivation must replay successfully before its ID is published.
++  Failed derivations leave nodes and the checked-root index unchanged
++  (consumed budget is not refunded).
++- Import verifies an exact FSP1 certificate, including theory and requested
++  judgment; export compacts the reachable DAG and replays again. IDs are local
++  to the arena; they are not serialized theorem capabilities.
++- Advanced rules can be supplied through `derive(node, exact_claim)`.
++  The existing Firestone checker validates all rule shapes and premises.
++- Aggregate replay work and nodes are bounded. The intentionally auditable
++  incremental checker replays a sub-DAG at each addition; large proofs can
++  be constructed directly with Firestone's batch interface and imported.
++  No unchecked logical oracle, proof normalization by arbitrary rewriting,
++  or change to the trusted kernel is introduced.
++
++```cpp
++#include "Algorithms/NaturalDeduction/NaturalDeduction.hpp"
++using namespace henpeck::algorithms::natural_deduction;
++fp::Theory theory;
++Arena arena(theory);
++auto p=fp::Term::free("p",fp::Type::boolean());
++auto evidence=arena.certificate(arena.imp_intro(arena.assume(p),p));
++auto theorem=fp::Kernel().check(theory,evidence);
++```
++
++See `test.cpp` for adversarial inference, malformed claims, eigenvariable
++escape, axiom-policy, deterministic replay and resource-limit tests.
+diff --git a/cornerstone/Henpeck/Algorithms/NaturalDeduction/test.cpp b/cornerstone/Henpeck/Algorithms/NaturalDeduction/test.cpp
+new file mode 100644
+index 0000000..6349423
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/NaturalDeduction/test.cpp
+@@ -0,0 +1,62 @@
++#include "NaturalDeduction.hpp"
++#include <iostream>
++using namespace henpeck::algorithms::natural_deduction;
++static unsigned checks=0;
++#define CHECK(x) do{++checks;if(!(x)){std::cerr<<"failed: "<<#x<<" line "<<__LINE__<<"\n";return 1;}}while(false)
++template<class F>static bool rejects(F f){try{f();}catch(const fp::Error&){return true;}return false;}
++int main(){
++    auto t=fp::Theory{};
++    auto p=fp::Term::free("p",fp::Type::boolean()),q=fp::Term::free("q",fp::Type::boolean());
++    auto n=fp::Term::free("n",fp::Type::natural());
++    Arena a(t);
++    auto h=a.assume(p),k=a.assume(q);
++    auto pair=a.and_intro(h,k);
++    CHECK(a.judgment(pair)==(fp::Judgment{{p,q},fp::conjunction(p,q)}));
++    auto qi=a.and_elim(pair,false);
++    auto intro=a.imp_intro(qi,p);
++    CHECK(a.judgment(intro)==(fp::Judgment{{q},fp::implies(p,q)}));
++    auto use=a.imp_elim(intro,h);
++    CHECK(a.judgment(use)==(fp::Judgment{{p,q},q}));
++    auto id=a.imp_intro(h,p);
++    CHECK(fp::Kernel().check(t,a.certificate(id)));
++    CHECK(a.certificate(id).nodes.size()==2);
++    auto before=a.node_count();CHECK(rejects([&]{a.imp_elim(id,k);}));
++    CHECK(a.node_count()==before);
++    CHECK(rejects([&]{a.derive({fp::Rule::Truth},{{},fp::Term::truth(false)});}));
++    CHECK(a.node_count()==before);
++    CHECK(rejects([&]{a.weaken(h,{});}));
++    auto orp=a.or_intro(h,q,true);
++    auto left=a.or_intro(h,p,false),right=a.or_intro(k,p,true);
++    // Construct p\/p in both branches of a separate identical disjunction.
++    auto pp=a.or_intro(h,p,true);
++    auto eliminated=a.or_elim(pp,left,left);
++    CHECK(fp::Kernel().check(t,a.certificate(eliminated)));
++    CHECK(rejects([&]{a.or_elim(orp,left,right);}));
++    auto eq=a.refl(n);auto all=a.forall_intro(eq,n);
++    auto inst=a.forall_elim(all,fp::natural(42));
++    CHECK(a.judgment(inst).conclusion==fp::equal(fp::natural(42),fp::natural(42)));
++    auto ex=fp::Term::bind(fp::Op::Exists,fp::Type::natural(),fp::equal(fp::Term::bound(0,fp::Type::natural()),fp::Term::bound(0,fp::Type::natural())));
++    auto witness=a.exists_intro(eq,ex,n);
++    auto branch=a.weaken(a.truth(),{fp::equal(n,n)});
++    CHECK(a.judgment(a.exists_elim(witness,branch,n)).conclusion==fp::Term::truth(true));
++    CHECK(rejects([&]{a.exists_elim(witness,eq,n);}));
++    CHECK(rejects([&]{a.forall_intro(a.assume(fp::equal(n,n)),n);}));
++    auto saved=a.certificate(id);Arena b(t);
++    CHECK(b.import(saved,saved.claim)==saved.root);
++    CHECK(rejects([&]{b.import(saved,{{},p});}));
++    auto forged=saved;forged.claim={{},fp::Term::truth(false)};
++    CHECK(rejects([&]{b.import(forged,forged.claim);}));
++    auto with=t.with_axiom("A",p.op()==fp::Op::Free?fp::Term::truth(false):p);
++    Arena denied(with);CHECK(rejects([&]{denied.axiom("A");}));
++    Arena permitted(with,fp::Policy{{"A"},true});
++    auto ax=permitted.axiom("A");auto cert=permitted.certificate(ax);
++    CHECK(fp::Kernel().check(with,cert,fp::Policy{{"A"},true}).theorem->status()==fp::Status::AxiomDependent);
++    Arena ih(fp::Theory(fp::Logic::IntuitionisticHOL));CHECK(rejects([&]{ih.excluded_middle(p);}));
++    CHECK(fp::Kernel().check(t,a.certificate(a.excluded_middle(p))));
++    fp::Limits small;small.nodes=1;Arena limited(t,{},small);limited.assume(p);
++    CHECK(rejects([&]{limited.assume(q);}));
++    // Compare closed proof identities independent of irrelevant arena history.
++    Arena c(t);auto cp=c.assume(p),ci=c.imp_intro(cp,p);
++    CHECK(fp::serialize(c.certificate(ci))==fp::serialize(saved));
++    std::cout<<checks<<" checked natural deduction assertions\n";
++}
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+index a9975a3..2938d21 100644
+--- a/cornerstone/Henpeck/CMakeLists.txt
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -23,6 +23,7 @@ function(hp_warnings target)
+ endfunction()
+ add_subdirectory(Extensions)
+ add_subdirectory(ChickenML)
++add_subdirectory(Algorithms)
+ option(HENPECK_QUOINTEX_TEST "Test rendering through an installed Quoinstone SDK" OFF)
+ if(HENPECK_QUOINTEX_TEST)
+   find_package(Quoinstone CONFIG REQUIRED)
+@@ -131,7 +132,7 @@ install(TARGETS henpeck_core henpeck_embedding EXPORT HenpeckTargets
+   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+ install(TARGETS henpeck chicken-replay RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+-foreach(dir IN ITEMS Core Frontend Inductives Extraction Logics Solvers SDK Plugins Extensions ChickenML)
++foreach(dir IN ITEMS Core Frontend Inductives Extraction Logics Solvers SDK Plugins Extensions ChickenML Algorithms)
+   install(DIRECTORY "${dir}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/henpeck"
+     FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN tests EXCLUDE PATTERN examples EXCLUDE)
+ endforeach()

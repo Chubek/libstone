@@ -1,0 +1,1270 @@
+From f847e8ad8dd79eb5fc4aeb74c08bc141221c5fd4 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 16:33:15 +0200
+Subject: [PATCH 15/15] Henpeck: implement typed CEGIS and SyGuS synthesis and
+ integrate algorithm SDK
+
+---
+ cornerstone/Henpeck/Algorithms/Algorithms.hpp |  20 +
+ cornerstone/Henpeck/Algorithms/CMakeLists.txt |   5 +
+ cornerstone/Henpeck/Algorithms/README.md      |  84 ++++
+ .../Henpeck/Algorithms/Synthesis/DSLGen.hpp   |  49 +++
+ .../Algorithms/Synthesis/GrammarText.hpp      | 120 ++++++
+ .../Henpeck/Algorithms/Synthesis/README.md    | 126 ++++++
+ .../Algorithms/Synthesis/Synthesis.hpp        | 386 ++++++++++++++++++
+ .../Henpeck/Algorithms/Synthesis/test.cpp     | 111 +++++
+ cornerstone/Henpeck/Algorithms/Tactics.cpp    |  59 +++
+ cornerstone/Henpeck/Algorithms/Tactics.hpp    |  16 +
+ cornerstone/Henpeck/CLI/Main.cpp              |   2 +
+ cornerstone/Henpeck/CMakeLists.txt            |  11 +-
+ cornerstone/Henpeck/README.md                 |  26 +-
+ cornerstone/Henpeck/SDK/Embedding.cpp         |  10 +-
+ cornerstone/Henpeck/SDK/Henpeck.hpp           |   2 +
+ cornerstone/Henpeck/Stdlib/Algorithms.hen     |  25 ++
+ .../Henpeck/Tests/algorithm_registry.cpp      |  24 ++
+ 17 files changed, 1067 insertions(+), 9 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Algorithms/Algorithms.hpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/README.md
+ create mode 100644 cornerstone/Henpeck/Algorithms/Synthesis/DSLGen.hpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/Synthesis/GrammarText.hpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/Synthesis/README.md
+ create mode 100644 cornerstone/Henpeck/Algorithms/Synthesis/Synthesis.hpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/Synthesis/test.cpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/Tactics.cpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/Tactics.hpp
+ create mode 100644 cornerstone/Henpeck/Stdlib/Algorithms.hen
+ create mode 100644 cornerstone/Henpeck/Tests/algorithm_registry.cpp
+
+diff --git a/cornerstone/Henpeck/Algorithms/Algorithms.hpp b/cornerstone/Henpeck/Algorithms/Algorithms.hpp
+new file mode 100644
+index 0000000..0751dea
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Algorithms.hpp
+@@ -0,0 +1,20 @@
++#pragma once
++#include "NaturalDeduction/NaturalDeduction.hpp"
++#include "Sequent/Sequent.hpp"
++#include "Resolution/Resolution.hpp"
++#include "PatternUnification/PatternUnification.hpp"
++#include "Congruence/Congruence.hpp"
++#include "Rewriting/Rewriting.hpp"
++#include "EGraph/EGraph.hpp"
++#include "Induction/Induction.hpp"
++#include "CDCL/CDCL.hpp"
++#include "SMT/SMT.hpp"
++#include "Presburger/Presburger.hpp"
++#include "Groebner/Groebner.hpp"
++#include "ModelChecking/ModelChecking.hpp"
++#include "ModelChecking/CTLReplay.hpp"
++#include "SymbolicExecution/SymbolicExecution.hpp"
++#include "Synthesis/Synthesis.hpp"
++#include "Synthesis/GrammarText.hpp"
++#include "Synthesis/DSLGen.hpp"
++#include "Tactics.hpp"
+diff --git a/cornerstone/Henpeck/Algorithms/CMakeLists.txt b/cornerstone/Henpeck/Algorithms/CMakeLists.txt
+index cdc28cb..096400c 100644
+--- a/cornerstone/Henpeck/Algorithms/CMakeLists.txt
++++ b/cornerstone/Henpeck/Algorithms/CMakeLists.txt
+@@ -1,3 +1,8 @@
++add_library(henpeck_algorithms STATIC Tactics.cpp)
++add_library(Henpeck::algorithms ALIAS henpeck_algorithms)
++set_target_properties(henpeck_algorithms PROPERTIES EXPORT_NAME algorithms POSITION_INDEPENDENT_CODE ON)
++target_link_libraries(henpeck_algorithms PUBLIC Henpeck::henpeck)
++hp_warnings(henpeck_algorithms)
+ # Each algorithm family is a distinct, independently testable public
+ # module. New family patches register their focused test automatically.
+ if(BUILD_TESTING)
+diff --git a/cornerstone/Henpeck/Algorithms/README.md b/cornerstone/Henpeck/Algorithms/README.md
+new file mode 100644
+index 0000000..90cc513
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/README.md
+@@ -0,0 +1,84 @@
++# Henpeck algorithm layer
++
++This layer makes the 15 algorithm families individually testable and
++embeddable. It refines rather than replaces the existing LibProof LCF
++kernel, and preserves earlier Henpeck solver names and file formats.
++
++| Family | Implementation | Evidence boundary |
++|---|---|---|
++| Natural deduction | [NaturalDeduction](NaturalDeduction/README.md) | Checked inference DAG and exact FSP1 |
++| Sequent calculus / focusing | [Sequent](Sequent/README.md) | Explicit left/right-rule derivation translated to FSP1 |
++| Resolution / superposition | [Resolution](Resolution/README.md) | Sorted clause proof replay and HOL reconstruction for supported closed clauses |
++| Higher-order pattern unification | [PatternUnification](PatternUnification/README.md) | Typed scoped substitutions, checked conversion |
++| Congruence closure | [Congruence](Congruence/README.md) | Incremental proof-producing equality closure |
++| Rewriting / completion | [Rewriting](Rewriting/README.md) | Checked oriented rule instances and critical-pair proofs |
++| E-graphs | [EGraph](EGraph/README.md) | E-class equality explanations and checked extraction |
++| Structural / well-founded induction | [Induction](Induction/README.md) | Nat/FHI1 eliminators and checked ranking/predecessor obligations |
++| CDCL / bit-blast | [CDCL](CDCL/README.md) | Conflict analysis, learned RUP clauses, exact bitvector replay |
++| DPLL(T) SMT | [SMT](SMT/README.md) | Boolean abstraction, checked theory lemmas, FSP1 |
++| Presburger | [Presburger](Presburger/README.md) | Cooper projection and separate evidence; HOL linear/divisibility |
++| Gröbner | [Groebner](Groebner/README.md) | Rational polynomial standard representations and ideal membership |
++| Model checking / IC3/PDR | [ModelChecking](ModelChecking/README.md) | Finite transition invariants and traces, CTL fixedpoints |
++| Symbolic execution / WP | [SymbolicExecution](SymbolicExecution/README.md) | Paths, VCs, concrete traces, HOL proof replay |
++| CEGIS / SyGuS-style synthesis | [Synthesis](Synthesis/README.md) | Typed grammar derivation, verified counterexamples and exact FSP1 |
++
++All modules expose explicit limits. Unproved, unsupported, or exhausted
++searches are not theorem handles. A failed exhaustive computation is
++not automatically a mathematical refutation. Some structured results
++(Cooper, Gröbner, CTL, PDR, typed substitution, synthesis grammar, etc.)
++have their own domain-specific checkers; these cannot be cast to a
++LibProof theorem. Proof-producing adapters target the exact original
++judgment, assumptions, foundation and policy.
++
++## Use from Henpeck source
++
++The CLI and C workspace host register these additional named tactics:
++`sequent`, `sequent_classical`, `resolution`, `congruence_closure`,
++`rewrite`, `egraph`, `nat_induction`, `cdcl`, `cdcl_bv`, `dpllt`,
++`presburger`, and the ordered bounded `algorithm_solve` portfolio.
++They coexist with the original `auto`, `solve`, `smt`, etc.
++
++```sh
++build/henpeck/henpeck check cornerstone/Henpeck/Stdlib/Algorithms.hen
++```
++
++`sequent_classical` remains subject to classical foundation and
++policy permission. `resolution` accepts its documented closed clausal
++fragment. `dpllt` accepts the supported scalar theories; array
++read/store reasoning uses the explicit typed signature option in the
++C++ API. The structured algorithms require their own problem model
++rather than a single HOL judgment.
++
++## Public C++ SDK
++
++```cpp
++#include <Algorithms/Tactics.hpp>
++#include <Frontend/Frontend.hpp>
++henpeck::Session session;
++henpeck::algorithms::register_tactics(session);
++henpeck::Workspace workspace(std::move(session));
++workspace.load("theory T:HOL { theorem id:forall p:Bool,p->p proof {sequent;} }");
++```
++
++Link the CMake target `Henpeck::algorithms` for the registry, which
++automatically links `Henpeck::henpeck`. Header-only algorithms can be used
++directly with the latter target. Include the individual header or
++`Algorithms/Algorithms.hpp` for everything; `families()` supplies the
++available family names, header paths, tactic names and evidence types.
++Registration is transactional, rejecting duplicate names.
++
++## Verification
++
++Each family has `test.cpp`. CMake discovers them as standalone
++`henpeck.algorithm.*` tests. The integrated registry and CLI tests
++also exercise the 11 individual proof-producing tactics against the
++same source fixture and replay the full theorem certificates.
++
++```sh
++cmake -S cornerstone/Henpeck -B build/hen-algorithms
++cmake --build build/hen-algorithms --parallel 2
++ctest --test-dir build/hen-algorithms -R henpeck.algorithm --output-on-failure
++```
++
++No new trusted inference rules are added to LibProof. See each family
++manual for precise algorithms, supported fragments and remaining work.
+diff --git a/cornerstone/Henpeck/Algorithms/Synthesis/DSLGen.hpp b/cornerstone/Henpeck/Algorithms/Synthesis/DSLGen.hpp
+new file mode 100644
+index 0000000..cf95319
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Synthesis/DSLGen.hpp
+@@ -0,0 +1,49 @@
++#pragma once
++#include "Synthesis.hpp"
++#include "../../Plugins/DSLGen/DSLGen.hpp"
++
++namespace henpeck::algorithms::synthesis {
++// Feed a grammar-directed candidate into the existing checked constructor
++// generator. The original CEGIS certificate is replayed, then transported to
++// the extended theory and to the exact generated call by definitional
++// conversion. The emitter remains subject to its normal open obligations.
++struct DSLResult {
++    plugins::CompiledLanguage model;
++    plugins::Law law;
++};
++inline DSLResult materialize(const p::Theory& base,const Query& query,const Result& result,
++                             plugins::Language language,plugins::Constructor signature,
++                             p::Policy policy={},p::Limits limits={}){
++    p::require(result.candidate.has_value()&&result.proof.has_value(),"no synthesized candidate");
++    p::require(verify(base,query,*result.candidate,*result.proof,policy,limits),"synthesized proof replay failed");
++    auto denotation=[&](const std::string& sort){
++        if(plugins::scalar(sort))return plugins::scalar_type(sort);
++        for(const auto& item:language.sorts)if(item.name==sort)return item.denotation;
++        throw p::Error("unknown constructor sort");
++    };
++    p::require(signature.fields.size()==query.inputs.size()&&denotation(signature.result)==query.result.type(),
++               "constructor/query signature mismatch");
++    for(std::size_t i=0;i<query.inputs.size();++i)
++        p::require(p::Term::free(signature.fields[i].name,denotation(signature.fields[i].sort))==query.inputs[i],
++                   "constructor input/query binding mismatch");
++    signature.semantics=*result.candidate;
++    auto symbol=plugins::constructor_symbol(language,signature);
++    language.constructors.push_back(std::move(signature));
++    plugins::CompiledLanguage model(std::move(language),base,limits);
++    auto call=p::Term::constant(symbol,model.theory().definitions().at(symbol).type());
++    for(const auto& arg:query.inputs)call=p::binary(p::Op::Apply,call,arg);
++    p::Budget b(limits);
++    p::Judgment goal{query.specification.assumptions,p::substitute(query.specification.conclusion,{{query.result,call}},b)};
++    auto nodes=result.proof->nodes;
++    p::bounded(nodes.size()<limits.nodes&&limits.nodes-nodes.size()>=2,"synthesis materialization proof limit");
++    auto old=result.proof->claim.conclusion;
++    nodes.emplace_back(p::Rule::Convert,std::vector<p::ProofId>{},std::vector<p::Term>{old,goal.conclusion});
++    auto eq=nodes.size()-1;
++    nodes.emplace_back(p::Rule::EqMp,std::vector<p::ProofId>{eq,result.proof->root});
++    auto root=nodes.size()-1;
++    auto cert=p::certificate(model.theory(),std::move(nodes),root,goal,limits);
++    plugins::Law law{"cegis_synthesized",goal,std::move(cert)};
++    (void)model.check(law,policy);
++    return {std::move(model),std::move(law)};
++}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/Synthesis/GrammarText.hpp b/cornerstone/Henpeck/Algorithms/Synthesis/GrammarText.hpp
+new file mode 100644
+index 0000000..6a24908
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Synthesis/GrammarText.hpp
+@@ -0,0 +1,120 @@
++#pragma once
++#include "Synthesis.hpp"
++namespace henpeck::algorithms::synthesis {
++// Legacy grouped SyGuS grammar excerpt, not a complete SMT-LIB or SyGuS
++// command parser. The first nonterminal is the start. Productions are
++// leaf inputs/literals or operator applications to named nonterminals.
++// Input declarations and the semantic specification come from Query.
++class GrammarReader {
++    std::string_view text_;
++    std::size_t i_=0;
++    p::Budget b_;
++    const std::vector<p::Term>& inputs_;
++    void white(){
++        while(i_<text_.size()){
++            b_.tick();char c=text_[i_];
++            if(c==' '||c=='\t'||c=='\r'||c=='\n'){++i_;continue;}
++            if(c==';'){while(i_<text_.size()&&text_[i_]!='\n'){++i_;b_.tick();}continue;}
++            break;
++        }
++    }
++    bool take(char c){white();if(i_<text_.size()&&text_[i_]==c){++i_;return true;}return false;}
++    void expect(char c){p::require(take(c),"grammar punctuation expected");}
++    bool end(){white();return i_==text_.size();}
++    std::string atom(){
++        white();auto begin=i_;
++        while(i_<text_.size()){
++            char c=text_[i_];
++            if(c=='('||c==')'||c==' '||c=='\t'||c=='\r'||c=='\n'||c==';')break;
++            p::require(static_cast<unsigned char>(c)>=33&&static_cast<unsigned char>(c)<=126,"invalid grammar byte");
++            b_.tick();++i_;
++        }
++        p::require(i_>begin&&i_-begin<=4096,"invalid grammar atom");
++        return std::string(text_.substr(begin,i_-begin));
++    }
++    static bool digits(std::string_view x){
++        return !x.empty()&&std::all_of(x.begin(),x.end(),[](char c){return c>='0'&&c<='9';});
++    }
++    std::size_t width(){
++        auto x=atom();p::require(digits(x)&&x.size()<=4,"invalid bitvector width");
++        auto n=std::stoul(x);
++        p::require(n>0&&n<=4096,"bitvector width out of range");return n;
++    }
++    p::Type type(){
++        if(take('(')){
++            p::require(atom()=="_"&&atom()=="BitVec","expected indexed BitVec sort");
++            auto w=width();expect(')');return p::Type::bits(w);
++        }
++        auto t=atom();
++        if(t=="Bool")return p::Type::boolean();
++        if(t=="Int")return p::Type::integer();
++        if(t=="Nat")return p::Type::natural(); // Henpeck extension
++        throw p::Error("unsupported grammar sort");
++    }
++    p::Term literal(const std::string& x,const p::Type& type){
++        for(const auto& v:inputs_)if(v.symbol()==x){
++            p::require(v.type()==type,"input terminal sort mismatch");return v;
++        }
++        if(x=="true"||x=="false"){p::require(type==p::Type::boolean(),"boolean terminal sort mismatch");return p::Term::truth(x=="true");}
++        auto k=type.kind();
++        p::require(k==p::Sort::Int||k==p::Sort::Nat,"expected declared input or scalar literal");
++        auto body=std::string_view(x);
++        bool negative=body.front()=='-';if(negative)body.remove_prefix(1);
++        p::require(digits(body)&&!(body.size()>1&&body.front()=='0')&&!(negative&&body=="0"),"invalid integer terminal");
++        p::bounded(body.size()<=1235&&body.size()<=b_.limits().bits+1,"integer literal budget");
++        return p::Term::number(p::checked_integer(p::Integer(x),b_),type);
++    }
++    Production production(const p::Type& type){
++        if(!take('('))return Production::leaf(literal(atom(),type));
++        auto op=atom();
++        if(op=="_"){
++            auto token=atom();
++            p::require(token.size()>2&&token.substr(0,2)=="bv"&&digits(std::string_view(token).substr(2)),"invalid indexed bitvector terminal");
++            auto w=width();expect(')');
++            p::require(type.kind()==p::Sort::BitVector&&type.width()==w,"bitvector terminal sort mismatch");
++            p::bounded(token.size()<=1237,"bitvector literal digit budget");
++            auto v=p::Integer(token.substr(2));p::require(v.bit_length()<=w,"bitvector terminal exceeds width");
++            return Production::leaf(p::Term::number(v,type));
++        }
++        std::vector<std::string> children;
++        while(!take(')')){p::require(children.size()<2,"unsupported production arity");children.push_back(atom());}
++        if(op=="-"){p::require(type.kind()==p::Sort::Int,"integer minus result sort");return Production::operation(children.size()==1?p::Op::Neg:p::Op::Sub,std::move(children));}
++        static const std::map<std::string,p::Op> ops{{"+",p::Op::Add},{"*",p::Op::Mul},{"succ",p::Op::Succ},
++            {"not",p::Op::Not},{"and",p::Op::And},{"or",p::Op::Or},{"=>",p::Op::Imp},{"=",p::Op::Equal},{"<",p::Op::Lt},{"<=",p::Op::Le},
++            {"bvnot",p::Op::BvNot},{"bvand",p::Op::BvAnd},{"bvor",p::Op::BvOr},{"bvxor",p::Op::BvXor},{"bvadd",p::Op::Add},{"bvsub",p::Op::Sub},
++            {"bvmul",p::Op::Mul},{"bvneg",p::Op::Neg},{"bvshl",p::Op::BvShl},{"bvlshr",p::Op::BvLShr},{"bvult",p::Op::BvUlt},{"bvule",p::Op::BvUle}};
++        auto i=ops.find(op);p::require(i!=ops.end(),"unsupported grammar operator");
++        // Preserve SMT-LIB's distinct arithmetic and BV operator families.
++        // Comparison operators can have a Bool result; operand types are
++        // separately checked in CheckedGrammar once every NT is known.
++        bool bv=op.size()>=2&&op.substr(0,2)=="bv";
++        if(op=="+"||op=="*"||op=="succ"||bv){
++            if(op=="bvult"||op=="bvule")p::require(type.kind()==p::Sort::Bool,"BV comparison result sort");
++            else p::require(bv==(type.kind()==p::Sort::BitVector),"arithmetic grammar operator sort");
++        }
++        return Production::operation(i->second,std::move(children));
++    }
++public:
++    GrammarReader(std::string_view text,const std::vector<p::Term>& inputs,p::Limits limits)
++        :text_(text),b_(limits),inputs_(inputs){p::bounded(text.size()<=limits.bytes,"grammar byte limit");}
++    Grammar parse(){
++        Grammar g;expect('(');
++        std::size_t prod=0;
++        while(!take(')')){
++            p::bounded(g.nonterminals.size()<128,"grammar NT limit");expect('(');
++            auto n=atom();p::check_name(n);
++            auto ty=type();expect('(');std::vector<Production> rules;
++            while(!take(')')){
++                p::bounded(prod++<b_.limits().nodes,"grammar production limit");
++                rules.push_back(production(ty));
++            }
++            expect(')');if(g.nonterminals.empty())g.start=n;
++            g.nonterminals.push_back({std::move(n),std::move(ty),std::move(rules)});
++        }
++        p::require(!g.nonterminals.empty()&&end(),"empty grammar or trailing source");return g;
++    }
++};
++inline Grammar parse_grammar(std::string_view text,const std::vector<p::Term>& inputs,p::Limits limits={}){
++    return GrammarReader(text,inputs,limits).parse();
++}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/Synthesis/README.md b/cornerstone/Henpeck/Algorithms/Synthesis/README.md
+new file mode 100644
+index 0000000..d0b7970
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Synthesis/README.md
+@@ -0,0 +1,126 @@
++# CEGIS and SyGuS-style synthesis
++
++The pre-existing DSLGen enumerator searched terms from a flat set of seeds
++and operators. This package provides a typed nonterminal grammar, independent
++grammar-membership checking, layered enumeration, reusable counterexamples,
++external model callbacks, exact certificate checking and a bridge to the
++actual checked DSLGen generator.
++
++## Public API
++
++Headers and namespace:
++
++- `Algorithms/Synthesis/Synthesis.hpp`:
++  `henpeck::algorithms::synthesis`
++- `Algorithms/Synthesis/GrammarText.hpp`: grouped SyGuS grammar excerpt parser
++- `Algorithms/Synthesis/DSLGen.hpp`: independent checked DSLGen materializer
++
++A `Query` contains a grammar, typed free input variables, one distinct free
++result metavariable, and a HOL judgment. Its assumptions describe the allowed
++inputs, and its conclusion constrains the result. A `Grammar` has a start
++nonterminal (matching the result sort) and typed productions. Productions
++are literal/input leaves or supported unary/binary operators with child
++nonterminals. The checker validates sorts, production arity, input references,
++start productivity, distinct names and resource caps.
++
++`parse_grammar` accepts a legacy grouped SyGuS grammar *excerpt*:
++```smt2
++((Expr Int (0 1 x y (+ Expr Expr) (- Expr Expr)))
++ (Pred Bool (true false (<= Expr Expr) (= Expr Expr))))
++```
++The first declared nonterminal is the start. Supported sorts are Bool,
++Int, `(_ BitVec W)` with explicit `(_ bvN W)` literals, and Henpeck's Nat
++extension. Bare negative integer literals are accepted. Operator children
++must be declared nonterminals; nested grammar templates can be expressed
++using auxiliary nonterminals. The input declarations and semantic constraint
++come from the Query API, not an SMT-LIB command parser. Syntax checking
++and type/productivity validation are separate strata. This is not a full
++SyGuS 1/2 or SMT-LIB parser.
++
++## Executable example
++
++```cpp
++namespace p = Firestone::proof;
++namespace s = henpeck::algorithms::synthesis;
++p::Theory theory;
++auto I=p::Type::integer();
++auto x=p::Term::free("x",I),y=p::Term::free("y",I);
++auto r=p::Term::free("result",I);
++s::Query q{s::parse_grammar("((I Int (0 x y (+ I I))))",{x,y}),
++  {x,y},r,{{},p::equal(r,p::binary(p::Op::Add,x,y))}};
++auto result=s::cegis(theory,q);
++if(!result.proof ||
++   !s::verify(theory,q,*result.candidate,*result.proof))
++    throw p::Error("synthesis did not produce checked evidence");
++```
++
++## Algorithm
++
++1. Validate the complete query and grammar. Reject undeclared variables,
++   mismatched productions, nonproductive starts and unsupported operators.
++2. Enumerate terms per nonterminal by exact expression height. Structural
++   keys deduplicate derivations without conflating different nonterminals.
++   The bounded grammar can express multiple typed mutually recursive
++   nonterminals. Term/attempt/depth/bytes/candidate budgets are explicit.
++3. For each start-sort candidate, independently reconstruct the constraint
++   by capture-avoiding substitution and check grammar membership by
++   derivation from its actual syntax.
++4. Refute candidates on previously verified counterexamples before calling a
++   prover. Otherwise search deterministic mixed-radix finite or sampled input
++   valuations. The complete finite Bool/BV oracle is used when budgets permit.
++   An optional `CounterexampleOracle` can propose other SAT/SMT valuations,
++   including values outside the sample domain. Each returned valuation
++   must give every declared variable a range-valid value, satisfy all
++   assumptions, and falsify the original candidate constraint under exact
++   reflective evaluation. Invalid or incomplete witness reports cannot
++   prune. Axiomatic or intuitionistic theories do not use model pruning.
++5. The configured LibProof tactic must produce an independently replayable
++   certificate for the exact instantiated judgment. The default portfolio
++   uses natural deduction, focused proof search, linear arithmetic,
++   bit-blasting and finite reflection. A successful finite search result
++   without a certificate is not success. Unknown, unsupported formulas,
++   exhausted search and rejected certificates do not produce a theorem.
++6. Replay again before exposing the candidate/certificate pair. The
++   separately callable `verify` checker accepts neither a grammar violation
++   nor a mismatched proof. `verify_counterexample` independently checks
++   counterexamples supplied by external tools.
++
++A `Result` contains status, optional checked candidate and certificate,
++a bounded bank of reusable verified input valuations, and statistics
++(generated, attempted, pruned, verified, rejected oracle models).
++`SearchLimits` specifies grammar-height, total-term, production-application,
++verifier-call and sample limits. `ResourceLimit` and `Unknown` do not mean
++unrealizable: search is bounded. An external callback is not sandboxed.
++
++## Checked DSLGen interoperation
++
++`materialize(base, query, result, language, signature)` verifies the
++original certificate and exact constructor signature, creates the existing
++`CompiledLanguage` with that denotation, then uses a definitional equality
++and EqMp to transport the proof into the extended theory and exact generated
++constructor call. It replays the resulting law in the real DSLGen model.
++The target emitter still lists its usual parser/translation correctness and
++resource obligations. Supported DSLGen denotations are its existing
++Bool/Int/Nat fragment; raw CEGIS supports bitvectors too.
++
++## Boundaries and verification
++
++No complete SMT-LIB parser, unbounded enumeration, unrestricted higher-order
++or array synthesis, arbitrary symbolic constants, or general constructive
++extraction. Infinite-domain sampling is incomplete and always needs a proof
++to admit a candidate. The grammar fragment is deliberately finite-branching
++and forbids arbitrary code evaluation. A proof producer's certificate must
++replay in the caller's policy and foundation; only this replay establishes a
++checked or axiom-dependent result.
++
++The regression suite checks grammar validation and type rejection,
++counterexample reuse, out-of-domain/different-claim/malformed proof
++rejections, budget exhaustion, external model replay, separate Bool/Int/BV
++grammars, exhaustive independent 3-bit XOR computation, actual DSLGen
++evaluation, and transport of evidence into the generated theory.
++
++```sh
++c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I firestone \
++  cornerstone/Henpeck/Algorithms/Synthesis/test.cpp -o /tmp/hen-synthesis
++/tmp/hen-synthesis
++```
+diff --git a/cornerstone/Henpeck/Algorithms/Synthesis/Synthesis.hpp b/cornerstone/Henpeck/Algorithms/Synthesis/Synthesis.hpp
+new file mode 100644
+index 0000000..52f0819
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Synthesis/Synthesis.hpp
+@@ -0,0 +1,386 @@
++#pragma once
++#include <libproof/LibProof.hpp>
++#include "../../Solvers/Focused.hpp"
++#include <functional>
++#include <string_view>
++
++namespace henpeck::algorithms::synthesis {
++namespace p=Firestone::proof;
++
++// SyGuS-style typed nonterminals. A production is either a leaf terminal
++// (literal or declared input) or an operator with nonterminal children.
++// Grammar membership is reconstructed from the candidate itself, not from
++// a search trace or a claim made by the untrusted generator.
++struct Production {
++    std::optional<p::Term> terminal;
++    std::optional<p::Op> op;
++    std::vector<std::string> children;
++    static Production leaf(p::Term x){return {std::move(x),{}, {}};}
++    static Production operation(p::Op op,std::vector<std::string> children){return {{},op,std::move(children)};}
++};
++struct Nonterminal {
++    std::string name;
++    p::Type type;
++    std::vector<Production> productions;
++};
++struct Grammar { std::string start;std::vector<Nonterminal> nonterminals; };
++struct Query {
++    Grammar grammar;
++    std::vector<p::Term> inputs;
++    p::Term result;
++    p::Judgment specification; // assumptions may depend on inputs, never result
++};
++struct SearchLimits {
++    std::size_t depth=5,terms=4096,attempts=200000,verifications=1024;
++    std::size_t sample_assignments=256;
++    std::vector<std::int64_t> integer_samples{0,1,-1,2,-2,3,-3};
++};
++
++inline bool scalar(const p::Type& type){return type.kind()==p::Sort::Bool||p::numeric(type.kind());}
++inline bool supported(p::Op op){
++    switch(op){
++    case p::Op::Not:case p::Op::And:case p::Op::Or:case p::Op::Imp:case p::Op::Equal:
++    case p::Op::Neg:case p::Op::Succ:case p::Op::Add:case p::Op::Sub:case p::Op::Mul:
++    case p::Op::Lt:case p::Op::Le:
++    case p::Op::BvNot:case p::Op::BvAnd:case p::Op::BvOr:case p::Op::BvXor:
++    case p::Op::BvShl:case p::Op::BvLShr:case p::Op::BvUlt:case p::Op::BvUle:return true;
++    default:return false;
++    }
++}
++inline p::Term scalar_zero(const p::Type& type){
++    return type.kind()==p::Sort::Bool?p::Term::truth(false):p::Term::number(p::Integer(0),type);
++}
++
++// Immutable validated index, local to the consuming operation. This class
++// owns the grammar/query so callbacks cannot change validated productions.
++class CheckedGrammar {
++    Query query_;
++    std::map<std::string,std::size_t> ids_;
++    std::size_t start_=0;
++public:
++    explicit CheckedGrammar(Query query,const p::Theory& t,p::Budget& b):query_(std::move(query)){
++        const auto& g=query_.grammar;
++        p::bounded(g.nonterminals.size()>0&&g.nonterminals.size()<=std::min<std::size_t>(128,b.limits().nodes),"grammar nonterminal limit");
++        p::bounded(query_.inputs.size()<=64,"synthesis input limit");
++        std::set<p::Term> vars;
++        std::set<std::string> names;
++        for(const auto& v:query_.inputs){
++            t.validate(v,b);
++            p::require(v.op()==p::Op::Free&&!v.contains_local()&&scalar(v.type())&&vars.insert(v).second&&names.insert(v.symbol()).second,"invalid or duplicate synthesis input");
++        }
++        t.validate(query_.result,b);
++        p::require(query_.result.op()==p::Op::Free&&!query_.result.contains_local()&&scalar(query_.result.type())&&!vars.count(query_.result)&&!names.count(query_.result.symbol()),"invalid synthesis result metavariable");
++        t.validate(query_.specification,b);
++        std::set<p::Term> free;
++        for(const auto& a:query_.specification.assumptions)p::collect_free(a,free,b);
++        for(const auto& v:free)p::require(vars.count(v)!=0,"assumption refers to undeclared input or result");
++        free.clear();p::collect_free(query_.specification.conclusion,free,b);
++        p::require(free.count(query_.result)!=0,"synthesis result is unconstrained");
++        for(const auto& v:free)p::require(vars.count(v)||v==query_.result,"undeclared specification variable");
++        std::size_t count=0;
++        for(std::size_t i=0;i<g.nonterminals.size();++i){
++            const auto& n=g.nonterminals[i];b.tick();
++            p::check_name(n.name);t.validate_type(n.type,b);
++            p::require(scalar(n.type)&&ids_.emplace(n.name,i).second,"invalid or duplicate nonterminal");
++            p::bounded(n.productions.size()<=b.limits().nodes-count,"grammar production limit");
++            count+=n.productions.size();
++        }
++        start_=id(g.start);
++        p::require(g.nonterminals[start_].type==query_.result.type(),"start/result sort mismatch");
++        for(const auto& n:g.nonterminals){
++            for(const auto& rule:n.productions){
++                b.tick();p::require(rule.terminal.has_value()!=rule.op.has_value(),"invalid production kind");
++                if(rule.terminal){
++                    const auto& x=*rule.terminal;t.validate(x,b);
++                    p::require(rule.children.empty()&&x.type()==n.type,"terminal sort or shape mismatch");
++                    p::require(x.op()==p::Op::Number||x.op()==p::Op::True||x.op()==p::Op::False||vars.count(x),"terminal must be a scalar literal or declared input");
++                }else{
++                    p::require(supported(*rule.op)&&rule.children.size()>=1&&rule.children.size()<=2,"unsupported grammar operator or arity");
++                    std::vector<p::Term> args;
++                    for(const auto& child:rule.children)args.push_back(scalar_zero(g.nonterminals[id(child)].type));
++                    p::require(p::Term::apply(*rule.op,std::move(args)).type()==n.type,"production result sort mismatch");
++                }
++            }
++        }
++        std::vector<bool> productive(g.nonterminals.size(),false);
++        bool changed=true;
++        while(changed){
++            changed=false;
++            for(std::size_t i=0;i<productive.size();++i)if(!productive[i]){
++                for(const auto& rule:g.nonterminals[i].productions){
++                    b.tick();
++                    if(rule.terminal||std::all_of(rule.children.begin(),rule.children.end(),[&](const auto& c){return productive[id(c)];})){
++                        productive[i]=true;changed=true;break;
++                    }
++                }
++            }
++        }
++        p::require(productive[start_],"unproductive grammar start");
++    }
++    const Query& query()const noexcept{return query_;}
++    std::size_t start()const noexcept{return start_;}
++    std::size_t id(const std::string& n)const{
++        auto i=ids_.find(n);p::require(i!=ids_.end(),"unknown grammar nonterminal");return i->second;
++    }
++    bool contains(const p::Term& term,p::Budget& b)const{
++        using Key=std::pair<std::size_t,p::Term>;
++        std::map<Key,bool> memo;
++        auto derive=[&](auto&& self,std::size_t nt,const p::Term& x,std::size_t depth)->bool{
++            b.tick();b.depth(depth);
++            auto key=std::make_pair(nt,x);
++            auto known=memo.find(key);if(known!=memo.end())return known->second;
++            p::bounded(memo.size()<b.limits().nodes,"grammar membership memo limit");
++            const auto& n=query_.grammar.nonterminals[nt];
++            if(x.type()!=n.type){memo.emplace(key,false);return false;}
++            for(const auto& rule:n.productions){
++                b.tick();
++                if(rule.terminal){if(x==*rule.terminal){memo.emplace(key,true);return true;}continue;}
++                if(x.op()!=*rule.op||x.args().size()!=rule.children.size())continue;
++                bool ok=true;
++                for(std::size_t i=0;i<x.args().size();++i)if(!self(self,id(rule.children[i]),x.args()[i],depth+1)){ok=false;break;}
++                if(ok){memo.emplace(key,true);return true;}
++            }
++            memo.emplace(key,false);return false;
++        };
++        return derive(derive,start_,term,1);
++    }
++    p::Judgment goal(const p::Term& candidate,p::Budget& b)const {
++        p::require(contains(candidate,b),"candidate does not belong to grammar");
++        return {query_.specification.assumptions,
++                p::substitute(query_.specification.conclusion,{{query_.result,candidate}},b)};
++    }
++};
++
++// Candidate counterexamples have exact semantics: all inputs assigned in
++// range, guard true, conclusion false. Solver misreports, opaque constants,
++// unsupported binders and axiomatic theories cannot prune a candidate.
++inline bool valid_values(const std::vector<p::Term>& inputs,const p::Values& values,p::Budget& b){
++    if(inputs.size()!=values.size())return false;
++    for(const auto& v:inputs){
++        b.tick();auto i=values.find(v);if(i==values.end())return false;
++        const auto& x=i->second;const auto k=v.type().kind();
++        if(x.bit_length()>b.limits().bits)return false;
++        if(k==p::Sort::Bool&&x!=p::Integer(0)&&x!=p::Integer(1))return false;
++        if(k==p::Sort::Nat&&x.sign()<0)return false;
++        if(k==p::Sort::BitVector&&(x.sign()<0||x.bit_length()>v.type().width()))return false;
++    }
++    return true;
++}
++inline p::Judgment normalized(const p::Theory& t,const p::Judgment& j,p::Budget& b){
++    p::Judgment result{{},p::normalize(t,j.conclusion,b)};
++    for(const auto& x:j.assumptions)result.assumptions.insert(p::normalize(t,x,b));
++    return result;
++}
++inline bool refutes(const p::Judgment& normalized_goal,const p::Values& values,p::Budget& b){
++    try{
++        for(const auto& a:normalized_goal.assumptions)if(p::evaluate(a,values,b).is_zero())return false;
++        return p::evaluate(normalized_goal.conclusion,values,b).is_zero();
++    }catch(const p::Error& e){
++        if(e.status()==p::Status::Unknown)return false;
++        throw;
++    }
++}
++inline bool verify_counterexample(const p::Theory& t,const Query& query,const p::Term& candidate,
++                                  const p::Values& values,p::Limits limits={}){
++    try{
++        if(t.logic()!=p::Logic::ClassicalHOL||!t.axioms().empty())return false;
++        p::Budget b(limits);CheckedGrammar grammar(query,t,b);
++        auto goal=grammar.goal(candidate,b);t.validate(goal,b);
++        return valid_values(query.inputs,values,b)&&refutes(normalized(t,goal,b),values,b);
++    }catch(const p::Error&){return false;}
++}
++inline bool verify(const p::Theory& t,const Query& query,const p::Term& candidate,
++                   const p::Certificate& cert,const p::Policy& policy={},p::Limits limits={}){
++    try{
++        p::Budget b(limits);CheckedGrammar grammar(query,t,b);
++        return cert.claim==grammar.goal(candidate,b)&&bool(p::Kernel().check(t,cert,policy,limits));
++    }catch(const p::Error&){return false;}
++}
++struct Result {
++    p::Status status=p::Status::Unknown;
++    std::optional<p::Term> candidate;
++    std::optional<p::Certificate> proof;
++    std::vector<p::Values> counterexamples;
++    std::size_t generated=0,attempted=0,pruned=0,verified=0,rejected_models=0;
++    std::string diagnostic;
++};
++inline p::Tactic default_verifier(){
++    return [](const p::Theory& t,const p::Judgment& j,const p::Policy& policy,p::Limits limits)->std::optional<p::Certificate>{
++        std::vector<p::Tactic> solvers{p::auto_tactic(),henpeck::solvers::focused(),p::linarith(),p::bv_decide(),p::finite_tactic()};
++        auto each=limits;each.steps/=solvers.size();
++        for(const auto& tactic:solvers){
++            try{auto c=p::run_tactic(tactic,t,j,policy,each);if(c)return c;}
++            catch(const p::Error& e){if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit&&e.status()!=p::Status::Error)throw;}
++        }
++        return {};
++    };
++}
++inline std::vector<std::vector<p::Integer>> sample_domains(const Query& q,const SearchLimits& search,p::Budget& b){
++    std::vector<std::vector<p::Integer>> domains;
++    for(const auto& v:q.inputs){
++        b.tick();
++        std::set<p::Integer> seen;std::vector<p::Integer> d;
++        auto add=[&](p::Integer x){b.tick();if(x.bit_length()<=b.limits().bits&&seen.insert(x).second)d.push_back(std::move(x));};
++        auto k=v.type().kind();
++        add(p::Integer(0));add(p::Integer(1));
++        if(k==p::Sort::BitVector){
++            auto w=v.type().width();add((p::Integer(1)<<w)-p::Integer(1));
++            if(w<=8)for(std::size_t i=2;i<(std::size_t(1)<<w);++i)add(p::Integer(static_cast<std::int64_t>(i)));
++        }else if(k==p::Sort::Int||k==p::Sort::Nat)
++            for(auto n:search.integer_samples)if(k!=p::Sort::Nat||n>=0)add(p::Integer(n));
++        domains.push_back(std::move(d));
++    }
++    return domains;
++}
++inline std::optional<p::Values> sample_counterexample(const p::Judgment& goal,const Query& q,
++                                                const std::vector<std::vector<p::Integer>>& domains,
++                                                std::size_t limit,p::Budget& b){
++    std::vector<std::size_t> digits(domains.size());
++    for(std::size_t tested=0;tested<limit;++tested){
++        b.tick();
++        p::Values values;
++        for(std::size_t i=0;i<digits.size();++i)values.emplace(q.inputs[i],domains[i][digits[i]]);
++        if(refutes(goal,values,b))return values;
++        bool carry=true;
++        for(std::size_t i=0;i<digits.size()&&carry;++i){
++            if(++digits[i]==domains[i].size())digits[i]=0;else carry=false;
++        }
++        if(carry)break;
++    }
++    return {};
++}
++
++// An external SAT/SMT model producer is optional and untrusted: the
++// returned valuation is checked on the original goal before it may prune.
++using CounterexampleOracle=std::function<std::optional<p::Values>(
++    const p::Theory&,const p::Judgment&,const std::vector<p::Term>&,p::Limits)>;
++
++// Bounded grammar enumeration stratified by expression height. Every failed
++// verification can add an exact model to the sample set; future candidates
++// are pruned on those values before solver invocation. Finite or infinite
++// samples never turn into a proof: only a replayed certificate does.
++inline Result cegis(const p::Theory& t,const Query& input,SearchLimits search={},
++                    p::Tactic verifier=default_verifier(),p::Policy policy={},p::Limits limits={},
++                    CounterexampleOracle oracle={}){
++    Result out;
++    try{
++        p::require(bool(verifier),"missing synthesis verifier");
++        p::bounded(search.depth>0&&search.depth<=std::min<std::size_t>(32,limits.depth)&&
++            search.terms>0&&search.terms<=std::min<std::size_t>(limits.nodes,100000)&&search.attempts>0&&search.attempts<=std::min<std::size_t>(limits.steps,10000000)&&
++            search.verifications>0&&search.verifications<=std::min<std::size_t>(limits.nodes,100000)&&
++            search.sample_assignments>0&&search.sample_assignments<=limits.assignments&&
++            search.integer_samples.size()<=1024,"synthesis search limits");
++        p::Budget b(limits);CheckedGrammar grammar(input,t,b);
++        const auto& q=grammar.query();const auto n=q.grammar.nonterminals.size();
++        std::vector<std::vector<p::Term>> terms(n);std::vector<std::set<p::Term>> seen(n);
++        auto domains=sample_domains(q,search,b);
++        const bool models=t.logic()==p::Logic::ClassicalHOL&&t.axioms().empty();
++        auto each=limits;each.steps=limits.steps/((oracle?3:2)*search.verifications+2);
++        // Keep enough budget for real verification; a zero step allowance
++        // is not a trusted failure or success.
++        p::bounded(each.steps>0,"synthesis verifier step budget");
++        std::size_t term_bytes=0;
++        auto add=[&](std::size_t nt,const p::Term& term)->bool{
++            b.tick();
++            if(seen[nt].count(term))return false;
++            p::bounded(out.generated<search.terms,"synthesis term limit");
++            p::bounded(term.key().size()<=limits.bytes-term_bytes,"synthesis term byte limit");term_bytes+=term.key().size();
++            ++out.generated;seen[nt].insert(term);terms[nt].push_back(term);
++            if(nt!=grammar.start())return false;
++            auto goal=grammar.goal(term,b);
++            if(models){
++                auto normal=normalized(t,goal,b);
++                for(const auto& c:out.counterexamples)if(refutes(normal,c,b)){++out.pruned;return false;}
++                auto c=sample_counterexample(normal,q,domains,search.sample_assignments,b);
++                if(c){
++                    // Independent public checker reconstructs exact grammar,
++                    // goal and complete range-valid input valuation.
++                    p::require(verify_counterexample(t,q,term,*c,limits),"synthesis counterexample replay failed");
++                    if(out.counterexamples.size()<limits.assignments)out.counterexamples.push_back(std::move(*c));
++                    ++out.pruned;return false;
++                }
++            }
++            p::bounded(out.verified<search.verifications,"synthesis verification limit");
++            ++out.verified;b.tick(each.steps);
++            if(models&&oracle){
++                try{
++                    b.tick(each.steps);
++                    auto witness=oracle(t,goal,q.inputs,each);
++                    if(witness){
++                        if(verify_counterexample(t,q,term,*witness,limits)){
++                            if(out.counterexamples.size()<limits.assignments)out.counterexamples.push_back(std::move(*witness));
++                            ++out.pruned;return false;
++                        }
++                        ++out.rejected_models;
++                    }
++                }catch(const p::Error& e){
++                    if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit)throw;
++                }
++            }
++            if(models&&std::all_of(q.inputs.begin(),q.inputs.end(),[](const auto& v){
++                return v.type().kind()==p::Sort::Bool||v.type().kind()==p::Sort::BitVector;
++            })){
++                // Complete finite oracle where budget permits; the witness is
++                // still reconstructed and independently checked. A missing
++                // input (unused in the formula) can be assigned zero.
++                try{
++                    b.tick(each.steps);p::Budget fb(each);
++                    auto finite=p::finite_decide(t,goal,fb);
++                    if(finite.status==p::Status::Counterexample){
++                        auto witness=std::move(finite.witness);
++                        for(const auto& v:q.inputs)witness.emplace(v,p::Integer(0));
++                        if(verify_counterexample(t,q,term,witness,limits)){
++                            if(out.counterexamples.size()<limits.assignments)out.counterexamples.push_back(std::move(witness));
++                            ++out.pruned;return false;
++                        }
++                    }
++                }catch(const p::Error& e){
++                    if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit&&e.status()!=p::Status::Error)throw;
++                }
++            }
++            std::optional<p::Certificate> result;
++            try {result=p::run_tactic(verifier,t,goal,policy,each);}
++            catch(const p::Error& e){
++                if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit)throw;
++            }
++            if(!result)return false;
++            p::require(verify(t,q,term,*result,policy,limits),"synthesis proof replay failed");
++            auto checked=p::Kernel().check(t,*result,policy,limits);
++            p::require(bool(checked),"synthesis final kernel replay failed");
++            out.status=checked.theorem->status();out.candidate=term;out.proof=std::move(result);
++            return true;
++        };
++        for(std::size_t nt=0;nt<n;++nt)
++            for(const auto& rule:q.grammar.nonterminals[nt].productions)
++                if(rule.terminal&&add(nt,*rule.terminal))return out;
++        for(std::size_t depth=2;depth<=search.depth;++depth){
++            std::vector<std::size_t> counts;
++            for(const auto& ts:terms)counts.push_back(ts.size());
++            auto prior=out.generated;
++            for(std::size_t nt=0;nt<n;++nt){
++                for(const auto& rule:q.grammar.nonterminals[nt].productions){
++                    b.tick();if(!rule.op)continue;
++                    const auto a=grammar.id(rule.children[0]);
++                    const bool binary=rule.children.size()==2;
++                    const auto c=binary?grammar.id(rule.children[1]):a;
++                    for(std::size_t i=0;i<counts[a];++i)for(std::size_t j=0;j<(binary?counts[c]:1);++j){
++                        b.tick();p::bounded(out.attempted<search.attempts,"synthesis production application limit");++out.attempted;
++                        auto h=terms[a][i].depth();
++                        if(binary)h=std::max(h,terms[c][j].depth());
++                        if(h+1!=depth)continue;
++                        // Copy arguments before adding terms to potentially
++                        // reallocated vectors.
++                        auto x=terms[a][i];
++                        auto term=binary?p::binary(*rule.op,x,terms[c][j]):p::unary(*rule.op,x);
++                        if(add(nt,term))return out;
++                    }
++                }
++            }
++            if(out.generated==prior)break;
++        }
++        out.status=p::Status::Unknown;out.diagnostic="no checked candidate in bounded grammar search";return out;
++    }catch(const p::Error& e){out.status=e.status();out.diagnostic=e.what();return out;}
++    catch(const std::bad_alloc&){out.status=p::Status::ResourceLimit;out.diagnostic="allocation failure";return out;}
++    catch(const std::exception& e){out.status=p::Status::Error;out.diagnostic=e.what();return out;}
++}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/Synthesis/test.cpp b/cornerstone/Henpeck/Algorithms/Synthesis/test.cpp
+new file mode 100644
+index 0000000..e799ddd
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Synthesis/test.cpp
+@@ -0,0 +1,111 @@
++#include "GrammarText.hpp"
++#include "DSLGen.hpp"
++#include <iostream>
++
++namespace s=henpeck::algorithms::synthesis;
++namespace p=Firestone::proof;
++namespace hp=henpeck::plugins;
++static int checks=0;
++static void check(bool b,const char* why){++checks;if(!b)throw std::runtime_error(why);}
++template<class F>static void reject(F f,const char* why){
++    bool bad=false;try{f();}catch(const p::Error&){bad=true;}check(bad,why);
++}
++static p::Term num(std::int64_t n){return p::Term::number(p::Integer(n));}
++static void int_synth(){
++    p::Theory theory;
++    auto x=p::Term::free("x",p::Type::integer());
++    auto y=p::Term::free("y",p::Type::integer());
++    auto r=p::Term::free("result",p::Type::integer());
++    auto desired=p::binary(p::Op::Add,x,y);
++    s::Query q{s::parse_grammar("((I Int (0 x y (+ I I))))",{x,y}),{x,y},r,{{},p::equal(r,desired)}};
++    auto result=s::cegis(theory,q);
++    if(!result.proof)throw std::runtime_error(result.diagnostic);
++    check(result.status==p::Status::Checked&&result.candidate.has_value(),"integer synthesis");
++    check(s::verify(theory,q,*result.candidate,*result.proof),"integer proof replay");
++    check(result.pruned>=3&&!result.counterexamples.empty()&&result.verified>=1,"CEGIS pruning");
++    check(!s::verify(theory,q,p::binary(p::Op::Sub,x,y),*result.proof),"out-of-grammar substitution");
++    check(!s::verify(theory,q,x,*result.proof),"wrong candidate certificate");
++    check(!s::verify(theory,q,*result.candidate,p::certificate(theory,{{p::Rule::Truth}},0,{{},p::Term::truth(true)})),"wrong judgment rejected");
++    bool refutable=false;
++    for(const auto& sample:result.counterexamples)if(s::verify_counterexample(theory,q,num(0),sample))refutable=true;
++    check(refutable,"stored counterexample accepted");
++    p::Values invalid{{x,p::Integer(99)}};
++    check(!s::verify_counterexample(theory,q,num(0),invalid),"incomplete valuation");
++    p::Values satisfying{{x,p::Integer(-1)},{y,p::Integer(1)}};
++    check(!s::verify_counterexample(theory,q,num(0),satisfying),"non-counterexample");
++    hp::Language language{"Calc","expr",{{"expr",p::Type::integer()}},{}};
++    hp::Constructor signature{"Plus","expr",{{"x","Int"},{"y","Int"}},x};
++    auto material=s::materialize(theory,q,result,language,signature);
++    check(hp::DSLGen(material.model).evaluate("Plus(40,2)").value==p::Integer(42),"DSLGen actual generated interpreter");
++    check(material.model.check(material.law).status()==p::Status::Checked,"generated constructor proof replay");
++    auto bad=signature;bad.fields[0].name="other";
++    reject([&]{(void)s::materialize(theory,q,result,language,bad);},"wrong DSL signature");
++    auto impossible=q;impossible.grammar=s::parse_grammar("((I Int (0 x y)))",{x,y});
++    auto fail=s::cegis(theory,impossible);
++    check(!fail.proof&&fail.status==p::Status::Unknown,"finite grammar exhaustion not theorem");
++    auto no_proof=s::cegis(theory,q,{},[](const auto& t,const auto&,const auto&,auto l){
++        return std::optional<p::Certificate>(p::certificate(t,{{p::Rule::Truth}},0,{{},p::Term::truth(true)},l));
++    });
++    check(!no_proof.candidate&&!no_proof.proof&&no_proof.status!=p::Status::Checked,"forged verifier");
++    // A genuine external model outside the deterministic sample domain
++    // must pass independent reconstruction; a forged one must be ignored.
++    s::Query guarded{s::parse_grammar("((I Int (0 x)))",{x}),{x},r,
++        {{p::equal(x,num(42))},p::equal(r,x)}};
++    auto oracle=[&](const auto&,const auto&,const auto&,auto){
++        return std::optional<p::Values>({{x,p::Integer(42)}});
++    };
++    auto guided=s::cegis(theory,guarded,{},s::default_verifier(),{},{},oracle);
++    check(guided.proof.has_value()&&guided.counterexamples.size()==1&&guided.rejected_models==1,
++          "oracle replay or invalid-model rejection");
++    auto forged=[&](const auto&,const auto&,const auto&,auto){
++        return std::optional<p::Values>({{x,p::Integer(0)}});
++    };
++    auto not_pruned=s::cegis(theory,guarded,{},s::default_verifier(),{},{},forged);
++    check(not_pruned.proof.has_value()&&not_pruned.rejected_models>=1&&not_pruned.counterexamples.empty(),
++          "forged oracle model altered result");
++    auto wrongly_scoped=q;wrongly_scoped.specification.assumptions.insert(p::equal(r,num(0)));
++    check(s::cegis(theory,wrongly_scoped).status==p::Status::Error,"guard references result");
++    auto invalid_start=q;invalid_start.grammar.start="Other";
++    check(s::cegis(theory,invalid_start).status==p::Status::Error,"unknown grammar start");
++    auto unproductive=q;unproductive.grammar=s::parse_grammar("((I Int ((+ I I))))",q.inputs);
++    check(s::cegis(theory,unproductive).status==p::Status::Error,"unproductive grammar");
++    auto bad_sort=q;bad_sort.grammar=s::parse_grammar("((I Int ((= I I) x)))",q.inputs);
++    check(s::cegis(theory,bad_sort).status==p::Status::Error,"production sort mismatch");
++    auto limited=s::SearchLimits{};limited.terms=1;
++    check(s::cegis(theory,q,limited).status==p::Status::ResourceLimit,"term budget");
++}
++static void finite_synth(){
++    p::Theory t;
++    auto ty=p::Type::bits(3);
++    auto x=p::Term::free("x",ty),y=p::Term::free("y",ty),r=p::Term::free("r",ty);
++    auto want=p::binary(p::Op::BvXor,x,y);
++    auto grammar=s::parse_grammar("((E (_ BitVec 3) (x y (_ bv0 3) (bvxor E E) (bvand E E))))",{x,y});
++    s::Query q{grammar,{x,y},r,{{},p::equal(r,want)}};
++    auto result=s::cegis(t,q);
++    if(!result.proof)throw p::Error(result.diagnostic);
++    check(s::verify(t,q,*result.candidate,*result.proof),"BV grammar proof");
++    for(std::int64_t a=0;a<8;++a)for(std::int64_t b=0;b<8;++b){
++        p::Budget budget;
++        auto got=p::evaluate(*result.candidate,{{x,p::Integer(a)},{y,p::Integer(b)}},budget);
++        check(got.to_int64()==(a^b),"independent BV witness computation");
++    }
++    check(!s::verify_counterexample(t,q,y,{{x,p::Integer(8)},{y,p::Integer(1)}}),"BV overflow rejected");
++    reject([&]{(void)s::parse_grammar("((E (_ BitVec 3) ((_ bv8 3))))",{x,y});},"invalid literal");
++    // Restricted multi-sort productions: root Bool compares Int terms.
++    auto a=p::Term::free("a",p::Type::integer()),b=p::Term::free("b",p::Type::integer());
++    auto c=p::Term::free("c",p::Type::boolean());
++    auto gr=s::parse_grammar("((P Bool (true false (<= I I))) (I Int (a b)))",{a,b});
++    s::Query compare{gr,{a,b},c,{{},p::equal(c,p::binary(p::Op::Le,a,b))}};
++    auto found=s::cegis(t,compare);
++    check(found.proof.has_value()&&s::verify(t,compare,*found.candidate,*found.proof),"multi-sort grammar synthesis");
++    reject([&]{(void)s::parse_grammar("((E Int (a))) garbage",{a});},"trailing source rejected");
++    reject([&]{(void)s::parse_grammar("((E Int (a));unterminated",{a});},"truncated source rejected");
++    // No false counterexample from an axiomatic theory: even if reflected
++    // values falsify a candidate, the axiom context could exclude them.
++    auto ax=t.with_axiom("A",p::Term::truth(false));
++    check(!s::verify_counterexample(ax,q,x,{{x,p::Integer(0)},{y,p::Integer(1)}}),"axiomatic model not authoritative");
++}
++int main(){
++    try{int_synth();finite_synth();std::cout<<checks<<" synthesis checks passed\n";}
++    catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/Tactics.cpp b/cornerstone/Henpeck/Algorithms/Tactics.cpp
+new file mode 100644
+index 0000000..d01231c
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Tactics.cpp
+@@ -0,0 +1,59 @@
++#include "Tactics.hpp"
++#include "Sequent/Sequent.hpp"
++#include "Resolution/Resolution.hpp"
++#include "Congruence/Congruence.hpp"
++#include "Rewriting/Rewriting.hpp"
++#include "EGraph/EGraph.hpp"
++#include "Induction/Induction.hpp"
++#include "CDCL/CDCL.hpp"
++#include "SMT/SMT.hpp"
++#include "Presburger/Presburger.hpp"
++
++namespace henpeck::algorithms {
++const std::vector<Family>& families(){
++    static const std::vector<Family> catalog{
++        {"Natural deduction","NaturalDeduction/NaturalDeduction.hpp","","FSP1"},
++        {"Focused sequent calculus","Sequent/Sequent.hpp","sequent,sequent_classical","sequent DAG + FSP1"},
++        {"First-order resolution and superposition","Resolution/Resolution.hpp","resolution","clausal derivation + supported FSP1"},
++        {"Higher-order pattern unification","PatternUnification/PatternUnification.hpp","","typed substitutions/equation replay"},
++        {"Congruence closure","Congruence/Congruence.hpp","congruence_closure","FSP1"},
++        {"Term rewriting and completion","Rewriting/Rewriting.hpp","rewrite","FSP1"},
++        {"E-graphs and equality saturation","EGraph/EGraph.hpp","egraph","FSP1"},
++        {"Structural and well-founded induction","Induction/Induction.hpp","nat_induction","FSP1/FHI1 and ranked obligations"},
++        {"CDCL SAT and bit-blasting","CDCL/CDCL.hpp","cdcl,cdcl_bv","RUP/model replay + FSP1"},
++        {"DPLL(T) SMT","SMT/SMT.hpp","dpllt","checked theory lemmas + FSP1"},
++        {"Presburger arithmetic","Presburger/Presburger.hpp","presburger","Cooper/linear/divisibility evidence"},
++        {"Groebner bases","Groebner/Groebner.hpp","","exact polynomial identity and ideal membership"},
++        {"Model checking and IC3/PDR","ModelChecking/ModelChecking.hpp","","finite transition invariant/trace + CTL evidence"},
++        {"Symbolic execution and weakest preconditions","SymbolicExecution/SymbolicExecution.hpp","","path/VC/witness evidence + FSP1"},
++        {"CEGIS and SyGuS-style synthesis","Synthesis/Synthesis.hpp","","grammar candidate/counterexample + FSP1"}
++    };
++    return catalog;
++}
++void register_tactics(Session& session){
++    auto copy=session;
++    sequent::Options classical;classical.classical=true;
++    std::vector<std::pair<std::string,lp::Tactic>> tactics{
++        {"sequent",sequent::tactic()},
++        {"sequent_classical",sequent::tactic(classical)},
++        {"resolution",Henpeck::algorithms::resolution::tactic()},
++        {"congruence_closure",congruence::tactic()},
++        {"rewrite",rewriting::tactic()},
++        {"egraph",egraph::tactic()},
++        {"nat_induction",induction::natural()},
++        {"cdcl",cdcl::tactic(false)},
++        {"cdcl_bv",cdcl::tactic(true)},
++        {"dpllt",smt::tactic()},
++        {"presburger",Henpeck::Presburger::tactic()}
++    };
++    solvers::Engine engine;
++    for(const auto& item:tactics){
++        copy.register_tactic(item.first,item.second);
++        engine.add(item.first,item.second);
++    }
++    copy.register_tactic("algorithm_solve",[engine=std::move(engine)](const lp::Theory& t,const lp::Judgment& j,const lp::Policy& p,lp::Limits l){
++        return engine.solve(t,j,p,l).certificate;
++    });
++    session=std::move(copy);
++}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/Tactics.hpp b/cornerstone/Henpeck/Algorithms/Tactics.hpp
+new file mode 100644
+index 0000000..9b37fa2
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Tactics.hpp
+@@ -0,0 +1,16 @@
++#pragma once
++#include "../Core/Session.hpp"
++namespace henpeck::algorithms {
++// Link Henpeck::algorithms for this compiled registry. It leaves the old
++// tactic names untouched; caller can add all new named algorithms in one
++// transaction. Structured checkers (Groebner, model checking etc.) are
++// deliberately not disguised as single-judgment HOL tactics.
++struct Family {
++    const char* name;
++    const char* header;
++    const char* tactics;
++    const char* evidence;
++};
++const std::vector<Family>& families();
++void register_tactics(Session& session);
++}
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+index f3e62d3..47d05e5 100644
+--- a/cornerstone/Henpeck/CLI/Main.cpp
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -1,4 +1,5 @@
+ #include "Frontend/Frontend.hpp"
++#include "Algorithms/Tactics.hpp"
+ #include "Frontend/Dependent.hpp"
+ #include "Frontend/Language.hpp"
+ #include "Plugins/QuoinTeX/Constructive.hpp"
+@@ -84,6 +85,7 @@ int main(int argc,char** argv){
+         if(command=="check"){
+             if(files.empty())throw std::runtime_error("no source modules");
+             henpeck::Session session(logic,policy,limits);
++            henpeck::algorithms::register_tactics(session);
+             for(const auto& ext:extensions){
+                 auto registry=std::make_shared<Henpeck::sdk::Registry>();
+                 std::string provider=ext.name;
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+index 2938d21..ab8b516 100644
+--- a/cornerstone/Henpeck/CMakeLists.txt
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -29,7 +29,7 @@ if(HENPECK_QUOINTEX_TEST)
+   find_package(Quoinstone CONFIG REQUIRED)
+ endif()
+ add_executable(henpeck CLI/Main.cpp)
+-target_link_libraries(henpeck PRIVATE Henpeck::henpeck Henpeck::extension_sdk)
++target_link_libraries(henpeck PRIVATE Henpeck::algorithms Henpeck::extension_sdk)
+ hp_warnings(henpeck)
+ if(TARGET Henpeck::extension_ccamr)
+   target_link_libraries(henpeck PRIVATE Henpeck::extension_ccamr)
+@@ -42,10 +42,15 @@ endif()
+ add_library(henpeck_embedding SHARED SDK/Embedding.cpp)
+ add_library(Henpeck::embedding ALIAS henpeck_embedding)
+ set_target_properties(henpeck_embedding PROPERTIES EXPORT_NAME embedding VERSION ${PROJECT_VERSION} SOVERSION 1 WINDOWS_EXPORT_ALL_SYMBOLS ON)
+-target_link_libraries(henpeck_embedding PUBLIC Henpeck::henpeck)
++target_link_libraries(henpeck_embedding PUBLIC Henpeck::henpeck PRIVATE Henpeck::algorithms)
+ hp_warnings(henpeck_embedding)
+ 
+ if(BUILD_TESTING)
++  add_executable(hp_test_algorithm_registry Tests/algorithm_registry.cpp)
++  target_link_libraries(hp_test_algorithm_registry PRIVATE Henpeck::algorithms)
++  hp_warnings(hp_test_algorithm_registry)
++  add_test(NAME henpeck.algorithm_registry COMMAND hp_test_algorithm_registry "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
++  add_test(NAME henpeck.algorithm_cli COMMAND henpeck check "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   foreach(suite IN ITEMS session frontend dependent language extensions malformed)
+     add_executable(hp_test_${suite} Tests/${suite}.cpp)
+     target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
+@@ -128,7 +133,7 @@ endif()
+ 
+ # Self-contained installed headers: the shared LibProof/BigInt headers are
+ # vendored from this exact Libstone checkout, not a divergent kernel.
+-install(TARGETS henpeck_core henpeck_embedding EXPORT HenpeckTargets
++install(TARGETS henpeck_core henpeck_algorithms henpeck_embedding EXPORT HenpeckTargets
+   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+ install(TARGETS henpeck chicken-replay RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+diff --git a/cornerstone/Henpeck/README.md b/cornerstone/Henpeck/README.md
+index 2d08a83..4baab3b 100644
+--- a/cornerstone/Henpeck/README.md
++++ b/cornerstone/Henpeck/README.md
+@@ -203,6 +203,20 @@ Host-authorized native callbacks and tool executables are trusted code;
+ a certificate check is not process memory isolation. Use OS isolation
+ for untrusted native modules and hostile external tools.
+ 
++## Extended mechanical logic algorithms
++
++The [algorithm layer](Algorithms/README.md) provides 15 independently
++testable families, with explicit domain-specific evidence or LibProof
++certificate replay. The CLI and C embedding host register the additional
++proof-producing tactics and a bounded portfolio. C++ consumers link
++`Henpeck::algorithms` for registration; individual headers are also
++available through `Henpeck::henpeck`.
++
++```sh
++build/henpeck/henpeck check cornerstone/Henpeck/Stdlib/Algorithms.hen
++ctest --test-dir build/henpeck -R henpeck.algorithm --output-on-failure
++```
++
+ ## Foundations and guarantees
+ 
+ `FSP1` is a checked HOL proof DAG pinned to its exact `FST` theory.
+@@ -217,8 +231,12 @@ of the trusted computing base.
+ See [Solvers](Solvers/README.md), [Logics](Logics/README.md),
+ [Inductives](Inductives/README.md), [Extraction](Extraction/README.md)
+ and [ChickenML](ChickenML/README.md) for exact supported profiles.
+-General higher-order unification, arbitrary dependent inductive families,
+-well-founded general recursion, coinduction, complete FOL/SMT, general
+-superposition, Gröbner bases, IC3/PDR, unbounded synthesis, and full
+-SML '97 execution remain outside the implemented profiles. Unsupported
++The new algorithm layer supplies bounded, explicit implementations of
++superposition, pattern unification, well-founded ranked induction,
++Presburger/Gröbner, CDCL, DPLL(T), IC3/PDR and grammar-guided synthesis.
++Unrestricted higher-order unification, arbitrary dependent inductive
++families, well-founded general recursion, coinduction, complete FOL/SMT,
++unbounded synthesis, and full SML '97 execution remain outside the
++implemented profiles. The separate algebraic and transition-system
++certificate formats are not automatically HOL theorem formats. Unsupported
+ or unproved work must remain explicit rather than become a trusted theorem.
+diff --git a/cornerstone/Henpeck/SDK/Embedding.cpp b/cornerstone/Henpeck/SDK/Embedding.cpp
+index 34413cb..1c22748 100644
+--- a/cornerstone/Henpeck/SDK/Embedding.cpp
++++ b/cornerstone/Henpeck/SDK/Embedding.cpp
+@@ -1,12 +1,18 @@
+ #include "Henpeck.h"
+ #include "Embedding.hpp"
++#include "../Algorithms/Tactics.hpp"
+ 
++static henpeck::Session embedding_session(bool classical){
++    henpeck::Session session(classical?henpeck::lp::Logic::ClassicalHOL:henpeck::lp::Logic::IntuitionisticHOL,
++                             henpeck::lp::Policy{{},classical});
++    henpeck::algorithms::register_tactics(session);
++    return session;
++}
+ struct henpeck_workspace {
+     henpeck::Workspace workspace;
+     std::string error;
+     explicit henpeck_workspace(bool classical)
+-        :workspace(henpeck::Session(classical?henpeck::lp::Logic::ClassicalHOL:henpeck::lp::Logic::IntuitionisticHOL,
+-                                    henpeck::lp::Policy{{},classical})){}
++        : workspace(embedding_session(classical)){}
+ };
+ namespace {
+ henpeck_result report(henpeck_workspace* w,const char* text,
+diff --git a/cornerstone/Henpeck/SDK/Henpeck.hpp b/cornerstone/Henpeck/SDK/Henpeck.hpp
+index 8668839..df9700a 100644
+--- a/cornerstone/Henpeck/SDK/Henpeck.hpp
++++ b/cornerstone/Henpeck/SDK/Henpeck.hpp
+@@ -11,3 +11,5 @@
+ #include "../Plugins/Registry.hpp"
+ #include "../Plugins/QuoinTeX/Constructive.hpp"
+ #include "../ChickenML/Extension.hpp"
++
++#include "../Algorithms/Tactics.hpp"
+diff --git a/cornerstone/Henpeck/Stdlib/Algorithms.hen b/cornerstone/Henpeck/Stdlib/Algorithms.hen
+new file mode 100644
+index 0000000..9ccfca4
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Algorithms.hen
+@@ -0,0 +1,25 @@
++theory Algorithms : HOL {
++    theorem sequent_demo : forall p:Bool, forall q:Bool, (p && q) -> (q && p)
++    proof { sequent; }
++    theorem classical_demo : forall p:Bool, p || !p
++    proof { sequent_classical; }
++    constant P : Bool;
++    theorem resolution_demo : P -> !P -> false
++    proof { intro hp; intro hn; resolution; }
++    theorem congruence_demo : forall f:(Int -> Int), forall x:Int, forall y:Int, x=y -> f(x)=f(y)
++    proof { intro f; intro x; intro y; intro h; congruence_closure; }
++    theorem rewrite_demo : forall f:(Int -> Int), (forall x:Int, f(x)=x) -> f(7)=7
++    proof { intro f; intro h; rewrite; }
++    theorem egraph_demo : forall f:(Int -> Int), (forall x:Int, f(x)=x) -> f(f(1))=1
++    proof { intro f; intro h; egraph; }
++    theorem induction_demo : forall n:Nat, n=n
++    proof { nat_induction; }
++    theorem cdcl_demo : forall p:Bool, p -> p
++    proof { intro p; cdcl; }
++    theorem bitblast_demo : forall x:BV8, x*2=shl(x,1)
++    proof { intro x; cdcl_bv; }
++    theorem smt_demo : forall x:Int, x<=3 -> x<=4
++    proof { intro x; intro h; dpllt; }
++    theorem presburger_demo : forall x:Int, 2*x=1 -> false
++    proof { intro x; intro h; presburger; }
++}
+diff --git a/cornerstone/Henpeck/Tests/algorithm_registry.cpp b/cornerstone/Henpeck/Tests/algorithm_registry.cpp
+new file mode 100644
+index 0000000..53ecb02
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/algorithm_registry.cpp
+@@ -0,0 +1,24 @@
++#include "Algorithms/Algorithms.hpp"
++#include "Frontend/Frontend.hpp"
++#include <iostream>
++#include <fstream>
++int main(int argc,char** argv){
++    using namespace henpeck;
++    if(argc!=2)return 2;
++    if(algorithms::families().size()!=15)return 1;
++    Session s;
++    algorithms::register_tactics(s);
++    auto previous=s.revision();
++    bool rejected=false;
++    try{algorithms::register_tactics(s);}catch(const lp::Error&){rejected=true;}
++    if(!rejected||s.revision()!=previous)return 1;
++    std::ifstream in(argv[1]);
++    if(!in)return 2;
++    std::string source{std::istreambuf_iterator<char>(in),{}};
++    Workspace w(std::move(s));
++    try{w.load(source);}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
++    if(w.session().proofs().size()!=11)return 1;
++    for(const auto& proof:w.session().proofs())
++        if(!lp::Kernel().check(proof.second.theory,proof.second.certificate))return 1;
++    std::cout<<"all 11 registered tactic entrypoints independently replayed\n";
++}

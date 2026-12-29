@@ -1,0 +1,576 @@
+From 2051690cd761b27dcf326450fb4e6c8b85ef318c Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 16:32:25 +0200
+Subject: [PATCH 03/15] Henpeck: implement typed first-order resolution and
+ superposition replay
+
+---
+ .../Henpeck/Algorithms/Resolution/README.md   |  82 ++++
+ .../Algorithms/Resolution/Resolution.hpp      | 378 ++++++++++++++++++
+ .../Henpeck/Algorithms/Resolution/test.cpp    |  83 ++++
+ 3 files changed, 543 insertions(+)
+ create mode 100644 cornerstone/Henpeck/Algorithms/Resolution/README.md
+ create mode 100644 cornerstone/Henpeck/Algorithms/Resolution/Resolution.hpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/Resolution/test.cpp
+
+diff --git a/cornerstone/Henpeck/Algorithms/Resolution/README.md b/cornerstone/Henpeck/Algorithms/Resolution/README.md
+new file mode 100644
+index 0000000..bdc9ef5
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Resolution/README.md
+@@ -0,0 +1,82 @@
++# Sorted first-order resolution and superposition
++
++This layer generalizes Henpeck's existing ground first-order solver: variables
++are unified instead of enumerating all ground terms. No new trusted Firestone
++HOL rules are needed.
++
++## Interfaces
++
++`#include <Algorithms/Resolution/Resolution.hpp>`; all APIs live in
++`Henpeck::algorithms::resolution`.
++
++- `Literal`, `Clause`: typed Firestone terms; a clause is a finite
++  disjunction of signed atoms, implicitly universally closed over **all**
++  its free term variables. Empty is false. Atoms are fully applied named
++  predicates or equality between object terms. Object sorts are named,
++  Int, Nat and bitvector (nonfunction, non-Boolean); object terms are
++  variables, numeric literals, constants, or fully applied named functions.
++- `unify`: typed Robinson unification with occurs check and idempotent
++  substitution composition; returns no substitution for a clash.
++- `infer`: reconstruct a selected binary resolution, literal factoring,
++  negative equality resolution, or positive-equality superposition
++  inference. Two parents are always renamed apart, even on self-pairs.
++  Superposition is unrestricted in orientation and literal choice, but
++  rewrites only nonvariable object occurrences using a nonvariable side
++  of the source equation. This is sound paramodulation-style superposition,
++  not a claim of a complete ordered-superposition calculus.
++- `saturate`: deterministic given-clause loop with alpha renaming, literal
++  sorting, duplicate elimination and syntactic tautology deletion. A
++  checked refutation is the only success state. A saturated or exhausted
++  search is not a satisfying model; resource exhaustion is explicit.
++- `replay`: independently reconstructs each inference from its parent
++  indices, literal indices, direction and occurrence path, recomputes
++  the unifier and result, checks scoped typed atoms, limits, and requires
++  a designated empty clause. It never trusts a search-produced consequent.
++  This certificate is for the explicit clause context provided by the caller.
++- `hol_refutation`: lifts a checked clausal refutation to an actual
++  Firestone proof. Uses exact universal closure, typed ForallElim/Intro,
++  EqSubst/Sym/Refl and RUP proof nodes. Kernel replay checks the original
++  canonical clause context. If proof reconstruction exceeds resources,
++  returns no HOL certificate.
++- `tactic()`: a Firestone tactic for universally closed disjunctive
++  HOL assumptions and the false goal; handles redundant literal order,
++  disjunction parenthesization and vacuous quantifiers by actual
++  propositional proof construction. Does not treat free terms in
++  arbitrary HOL contexts as implicitly universally quantified.
++
++Example:
++```cpp
++using namespace Henpeck::algorithms::resolution;
++auto s = p::Type::named("Obj");
++p::Theory theory = p::Theory{}.with_sort("Obj")
++    .with_constant("P",p::Type::arrow(s,p::Type::boolean()))
++    .with_constant("a",s);
++auto pred=p::Term::constant("P",p::Type::arrow(s,p::Type::boolean()));
++auto x=p::Term::free("x",s), a=p::Term::constant("a",s);
++std::vector<Clause> clauses{
++    {{true,p::apply(pred,x)}},
++    {{false,p::apply(pred,a)}}
++};
++auto result=saturate(theory,clauses);
++if(result.certificate){
++    auto evidence=hol_refutation(theory,clauses,*result.certificate);
++    // Admission still requires Kernel().check(theory,*evidence).
++}
++```
++
++Limitations: no unrestricted clausification/Skolemization, existential
++translation, Boolean-valued object arguments, higher-order terms,
++ordered term selection, subsumption, equality factoring with positive
++equalities, full background theories, or completeness guarantee on
++satisfiable inputs. Clausal alpha renaming is deterministic for the
++given variable ordering but not a canonical graph-isomorphism algorithm.
++Search and independent checking are bounded by Firestone limits and local
++clause/literal caps. Only checked HOL certificates authorize theorems.
++
++## Test
++
++```sh
++c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I firestone \
++  cornerstone/Henpeck/Algorithms/Resolution/test.cpp -o /tmp/resolution
++/tmp/resolution
++```
+diff --git a/cornerstone/Henpeck/Algorithms/Resolution/Resolution.hpp b/cornerstone/Henpeck/Algorithms/Resolution/Resolution.hpp
+new file mode 100644
+index 0000000..834cec2
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Resolution/Resolution.hpp
+@@ -0,0 +1,378 @@
++#pragma once
++#include <libproof/LibProof.hpp>
++namespace Henpeck::algorithms::resolution {
++namespace p=Firestone::proof;
++using p::Term; using p::Type; using p::Op; using p::Substitution;
++struct Literal {
++    bool positive;
++    Term atom;
++    friend bool operator==(const Literal& a,const Literal& b){return a.positive==b.positive&&a.atom==b.atom;}
++    friend bool operator<(const Literal& a,const Literal& b){return a.atom==b.atom?a.positive<b.positive:a.atom<b.atom;}
++};
++using Clause=std::vector<Literal>;
++using Position=std::vector<std::size_t>;
++enum class Rule { Input, Resolve, Factor, EqualityResolve, Superpose };
++struct Step {
++    Rule rule=Rule::Input;
++    std::size_t left=0,right=0,i=0,j=0;
++    bool reverse=false;
++    Position position;
++    Clause clause;
++};
++struct Certificate {std::vector<Step> steps;std::size_t root=0;};
++struct Result {
++    p::Status status=p::Status::Unknown;
++    std::optional<Certificate> certificate;
++    std::string detail;
++};
++struct Caps {std::size_t clauses=256,literals=64;};
++
++inline bool object_sort(const Type& t){return t.kind()!=p::Sort::Arrow&&t.kind()!=p::Sort::Bool;}
++inline bool object(const Term& t,p::Budget& b);
++inline bool named_application(const Term& t,p::Budget& b){
++    const Term* head=&t;
++    while(head->op()==Op::Apply){b.tick();if(!object(head->args()[1],b))return false;head=&head->args()[0];}
++    return head->op()==Op::Constant;
++}
++inline bool object(const Term& t,p::Budget& b){
++    b.tick(); b.depth(t.depth());
++    if(!object_sort(t.type())||t.contains_local())return false;
++    return t.op()==Op::Free||t.op()==Op::Number||named_application(t,b);
++}
++inline bool atom(const Term& t,p::Budget& b){
++    b.tick();
++    if(t.type()!=Type::boolean()||t.contains_local())return false;
++    if(t.op()==Op::Equal)return object(t.args()[0],b)&&object(t.args()[1],b);
++    return named_application(t,b);
++}
++inline void validate(const p::Theory& t,const Clause& c,p::Budget& b,Caps caps={}){
++    p::bounded(c.size()<=std::min(caps.literals,b.limits().nodes),"resolution literal limit");
++    std::size_t bytes=0;
++    for(const auto& l:c){b.tick();t.proposition(l.atom,b);p::require(atom(l.atom,b),"unsupported first-order atom");p::bounded(l.atom.key().size()<=b.limits().bytes-bytes,"clause byte limit");bytes+=l.atom.key().size();}
++}
++inline std::set<Term> variables(const Clause& c,p::Budget& b){
++    std::set<Term> vars;for(const auto& l:c)p::collect_free(l.atom,vars,b);return vars;
++}
++inline Clause replace_variables(const Clause& c,const Substitution& s,p::Budget& b){
++    Clause r;for(const auto& l:c)r.push_back({l.positive,p::substitute(l.atom,s,b)});return r;
++}
++inline Clause sorted(Clause c){std::sort(c.begin(),c.end());c.erase(std::unique(c.begin(),c.end()),c.end());return c;}
++struct Canonical {Clause clause;Substitution renaming;};
++inline Canonical canonical(const Clause& c,p::Budget& b){
++    Substitution rho;std::size_t i=0;
++    for(const auto& v:variables(c,b))rho.emplace(v,Term::free("$c"+std::to_string(i++),v.type()));
++    return {sorted(replace_variables(c,rho,b)),std::move(rho)};
++}
++inline bool tautology(const Clause& c){
++    for(std::size_t i=1;i<c.size();++i)if(c[i-1].atom==c[i].atom&&c[i-1].positive!=c[i].positive)return true;
++    return false;
++}
++inline Substitution apart(const Clause& c,char side,p::Budget& b){
++    Substitution r;std::size_t i=0;
++    for(const auto& v:variables(c,b))r.emplace(v,Term::free(std::string("$")+side+std::to_string(i++),v.type()));
++    return r;
++}
++
++// Robinson, with idempotent composition, occurs and sort checks. Only
++// nonfunctional free variables are flexible; all named symbols are rigid.
++inline std::optional<Substitution> unify(Term a,Term z,p::Budget& b){
++    if((!object(a,b)&&!atom(a,b))||(!object(z,b)&&!atom(z,b)))return {};
++    std::vector<std::pair<Term,Term>> todo{{std::move(a),std::move(z)}};
++    Substitution out;
++    while(!todo.empty()){
++        b.tick();p::bounded(todo.size()<=b.limits().nodes,"unification worklist limit");
++        auto pair=todo.back();todo.pop_back();
++        auto x=p::substitute(pair.first,out,b),y=p::substitute(pair.second,out,b);
++        if(x==y)continue;
++        if(x.type()!=y.type())return {};
++        if(y.op()==Op::Free&&x.op()!=Op::Free)std::swap(x,y);
++        if(x.op()==Op::Free){
++            if(!object_sort(x.type())||p::occurs_free(y,x,b))return {};
++            // No lambda or open bound term can enter this sorted fragment.
++            if(!object(y,b))return {};
++            Substitution delta{{x,y}};
++            for(auto& row:out)row.second=p::substitute(row.second,delta,b);
++            out.emplace(x,y);continue;
++        }
++        if(x.op()!=y.op()||x.args().empty()||x.args().size()!=y.args().size()||p::is_binder(x.op()))return {};
++        for(std::size_t k=0;k<x.args().size();++k)todo.emplace_back(x.args()[k],y.args()[k]);
++    }
++    return out;
++}
++inline const Term& at(const Term& t,const Position& pos){
++    const Term* x=&t;for(auto i:pos){p::require(i<x->args().size(),"superposition position out of range");x=&x->args()[i];}return *x;
++}
++inline Term replace(const Term& t,const Position& pos,std::size_t n,const Term& value,p::Budget& b){
++    b.tick();b.depth(n+1);if(n==pos.size()){p::require(t.type()==value.type(),"superposition type mismatch");return value;}
++    auto args=t.args();p::require(pos[n]<args.size(),"superposition position out of range");
++    args[pos[n]]=replace(args[pos[n]],pos,n+1,value,b);return p::rebuild(t,std::move(args));
++}
++inline void positions(const Term& t,Position& path,std::vector<Position>& out,p::Budget& b){
++    b.tick();b.depth(path.size()+1);
++    // Variable positions and partial function heads are excluded.
++    if(!path.empty()&&object_sort(t.type())&&t.op()!=Op::Free){p::bounded(out.size()<b.limits().nodes,"position limit");out.push_back(path);}
++    for(std::size_t i=0;i<t.args().size();++i){path.push_back(i);positions(t.args()[i],path,out,b);path.pop_back();}
++}
++struct Inference {
++    Clause left,right,result;
++    Substitution left_rename,right_rename,mgu,result_rename;
++};
++
++// Checker and searcher share only the local calculus rule implementation.
++// Search output is never trusted: replay computes every consequent anew.
++inline std::optional<Inference> infer(const Step& s,const Clause& lhs,const Clause& rhs,p::Budget& b){
++    b.tick();
++    if(s.rule==Rule::Input||s.i>=lhs.size())return {};
++    const bool binary=s.rule==Rule::Resolve||s.rule==Rule::Superpose;
++    if(!binary&&(s.right!=0||s.reverse||!s.position.empty()))return {};
++    if(s.rule==Rule::Resolve&&(s.reverse||!s.position.empty()))return {};
++    if(binary&&s.j>=rhs.size())return {};
++    Inference d;
++    d.left_rename=apart(lhs,'a',b);d.left=replace_variables(lhs,d.left_rename,b);
++    if(binary){d.right_rename=apart(rhs,'b',b);d.right=replace_variables(rhs,d.right_rename,b);}
++    const auto& a=d.left[s.i];
++    std::optional<Substitution> u;
++    Clause raw;
++    auto append_except=[&](const Clause& c,std::size_t skip){for(std::size_t k=0;k<c.size();++k)if(k!=skip)raw.push_back(c[k]);};
++    switch(s.rule){
++    case Rule::Input:return {};
++    case Rule::Resolve:{
++        const auto& z=d.right[s.j];if(a.positive==z.positive)return {};
++        u=unify(a.atom,z.atom,b);append_except(d.left,s.i);append_except(d.right,s.j);break;
++    }
++    case Rule::Factor:
++        if(s.j>=d.left.size()||s.i==s.j||a.positive!=d.left[s.j].positive)return {};
++        u=unify(a.atom,d.left[s.j].atom,b);append_except(d.left,s.j);break;
++    case Rule::EqualityResolve:
++        if(a.positive||a.atom.op()!=Op::Equal||s.j!=0)return {};
++        u=unify(a.atom.args()[0],a.atom.args()[1],b);append_except(d.left,s.i);break;
++    case Rule::Superpose:{
++        if(!a.positive||a.atom.op()!=Op::Equal||s.position.empty())return {};
++        const auto& z=d.right[s.j];const auto& source=a.atom.args()[s.reverse?1:0];const auto& dest=a.atom.args()[s.reverse?0:1];
++        const auto& sub=at(z.atom,s.position);
++        if(sub.op()==Op::Free||!object_sort(sub.type())||source.op()==Op::Free)return {};
++        u=unify(source,sub,b);
++        if(!u)return {};
++        append_except(d.left,s.i);
++        for(std::size_t k=0;k<d.right.size();++k)raw.push_back(k==s.j?Literal{z.positive,replace(z.atom,s.position,0,dest,b)}:d.right[k]);
++        break;
++    }}
++    if(!u)return {};
++    d.mgu=std::move(*u);
++    auto canon=canonical(replace_variables(raw,d.mgu,b),b);
++    d.result=std::move(canon.clause);d.result_rename=std::move(canon.renaming);
++    return d;
++}
++inline bool replay_impl(const p::Theory& t,const std::vector<Clause>& input,const Certificate& cert,p::Limits limits,Caps caps){
++        p::Budget b(limits);
++        p::bounded(input.size()<=caps.clauses&&cert.steps.size()<=std::min(caps.clauses,limits.nodes),"resolution node limit");
++        if(cert.steps.empty()||cert.root>=cert.steps.size())return false;
++        std::vector<Clause> in;for(const auto& c:input){validate(t,c,b,caps);in.push_back(canonical(c,b).clause);}
++        std::size_t bytes=0;
++        for(std::size_t k=0;k<cert.steps.size();++k){
++            const auto& s=cert.steps[k];validate(t,s.clause,b,caps);
++            p::bounded(s.position.size()<=limits.depth,"superposition path limit");
++            for(const auto& l:s.clause){p::bounded(l.atom.key().size()<=limits.bytes-bytes,"certificate byte limit");bytes+=l.atom.key().size();}
++            if(s.rule==Rule::Input){if(s.left>=in.size()||s.right||s.i||s.j||s.reverse||!s.position.empty()||s.clause!=in[s.left])return false;continue;}
++            if(s.left>=k)return false;
++            const bool binary=s.rule==Rule::Resolve||s.rule==Rule::Superpose;
++            if(binary&&s.right>=k)return false;
++            if(!binary&&s.rule!=Rule::Factor&&s.rule!=Rule::EqualityResolve)return false;
++            auto got=infer(s,cert.steps[s.left].clause,binary?cert.steps[s.right].clause:Clause{},b);
++            if(!got||got->result!=s.clause)return false;
++        }
++        return cert.steps[cert.root].clause.empty();
++}
++inline bool replay(const p::Theory& t,const std::vector<Clause>& input,const Certificate& cert,p::Limits limits={},Caps caps={}){
++    try{return replay_impl(t,input,cert,limits,caps);}catch(const p::Error&){return false;}
++}
++inline Result saturate(const p::Theory& theory,const std::vector<Clause>& input,p::Limits limits={},Caps caps={}){
++    try{
++        p::Budget b(limits);Certificate cert;std::set<Clause> seen;std::size_t bytes=0;
++        p::bounded(input.size()<=caps.clauses,"resolution input count");
++        auto add=[&](Step s){
++            b.tick();validate(theory,s.clause,b,caps);
++            if(tautology(s.clause)||seen.count(s.clause))return false;
++            p::bounded(cert.steps.size()<std::min(caps.clauses,limits.nodes),"resolution saturation clause limit");
++            for(const auto& l:s.clause){p::bounded(l.atom.key().size()<=limits.bytes-bytes,"certificate byte limit");bytes+=l.atom.key().size();}
++            seen.insert(s.clause);cert.steps.push_back(std::move(s));
++            if(cert.steps.back().clause.empty()){cert.root=cert.steps.size()-1;return true;}return false;
++        };
++        auto finish=[&](){p::require(replay_impl(theory,input,cert,limits,caps),"resolution replay failed");return Result{p::Status::Checked,std::move(cert),"clausal refutation replayed"};};
++        for(std::size_t i=0;i<input.size();++i){validate(theory,input[i],b,caps);if(add({Rule::Input,i,0,0,0,false,{},canonical(input[i],b).clause}))return finish();}
++        auto propose=[&](Step s){
++            const auto lhs=cert.steps[s.left].clause;
++            const auto rhs=(s.rule==Rule::Resolve||s.rule==Rule::Superpose)?cert.steps[s.right].clause:Clause{};
++            auto d=infer(s,lhs,rhs,b);
++            if(!d)return false;
++            s.clause=std::move(d->result);return add(std::move(s));
++        };
++        auto pair=[&](std::size_t l,std::size_t r){
++            // Copy parent clauses so insertion cannot invalidate references.
++            auto a=cert.steps[l].clause,z=cert.steps[r].clause;
++            for(std::size_t i=0;i<a.size();++i)for(std::size_t j=0;j<z.size();++j){
++                b.tick();
++                if(a[i].positive!=z[j].positive&&propose({Rule::Resolve,l,r,i,j,false,{},{}}))return true;
++                if(a[i].positive&&a[i].atom.op()==Op::Equal){
++                    std::vector<Position> pp;Position path;positions(z[j].atom,path,pp,b);
++                    for(const auto& pos:pp)for(bool reverse:{false,true})
++                        if(propose({Rule::Superpose,l,r,i,j,reverse,pos,{}}))return true;
++                }
++            }return false;
++        };
++        for(std::size_t n=0;n<cert.steps.size();++n){
++            auto c=cert.steps[n].clause;
++            for(std::size_t i=0;i<c.size();++i){
++                if(!c[i].positive&&c[i].atom.op()==Op::Equal&&propose({Rule::EqualityResolve,n,0,i,0,false,{},{}}))return finish();
++                for(std::size_t j=i+1;j<c.size();++j)if(c[i].positive==c[j].positive&&propose({Rule::Factor,n,0,i,j,false,{},{}}))return finish();
++            }
++            for(std::size_t m=0;m<=n;++m){if(pair(n,m))return finish();if(m!=n&&pair(m,n))return finish();}
++        }
++        return {p::Status::Unknown,{},"saturated supported fragment; not a model"};
++    }catch(const p::Error& e){return {e.status(),{},e.what()};}
++}
++
++inline Term literal_term(const Literal& l){return l.positive?l.atom:p::negate(l.atom);}
++inline Term clause_term(const Clause& c){
++    if(c.empty())return Term::truth(false);
++    auto t=literal_term(c.back());
++    for(std::size_t i=c.size()-1;i>0;--i)t=p::disjunction(literal_term(c[i-1]),t);
++    return t;
++}
++inline Term closure(const Clause& c,p::Budget& b){
++    auto result=clause_term(c);auto vars=variables(c,b);
++    for(auto i=vars.rbegin();i!=vars.rend();++i)result=p::forall(*i,result,b);
++    return result;
++}
++// Independent HOL proof construction from clausal derivations. The
++// certificate's context consists of exactly the supplied canonical universal
++// clauses. General clausification/Skolemization is deliberately not trusted.
++inline std::optional<p::Certificate> hol_refutation(const p::Theory& t,const std::vector<Clause>& input,const Certificate& proof,p::Policy policy={},p::Limits limits={},Caps caps={}){
++    if(!policy.allow_classical||t.logic()!=p::Logic::ClassicalHOL||!replay(t,input,proof,limits,caps))return {};
++    try{
++        p::Budget b(limits);p::ProofBuilder builder;
++        auto add=[&](p::ProofNode n){b.tick();p::bounded(builder.nodes().size()<limits.nodes,"HOL proof node limit");return builder.add(std::move(n));};
++        p::Context context;std::vector<p::ProofId> ids;
++        for(const auto& c:input)context.insert(closure(canonical(c,b).clause,b));
++        for(std::size_t k=0;k<proof.steps.size();++k){
++            const auto& s=proof.steps[k];
++            if(s.rule==Rule::Input){ids.push_back(add({p::Rule::Assume,{}, {closure(s.clause,b)}}));continue;}
++            const bool binary=s.rule==Rule::Resolve||s.rule==Rule::Superpose;
++            const auto &lhs=proof.steps[s.left].clause;
++            const auto rhs=binary?proof.steps[s.right].clause:Clause{};
++            auto d=infer(s,lhs,rhs,b);p::require(bool(d),"HOL inference reconstruction failed");
++            auto transform=[&](const Term& x){return p::substitute(p::substitute(x,d->mgu,b),d->result_rename,b);};
++            auto instantiate_parent=[&](std::size_t parent,const Clause& c,const Substitution& rho){
++                auto id=ids[parent];
++                for(const auto& v:variables(c,b))id=add({p::Rule::ForallElim,{id},{transform(rho.at(v))}});
++                auto c1=replace_variables(c,rho,b);auto c2=replace_variables(replace_variables(c1,d->mgu,b),d->result_rename,b);
++                return std::pair<Term,p::ProofId>{clause_term(c2),id};
++            };
++            std::map<Term,p::ProofId> antecedents;
++            auto l=instantiate_parent(s.left,lhs,d->left_rename);antecedents.emplace(l.first,l.second);
++            if(binary){auto r=instantiate_parent(s.right,rhs,d->right_rename);antecedents.emplace(r.first,r.second);}
++            const auto& selected=d->left[s.i];
++            if(s.rule==Rule::EqualityResolve){
++                auto eq=transform(selected.atom);auto x=eq.args()[0];antecedents.emplace(eq,add({p::Rule::Refl,{}, {x}}));
++            }else if(s.rule==Rule::Superpose){
++                auto eq=transform(selected.atom);auto eq_id=add({p::Rule::Assume,{}, {eq}});
++                if(s.reverse)eq_id=add({p::Rule::Sym,{eq_id}});
++                auto original=transform(literal_term(d->right[s.j]));
++                const auto& source=eq.args()[s.reverse?1:0];
++                const auto& dest=eq.args()[s.reverse?0:1];
++                auto v=p::fresh_variable({{eq,original},original},source.type(),b);
++                auto pos=s.position;if(!d->right[s.j].positive)pos.insert(pos.begin(),0);
++                auto predicate=p::lambda(v,replace(original,pos,0,v,b),b);
++                auto modified=replace(original,pos,0,dest,b);
++                auto ass=add({p::Rule::Assume,{}, {original}});
++                auto result=add({p::Rule::EqSubst,{eq_id,ass},{predicate}});
++                result=add({p::Rule::ImpIntro,{result},{original}});
++                result=add({p::Rule::ImpIntro,{result},{eq}});
++                antecedents.emplace(p::implies(eq,p::implies(original,modified)),result);
++            }
++            p::Judgment j{{},clause_term(s.clause)};
++            for(const auto& q:antecedents)j.assumptions.insert(q.first);
++            auto rup=p::generate_rup(j,b);if(!rup)return {};
++            auto id=add({p::Rule::RUP,{},p::certificate_terms(j),{},std::move(*rup)});
++            for(const auto& q:j.assumptions)id=add({p::Rule::ImpIntro,{id},{q}});
++            for(auto it=j.assumptions.rbegin();it!=j.assumptions.rend();++it)id=add({p::Rule::ImpElim,{id,antecedents.at(*it)}});
++            auto vs=variables(s.clause,b);
++            for(auto it=vs.rbegin();it!=vs.rend();++it)id=add({p::Rule::ForallIntro,{id},{*it}});
++            ids.push_back(id);
++        }
++        auto id=add({p::Rule::Weaken,{ids[proof.root]},std::vector<Term>(context.begin(),context.end())});
++        auto cert=p::compact_certificate(t,builder.nodes(),id,{context,Term::truth(false)},limits);
++        if(!p::Kernel().check(t,cert,policy,limits))return {};
++        return cert;
++    }catch(const p::Error&){return {};}
++}
++
++struct ClosedClause {Clause literals;std::vector<Term> parameters;Term body;};
++inline std::optional<ClosedClause> closed_clause(const Term& formula,p::Budget& b){
++    std::set<Term> free;p::collect_free(formula,free,b);if(!free.empty())return {};
++    auto current=formula;std::vector<Term> vars;
++    while(current.op()==Op::Forall){
++        b.tick();if(!object_sort(current.binder_type()))return {};
++        auto v=Term::free("$src"+std::to_string(vars.size()),current.binder_type());
++        vars.push_back(v);current=p::instantiate(current,v,b);
++    }
++    Clause raw;std::vector<Term> todo{current};
++    while(!todo.empty()){
++        b.tick();auto x=todo.back();todo.pop_back();
++        if(x.op()==Op::Or){todo.push_back(x.args()[1]);todo.push_back(x.args()[0]);continue;}
++        if(x.op()==Op::False)continue;
++        bool positive=x.op()!=Op::Not;
++        if(!positive)x=x.args()[0];
++        if(!atom(x,b))return {};
++        raw.push_back({positive,x});
++    }
++    return ClosedClause{std::move(raw),std::move(vars),current};
++}
++// The public HOL-facing tactic accepts universally closed, disjunctive
++// assumptions and a false goal. Ordinary disjunction order, duplicates,
++// parenthesization and vacuous quantifiers are normalized by checked proofs,
++// not by strengthening the user's hypotheses.
++inline std::optional<p::Certificate> prove_hol(const p::Theory& t,const p::Judgment& goal,const p::Policy& policy,p::Limits limits={},Caps caps={}){
++    if(goal.conclusion.op()!=Op::False||!policy.allow_classical||t.logic()!=p::Logic::ClassicalHOL)return {};
++    try{
++        p::Budget b(limits);t.validate(goal,b);
++        std::vector<Clause> clauses;std::map<Term,p::ProofId> canonical_inputs;p::ProofBuilder builder;
++        auto add=[&](p::ProofNode n){b.tick();p::bounded(builder.nodes().size()<limits.nodes,"HOL proof node limit");return builder.add(std::move(n));};
++        for(const auto& assumption:goal.assumptions){
++            auto parsed=closed_clause(assumption,b);if(!parsed)return {};
++            validate(t,parsed->literals,b,caps);auto canon=canonical(parsed->literals,b);
++            clauses.push_back(parsed->literals);
++            auto proof=add({p::Rule::Assume,{}, {assumption}});
++            auto body=assumption;
++            for(const auto& v:parsed->parameters){
++                auto i=canon.renaming.find(v);
++                auto w=i==canon.renaming.end()?v:i->second;
++                proof=add({p::Rule::ForallElim,{proof},{w}});
++                body=p::instantiate(body,w,b);
++            }
++            p::Judgment j{{body},clause_term(canon.clause)};
++            auto rup=p::generate_rup(j,b);if(!rup)return {};
++            auto id=add({p::Rule::RUP,{},p::certificate_terms(j),{},std::move(*rup)});
++            id=add({p::Rule::ImpIntro,{id},{body}});
++            id=add({p::Rule::ImpElim,{id,proof}});
++            auto vars=variables(canon.clause,b);
++            for(auto i=vars.rbegin();i!=vars.rend();++i)id=add({p::Rule::ForallIntro,{id},{*i}});
++            canonical_inputs.emplace(closure(canon.clause,b),id);
++        }
++        auto r=saturate(t,clauses,limits,caps);if(!r.certificate)return {};
++        auto refutation=hol_refutation(t,clauses,*r.certificate,policy,limits,caps);if(!refutation)return {};
++        const auto offset=builder.nodes().size();
++        for(auto node:refutation->nodes){for(auto& x:node.premises)x+=offset;add(std::move(node));}
++        auto id=offset+refutation->root;
++        for(const auto& a:refutation->claim.assumptions)id=add({p::Rule::ImpIntro,{id},{a}});
++        for(auto i=refutation->claim.assumptions.rbegin();i!=refutation->claim.assumptions.rend();++i)id=add({p::Rule::ImpElim,{id,canonical_inputs.at(*i)}});
++        id=add({p::Rule::Weaken,{id},std::vector<Term>(goal.assumptions.begin(),goal.assumptions.end())});
++        auto cert=p::compact_certificate(t,builder.nodes(),id,goal,limits);
++        if(!p::Kernel().check(t,cert,policy,limits))return {};
++        return cert;
++    }catch(const p::Error&){return {};}
++}
++inline p::Tactic tactic(Caps caps={}){
++    return [caps](const p::Theory& t,const p::Judgment& j,const p::Policy& p,p::Limits l){return prove_hol(t,j,p,l,caps);};
++}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/Resolution/test.cpp b/cornerstone/Henpeck/Algorithms/Resolution/test.cpp
+new file mode 100644
+index 0000000..00d89d0
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Resolution/test.cpp
+@@ -0,0 +1,83 @@
++#include "Resolution.hpp"
++#include <iostream>
++#include <stdexcept>
++#include <random>
++using namespace Henpeck::algorithms::resolution;
++#define CHECK(x) do{if(!(x))throw std::runtime_error("check failed line "+std::to_string(__LINE__));}while(0)
++int main(){
++    auto S=Type::named("S"), B=Type::boolean();
++    p::Theory t=p::Theory{}.with_sort("S").with_constant("a",S).with_constant("b",S)
++        .with_constant("f",Type::arrow(S,S)).with_constant("P",Type::arrow(S,B)).with_constant("Q",Type::arrow(S,B));
++    auto x=Term::free("x",S), y=Term::free("y",S), a=Term::constant("a",S), z=Term::constant("b",S);
++    auto f=[&](Term v){return p::apply(Term::constant("f",Type::arrow(S,S)),v);};
++    auto pred=[&](const std::string& n,Term v){return p::apply(Term::constant(n,Type::arrow(S,B)),v);};
++    p::Budget ub;
++    CHECK(!unify(x,f(x),ub));CHECK(!unify(x,p::integer(1),ub));
++    auto mgu=unify(f(x),f(a),ub);CHECK(mgu&&mgu->at(x)==a);
++    CHECK(!unify(a,z,ub));
++    auto check_proof=[&](const std::vector<Clause>& input){
++        auto r=saturate(t,input);if(!r.certificate)std::cerr<<r.detail<<'\n';
++        CHECK(r.status==p::Status::Checked&&r.certificate);
++        CHECK(replay(t,input,*r.certificate));
++        auto hol=hol_refutation(t,input,*r.certificate);
++        CHECK(hol&&p::Kernel().check(t,*hol));
++        auto forged=*r.certificate;forged.steps[forged.root].i=99999;
++        CHECK(!replay(t,input,forged));
++        return *r.certificate;
++    };
++    auto res=check_proof({{{false,pred("P",x)},{true,pred("Q",f(x))}},{{true,pred("P",a)}},{{false,pred("Q",f(a))}}});
++    CHECK(std::any_of(res.steps.begin(),res.steps.end(),[](const Step& s){return s.rule==Rule::Resolve;}));
++    auto fact=check_proof({{{true,pred("P",x)},{true,pred("P",y)}},{{false,pred("P",a)}}});
++    CHECK(std::any_of(fact.steps.begin(),fact.steps.end(),[](const Step& s){return s.rule==Rule::Factor;}));
++    auto eq=check_proof({{{true,p::equal(f(x),x)}},{{true,pred("P",f(a))}},{{false,pred("P",a)}}});
++    CHECK(std::any_of(eq.steps.begin(),eq.steps.end(),[](const Step& s){return s.rule==Rule::Superpose;}));
++    auto eqr=check_proof({{{false,p::equal(f(x),f(a))}}});
++    CHECK(eqr.steps[eqr.root].rule==Rule::EqualityResolve);
++    // Multi-literal superposition (not merely unconditional rewriting), with
++    // negative predicate target and nested curried applications.
++    auto conditional=check_proof({{{true,p::equal(f(x),x)},{true,pred("Q",a)}},
++                                  {{false,pred("Q",a)}},{{true,pred("P",a)}},{{false,pred("P",f(a))}}});
++    CHECK(std::any_of(conditional.steps.begin(),conditional.steps.end(),[](const Step& s){return s.rule==Rule::Superpose;}));
++    auto satisfiable=saturate(t,{{{true,pred("P",a)}}});
++    CHECK(satisfiable.status==p::Status::Unknown&&!satisfiable.certificate);
++    p::Limits l;l.steps=1;
++    CHECK(saturate(t,{{{true,pred("P",a)}}},l).status==p::Status::ResourceLimit);
++    CHECK(saturate(t,{{{true,p::implies(Term::truth(true),Term::truth(false))}}}).status==p::Status::Error);
++    CHECK(!hol_refutation(t,{{{true,pred("P",a)}},{{false,pred("P",a)}}},res));
++    p::Budget hb;
++    auto universal=p::forall(x,p::disjunction(pred("Q",f(x)),p::negate(pred("P",x))),hb);
++    auto vacuous=p::forall(y,pred("P",a),hb);
++    p::Judgment goal{{universal,vacuous,p::negate(pred("Q",f(a)))},Term::truth(false)};
++    auto direct=tactic()(t,goal,p::Policy{},p::Limits{});
++    CHECK(direct&&p::Kernel().check(t,*direct));
++    CHECK(!tactic()(t,goal,p::Policy{{},false},p::Limits{}));
++    // Independent truth table for generated ground clause sets.
++    p::Theory propositional;
++    std::vector<Term> atoms;
++    for(int i=0;i<3;++i){
++        auto name="r"+std::to_string(i);
++        propositional=propositional.with_constant(name,B);
++        atoms.push_back(Term::constant(name,B));
++    }
++    std::mt19937 gen(2026);
++    for(int sample=0;sample<160;++sample){
++        std::vector<Clause> cs;
++        std::vector<std::vector<std::pair<int,bool>>> oracle;
++        for(unsigned n=0,nmax=1+gen()%7;n<nmax;++n){
++            Clause c;std::vector<std::pair<int,bool>> raw;
++            for(unsigned k=0,kmax=1+gen()%3;k<kmax;++k){
++                int v=int(gen()%3);bool polarity=(gen()%2)!=0;
++                c.push_back({polarity,atoms[static_cast<std::size_t>(v)]});raw.emplace_back(v,polarity);
++            }
++            cs.push_back(c);oracle.push_back(raw);
++        }
++        bool satisfiable=false;
++        for(int assignment=0;assignment<8;++assignment){
++            bool model=true;for(const auto& c:oracle){bool clause=false;for(const auto& l:c)clause|=((assignment&(1<<l.first))!=0)==l.second;model&=clause;}satisfiable|=model;
++        }
++        auto r=saturate(propositional,cs);
++        CHECK((r.status==p::Status::Checked)==!satisfiable);
++        if(r.certificate){CHECK(replay(propositional,cs,*r.certificate));CHECK(hol_refutation(propositional,cs,*r.certificate));}
++    }
++    std::cout<<"resolution, factoring, negative equality, superposition and HOL replay; 160 independent truth-table comparisons passed\n";
++}
