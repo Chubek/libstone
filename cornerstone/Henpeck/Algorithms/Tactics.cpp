@@ -1,5 +1,6 @@
 #include "Tactics.hpp"
 #include "Sequent/Sequent.hpp"
+#include "Sequent/ClassicalLK.hpp"
 #include "Resolution/Resolution.hpp"
 #include "Congruence/Congruence.hpp"
 #include "Rewriting/Rewriting.hpp"
@@ -13,7 +14,7 @@ namespace henpeck::algorithms {
 const std::vector<Family>& families(){
     static const std::vector<Family> catalog{
         {"Natural deduction","NaturalDeduction/NaturalDeduction.hpp","","FSP1"},
-        {"Focused sequent calculus","Sequent/Sequent.hpp","sequent,sequent_classical","sequent DAG + FSP1"},
+        {"Focused sequent calculus","Sequent/Sequent.hpp","sequent,sequent_classical,lk","sequent DAG + FSP1"},
         {"First-order resolution and superposition","Resolution/Resolution.hpp","resolution","clausal derivation + supported FSP1"},
         {"Higher-order pattern unification","PatternUnification/PatternUnification.hpp","","typed substitutions/equation replay"},
         {"Congruence closure","Congruence/Congruence.hpp","congruence_closure","FSP1"},
@@ -36,6 +37,7 @@ void register_tactics(Session& session){
     std::vector<std::pair<std::string,lp::Tactic>> tactics{
         {"sequent",sequent::tactic()},
         {"sequent_classical",sequent::tactic(classical)},
+        {"lk",sequent::lk::tactic()},
         {"resolution",Henpeck::algorithms::resolution::tactic()},
         {"congruence_closure",congruence::tactic()},
         {"rewrite",rewriting::tactic()},

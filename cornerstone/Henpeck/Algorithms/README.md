@@ -33,7 +33,7 @@ judgment, assumptions, foundation and policy.
 ## Use from Henpeck source
 
 The CLI and C workspace host register these additional named tactics:
-`sequent`, `sequent_classical`, `resolution`, `congruence_closure`,
+`sequent`, `sequent_classical`, `lk`, `resolution`, `congruence_closure`,
 `rewrite`, `egraph`, `nat_induction`, `cdcl`, `cdcl_bv`, `dpllt`,
 `presburger`, and the ordered bounded `algorithm_solve` portfolio.
 They coexist with the original `auto`, `solve`, `smt`, etc.
@@ -78,7 +78,7 @@ Registration is transactional, rejecting duplicate names.
 
 Each family has `test.cpp`. CMake discovers them as standalone
 `henpeck.algorithm.*` tests. The integrated registry and CLI tests
-also exercise the 11 individual proof-producing tactics and the portfolio
+also exercise the 12 individual proof-producing tactics and the portfolio
 against the same source fixture and replay the full theorem certificates.
 
 ```sh

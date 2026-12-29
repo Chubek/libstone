@@ -1,6 +1,7 @@
 #pragma once
 #include "NaturalDeduction/NaturalDeduction.hpp"
 #include "Sequent/Sequent.hpp"
+#include "Sequent/ClassicalLK.hpp"
 #include "Resolution/Resolution.hpp"
 #include "PatternUnification/PatternUnification.hpp"
 #include "Congruence/Congruence.hpp"

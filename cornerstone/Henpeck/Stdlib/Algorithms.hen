@@ -3,6 +3,8 @@ theory Algorithms : HOL {
     proof { sequent; }
     theorem classical_demo : forall p:Bool, p || !p
     proof { sequent_classical; }
+    theorem lk_demo : forall p:Bool, forall q:Bool, ((p -> q) -> p) -> p
+    proof { lk; }
     constant P : Bool;
     theorem resolution_demo : P -> !P -> false
     proof { intro hp; intro hn; resolution; }

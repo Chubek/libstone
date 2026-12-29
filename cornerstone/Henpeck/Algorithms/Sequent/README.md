@@ -67,7 +67,8 @@ The `tactic` adapter targets existing LibProof/Henpeck tactic APIs.
 |---|---|
 | Exact sequent replay, including explicit cut | IMPLEMENTED |
 | Focused search with bounded witness enumeration | PARTIAL |
-| Full LK/LJF and mechanized completeness | NOT IMPLEMENTED |
+| Multiple-succedent LK derivations and focused search | IMPLEMENTED |
+| Mechanized focused completeness and full polarized LJF | NOT IMPLEMENTED |
 
 ## Tests
 
@@ -77,3 +78,25 @@ cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
 cmake --build "$build" --target hp_algorithm_naturaldeduction hp_algorithm_sequent --parallel 2
 ctest --test-dir "$build" -R '^henpeck\.algorithm\.(naturaldeduction|sequent)$' --output-on-failure
 ```
+
+## Multiple-succedent classical LK
+
+`ClassicalLK.hpp` implements a set-context LK derivation, with explicit
+weakening and cut, both sides of and/or/implication/negation, truth and
+falsehood, typed quantifier rules, fresh eigenvariables and definitional
+equality on the right. Every node has its exact antecedent and succedent;
+replay reconstructs all premises and rejects dead nodes, forward references,
+wrong principal/witness payloads and leaking eigenvariables.
+
+The compiler maps a sequent to a refutation under the negations of its
+succedent, applies independently checked HOL quantifier rules, and uses
+checked RUP bridges for propositional steps. The exported theorem concludes
+the balanced disjunction of the exact succedent (false for an empty
+succedent). Search eagerly decomposes invertible connectives before focusing
+on witness instantiation, with persistent quantified principals and cycle
+and resource limits. The `lk` source tactic uses a singleton succedent.
+
+This provides executable classical LK with focused scheduling, not an
+unbounded complete proof search or a mechanized focused-completeness
+meta-theorem. IHOL remains on the existing constructive LJ path; classical
+policy is mandatory for LK.

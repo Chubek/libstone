@@ -33,8 +33,8 @@ int main(int argc,char** argv){
     std::string source{std::istreambuf_iterator<char>(in),{}};
     Workspace w(std::move(s));
     try{w.load(source);}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
-    if(w.session().proofs().size()!=12)return 1;
+    if(w.session().proofs().size()!=13)return 1;
     for(const auto& proof:w.session().proofs())
         if(!lp::Kernel().check(proof.second.theory,proof.second.certificate))return 1;
-    std::cout<<"all 11 named algorithms and the portfolio independently replayed\n";
+    std::cout<<"all 12 named algorithms and the portfolio independently replayed\n";
 }
