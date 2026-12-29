@@ -10,8 +10,8 @@ use NeoTMG;
 
 my $usage = <<'END';
 Usage: perl generate.pl SOURCE.neo OUTPUT_DIR [TARGET ...]
-Targets: webidl wit proto3 typescript wasm-types
-With no TARGET, emit webidl, wit, proto3 and typescript.
+Targets: webidl wit proto3 typescript python wasm-types
+With no TARGET, emit webidl, wit, proto3, typescript and python.
 END
 if (@ARGV == 1 && $ARGV[0] eq '--help') {
     print $usage;
@@ -24,8 +24,8 @@ die "source filename must end in .neo\n" unless defined $stem;
 die "output directory must not be empty\n" unless length $out_dir;
 
 my %suffix = (webidl => 'webidl', wit => 'wit', proto3 => 'proto',
-              typescript => 'd.ts', 'wasm-types' => 'wat');
-@targets = qw(webidl wit proto3 typescript) unless @targets;
+              typescript => 'd.ts', python => 'pyi', 'wasm-types' => 'wat');
+@targets = qw(webidl wit proto3 typescript python) unless @targets;
 my %seen;
 for my $target (@targets) {
     die "unknown IDL target '$target'\n$usage" unless exists $suffix{$target};
@@ -34,6 +34,7 @@ for my $target (@targets) {
 
 my $sdk = NeoTMG->new;
 $sdk->load("$FindBin::Bin/../../cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl");
+$sdk->load("$FindBin::Bin/PythonStubs.pl") if $seen{python};
 $sdk->load("$FindBin::Bin/WasmTypes.pl") if $seen{'wasm-types'};
 my $model = $sdk->call(generator => 'idlgen', NeoTMG::read_file($source), {target => 'json'})->{model};
 

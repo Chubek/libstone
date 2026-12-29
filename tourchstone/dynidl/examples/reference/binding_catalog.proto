@@ -18,7 +18,7 @@ message targetAtRequest {
   uint32 index = 1;
 }
 message targetAtResponse {
-  TargetInfo value = 1;
+  .TargetInfo value = 1;
 }
 message acceptsSignatureRequest {
   bytes signature = 1;

@@ -6,6 +6,7 @@ NeoTMG checkout. Run these commands from the repository root:
 
 ```sh
 perl tourchstone/dynidl/generate.pl tourchstone/dynidl/examples/binding_catalog.neo out
+perl tourchstone/dynidl/generate.pl tourchstone/dynidl/examples/binding_catalog.neo out python
 perl tourchstone/dynidl/generate.pl tourchstone/dynidl/examples/core_types.neo out wasm-types
 ```
 
@@ -15,15 +16,24 @@ perl tourchstone/dynidl/generate.pl tourchstone/dynidl/examples/core_types.neo o
 | `wit` | `.wit` | WebAssembly Component Model interfaces, records and functions |
 | `proto3` | `.proto` | Protocol Buffers messages and a service |
 | `typescript` | `.d.ts` | TypeScript declarations |
+| `python` | `.pyi` | Python type stubs |
 | `wasm-types` | `.wat` | Core WebAssembly function type declarations |
 
-With no target arguments the driver emits the first four formats. Explicit
-targets select any subset. Output names use the input basename. The files are
-plain declarations suitable for the target toolchains. See
-[`examples/reference/`](examples/reference/) for the outputs of both commands.
+With no target arguments the driver emits Web IDL, WIT, Protocol Buffers,
+TypeScript and Python declarations. For `binding_catalog.neo`, this includes
+`out/binding_catalog.pyi`. Explicit targets select any subset; `wasm-types`
+is opt-in. Output names use the input basename. See
+[`examples/reference/`](examples/reference/) for the generated declarations.
 The examples describe interfaces; they do not bind or implement native
-Tourchstone functions. The four default formats cover the primitive types,
-records and methods supported by NeoTMG's profiles.
+Tourchstone functions.
+
+The **Python** target represents records as `typing.TypedDict` and the
+interface as a `typing.Protocol`. Integer widths and signedness map to `int`;
+both float widths map to `float`. `bool`, `string` and `bytes` map to `bool`,
+`str` and `bytes`. Record keys retain their source spelling. Class, method
+and parameter names are adjusted when they would conflict with Python syntax
+or names used by the stub. Use the generated `.pyi` alongside a Python module
+or extension that exposes the declared interface.
 
 Use **WIT** for component APIs with strings, records or byte lists. For
 **core WebAssembly**, the `wasm-types` backend emits a WAT module with one
