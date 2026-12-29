@@ -36,6 +36,8 @@ struct Box {
     double italic_correction=0;
     double accent_attachment=0;
     bool has_attachment=false;
+    double ink_bottom=0,ink_top=0;
+    bool has_ink=false;
 };
 using Measure=std::function<Metrics(std::string_view,double,bool)>;
 // Font constants are fractions of one em, in OpenType MathValueRecord order.

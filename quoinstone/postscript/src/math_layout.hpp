@@ -91,8 +91,13 @@ public:
         switch(n.kind){
         case Kind::identifier:case Kind::number:case Kind::oper:case Kind::text:
             return atom(n.text,s,n.kind==Kind::identifier);
-        case Kind::large_operator:
-            return disp?stretch(n.text,s,font.parameters.display_operator_min*s,true):atom(n.text,s,false);
+        case Kind::large_operator:{
+            auto op=disp?stretch(n.text,s,font.parameters.display_operator_min*s,true):atom(n.text,s,false);
+            if(!disp)return op;
+            auto shift=v(1,st)-(op.metrics.ascent-op.metrics.descent)/2;
+            auto italic=op.italic_correction,anchor=op.accent_attachment;bool has=op.has_attachment;
+            place(b,std::move(op),0,shift);b.italic_correction=italic;b.accent_attachment=anchor;b.has_attachment=has;break;
+        }
         case Kind::style:return at(0,{style_level(n.text),false});
         case Kind::style_switch:throw std::runtime_error("orphan math style declaration");
         case Kind::atom_class:case Kind::limits:return at(0,st);
@@ -135,13 +140,20 @@ public:
             auto a=at(0,{st.level,true});
             double thick=std::max(0.,v(47,st)),top=a.metrics.ascent+std::max(0.,v(disp?46:45,st));
             auto r=stretch("√",s,top+thick+a.metrics.descent,true);
-            double x=0;if(n.kind==Kind::root){auto index=at(1,{Style::scriptscript,false});x=index.metrics.width;place(b,std::move(index),0,top*.6);}
-            double rw=r.metrics.width,aw=a.metrics.width,ry=top+thick-r.metrics.ascent;
-            place(b,std::move(r),x,ry);place(b,std::move(a),x+rw,0);b.rules.push_back({x+rw,top,aw,thick});
-            b.metrics.ascent=std::max(b.metrics.ascent,top+thick);break;
+            double ry=top+thick-r.metrics.ascent,rw=r.metrics.width,aw=a.metrics.width,radical_x=0;
+            if(n.kind==Kind::root){
+                auto index=at(1,{Style::scriptscript,false});
+                double before=v(49,st),after=v(50,st),degree_x=std::max(0.,before);
+                radical_x=std::max(0.,degree_x+index.metrics.width+after);
+                double y=ry-r.metrics.descent+(r.metrics.ascent+r.metrics.descent)*std::clamp(font.parameters.radical_degree_raise,0.,1.)+index.metrics.descent;
+                place(b,std::move(index),degree_x,y);
+            }
+            place(b,std::move(r),radical_x,ry);place(b,std::move(a),radical_x+rw,0);
+            b.rules.push_back({std::max(radical_x,radical_x+rw-thick/2),top,aw+thick/2,thick});
+            b.metrics.ascent=std::max(b.metrics.ascent,top+thick+std::max(0.,v(48,st)));break;
         }
         case Kind::fenced:{
-            auto a=at(1,st);double h=std::max(s,a.metrics.ascent+a.metrics.descent),axis=v(1,st),x=0;
+            auto a=at(1,st);double axis=v(1,st),h=std::max(s,2*std::max(a.metrics.ascent-axis,a.metrics.descent+axis)),x=0;
             for(size_t i=0;i<3;++i){
                 if(i==1){double w=a.metrics.width;place(b,std::move(a),x,0);x+=w;continue;}
                 if(n.children[i].text.empty())continue;
@@ -195,14 +207,23 @@ public:
         }
         case Kind::accent:{
             auto a=at(0,{st.level,true});double w=a.metrics.width,asc=a.metrics.ascent,desc=a.metrics.descent;
-            place(b,std::move(a),0,0);
+            double anchor=a.has_attachment?a.accent_attachment:w/2,ic=a.italic_correction;
             if(n.text=="overline"||n.text=="underline"){
+                place(b,std::move(a),0,0);
                 bool under=n.text=="underline";double gap=std::max(0.,v(under?42:39,st)),th=std::max(0.,v(under?43:40,st));
-                double y=under?-desc-gap-th:asc+gap;b.rules.push_back({0,y,w,th});b.metrics.ascent=std::max(b.metrics.ascent,y+th);b.metrics.descent=std::max(b.metrics.descent,-y);
+                double y=under?-desc-gap-th:asc+gap;b.rules.push_back({0,y,w,th});
+                b.metrics.ascent=std::max(b.metrics.ascent,y+th+(under?0:std::max(0.,v(41,st))));
+                b.metrics.descent=std::max(b.metrics.descent,-y+(under?std::max(0.,v(44,st)):0));
             }else{
-                auto text=n.text=="hat"||n.text=="widehat"?"^":n.text=="tilde"||n.text=="widetilde"?"~":n.text=="vec"?"→":n.text=="dot"?"˙":n.text=="ddot"?"¨":"¯";
-                auto mark=n.text=="widehat"||n.text=="widetilde"||n.text=="vec"?stretch(text,s,w,false):atom(text,s,false);
-                double x=(w-mark.metrics.width)/2,y=asc+mark.metrics.descent+s*.05;place(b,std::move(mark),std::max(0.,x),y);
+                auto text=n.text=="hat"||n.text=="widehat"?"̂":n.text=="tilde"||n.text=="widetilde"?"̃":n.text=="vec"?"⃗":n.text=="dot"?"̇":n.text=="ddot"?"̈":"̄";
+                bool wide=n.text=="widehat"||n.text=="widetilde"||n.text=="vec";
+                auto mark=font.stretch?stretch(text,s,wide?w:0,false):atom(text,s,false);
+                double attach=mark.has_attachment?mark.accent_attachment:mark.metrics.width/2;
+                double mark_x=anchor-attach,left=std::min(0.,mark_x);
+                double bottom=mark.has_ink?mark.ink_bottom:-mark.metrics.descent;
+                double y=std::max(0.,asc-v(2,st));y=std::max(y,asc-bottom+s*.015);
+                place(b,std::move(a),-left,0);place(b,std::move(mark),mark_x-left,y);
+                b.accent_attachment=anchor-left;b.has_attachment=true;b.italic_correction=ic;
             }break;
         }
         case Kind::table:{

@@ -71,6 +71,7 @@ q::Node node(const DocumentNode& n,size_t depth){
         }
         return fraction;
     }
+    if(n.kind=="math-accent"){if(n.children.size()!=2)fail(n,"invalid math accent");return {q::Kind::accent,plain_text(n.children[0]),{node(n.children[1],depth+1)}};}
     if(n.kind=="math-style"||n.kind=="math-class"){
         if(n.children.size()!=2)throw std::runtime_error("invalid math modifier arity");
         return {n.kind=="math-style"?q::Kind::style:q::Kind::atom_class,plain_text(n.children[0]),{node(n.children[1],depth+1)}};

@@ -242,6 +242,8 @@ struct Reader {
             return form("math-style-decl",{Syntax::atom(n.substr(0,n.size()-5))});
         if(n=="dfrac"||n=="tfrac")
             return form("math-style",{Syntax::atom(n=="dfrac"?"display":"text"),form("frac",{arg(),arg()})});
+        if(math_depth&&(n=="hat"||n=="widehat"||n=="tilde"||n=="widetilde"||n=="vec"||n=="dot"||n=="ddot"||n=="bar"||n=="overline"||n=="underline"))
+            return form("math-accent",{Syntax::atom(n),arg()});
         if(n=="mathchoice")return form("math-choice",{arg(),arg(),arg(),arg()});
         if(n=="genfrac")return form("math-genfrac",{arg(),arg(),arg(),arg(),arg(),arg()});
         if(n=="dbinom"||n=="tbinom"){
@@ -357,7 +359,7 @@ f::Contract document_contract(){
     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker","drawing"})c[k]={0,0};
     for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
     c["hbox"]={1,1};c["vbox"]={1,1};
-    c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
+    c["math-accent"]={2,2};c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
     return c;
 }
