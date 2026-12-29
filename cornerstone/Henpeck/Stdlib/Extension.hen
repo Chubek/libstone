@@ -1,0 +1,4 @@
+theory Extension : HOL {
+    theorem identity : forall p:Bool, p -> p
+    proof { extension; }
+}

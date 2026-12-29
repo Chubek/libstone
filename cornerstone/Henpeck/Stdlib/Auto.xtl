@@ -1,0 +1,2 @@
+# Proof producer; Xtl is trusted host code, not a sandbox.
+return [henpeck_prove auto]

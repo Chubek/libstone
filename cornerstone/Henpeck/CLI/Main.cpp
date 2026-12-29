@@ -3,6 +3,14 @@
 #include "Frontend/Language.hpp"
 #include "Plugins/QuoinTeX/Constructive.hpp"
 #include "Extraction/Extract.hpp"
+#include "SDK/Embedding.hpp"
+#include "SDK/NativeLoader.hpp"
+#ifdef HENPECK_WITH_CCAMR
+#include "Extensions/CCAMR/LHenpeck.hpp"
+#endif
+#ifdef HENPECK_WITH_XTL
+#include "Extensions/Xtl/LHenpeck.hpp"
+#endif
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -31,6 +39,7 @@ void write_file(const fs::path& path,const std::string& data){
 }
 void help(){
     std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
+                 "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
                  "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
@@ -48,19 +57,52 @@ int main(int argc,char** argv){
         lp::Policy policy;
         lp::Logic logic=lp::Logic::ClassicalHOL;
         std::vector<std::string> files;fs::path output;
+        struct ExtensionSpec { std::string kind,name,path; };
+        std::vector<ExtensionSpec> extensions;
         for(int i=2;i<argc;++i){
             std::string arg=argv[i];
             if(arg=="--intuitionistic"&&command=="check"){logic=lp::Logic::IntuitionisticHOL;policy.allow_classical=false;}
             else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
             else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
             else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex")&&i+1<argc)output=argv[++i];
+            else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl")&&i+2<argc){
+                std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path)});
+            }
             else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
             else files.push_back(arg);
         }
         if(command=="check"){
             if(files.empty())throw std::runtime_error("no source modules");
-            henpeck::Workspace workspace{henpeck::Session(logic,policy,limits)};
+            henpeck::Session session(logic,policy,limits);
+            for(const auto& ext:extensions){
+                auto registry=std::make_shared<Henpeck::sdk::Registry>();
+                std::string provider=ext.name;
+                if(ext.kind=="--native-plugin"){
+#if defined(__unix__) || defined(__APPLE__)
+                    Henpeck::sdk::load_native(*registry,ext.path);
+                    auto names=registry->names(Henpeck::sdk::Role::Prover);
+                    lp::require(names.size()==1,"selected native plugin must provide one prover");
+                    provider=names.front();
+#else
+                    throw lp::Error("native plugin loading unavailable on this host");
+#endif
+                }else if(ext.kind=="--ccamr"){
+#ifdef HENPECK_WITH_CCAMR
+                    Henpeck::sdk::ccamr_adapter::add_script(*registry,provider,HENPECK_PLUGIN_PROVER,read_file(ext.path,limits.bytes));
+#else
+                    throw lp::Error("CCAMR support not built");
+#endif
+                }else{
+#ifdef HENPECK_WITH_XTL
+                    Henpeck::sdk::xtl_adapter::add_trusted_script(*registry,provider,HENPECK_PLUGIN_PROVER,read_file(ext.path,limits.bytes));
+#else
+                    throw lp::Error("Xtl support not built");
+#endif
+                }
+                henpeck::bind_extension(session,registry,provider,ext.name);
+            }
+            henpeck::Workspace workspace{std::move(session)};
             for(const auto& file:files){
                 try{workspace.load(read_file(file,limits.bytes));}
                 catch(const std::exception& e){throw std::runtime_error(file+":"+e.what());}
