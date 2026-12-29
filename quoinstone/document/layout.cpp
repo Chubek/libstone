@@ -60,7 +60,6 @@ void inline_text(Block& b,const DocumentNode& n,Style style,size_t* note_counter
     if(k=="mono")style.mono=true;
     if(k=="math"||k=="displaymath"){
         auto formula=std::make_shared<qm::Formula>(math_formula(n));
-        if(formula->display)style.size*=1.15;
         size_t a=b.text.size();b.text+="\xEF\xBF\xBC";
         b.spans.push_back({a,b.text.size(),style,std::move(formula)});return;
     }
@@ -212,7 +211,7 @@ std::vector<FontPart> font_parts(Fonts& fonts,const Block& b,Span s,const std::s
 }
 Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& lang,const typography::BidiParagraph* paragraph=nullptr){
     Shaped out;if(a==z)return out;
-    for(auto& sp:b.spans)if(sp.b>a&&sp.a<z){if(sp.math)out.line.logical_text+=qm::linear(sp.math->root);else if(sp.glue){if(!sp.kern)out.line.logical_text+=' ';}else if(!sp.drawing)out.line.logical_text+=b.text.substr(std::max(a,sp.a),std::min(z,sp.b)-std::max(a,sp.a));}
+    for(auto& sp:b.spans)if(sp.b>a&&sp.a<z){if(sp.math)out.line.logical_text+=qm::linear(*sp.math);else if(sp.glue){if(!sp.kern)out.line.logical_text+=' ';}else if(!sp.drawing)out.line.logical_text+=b.text.substr(std::max(a,sp.a),std::min(z,sp.b)-std::max(a,sp.a));}
     const auto bidi=paragraph?paragraph->line(a,z-a):
         typography::BidiParagraph(std::string_view(b.text).substr(a,z-a),a).line(a,z-a);
     out.rtl=bidi.rtl;
@@ -234,7 +233,7 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
             if(s.math){
                 if(s.a+3!=s.b)throw std::runtime_error("split math object");
                 auto leaf=[&](std::string_view text,double size,bool italic){Block tmp;auto st=s.style;st.size=size;st.italic=italic;st.under=false;append(tmp,text,st);return shape(fonts,tmp,0,tmp.text.size(),lang);};
-                auto box=qm::typeset(s.math->root,s.style.size,[&](std::string_view text,double size,bool italic){auto l=leaf(text,size,italic);return qm::Metrics{l.width,size*.85,size*.25};});
+                auto box=qm::typeset(*s.math,s.style.size,[&](std::string_view text,double size,bool italic){auto l=leaf(text,size,italic);return qm::Metrics{l.width,size*.85,size*.25};});
                 for(auto& mark:box.text){auto l=leaf(mark.text,mark.size,mark.italic);for(auto& r:l.line.runs){for(auto& g:r.glyphs){g.x+=out.width+mark.x;g.y+=mark.y;}out.line.runs.push_back(std::move(r));}}
                 for(auto& r:box.rules)out.line.rules.push_back({out.width+r.x,r.y,r.width,r.height});
                 out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;continue;

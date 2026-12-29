@@ -235,6 +235,19 @@ struct Reader {
             auto d=nonspace_delimiter();
             return form(n=="left"?"left-fence":"right-fence",{Syntax::atom(d)});
         }
+        if(n=="displaystyle"||n=="textstyle"||n=="scriptstyle"||n=="scriptscriptstyle")
+            return form("math-style-decl",{Syntax::atom(n.substr(0,n.size()-5))});
+        if(n=="dfrac"||n=="tfrac")
+            return form("math-style",{Syntax::atom(n=="dfrac"?"display":"text"),form("frac",{arg(),arg()})});
+        if(n=="mathchoice")return form("math-choice",{arg(),arg(),arg(),arg()});
+        if(n=="limits"||n=="nolimits"||n=="displaylimits")return form("math-limits",{Syntax::atom(n)});
+        if(n=="mathord"||n=="mathop"||n=="mathbin"||n=="mathrel"||n=="mathopen"||n=="mathclose"||n=="mathpunct"||n=="mathinner")
+            return form("math-class",{Syntax::atom(n.substr(4)),arg()});
+        if(n=="operatorname")return form("math-name",{arg()});
+        static const std::map<std::string,std::string> big_ops={{"sum","∑"},{"prod","∏"},{"coprod","∐"},{"int","∫"},{"oint","∮"},{"bigcup","⋃"},{"bigcap","⋂"},{"bigoplus","⨁"},{"bigotimes","⨂"}};
+        if(auto op=big_ops.find(n);op!=big_ops.end())return form("math-large",{Syntax::atom(op->second)});
+        static const std::set<std::string> names={"lim","limsup","liminf","sup","inf","max","min","sin","cos","tan","log","ln","exp","det","gcd"};
+        if(names.count(n))return form("math-name",{Syntax::atom(n)});
         if(n=="quad")return Syntax::atom("  ");
         if(n=="qquad")return Syntax::atom("    ");
         if(n=="ldots"||n=="dots")return Syntax::atom("…");
@@ -321,7 +334,7 @@ f::Contract document_contract(){
     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker","drawing"})c[k]={0,0};
     for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
     c["hbox"]={1,1};c["vbox"]={1,1};
-    c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
+    c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
     return c;
 }

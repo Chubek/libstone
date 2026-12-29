@@ -130,7 +130,7 @@ $(BUILD)/math.o: document/math.cpp include/quoinstone/math.hpp postscript/includ
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/math.cpp -o $@
 
-$(BUILD)/ps-math.o: postscript/src/math.cpp postscript/include/postscript/math.hpp
+$(BUILD)/ps-math.o: postscript/src/math.cpp postscript/src/math_layout.hpp postscript/include/postscript/math.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c postscript/src/math.cpp -o $@
 

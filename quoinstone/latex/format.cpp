@@ -28,10 +28,7 @@ void install(tex::Engine& e){
     // .sty and .cls files use the supported TeX subset, not full LaTeX;
     // package options remain unsupported.
     e.register_package("amsmath",[](tex::Engine& session){
-        // All three fraction commands produce the same semantic fraction;
-        // the renderer does not distinguish display and text math styles.
-        session.define_node("dfrac","frac",2);
-        session.define_node("tfrac","frac",2);
+        // Display and text fraction styles are recognized by the shared math parser.
         session.define("binom",2,[](const Syntax& s,m::ExpansionContext&)->std::optional<Syntax>{
             return Syntax::form("group",{
                 Syntax::form("left-fence",{Syntax::atom("(")}),

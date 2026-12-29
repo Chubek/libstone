@@ -44,6 +44,18 @@ int main() {
         check(mathml(formulas[2]).find("linethickness=\"0\"") != std::string::npos, "stack markup");
         check(mathml(formulas.back()).find("fence=\"true\"") != std::string::npos, "fence markup");
 
+        Formula rich{{Kind::style,"display",{{Kind::subsup,"",{{Kind::limits,"limits",{{Kind::large_operator,"∑",{}}}},two,x}}}},false};
+        auto wire=encode_comments({rich});
+        check(wire.starts_with("%%QuoinMath: 2"),"new nodes use v2");
+        check(mathml(decode_comments(wire).front())==mathml(rich),"v2 roundtrip");
+        check(mathml(rich).find("<munderover>")!=std::string::npos,"limits markup");
+        auto forged=wire;forged[13]='1'; // version 1 cannot carry new discriminants
+        rejects([&]{(void)decode_comments(forged);});
+        rejects([&]{validate({Kind::style,"invalid",{x}});});
+        rejects([&]{validate({Kind::limits,"limits",{x}});});
+        rejects([&]{validate({Kind::space,"nan",{}});});
+        check(fraction_style({Style::display,false},true).cramped,"denominator cramped");
+        check(script_style({Style::text,false},false).level==Style::script,"script transition");
         for (const std::string& bad : {std::string("\xEF\xBF\xBE"), std::string("\xEF\xBF\xBF"),
                                        std::string("\xC0\x80"), std::string("\xED\xA0\x80"),
                                        std::string("\x01", 1)}) {

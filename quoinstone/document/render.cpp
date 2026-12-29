@@ -559,7 +559,7 @@ std::string plain_text(const DocumentNode& n){
     if(k=="text"||k=="ref"||k=="tocentry")return n.text;
     if(k=="label")return {};
     if(k=="break"||k=="pagebreak")return "\n";
-    if(k=="math"||k=="displaymath")return postscript::math::linear(math_formula(n).root);
+    if(k=="math"||k=="displaymath")return postscript::math::linear(math_formula(n));
     if(k=="frac"&&n.children.size()==2)return "("+plain_text(n.children[0])+")/("+plain_text(n.children[1])+")";
     if(k=="href"&&n.children.size()==2)return plain_text(n.children[1]);
     std::string s;for(auto&c:n.children)s+=plain_text(c);
