@@ -53,6 +53,9 @@ void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind p
     case Kind::radical:min=max=1;break;
     case Kind::identifier:case Kind::number:case Kind::oper:case Kind::text:case Kind::large_operator:
         payload=true;if(n.text.empty())throw std::runtime_error("empty math atom");break;
+    case Kind::rule_fraction:min=max=2;payload=true;
+        {double width=0;auto r=std::from_chars(n.text.data(),n.text.data()+n.text.size(),width);
+        if(r.ec!=std::errc{}||r.ptr!=n.text.data()+n.text.size()||!std::isfinite(width)||width<0||width>144)throw std::runtime_error("invalid fraction rule thickness");}break;
     case Kind::style:min=max=1;payload=true;(void)parse_style(n.text);break;
     case Kind::style_switch:payload=true;(void)parse_style(n.text);if(parent!=Kind::row)throw std::runtime_error("orphan math style declaration");break;
     case Kind::atom_class:min=max=1;payload=true;(void)parse_class(n.text);break;
@@ -111,8 +114,8 @@ std::string markup(const Node& n,MathStyle st) {
     case Kind::space:{auto length=std::to_string(mu(n.text)/18)+"em";
         return mu(n.text)<0?"<mpadded width=\""+length+"\"><mrow/></mpadded>":"<mspace width=\""+length+"\"/>";}
     case Kind::choice:return markup(n.children[static_cast<unsigned>(st.level)],st);
-    case Kind::fraction:case Kind::stack:
-        return wrap("mfrac",markup(n.children[0],fraction_style(st,false))+markup(n.children[1],fraction_style(st,true)),n.kind==Kind::stack?" linethickness=\"0\"":"");
+    case Kind::fraction:case Kind::stack:case Kind::rule_fraction:
+        return wrap("mfrac",markup(n.children[0],fraction_style(st,false))+markup(n.children[1],fraction_style(st,true)),n.kind==Kind::stack?" linethickness=\"0\"":n.kind==Kind::rule_fraction?" linethickness=\""+xml(n.text)+"pt\"":"");
     case Kind::radical:return wrap("msqrt",markup(n.children[0],{st.level,true}));
     case Kind::root:return wrap("mroot",markup(n.children[0],{st.level,true})+markup(n.children[1],{Style::scriptscript,false}));
     case Kind::fenced:{
@@ -145,7 +148,7 @@ void pack(std::string& o,const Node& n){o+=char(n.kind);u32(o,n.text.size());o+=
 struct Reader{std::string_view s;size_t i=0,count=0;unsigned version=1;
     unsigned byte(){if(i==s.size())throw std::runtime_error("truncated math record");return static_cast<unsigned char>(s[i++]);}
     size_t num(){size_t n=0;for(int j=0;j<4;++j)n=(n<<8)|byte();if(n>limit)throw std::runtime_error("math record limit");return n;}
-    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::style_switch))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
+    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::rule_fraction))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
 };
 }
 FontParameters FontParameters::defaults(){
@@ -157,14 +160,14 @@ FontParameters FontParameters::defaults(){
     c[39]=.08;c[40]=.045;c[41]=.05;c[42]=.08;c[43]=.045;c[44]=.05;c[45]=.08;c[46]=.12;c[47]=.045;c[48]=.05;
     return p;
 }
-void validate(const Node& n){size_t count=0,bytes=0;validate_impl(n,0,count,bytes,Kind::row);}
+void validate(const Node& n){size_t count=0,bytes=0;validate_impl(n,0,count,bytes,Kind::identifier);}
 AtomClass atom_class(const Node& n) {
     switch(n.kind){
     case Kind::atom_class:return parse_class(n.text);
     case Kind::large_operator:return AtomClass::op;
     case Kind::sub:case Kind::sup:case Kind::subsup:case Kind::style:case Kind::limits:
         {const Node* cur=&n;unsigned depth=0;while(cur->kind==Kind::sub||cur->kind==Kind::sup||cur->kind==Kind::subsup||cur->kind==Kind::style||cur->kind==Kind::limits){if(cur->children.empty()||++depth>128)return AtomClass::ord;cur=&cur->children.front();}return atom_class(*cur);}
-    case Kind::fraction:case Kind::stack:case Kind::fenced:case Kind::table:return AtomClass::inner;
+    case Kind::fraction:case Kind::stack:case Kind::rule_fraction:case Kind::fenced:case Kind::table:return AtomClass::inner;
     case Kind::oper:
         if(one_of(n.text,{"+","-","−","×","·","*","÷","±","∓","∗","∪","∩","⊕","⊗"}))return AtomClass::bin;
         if(one_of(n.text,{"=","<",">","≤","≥","≠","≈","≡","→","←","↔","∈","∉","⊂","⊆","∼","∝"}))return AtomClass::rel;
@@ -180,7 +183,8 @@ MathStyle script_style(MathStyle p,bool sub){return {p.level<=Style::text?Style:
 MathStyle fraction_style(MathStyle p,bool den){return {p.level==Style::display?Style::text:p.level==Style::text?Style::script:Style::scriptscript,den||p.cramped};}
 bool uses_limits(const Node& n,MathStyle st){
     if(n.kind==Kind::limits)return n.text=="limits"||(n.text=="displaylimits"&&st.level==Style::display);
-    if(n.kind==Kind::style||n.kind==Kind::atom_class)return !n.children.empty()&&uses_limits(n.children[0],st);
+    if(n.kind==Kind::style)return !n.children.empty()&&uses_limits(n.children[0],{parse_style(n.text),false});
+    if(n.kind==Kind::atom_class)return atom_class(n)==AtomClass::op&&st.level==Style::display;
     return atom_class(n)==AtomClass::op&&st.level==Style::display&&n.text!="∫"&&n.text!="∮";
 }
 Box typeset(const Node& n,double size,const Measure& measure){return typeset(Formula{n,false},size,measure);}
@@ -203,7 +207,7 @@ std::string linear_impl(const Node& n,MathStyle st) {
     if(n.kind==Kind::accent)return n.text+"("+c(0)+")";
     if(n.children.empty())return n.text;
     switch(n.kind){
-    case Kind::fraction:case Kind::stack:return "("+linear_impl(n.children[0],fraction_style(st,false))+")/("+linear_impl(n.children[1],fraction_style(st,true))+")";
+    case Kind::fraction:case Kind::stack:case Kind::rule_fraction:return "("+linear_impl(n.children[0],fraction_style(st,false))+")/("+linear_impl(n.children[1],fraction_style(st,true))+")";
     case Kind::radical:return "√("+c(0)+")";
     case Kind::root:return "root("+linear_impl(n.children[1],{Style::scriptscript,false})+","+c(0)+")";
     case Kind::sub:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true))+")";

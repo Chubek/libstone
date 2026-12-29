@@ -1,5 +1,7 @@
 #include <quoinstone/math.hpp>
 #include <stdexcept>
+#include "tex_layout.hpp"
+#include <charconv>
 namespace quoinstone::document {
 namespace q=postscript::math;
 namespace {
@@ -46,6 +48,29 @@ q::Node node(const DocumentNode& n,size_t depth){
     if(n.kind=="text"){if(!n.children.empty())throw std::runtime_error("math text has children");std::vector<q::Node> a;chars(a,n.text);return a.size()==1?std::move(a[0]):make(q::Kind::row,std::move(a));}
     if(n.kind=="mathtext"){if(n.children.size()!=1)throw std::runtime_error("math text requires one argument");auto value=atom(q::Kind::text,plain_text(n));q::validate(value);return value;}
     if(n.kind=="math-space"){if(n.children.size()!=1)fail(n,"invalid math spacing");return atom(q::Kind::space,plain_text(n.children[0]));}
+    if(n.kind=="math-genfrac"){
+        if(n.children.size()!=6)fail(n,"genfrac requires six arguments");
+        auto field=[&](size_t i){auto text=plain_text(n.children[i]);auto a=text.find_first_not_of(" \t\n\r");return a==text.npos?std::string{}:text.substr(a,text.find_last_not_of(" \t\n\r")-a+1);};
+        auto left=field(0),right=field(1),thickness=field(2),style=field(3);
+        q::Node fraction=make(q::Kind::fraction,{node(n.children[4],depth+1),node(n.children[5],depth+1)});
+        if(!thickness.empty()){
+            auto split=thickness.find_first_not_of("0123456789.+-");
+            if(split==std::string::npos)fail(n,"genfrac rule requires a physical dimension");
+            auto sp=texlayout::dimension(thickness.substr(0,split),thickness.substr(split));
+            if(sp<0)fail(n,"negative fraction rule thickness");
+            fraction.kind=q::Kind::rule_fraction;
+            char buf[64];auto result=std::to_chars(buf,buf+sizeof buf,texlayout::bp(sp));if(result.ec!=std::errc{})fail(n,"invalid rule thickness");
+            fraction.text.assign(buf,result.ptr);
+        }
+        auto delimiter=[&](const std::string& d){if(d.empty()||d==".")return make(q::Kind::row,{});if(d!="("&&d!=")"&&d!="["&&d!="]"&&d!="{"&&d!="}"&&d!="|"&&d!="‖"&&d!="⟨"&&d!="⟩")fail(n,"invalid genfrac delimiter");return atom(q::Kind::oper,d);};
+        if(!left.empty()||!right.empty())fraction=make(q::Kind::fenced,{delimiter(left),std::move(fraction),delimiter(right)});
+        if(!style.empty()){
+            if(style.size()!=1||style[0]<'0'||style[0]>'3')fail(n,"invalid genfrac style");
+            const char* names[]={"display","text","script","scriptscript"};
+            fraction={q::Kind::style,names[style[0]-'0'],{std::move(fraction)}};
+        }
+        return fraction;
+    }
     if(n.kind=="math-style"||n.kind=="math-class"){
         if(n.children.size()!=2)throw std::runtime_error("invalid math modifier arity");
         return {n.kind=="math-style"?q::Kind::style:q::Kind::atom_class,plain_text(n.children[0]),{node(n.children[1],depth+1)}};
@@ -70,10 +95,15 @@ q::Node node(const DocumentNode& n,size_t depth){
 q::Node row(const std::vector<DocumentNode>& children,size_t level){
     if(level>128)throw std::runtime_error("math nesting limit");
     size_t fence_depth=0;
-    for(size_t i=0;i<children.size();++i){if(children[i].kind=="left-fence"){++fence_depth;continue;}if(children[i].kind=="right-fence"){if(!fence_depth)throw std::runtime_error("unmatched right delimiter");--fence_depth;continue;}if(fence_depth||(children[i].kind!="over"&&children[i].kind!="atop"))continue;
+    for(size_t i=0;i<children.size();++i){if(children[i].kind=="left-fence"){++fence_depth;continue;}if(children[i].kind=="right-fence"){if(!fence_depth)throw std::runtime_error("unmatched right delimiter");--fence_depth;continue;}if(fence_depth||(children[i].kind!="over"&&children[i].kind!="atop"&&!children[i].kind.starts_with("math-infix-")))continue;
         std::vector<DocumentNode> a(children.begin(),children.begin()+i),b(children.begin()+i+1,children.end());
-        size_t depth=0;for(auto& c:b){if(c.kind=="left-fence")++depth;else if(c.kind=="right-fence"&&depth)--depth;else if(!depth&&(c.kind=="over"||c.kind=="atop"))throw std::runtime_error("ambiguous generalized fraction");}
-        return make(children[i].kind=="over"?q::Kind::fraction:q::Kind::stack,{row(a,level+1),row(b,level+1)});
+        size_t depth=0;for(auto& c:b){if(c.kind=="left-fence")++depth;else if(c.kind=="right-fence"&&depth)--depth;else if(!depth&&(c.kind=="over"||c.kind=="atop"||c.kind.starts_with("math-infix-")))throw std::runtime_error("ambiguous generalized fraction");}
+        auto f=make(children[i].kind=="over"?q::Kind::fraction:q::Kind::stack,{row(a,level+1),row(b,level+1)});
+        if(children[i].kind.starts_with("math-infix-")){
+            auto k=children[i].kind;
+            return make(q::Kind::fenced,{atom(q::Kind::oper,k=="math-infix-choose"?"(":k=="math-infix-brack"?"[":"{"),std::move(f),atom(q::Kind::oper,k=="math-infix-choose"?")":k=="math-infix-brack"?"]":"}")});
+        }
+        return f;
     }
     std::vector<q::Node> out;
     for(size_t i=0;i<children.size();++i){auto& n=children[i];

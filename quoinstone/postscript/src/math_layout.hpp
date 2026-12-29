@@ -7,6 +7,9 @@
 #include <utility>
 namespace quoinstone::postscript::math::detail {
 inline void place(Box& b,Box child,double x,double y){
+    constexpr size_t limit=262144;
+    if(b.text.size()+b.rules.size()+b.glyphs.size()+child.text.size()+child.rules.size()+child.glyphs.size()>limit)
+        throw std::runtime_error("math mark budget");
     b.metrics.width=std::max(b.metrics.width,x+child.metrics.width);
     b.metrics.ascent=std::max(b.metrics.ascent,y+child.metrics.ascent);
     b.metrics.descent=std::max(b.metrics.descent,child.metrics.descent-y);
@@ -55,7 +58,10 @@ class Builder {
     void check(const Box& box)const{
         auto m=box.metrics;
         if(!valid(m.width)||!valid(m.ascent)||!valid(m.descent)||m.width<0||m.ascent<0||m.descent<0||
-           box.text.size()+box.rules.size()+box.glyphs.size()>262144)throw std::runtime_error("invalid or oversized math box");
+           box.text.size()+box.rules.size()+box.glyphs.size()>262144||!valid(box.italic_correction)||!valid(box.accent_attachment))throw std::runtime_error("invalid or oversized math box");
+        for(const auto& g:box.glyphs)if(!g.id||!valid(g.x)||!valid(g.y)||!valid(g.size)||g.size<=0||!valid(g.advance))throw std::runtime_error("invalid math glyph mark");
+        for(const auto& g:box.text)if(!valid(g.x)||!valid(g.y)||!valid(g.size)||g.size<=0)throw std::runtime_error("invalid math text mark");
+        for(const auto& r:box.rules)if(!valid(r.x)||!valid(r.y)||!valid(r.width)||!valid(r.height)||r.width<0||r.height<0)throw std::runtime_error("invalid math rule mark");
     }
     Box atom(std::string_view text,double s,bool italic)const{
         if(!std::isfinite(s)||s<=0||s>1440)throw std::runtime_error("math glyph size limit");
@@ -93,6 +99,8 @@ public:
         case Kind::choice:return at(static_cast<unsigned>(st.level),st);
         case Kind::space:{double mu=0;std::from_chars(n.text.data(),n.text.data()+n.text.size(),mu);b.metrics.width=std::max(0.,mu*s/18);return b;}
         case Kind::row:{
+            if(n.children.size()==1&&n.children[0].kind!=Kind::space&&n.children[0].kind!=Kind::style_switch)
+                return make(n.children[0],st);
             double x=0,min_x=0;
             for(auto item:row_plan(n,st)){
                 const auto& c=n.children[item.index];double em=size(item.style);
@@ -102,16 +110,23 @@ public:
             }
             if(min_x<0){for(auto& m:b.text)m.x-=min_x;for(auto& m:b.glyphs)m.x-=min_x;for(auto& m:b.rules)m.x-=min_x;b.metrics.width-=min_x;x-=min_x;}
             b.metrics.width=std::max(b.metrics.width,x);
-            // Preserve a single glyph's script and accent attachment metadata.
-            if(n.children.size()==1&&n.children[0].kind!=Kind::space&&n.children[0].kind!=Kind::style_switch)return make(n.children[0],st);
             break;
         }
-        case Kind::fraction:case Kind::stack:{
+        case Kind::fraction:case Kind::stack:case Kind::rule_fraction:{
             auto a=at(0,fraction_style(st,false)),d=at(1,fraction_style(st,true));
             double axis=v(1,st),thick=n.kind==Kind::fraction?std::max(0.,v(34,st)):0;
-            double ay=std::max(v(disp?29:28,st),axis+thick/2+std::max(0.,v(disp?33:32,st))+a.metrics.descent);
-            double dy=-std::max(v(disp?31:30,st),d.metrics.ascent-axis+thick/2+std::max(0.,v(disp?36:35,st)));
-            double w=std::max(a.metrics.width,d.metrics.width)+s*.3,ax=(w-a.metrics.width)/2,dx=(w-d.metrics.width)/2;
+            if(n.kind==Kind::rule_fraction)std::from_chars(n.text.data(),n.text.data()+n.text.size(),thick);
+            double ay,dy;
+            if(thick==0){
+                ay=std::max(v(disp?19:18,st),axis+a.metrics.descent);
+                dy=-std::max(v(disp?21:20,st),d.metrics.ascent-axis);
+                double shortage=std::max(0.,v(disp?23:22,st)-(ay-a.metrics.descent-dy-d.metrics.ascent));
+                ay+=shortage/2;dy-=shortage/2;
+            }else{
+                ay=std::max(v(disp?29:28,st),axis+thick/2+std::max(0.,v(disp?33:32,st))+a.metrics.descent);
+                dy=-std::max(v(disp?31:30,st),d.metrics.ascent-axis+thick/2+std::max(0.,v(disp?36:35,st)));
+            }
+            double w=std::max(a.metrics.width,d.metrics.width)+s*.24,ax=(w-a.metrics.width)/2,dx=(w-d.metrics.width)/2;
             place(b,std::move(a),ax,ay);place(b,std::move(d),dx,dy);b.metrics.width=w;
             if(thick>0){b.rules.push_back({0,axis-thick/2,w,thick});b.metrics.ascent=std::max(b.metrics.ascent,axis+thick/2);b.metrics.descent=std::max(b.metrics.descent,-axis+thick/2);}
             break;
@@ -136,22 +151,46 @@ public:
             }break;
         }
         case Kind::sub:case Kind::sup:case Kind::subsup:{
-            auto a=at(0,st);double asc=a.metrics.ascent,desc=a.metrics.descent,w=a.metrics.width;
+            auto a=at(0,st);double asc=a.metrics.ascent,desc=a.metrics.descent,w=a.metrics.width,ic=a.italic_correction;
             Box sub,sup;bool hs=n.kind!=Kind::sup,hp=n.kind!=Kind::sub;
             if(hs)sub=at(1,script_style(st,true));
             if(hp)sup=at(n.kind==Kind::sup?1:2,script_style(st,false));
             if(uses_limits(n.children[0],st)){
-                double width=std::max({w,sub.metrics.width,sup.metrics.width});
-                place(b,std::move(a),(width-w)/2,0);
-                if(hs){double x=(width-sub.metrics.width)/2,y=-std::max(v(16,st),desc+sub.metrics.ascent+v(15,st));place(b,std::move(sub),x,y);}
-                if(hp){double x=(width-sup.metrics.width)/2,y=std::max(v(15-1,st),asc+sup.metrics.descent+v(14-1,st));place(b,std::move(sup),x,y);}
+                // Italic correction is divided between the upper/lower limits.
+                double sx=(w-sub.metrics.width)/2-ic/2,px=(w-sup.metrics.width)/2+ic/2;
+                double left=std::min({0.,hs?sx:0.,hp?px:0.});
+                place(b,std::move(a),-left,0);
+                if(hs){double y=-std::max(v(17,st),desc+sub.metrics.ascent+std::max(0.,v(16,st)));place(b,std::move(sub),sx-left,y);}
+                if(hp){double y=std::max(v(15,st),asc+sup.metrics.descent+std::max(0.,v(14,st)));place(b,std::move(sup),px-left,y);}
             }else{
-                place(b,std::move(a),0,0);
                 double sy=hs?-std::max({v(4,st),desc+v(6,st),sub.metrics.ascent-v(5,st)}):0;
                 double py=hp?std::max({v(st.cramped?8:7,st),asc-v(10,st),sup.metrics.descent+v(9,st)}):0;
-                if(hs&&hp)sy-=std::max(0.,v(11,st)-(py-sup.metrics.descent-sy-sub.metrics.ascent));
-                if(hs)place(b,std::move(sub),w+s*.05,sy);
-                if(hp)place(b,std::move(sup),w+s*.05,py);
+                if(hs&&hp){
+                    double shortage=std::max(0.,v(11,st)-(py-sup.metrics.descent-sy-sub.metrics.ascent));
+                    double raise=std::min(shortage,std::max(0.,v(12,st)-(py-sup.metrics.descent)));
+                    py+=raise;sy-=shortage-raise;
+                }
+                // Compare both correction heights specified by OpenType MATH.
+                auto kern_at=[&](const Box& box,KernCorner corner,double h){
+                    if(!font.kern||box.glyphs.size()!=1||!box.rules.empty())return 0.;
+                    const auto& g=box.glyphs.front();return font.kern(g.id,g.size,corner,h-g.y);
+                };
+                double sk=0,pk=0;
+                if(hs){
+                    auto c1=kern_at(a,KernCorner::bottom_right,sy+sub.metrics.ascent)+kern_at(sub,KernCorner::top_left,sub.metrics.ascent);
+                    auto c2=kern_at(a,KernCorner::bottom_right,-desc)+kern_at(sub,KernCorner::top_left,-desc-sy);
+                    sk=std::min(c1,c2);
+                }
+                if(hp){
+                    auto c1=kern_at(a,KernCorner::top_right,py-sup.metrics.descent)+kern_at(sup,KernCorner::bottom_left,-sup.metrics.descent);
+                    auto c2=kern_at(a,KernCorner::top_right,asc)+kern_at(sup,KernCorner::bottom_left,asc-py);
+                    pk=std::min(c1,c2);
+                }
+                if(!valid(sk)||!valid(pk)||!valid(ic))throw std::runtime_error("invalid math kerning");
+                place(b,std::move(a),0,0);
+                if(hs)place(b,std::move(sub),std::max(0.,w+sk),sy);
+                if(hp)place(b,std::move(sup),std::max(0.,w+ic+pk),py);
+                b.metrics.width+=std::max(0.,v(13,st));
             }break;
         }
         case Kind::accent:{
