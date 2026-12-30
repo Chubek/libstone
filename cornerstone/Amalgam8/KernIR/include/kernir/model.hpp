@@ -145,6 +145,8 @@ inline bool identifier(std::string_view s) {
     return true;
 }
 void verify(const Module&, Limits = {});
+// Independent semantic contract; does not upgrade or interpret KernIR/1 trees.
+void verify_semantic(const Json&);
 std::string encode(const Module&, Limits = {});
 Module decode(std::string_view, Limits = {});
 std::string encode_binary(const Module&, Limits = {});
