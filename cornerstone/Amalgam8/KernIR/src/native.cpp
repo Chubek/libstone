@@ -79,7 +79,9 @@ std::string wrappers(const Module& m) {
     return out;
 }
 std::string abi_checks(const Module& m) {
-    std::string s="\n";
+    std::string s="\n#include <limits.h>\n";
+    s+="_Static_assert(CHAR_BIT == "+std::to_string(m.target.at("char_bits").get<unsigned>())+
+       ", \"KernIR target char width mismatch\");\n";
     auto add=[&](const char* type,const char* key) {
         auto bits=m.target.at(key).get<unsigned>();
         s+="_Static_assert(sizeof("+std::string(type)+") * "+std::to_string(m.target.at("char_bits").get<unsigned>())+
@@ -87,6 +89,13 @@ std::string abi_checks(const Module& m) {
     };
     add("short","short_bits");add("int","int_bits");add("long","long_bits");
     add("long long","long_long_bits");add("void *","pointer_bits");
+    auto align=[&](const char* type,const char* key) {
+        s+="_Static_assert(_Alignof("+std::string(type)+") == "+
+           std::to_string(m.target.at(key).get<unsigned>())+
+           ", \"KernIR target alignment mismatch\");\n";
+    };
+    align("int","int_alignment");align("void *","pointer_alignment");
+    align("float","float_alignment");align("double","double_alignment");
     s+="_Static_assert(((char)-1 < 0) == "+std::to_string(m.target.at("char_signed").get<bool>())+
        ", \"KernIR target char signedness mismatch\");\n";
     return s;
@@ -127,11 +136,15 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
     original+=abi_checks(m); original+=wrappers(m);
     if(kind=="shared") {
         auto mdl=temp.path/"input.json",idl=temp.path/"interface.json";
-        write_checked(mdl,interface_model(m).bytes);
+        auto expected=Json::parse(interface_model(m).bytes);
+        write_checked(mdl,expected.dump());
         run({r.neotmg,"pipe",mdl.string(),"--pass","krnidl","-o",idl.string()});
         auto payload=read_checked(idl,16u*1024u*1024u);
-        auto j=Json::parse(payload);
-        if(j.at("format")!="KrnIDL/1"||j.at("kernel")!=m.name)throw Error("IDLGen returned invalid KrnIDL");
+        tourchstone::dynidl::Interface generated(payload);
+        auto j=generated.data();
+        j.erase("interface_sha256");j.erase("portable");j.erase("portable_excluded");
+        j["format"]="KrnIDL-input/1";
+        if(j!=expected)throw Error("IDLGen changed KrnIDL input facts");
         original+=section(payload);
     }
     write_checked(src,original);

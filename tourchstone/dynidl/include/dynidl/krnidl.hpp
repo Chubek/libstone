@@ -88,8 +88,9 @@ template<class T> inline bool scalar(const Json& type) {
     else if constexpr(std::is_same_v<T,unsigned long>)return s=="unsigned long"||s=="unsigned long int";
     else if constexpr(std::is_same_v<T,long long>)return s=="long long"||s=="long long int";
     else if constexpr(std::is_same_v<T,unsigned long long>)return s=="unsigned long long"||s=="unsigned long long int";
-    else if constexpr(std::is_same_v<T,float>)return s=="float";
-    else if constexpr(std::is_same_v<T,double>)return s=="double";
+    // KrnIDL/1 records alignment but not floating representation or width.
+    // Do not invoke through an ABI whose compatibility cannot be established.
+    else if constexpr(std::is_same_v<T,float>||std::is_same_v<T,double>)return false;
     else if constexpr(std::is_same_v<T,bool>)return s=="_Bool"||s=="bool";
     else return false;
 }

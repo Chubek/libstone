@@ -197,6 +197,10 @@ contract is inferred. The `krnidl-portable` pass checks the descriptor digest
 and returns the validated NeoIDL projection for `idlgen:wit` or
 `idlgen:proto3`, for example:
 
+KrnIDL/1 does not describe floating-point width or representation, so C
+`float` and `double` are excluded from the portable projection. DynIDL's
+typed invocation also rejects them until the ABI can be established.
+
 ```sh
 bin/neotmg pipe arithmetic.krnidl.json --pass krnidl-portable --pass idlgen:wit
 ```

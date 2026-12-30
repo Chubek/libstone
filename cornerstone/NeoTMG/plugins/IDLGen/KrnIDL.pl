@@ -10,14 +10,17 @@ sub wire {
     return undef unless ref($t) eq "HASH" && !$t->{pointers} && !$t->{has_extent};
     my $s=$t->{spelling}//"";
     return 'bool' if $s eq '_Bool' || $s eq 'bool';
-    return 'f32' if $s eq 'float';
-    return 'f64' if $s eq 'double';
+    # KrnIDL/1 does not record floating-point width or representation.
+    # A C float/double is not necessarily an IEEE binary32/binary64.
+    return undef if $s eq 'float' || $s eq 'double';
     my $bits = $s =~ /\blong long\b/ ? $target->{long_long_bits}
               : $s =~ /\blong\b/ ? $target->{long_bits}
               : $s =~ /\bint\b/ ? $target->{int_bits} : undef;
     return undef unless defined($bits) && ($bits==32 || $bits==64)
         && $s =~ /\A(?:(?:unsigned|signed) )?(?:int|long(?: long)?(?: int)?)\z/;
-    return ($t->{unsigned}?'u':'i').$bits;
+    my $unsigned = $s =~ /\Aunsigned\b/ ? 1 : 0;
+    return undef if !!$t->{unsigned} != $unsigned;
+    return ($unsigned?'u':'i').$bits;
 }
 sub generate {
     my ($text)=@_;
