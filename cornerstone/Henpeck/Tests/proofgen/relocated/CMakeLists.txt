@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+project(RelocatedProofGenConsumer LANGUAGES CXX)
+enable_testing()
+
+find_package(Henpeck CONFIG REQUIRED)
+add_executable(consumer main.cpp)
+set_target_properties(consumer PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(consumer PRIVATE Henpeck::proofgen)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(consumer PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME consume_proofgen COMMAND consumer)

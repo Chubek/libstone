@@ -102,8 +102,28 @@ if(BUILD_TESTING)
     target_compile_options(hp_proofgen_mlvm PRIVATE -UNDEBUG)
   endif()
   add_test(NAME henpeck.proofgen.mlvm COMMAND hp_proofgen_mlvm)
-  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(NOT CMAKE_CROSSCOMPILING AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}"
+     AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}" AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_BINDIR}"
+     AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_DATADIR}")
+    add_test(NAME henpeck.proofgen.relocated_sdk COMMAND "${CMAKE_COMMAND}"
+      "-Dbuild_dir=${CMAKE_CURRENT_BINARY_DIR}"
+      "-Dconfig=$<CONFIG>"
+      "-Dpackage_dir=${CMAKE_INSTALL_LIBDIR}/cmake/Henpeck"
+      "-Dgenerator=${CMAKE_GENERATOR}"
+      "-Dcxx_compiler=${CMAKE_CXX_COMPILER}"
+      "-Dcxx_flags=${CMAKE_CXX_FLAGS}"
+      "-Dmlvm_dir=${MLVM_DIR}"
+      "-Dctest=${CMAKE_CTEST_COMMAND}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/proofgen/relocated/Run.cmake")
+    set_tests_properties(henpeck.proofgen.relocated_sdk PROPERTIES TIMEOUT 240)
+  endif()
   option(HENPECK_PROOFGEN_REQUIRE_TOOLS "Require all independent functional toolchains for ProofGen tests" OFF)
+  option(HENPECK_PROOFGEN_INTEROP_TEST "Test ProofGen output with companion language and binding tools" OFF)
+  if(HENPECK_PROOFGEN_REQUIRE_TOOLS OR HENPECK_PROOFGEN_INTEROP_TEST)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  else()
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+  endif()
   if(Python3_Interpreter_FOUND)
     set(_proofgen_tools_flag)
     if(HENPECK_PROOFGEN_REQUIRE_TOOLS)
@@ -120,6 +140,22 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_BINARY_DIR}/proofgen-fixtures")
     set_tests_properties(henpeck.proofgen.cli PROPERTIES FIXTURES_REQUIRED henpeck_proofgen_artifacts)
     set_tests_properties(henpeck.proofgen.functional_exec henpeck.proofgen.imperative_exec henpeck.proofgen.cli PROPERTIES TIMEOUT 300)
+    if(HENPECK_PROOFGEN_INTEROP_TEST)
+      find_program(HENPECK_PROOFGEN_SHIBA_FRONT shiba-front REQUIRED)
+      find_program(HENPECK_PROOFGEN_ASDLC asdlc REQUIRED)
+      find_program(HENPECK_PROOFGEN_NEOTMG neotmg REQUIRED)
+      find_program(HENPECK_PROOFGEN_AMALGAM8 amalgam8 REQUIRED)
+      find_program(HENPECK_PROOFGEN_XBIND xbind REQUIRED)
+      find_program(HENPECK_PROOFGEN_RUSTC rustc REQUIRED)
+      add_test(NAME henpeck.proofgen.interop COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/proofgen/interop.py"
+        --proofgen "$<TARGET_FILE:henpeck-proofgen>" --fixtures "${CMAKE_CURRENT_BINARY_DIR}/proofgen-fixtures"
+        --shiba-front "${HENPECK_PROOFGEN_SHIBA_FRONT}" --asdlc "${HENPECK_PROOFGEN_ASDLC}"
+        --neotmg "${HENPECK_PROOFGEN_NEOTMG}" --amalgam8 "${HENPECK_PROOFGEN_AMALGAM8}"
+        --xbind "${HENPECK_PROOFGEN_XBIND}" --cc "${CMAKE_C_COMPILER}" --cxx "${CMAKE_CXX_COMPILER}"
+        --rustc "${HENPECK_PROOFGEN_RUSTC}")
+      set_tests_properties(henpeck.proofgen.interop PROPERTIES FIXTURES_REQUIRED henpeck_proofgen_artifacts TIMEOUT 300)
+    endif()
   endif()
   add_executable(hp_test_algorithm_registry Tests/algorithm_registry.cpp)
   target_link_libraries(hp_test_algorithm_registry PRIVATE Henpeck::algorithms)

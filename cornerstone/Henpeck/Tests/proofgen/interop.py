@@ -18,7 +18,7 @@ def run(*args, text=None, success=True):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("proofgen", "fixtures", "shiba-front", "asdlc", "neotmg", "amalgam8", "xbind", "cc", "cxx"):
+    for arg in ("proofgen", "fixtures", "shiba-front", "asdlc", "neotmg", "amalgam8", "xbind", "cc", "cxx", "rustc"):
         parser.add_argument("--"+arg, required=True, type=Path)
     a = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="proofgen-interop-") as directory:
@@ -61,13 +61,31 @@ def main():
         probe.write_text(
             '#include "proofgen_entry.h"\n#include "ProofGenBridge.hpp"\n'
             'int main(void) { return proofgen_forward(UINT64_MAX) != UINT64_MAX - 1; }\n')
-        run(a.cc, "-std=c11", "-Werror", "-I", original, probe, original/"program.c", "-o", root/"probe")
+        object_file = root/"program.o"
+        run(a.cc, "-std=c11", "-Werror", "-c", original/"program.c", "-o", object_file)
+        run(a.cc, "-std=c11", "-Werror", "-I", original, probe, object_file, "-o", root/"probe")
         run(root/"probe")
         signature = root/"signature.cpp"
         signature.write_text(run(a.xbind, "--emit-check", "proofgen", original).stdout)
         run(a.cxx, "-std=c++20", "-Werror", "-I", original, "-fsyntax-only", signature)
         rust = run(a.xbind, "--emit-rust", "proofgen", original).stdout
         assert "fn proofgen_entry(a0: u64) -> u64" in rust, rust
+        crate = root/"proofgen_sys.rs"
+        crate.write_text(rust)
+        library = root/"libproofgen_sys.rlib"
+        run(a.rustc, "--edition=2024", "--crate-type=rlib", crate, "-o", library)
+        caller = root/"caller.rs"
+        caller.write_text(
+            "fn main() {\n"
+            "    let mut x = u64::MAX;\n"
+            "    for _ in 0..1024 {\n"
+            "        assert_eq!(unsafe { proofgen_sys::proofgen_entry(x) }, x.wrapping_mul(2));\n"
+            "        x = x.wrapping_mul(6364136223846793005).wrapping_add(1);\n"
+            "    }\n"
+            "}\n")
+        run(a.rustc, "--edition=2024", "--extern", f"proofgen_sys={library}",
+            "-C", f"link-arg={object_file}", caller, "-o", root/"caller")
+        run(root/"caller")
         run(a.proofgen, "replay", binding/"proofgen.hppg")
     print("ProofGen products replayed and consumed by Shiba30, native ASDL, NeoTMG, DSLGen, Amalgam8 and Tourchstone XBind")
 
