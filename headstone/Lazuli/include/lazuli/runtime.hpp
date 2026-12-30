@@ -32,6 +32,11 @@ public:
     virtual bool require(std::string_view feature)=0;
     virtual const Limits& limits()const noexcept=0;
     virtual std::size_t collect_garbage(){return 0;}
+    // Optional explicit top-level evaluator for providers such as ERB. Hash
+    // locals request an isolated top-level local scope, not caller Binding.
+    virtual Value evaluate_toplevel(std::string_view,const Value& ={}){
+        throw Error("top-level evaluation unavailable","NotImplementedError");
+    }
 };
 using NativeFunction=std::function<Value(NativeContext&,const Value&,const std::vector<Value>&,const Value&)>;
 class Registry {

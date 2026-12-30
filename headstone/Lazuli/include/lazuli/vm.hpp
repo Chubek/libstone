@@ -166,10 +166,13 @@ class Interpreter final:public NativeContext {
         add_builtin("Numeric","Object");add_builtin("Integer","Numeric");add_builtin("Float","Numeric");add_builtin("Rational","Numeric");add_builtin("Complex","Numeric");
         for(auto name:{"NilClass","TrueClass","FalseClass","String","Symbol","Array","Hash","Range","Regexp","Proc","Method","IO","Time","Binding"})
             add_builtin(name,"Object");
+        add_builtin("File","IO");
+        add_builtin("Dir","Object");
         add_builtin("Exception","Object");add_builtin("StandardError","Exception");
         for(auto name:{"RuntimeError","ArgumentError","TypeError","NameError","IndexError","RangeError","RegexpError","IOError","LocalJumpError","ZeroDivisionError","KeyError","StopIteration","SystemCallError","FrozenError"})
             add_builtin(name,"StandardError");
         classes_["FrozenError"].parent="RuntimeError";
+        add_builtin("EOFError","IOError");
         classes_["KeyError"].parent="IndexError";
         classes_["StopIteration"].parent="IndexError";
         add_builtin("NoMethodError","NameError");
@@ -989,6 +992,29 @@ public:
         auto ast=parse(source,"(eval)",local_names());
         auto p=lazuli::compile(ast,bytecode_limits());
         return execute(p);
+    }
+    Value evaluate_toplevel(std::string_view source,const Value& locals={}) override{
+        try{
+            if(locals.is_nil())return eval(source);
+            if(!locals.is_hash())throw Error("expected hash of locals","TypeError");
+            if(source.size()>limits().max_source)throw vm_detail::LimitError("source byte limit exceeded");
+            auto scope=std::make_shared<Scope>();scope->values=top_->values;scope->default_visibility=top_->default_visibility;
+            for(auto& [key,value]:locals.hash_items()){
+                if(!key.is_string()&&!key.is_symbol())throw Error("invalid local variable name","NameError");
+                auto name=key.as_string();auto tokens=lex(name);
+                if(tokens.size()!=2||tokens.front().kind!=TokenKind::Identifier||tokens.front().text!=name)
+                    throw Error("invalid local variable name "+name,"NameError");
+                if(scope->values.size()>=limits().max_collection&&!scope->values.contains(name))throw Error("local variable limit","RangeError");
+                scope->values[name]=value;
+            }
+            std::vector<std::string> names;for(auto& [n,v]:scope->values)names.push_back(n);
+            auto owned=std::make_shared<const Program>(lazuli::compile(parse(source,"(template)",names),bytecode_limits()));
+            verify(*owned,bytecode_limits());
+            Evaluation evaluation(*this);HeapScope heap_scope(heap_);
+            if(evaluation.outer)return protect([&]{return execute_owned(owned,scope);});
+            return execute_owned(owned,scope);
+        }catch(const ParseError& e){throw Error(e.what(),"SyntaxError");}
+        catch(const BytecodeError& e){throw Error(e.what(),"SyntaxError");}
     }
     Value execute(const Program& p){
         verify(p,bytecode_limits());
