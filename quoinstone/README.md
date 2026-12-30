@@ -1,5 +1,7 @@
 # Quoinstone
 
+[PressAlgebra](press-algebra/README.md) is the independent Henpeck-backed Press Calculus library: typed document composition, exact geometry/elasticity, layout optimization, and proof replay.
+
 Quoinstone is a programmable document compiler for the libstone ecosystem.
 QuoinTeX and QuoinLaTeX use Quoinstone's native token machine, semantic
 document pipeline, and renderers for paged, web, and AST output.

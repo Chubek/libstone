@@ -1,0 +1,41 @@
+theory PressGeometry : HOL {
+    // All coordinates are exact integral multiples of a common rational unit.
+    theorem dim_associative : forall a:Int, forall b:Int, forall c:Int, (a+b)+c=a+(b+c)
+      proof { intro a; intro b; intro c; linarith; }
+    theorem dim_commutative : forall a:Int, forall b:Int, a+b=b+a
+      proof { intro a; intro b; linarith; }
+    theorem dim_zero : forall a:Int, a+0=a
+      proof { intro a; linarith; }
+    theorem dim_inverse : forall a:Int, a+(-a)=0
+      proof { intro a; linarith; }
+    theorem translation_order : forall a:Int, forall b:Int, forall t:Int, a<=b -> a+t<=b+t
+      proof { intro a; intro b; intro t; intro ab; linarith; }
+    theorem translation_reflects_order : forall a:Int, forall b:Int, forall t:Int, a+t<=b+t -> a<=b
+      proof { intro a; intro b; intro t; intro ab; linarith; }
+    theorem translation_composition : forall x:Int, forall u:Int, forall v:Int, (x+v)+u=x+(u+v)
+      proof { intro x; intro u; intro v; linarith; }
+    theorem cursor_associative : forall a:Int, forall b:Int, forall c:Int, (a+b)+c=a+(b+c)
+      proof { intro a; intro b; intro c; linarith; }
+    theorem packed_extent : forall n:Int, forall d:Int, forall w:Int, d=w-n -> n+d=w
+      proof { intro n; intro d; intro w; intro h; linarith; }
+    theorem aggregate_adjustments : forall x:Int, forall y:Int, forall a:Int, forall b:Int,
+      (x+a)+(y+b)=(x+y)+(a+b)
+      proof { intro x; intro y; intro a; intro b; linarith; }
+    theorem aggregate_nonnegative : forall a:Int, forall b:Int, 0<=a -> 0<=b -> 0<=a+b
+      proof { intro a; intro b; intro ha; intro hb; linarith; }
+    theorem shrink_capacity : forall n:Int, forall c:Int, forall r:Int,
+      0<=c -> -c<=r -> n-c<=n+r
+      proof { intro n; intro c; intro r; intro hc; intro hr; linarith; }
+    theorem fit_preserves_order : forall x:Int, forall a:Int, forall b:Int, 0<=a -> 0<=b -> x<=x+a+b
+      proof { intro x; intro a; intro b; intro ha; intro hb; linarith; }
+    theorem fraction_clear_above : forall n:Int, forall axis:Int, forall rule:Int, forall gap:Int, forall depth:Int,
+      n=axis+rule+gap+depth -> n-depth=axis+rule+gap
+      proof { intro n; intro axis; intro rule; intro gap; intro depth; intro h; linarith; }
+    theorem fraction_clear_below : forall d:Int, forall axis:Int, forall rule:Int, forall gap:Int, forall height:Int,
+      d=axis-rule-gap-height -> d+height=axis-rule-gap
+      proof { intro d; intro axis; intro rule; intro gap; intro height; intro h; linarith; }
+    theorem path_cost_monotone : forall a:Int, forall b:Int, forall c:Int, a<=b -> a+c<=b+c
+      proof { intro a; intro b; intro c; intro h; linarith; }
+    theorem min_left : forall a:Int, forall b:Int, a<=b -> forall x:Int, x<=a -> x<=b
+      proof { intro a; intro b; intro h; intro x; intro xa; linarith; }
+}

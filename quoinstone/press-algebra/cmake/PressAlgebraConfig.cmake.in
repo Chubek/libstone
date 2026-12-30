@@ -1,0 +1,5 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+find_dependency(Henpeck CONFIG)
+include("${CMAKE_CURRENT_LIST_DIR}/PressAlgebraTargets.cmake")
+check_required_components(PressAlgebra)

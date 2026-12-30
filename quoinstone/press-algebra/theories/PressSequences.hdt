@@ -1,0 +1,33 @@
+theory PressSequences : DTT {
+    // Abstract atom identifiers retain order; append is a genuine induction
+    // over the free list algebra (equally applicable to Inline and Block).
+    family Seq(0);
+    constructor Empty():Seq();
+    constructor Cell(h:Nat,t:Seq()):Seq();
+    theorem append : pi(a:Seq(),pi(b:Seq(),Seq())) =
+      lam(a:Seq(),lam(b:Seq(),cases(Seq,a,
+        motives(Seq(v)=>Seq()),branches(Empty()=>b,Cell(h,t,ih)=>Cell(h,ih)))));
+    theorem append_left_unit : pi(b:Seq(),Id(Seq(),app(app(append,Empty()),b),b)) =
+      lam(b:Seq(),refl(Seq(),b));
+    theorem append_right_unit : pi(a:Seq(),Id(Seq(),app(app(append,a),Empty()),a)) =
+      lam(a:Seq(),cases(Seq,a,
+        motives(Seq(v)=>Id(Seq(),app(app(append,v),Empty()),v)),
+        branches(Empty()=>refl(Seq(),Empty()),
+          Cell(h,t,ih)=>J(Seq(),app(app(append,t),Empty()),
+            lam(v:Seq(),lam(e:Id(Seq(),app(app(append,t),Empty()),v),
+              Id(Seq(),Cell(h,app(app(append,t),Empty())),Cell(h,v)))),
+            refl(Seq(),Cell(h,app(app(append,t),Empty()))),t,ih))));
+    theorem append_associative :
+      pi(a:Seq(),pi(b:Seq(),pi(c:Seq(),
+        Id(Seq(),app(app(append,app(app(append,a),b)),c),
+          app(app(append,a),app(app(append,b),c)))))) =
+      lam(a:Seq(),lam(b:Seq(),lam(c:Seq(),cases(Seq,a,
+        motives(Seq(v)=>Id(Seq(),app(app(append,app(app(append,v),b)),c),
+          app(app(append,v),app(app(append,b),c)))),
+        branches(Empty()=>refl(Seq(),app(app(append,b),c)),
+          Cell(h,t,ih)=>J(Seq(),app(app(append,app(app(append,t),b)),c),
+            lam(v:Seq(),lam(e:Id(Seq(),app(app(append,app(app(append,t),b)),c),v),
+              Id(Seq(),Cell(h,app(app(append,app(app(append,t),b)),c)),Cell(h,v)))),
+            refl(Seq(),Cell(h,app(app(append,app(app(append,t),b)),c))),
+            app(app(append,t),app(app(append,b),c)),ih))))));
+}

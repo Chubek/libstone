@@ -1,0 +1,6 @@
+# exact points; box ID WIDTH HEIGHT DEPTH
+box A 20 7 2
+glue 5 10 2 0
+box B 30 8 2
+glue 5 10 2 0
+box C 20 7 3
