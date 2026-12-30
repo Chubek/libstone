@@ -1,4 +1,5 @@
 #include "../Targets/MLVM.hpp"
+#include "../../../Tests/NativeCall.hpp"
 #include <cassert>
 #include <iostream>
 #if defined(__linux__) && defined(__x86_64__)
@@ -77,7 +78,7 @@ int main() {
         auto w=bv64_type();
         for(unsigned i=0;i<4096;++i) {
             x=x*6364136223846793005ULL+1;y=y*1442695040888963407ULL+13;
-            auto result=fn(x,y);
+            auto result=Henpeck::tests::call_word_code(fn,x,y);
             assert(result==((~(y*3-x)>>7)^UINT64_MAX));
             if(i<64)assert(result==word(evaluate(program,{numeric_value(word_integer(x),w),
                                                          numeric_value(word_integer(y),w)}).number));
@@ -117,7 +118,7 @@ int main() {
         auto step=[&]{key=key*UINT64_C(2862933555777941757)+3037000493;return key;};
         for(unsigned i=0;i<512;++i) {
             const auto a=step(),b=step(),c=step(),d=step(),e=step(),f=step();
-            assert(fn(a,b,c,d,e,f)==((((a+b)<<63)^((c&d)>>1))|(f-e)));
+            assert(Henpeck::tests::call_word_code(fn,a,b,c,d,e,f)==((((a+b)<<63)^((c&d)>>1))|(f-e)));
         }
     });
 #endif

@@ -1,4 +1,5 @@
 #include "Algorithms/Synthesis/NativeSearch.hpp"
+#include "NativeCall.hpp"
 #include "Algorithms/Synthesis/Deepening.hpp"
 #include "Algorithms/Synthesis/JointSygus.hpp"
 #include "Algorithms/Synthesis/InductiveSearch.hpp"
@@ -162,7 +163,7 @@ int main(int argc,char** argv){
     auto fn=reinterpret_cast<Function>(memory);
     for(auto x:{std::uint64_t(0),std::uint64_t(1),std::uint64_t(0xffffffffffffffffULL),std::uint64_t(0x123456789abcdef0ULL)})
         for(auto y:{std::uint64_t(0),std::uint64_t(19),std::uint64_t(0xffffffffffffffffULL)}){
-            CHECK(fn(x,y)==(x<<3)*y);
+            CHECK(Henpeck::tests::call_word_code(fn,x,y)==(x<<3)*y);
         }
     CHECK(munmap(memory,artifact.code.size())==0);
 #endif
