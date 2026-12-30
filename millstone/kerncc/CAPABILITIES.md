@@ -1,0 +1,87 @@
+# KernCC capability and evidence snapshot
+
+This is a test snapshot, not a C11 conformance claim or a guarantee for other
+hosts or inputs. `kernir verify` checks structure, not semantic equivalence,
+memory safety, authenticity, or a proof. See `README.md` for design boundaries.
+
+## Reproduce
+
+From the repository root, with built KernCC, Shiba30, DynLOAD, NeoTMG, Python 3,
+a C compiler, and Node.js (optional for Wasm execution):
+
+```sh
+python3 millstone/kerncc/tests/integration/regression.py \
+  --kerncc millstone/kerncc/build/kerncc \
+  --kernir millstone/kerncc/build/kernir \
+  --neotmg cornerstone/NeoTMG/bin/neotmg
+python3 millstone/kerncc/tests/integration/benchmark.py \
+  --kerncc millstone/kerncc/build/kerncc \
+  --kernir millstone/kerncc/build/kernir --repeats 10
+```
+
+The regression reports unavailable optional compilers and Node as skips. A
+missing required tool, unexpected exit code, or failed assertion is a failure.
+It creates and removes a private temporary directory; `TMPDIR` selects its
+parent. The pre-existing `make -C millstone/kerncc check` supplies additional
+SDK, catalog, loader and error-path coverage.
+
+## Evidence matrix
+
+| Area | Observed on the host below | Boundary |
+|---|---|---|
+| Frontend and KernIR | Both JSON and binary compile `examples/arithmetic.h`; binary payload equals JSON, and both verify. Four truncated, extended, digest-corrupted and payload-corrupted frames are rejected. | One small input; digest is not authentication. |
+| Native archive | An archive emitted from binary KernIR links and executes from independent `cc` and `clang` C11 consumers. Emitting without `--trusted-native` is rejected. | Linux host ABI only; not cross-compilation, not sandboxed. |
+| Native shared metadata | The regression emits an ELF shared object and inspects KrnIDL/1. Existing `check.sh` exercises DynIDL calls and rejects a corrupted interface section. | Inspection is not authentication or an atomic inspect/load security boundary. |
+| Wasm | Node independently instantiates the output and checks 3,969 `add` and 256 `sq` calls. Existing `check.sh` also runs 41,401 calls. | Only this i32 arithmetic example and defined inputs; not arbitrary C, memory, or a component runtime. Skipped if Node is missing. |
+| AMIR, C11, reports | Existing `check.sh` emits AMIR, prepared C, analysis, Markdown and obligations; it rejects pointer-heavy ring AMIR. | Emission alone is not independent execution or semantic equivalence. |
+| NeoTMG and Millstone | Existing `check.sh` generates WIT/proto from the arithmetic interface and exercises ring allocation, FIFO, full/empty and free through native calls. | Ring's four pointer-bearing functions are excluded from the portable interface. IDL generation is not RPC execution. |
+| C/C++ SDK | Existing `check.sh` exercises C ABI ownership and filters and C++ presets, framing, rejection and 40,401 native calls. | Tests do not establish thread safety or complete ABI compatibility. |
+| Headstone / proofs | The obligations target emits pending items; no Headstone pipeline was exercised here. | No proof certificates, automatic discharge, or Headstone integration claimed. |
+| Other platforms and targets | No PE/Mach-O native build, non-Linux execution, other architecture, or cross-target run was performed. | Unsupported by this evidence; do not infer portability from ELF results. |
+
+## Recorded run
+
+On Linux x86_64, GCC 16.2.1, Clang 23.1.5, Node 26.13.1, the standalone
+regression reported **13 checks passed**, including both C consumers and Node.
+It also passed all 13 checks with the coordinator's separately built
+`/tmp/opencode/kerncc-integrated/kerncc` and `kernir`, using the same command
+above with those two paths substituted.
+The existing `make check` passed with the real local dependencies. Its SDK
+loop made 40,401 calls; its Wasm loop made 40,401 `add` and 1,000 `sq` calls.
+
+For these runs Shiba30 was built with C23 enabled but Lua, Tcl and native
+plugins disabled. The local DynLOAD CMake build produced `libtdynload.so`;
+the KernCC Makefile's default `-ldynload` did not find it. The successful
+build/check used this explicit override (paths are local examples):
+
+```sh
+make -C millstone/kerncc check \
+  SHIBA_LIBDIR=/tmp/opencode/kerncc-w6-shiba \
+  DYNLOAD_LIBDIR=/tmp/opencode/kerncc-w6-dynload \
+  'LINK=-L/tmp/opencode/kerncc-w6-shiba -lshiba30 -L/tmp/opencode/kerncc-w6-dynload -ltdynload -Wl,-rpath,/tmp/opencode/kerncc-w6-shiba -Wl,-rpath,/tmp/opencode/kerncc-w6-dynload'
+```
+
+The sparse checkout was expanded to include the actual Shiba30, DynLOAD and
+Millstone dependencies before building; this override is not a portable build
+recipe. Normal builds may use differently named installed libraries.
+
+### Small-input timing
+
+The benchmark runs one warmup, then ten fresh processes per operation, using
+wall-clock `perf_counter`, the example header and the above build. It includes
+process startup, filesystem output and verification; it is not kernel
+execution throughput, a scalability test, or a stable comparison of presets.
+The following are a single sequential run and will vary with load:
+
+| Operation | Median | Min–max | Output bytes |
+|---|---:|---:|---:|
+| One-and-Done compile | 0.015192 s | 0.014534–0.015814 s | 15,076 |
+| Ever-Lasting compile | 0.016580 s | 0.014919–0.017616 s | 15,507 |
+| Verify Ever-Lasting JSON | 0.005124 s | 0.004495–0.005629 s | input 15,507 |
+
+A separate sequential run against the coordinator's integrated binaries
+(`--repeats 10`, same host and benchmark) gave, respectively: One-and-Done
+0.018361 s median (0.017847–0.019351), Ever-Lasting 0.018252 s
+(0.017945–0.020552), and verification 0.005899 s (0.005749–0.006415).
+These are different runs and builds; the results do not establish a performance
+difference between them.
