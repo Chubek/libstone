@@ -162,6 +162,9 @@ int sh_define(sh_context *c, const char *d) {
         c->defines.emplace_back(d);
     });
 }
+int sh_set_c_standard(sh_context *c, unsigned version) {
+    return configure(c,[&]{ require(version==201112 || version==202311, "unsupported C standard"); c->cStandard=version; });
+}
 int sh_register(sh_context *c, sh_hook hook, const char *name, sh_handler fn, void *user) {
     return configure(c, [&] {
         require(inRange(hook, SH_DIRECTIVE, SH_LEXER) && name && *name && fn, "invalid hook");

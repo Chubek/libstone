@@ -106,6 +106,7 @@ struct sh_context {
     void emitSemantic(sh_id, const char *, const char *, bool);
     std::optional<ShibaDiagnostics::Span> originalSpan(size_t, size_t) const;
 
+    unsigned cStandard = 202311;
     vector<string> includes, defines;
     std::map<std::pair<sh_hook, string>, Handler> hooks;
     std::map<string, std::shared_ptr<Shard>> shards;

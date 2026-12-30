@@ -61,6 +61,9 @@ const char *sh_error(const sh_context *);
 int sh_fail(sh_context *, const char *);
 int sh_include(sh_context *, const char *directory);
 int sh_define(sh_context *, const char *name_and_value);
+/* Select the preprocessor C language version (201112 or 202311). The
+ * C23 parser remains a superset; this is not a strict C conformance checker. */
+int sh_set_c_standard(sh_context *, unsigned version);
 int sh_register(sh_context *, sh_hook, const char *name, sh_handler, void *);
 /* Register a pragma handler from a trusted native library. Export
  * shiba30_pragma_v1 with the sh_handler signature; its user argument is NULL.

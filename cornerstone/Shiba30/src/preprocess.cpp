@@ -501,7 +501,12 @@ class Preprocessor : public Macros {
     }
 
   public:
-    explicit Preprocessor(sh_context &ctx, sh_preprocess_options opt = {}) : c(ctx), options(opt) {}
+    explicit Preprocessor(sh_context &ctx, sh_preprocess_options opt = {}) : c(ctx), options(opt) {
+        if (c.cStandard == 201112) {
+            undefine("__STDC_VERSION__");
+            define(tokenize("__STDC_VERSION__ 201112L"));
+        }
+    }
     void run() {
         struct ActiveMacros {
             sh_context &ctx;
