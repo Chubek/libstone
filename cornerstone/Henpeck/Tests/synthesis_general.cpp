@@ -61,6 +61,34 @@ int main(int argc,char** argv){
         return std::vector<std::vector<p::Term>>{{joint.domain.targets[0].formals.front()}};
     }));
     CHECK(g::solve(plan,joint.problem,{},strategy).evidence.optimal);
+    // A replayed SMT model can refute a tuple outside the sampled domain.
+    // Disabling the default model search must leave this tuple unresolved.
+    auto wide=g::parse_joint_sygus(R"(
+      (synth-fun f ((a (_ BitVec 65))) Bool ((B Bool (false))))
+      (declare-var x (_ BitVec 65))
+      (assume (= x (_ bv42 65)))
+      (constraint (f x)) (check-synth)
+    )");
+    g::Plan wide_plan(p::Theory{},wide.domain,1);
+    auto wide_result=g::solve(wide_plan,wide.problem);
+    CHECK(wide_result.diagnostic.status==p::Status::Checked&&wide_result.evidence.infeasible&&
+          wide_result.evidence.refutations.size()==1);
+    CHECK(g::replay(wide_plan,wide.problem,{},wide_result.evidence).status==p::Status::Checked);
+    g::Strategy override_models;
+    override_models.counterexample=[](const auto&,const auto&){return std::optional<p::Values>{};};
+    auto no_model=g::solve(wide_plan,wide.problem,{},override_models);
+    CHECK(no_model.diagnostic.status==p::Status::Unknown&&!no_model.evidence.infeasible);
+    auto scalar_joint=g::parse_joint_sygus(R"(
+      (synth-fun f ((a Int)) Bool ((B Bool (false))))
+      (declare-var x Int)
+      (assume (or (= x 42) (= x 43)))
+      (constraint (f x)) (check-synth)
+    )");
+    g::Plan scalar_joint_plan(p::Theory{},scalar_joint.domain,1);
+    auto scalar_joint_result=g::solve(scalar_joint_plan,scalar_joint.problem);
+    CHECK(scalar_joint_result.evidence.infeasible&&scalar_joint_result.evidence.refutations.size()==1);
+    CHECK(g::replay(scalar_joint_plan,scalar_joint.problem,{},scalar_joint_result.evidence).status==p::Status::Checked);
+    CHECK(!g::solve(scalar_joint_plan,scalar_joint.problem,{},override_models).evidence.infeasible);
     g::Strategy capped;capped.max_candidates=1;
     CHECK(g::solve(plan,joint.problem,{},capped).diagnostic.status==p::Status::ResourceLimit);
     g::Strategy first;first.optimize=false;first.order=g::Order::Lexical;

@@ -136,7 +136,8 @@ natural-language proof reconstruction or PDF certification is claimed.
 From the repository root, one may compile the standalone generator test:
 
 ```sh
-c++ -std=c++17 -I firestone cornerstone/Henpeck/Plugins/tests/generators.cpp -o /tmp/generators
+c++ -std=c++17 -I firestone -I headstone/SMTLIB2/include \
+    cornerstone/Henpeck/Plugins/tests/generators.cpp -o /tmp/generators
 /tmp/generators /tmp/generated
 python3 cornerstone/Henpeck/Plugins/tests/artifacts.py /tmp/generated .
 ```

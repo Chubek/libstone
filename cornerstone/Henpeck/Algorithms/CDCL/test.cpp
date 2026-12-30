@@ -67,6 +67,30 @@ int main(){
     auto limited=c::solve({{1},{-1}},1,tiny);
     check(limited.verdict==c::Verdict::ResourceLimit&&limited.additions.empty(),"resource limit not a proof");
 
+    // The default and the explicit legacy solver use different decision
+    // polarities for a free variable; both assignments must replay.
+    const auto default_model=c::Solver({},1).solve();
+    const auto legacy_model=c::solve_legacy({},1);
+    check(default_model.verdict==c::Verdict::Satisfiable&&default_model.model[1]==-1,
+          "default CDCL did not use SMTLIB2 decision order");
+    check(legacy_model.verdict==c::Verdict::Satisfiable&&legacy_model.model[1]==1,
+          "legacy CDCL no longer available");
+    fp::Limits depth;
+    depth.depth=0;
+    check(c::solve({},1,depth).verdict==c::Verdict::ResourceLimit,"decision-depth limit ignored");
+    const fp::CNF exact{{1,1,2},{1,-2},{-1,2},{-1,-2},{3,-3}};
+    const auto raw=smtlib2::solve_cnf_cdcl(exact,4);
+    const auto replayed=c::solve(exact,4);
+    check(raw.status==smtlib2::CnfCdclStatus::unsat&&raw.additions==replayed.additions,
+          "default CDCL did not retain the exact-CNF learned trace");
+    check(c::verify_refutation(exact,4,replayed.additions)&&replayed.stats.steps>raw.stats.steps,
+          "independent replay not charged to search budget");
+    auto replay_limit=fp::Limits{};
+    replay_limit.steps=raw.stats.steps;
+    const auto no_replay=c::solve(exact,4,replay_limit);
+    check(no_replay.verdict==c::Verdict::ResourceLimit&&no_replay.additions.empty(),
+          "UNSAT evidence escaped an exhausted replay budget");
+
     fp::Theory theory;
     auto p=fp::Term::free("p",fp::Type::boolean()),q=fp::Term::free("q",fp::Type::boolean());
     fp::Judgment j{{fp::implies(p,q),p},q};

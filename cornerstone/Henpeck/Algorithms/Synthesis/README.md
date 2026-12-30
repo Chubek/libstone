@@ -92,17 +92,32 @@ if(!result.proof ||
    recurses only on proper subterms for operator rules. These rules
    implement the grammar's least fixed point.
 4. Refute candidates on previously verified counterexamples before calling a
-   prover. Otherwise search deterministic mixed-radix finite or sampled input
-   valuations. The complete finite Bool/BV oracle is used when budgets permit.
-   An optional `CounterexampleOracle` can propose other SAT/SMT valuations,
-   including values outside the sample domain. Each returned valuation
-   must give every declared variable a range-valid value, satisfy all
+   prover. Otherwise search deterministic mixed-radix input valuations, then
+   ask Headstone SMTLIB2 for a model of the assumptions and negated conclusion.
+   The default adapter supports normalized Bool/BV terms with Boolean
+   connectives, equality, bit-vector arithmetic (including negation),
+   bitwise operations, logical shifts and unsigned comparisons. Bit-vector
+   widths are capped at 4096 and by the caller's bit budget. The adapter uses
+   generated SMT names and maps values back to the original typed inputs.
+    A separate witness-only QF_LIA path supports Bool/Int inputs, linear
+    scalar terms, and Headstone's bounded top-level disjunction splitting.
+    Outer conclusion negations are pushed through Boolean connectives to
+    expose disjunctions; nested unsupported forms remain inconclusive.
+    Binders, opaque constants, mixed BV/Int and Nat inputs are outside this model search.
+   An optional `CounterexampleOracle` replaces Headstone and may propose
+   valuations for other sorts, including values outside the sample domain.
+   A returned valuation must give every declared variable a range-valid value, satisfy all
    assumptions, and falsify the original candidate constraint under exact
    reflective evaluation. Invalid or incomplete witness reports cannot
-   prune. Axiomatic or intuitionistic theories do not use model pruning.
+   prune. Therefore the solver and source-to-SMT translation are search
+   heuristics; the replayed judgment at the concrete valuation justifies
+   the refutation. Axiomatic or intuitionistic theories do not use model pruning.
+   Headstone UNSAT, unknown, unsupported terms and solver limits supply no
+   evidence and leave finite Bool/BV reflection and proof search available.
+    Nat continues to use sampling and the existing verification paths.
 5. The configured LibProof tactic proposes a certificate. The default
-   portfolio uses natural deduction, focused proof search, linear arithmetic,
-   bit-blasting and finite reflection. CEGIS matches the claim to the exact
+    portfolio uses natural deduction, focused proof search, linear arithmetic,
+    replayable bit-blast refutations and finite reflection. CEGIS matches the claim to the exact
    instantiated judgment and derives the successful status from kernel
    replay under the caller's theory, policy and limits. The separate
    `verify` and `verify_counterexample` entry points reconstruct grammar
@@ -115,7 +130,15 @@ a bounded bank of reusable verified input valuations, and statistics
 operator applications, candidates admitted to oracle/verifier processing,
 and samples per candidate. Reference propagation counts toward the term and
 step budgets. Larger instantiated judgments receive larger solver slices;
-every allocated slice is charged against the same global search budget.
+every allocated verifier slice is charged against the same global search
+budget. The BV model search charges its translation and backend work, with
+at most 50,000 steps or one eighth of the remaining steps per attempt. The
+scalar session path reserves at most 100,000 steps or one eighth of the
+remaining budget; it charges the whole reserved slice and apportions the
+backend per-branch work cap conservatively. Script size and term count are
+restricted before dispatch. Headstone's branch allocation and total elapsed
+time are not hard byte or wall-clock limits; untrusted embeddings needing those
+guarantees must impose external memory and time limits.
 A surfaced verifier/replay limit is reported as `ResourceLimit`
 if no checked candidate is found. Tactics can also return no certificate,
 so `Unknown` leaves candidates unresolved. An external callback runs in the
@@ -154,6 +177,7 @@ in axiom-free classical HOL.
 |---|---|
 | Typed grammar, cyclic references and bounded height enumeration | IMPLEMENTED |
 | Exact scalar counterexample checks and FSP1 replay | IMPLEMENTED |
+| Headstone Bool/BV and bounded scalar-disjunction model search | PARTIAL: supported fragments only; witness replay required |
 | DSLGen materialization | IMPLEMENTED for the existing DSLGen fragment |
 | Standalone single-function SyGuS, including nested and distinct call sites | IMPLEMENTED |
 | Height-bounded infeasibility and minimum-height certificates; finite-grammar exhaustion | IMPLEMENTED |
@@ -167,8 +191,8 @@ checks for the supported fragment.
 ```sh
 build=$(mktemp -d /tmp/opencode/henpeck-synthesis.XXXXXX)
 cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
-cmake --build "$build" --target hp_algorithm_synthesis hp_test_synthesis_exhaustive hp_test_sygus henpeck --parallel 2
-ctest --test-dir "$build" -R '^henpeck\.(algorithm\.synthesis|synthesis_exhaustive|sygus|synthesis_cli)$' --output-on-failure
+cmake --build "$build" --target hp_algorithm_synthesis hp_test_synthesis_exhaustive hp_test_synthesis_general hp_test_sygus henpeck --parallel 2
+ctest --test-dir "$build" -R '^henpeck\.(algorithm\.synthesis|synthesis_exhaustive|synthesis_general|sygus|synthesis_cli|synthesis_joint_cli)$' --output-on-failure
 ```
 
 ## Complete bounded search evidence and command input
@@ -240,8 +264,9 @@ translation unit of the program.
 
 ```sh
 g++ -O2 -std=c++20 -DHENPECK_WITH_SIMDETTE=1 -I. -I../../firestone \
-    -I../../leadstone/Simdette/include Tests/simd_sampler.cpp -o /tmp/hp-sampler
-/tmp/hp-sampler
+    -I../../headstone/SMTLIB2/include -I../../leadstone/Simdette/include \
+    Tests/simd_sampler.cpp -o /tmp/opencode/hp-sampler
+/tmp/opencode/hp-sampler
 ```
 
 Omit the macro to use the scalar C++17 path. CMake propagates the macro,

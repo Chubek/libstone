@@ -30,6 +30,23 @@ have their own domain-specific checkers; these cannot be cast to a
 LibProof theorem. Proof-producing adapters target the exact original
 judgment, assumptions, foundation and policy.
 
+## Default solver and replay
+
+The SAT-backed algorithms use Headstone SMTLIB2 in-process. Henpeck retains
+its HOL-to-CNF encoding, bit-blaster, and DPLL(T) theory-lemma construction.
+It checks returned assignments against the input clauses and independently
+replays refutations as LibProof RUP or BitBlastRUP evidence. In DPLL(T), an
+assignment to abstract theory atoms is not a counterexample; each blocking
+lemma needs its own checked derivation before it can enter the final proof.
+
+This backend covers the `cdcl`, `cdcl_bv`, and `dpllt` tactics, the Boolean
+bridges used by classical LK and resolution, and the SAT and bit-blast
+bridges used by finite temporal proof production. Explicit-state PDR and
+CTL truth-set computation still use graph operations. The shared LibProof
+`auto` tactic retains its own proof-search implementation. The backend adds
+no proof rules, axioms, or artifact versions, and exhaustion cannot admit
+a theorem.
+
 ## Use from Henpeck source
 
 The CLI and C workspace host register these additional named tactics:

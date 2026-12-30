@@ -1,5 +1,5 @@
 #pragma once
-#include <libproof/LibProof.hpp>
+#include "../../Solvers/SatProof.hpp"
 namespace Henpeck::algorithms::resolution {
 namespace p=Firestone::proof;
 using p::Term; using p::Type; using p::Op; using p::Substitution;
@@ -293,7 +293,7 @@ inline std::optional<p::Certificate> hol_refutation(const p::Theory& t,const std
             }
             p::Judgment j{{},clause_term(s.clause)};
             for(const auto& q:antecedents)j.assumptions.insert(q.first);
-            auto rup=p::generate_rup(j,b);if(!rup)return {};
+            auto rup=henpeck::solvers::sat::generate_rup(j,b);if(!rup)return {};
             auto id=add({p::Rule::RUP,{},p::certificate_terms(j),{},std::move(*rup)});
             for(const auto& q:j.assumptions)id=add({p::Rule::ImpIntro,{id},{q}});
             for(auto it=j.assumptions.rbegin();it!=j.assumptions.rend();++it)id=add({p::Rule::ImpElim,{id,antecedents.at(*it)}});
@@ -421,7 +421,7 @@ inline std::optional<p::Certificate> prove_hol(const p::Theory& t,const p::Judgm
                 body=p::instantiate(body,w,b);
             }
             p::Judgment j{{body},clause_term(canon.clause)};
-            auto rup=p::generate_rup(j,b);if(!rup)return {};
+            auto rup=henpeck::solvers::sat::generate_rup(j,b);if(!rup)return {};
             auto id=add({p::Rule::RUP,{},p::certificate_terms(j),{},std::move(*rup)});
             id=add({p::Rule::ImpIntro,{id},{body}});
             id=add({p::Rule::ImpElim,{id,proof}});
@@ -455,7 +455,7 @@ inline p::Tactic tactic(Caps caps={}){
             p::ProofBuilder builder;for(auto n:refutation->nodes)builder.add(std::move(n));
             auto discharged=builder.add({p::Rule::NotIntro,{refutation->root},{neg}});
             p::Judgment bridge{{p::negate(neg)},j.conclusion};
-            auto rup=p::generate_rup(bridge,b);if(!rup)return {};
+            auto rup=henpeck::solvers::sat::generate_rup(bridge,b);if(!rup)return {};
             auto id=builder.add({p::Rule::RUP,{},p::certificate_terms(bridge),{},std::move(*rup)});
             id=builder.add({p::Rule::ImpIntro,{id},{p::negate(neg)}});
             id=builder.add({p::Rule::ImpElim,{id,discharged}});

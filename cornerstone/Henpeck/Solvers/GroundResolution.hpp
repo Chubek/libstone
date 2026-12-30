@@ -83,8 +83,8 @@ public:
         }
         for(const auto& a:j.assumptions)instantiate(a,add({fp::Rule::Assume,{}, {a}}),1);
         fp::Judgment ground{{},target};for(const auto& item:facts_)ground.assumptions.insert(item.first);
-        auto e=fp::encode_refutation(ground,budget_);auto remaining=budget_.limits();remaining.steps-=budget_.used();
-        auto proof=DPLL(std::move(e.clauses),e.variables.size(),remaining).prove();if(!proof)return {};
+        auto e=fp::encode_refutation(ground,budget_);
+        auto proof=sat::refute(e.clauses,e.variables.size(),budget_);if(!proof)return {};
         auto id=add({fp::Rule::RUP,{},fp::certificate_terms(ground),{},std::move(*proof)});
         // Discharge the ground premises, then apply their actual proofs;
         // no instantiated premise appears as an unproved assumption.

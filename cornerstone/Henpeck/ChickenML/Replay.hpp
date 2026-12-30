@@ -3,6 +3,7 @@
 // Native certificate adapter for untrusted ChickenML plans. It never accepts a
 // theorem value from the ML interpreter, and checks the exact original goal.
 #include "../Core/Disjunction.hpp"
+#include "../Solvers/SatProof.hpp"
 #include <charconv>
 #include <string_view>
 
@@ -262,7 +263,7 @@ class Executor {
             local.steps = std::max<std::size_t>(1, limits_.steps / plan_nodes);
             budget_.tick(local.steps);
             const auto tactic = p.op == Op::Auto ? proof::auto_tactic()
-                : p.op == Op::BvDecide ? proof::bv_decide() : proof::linarith();
+                : p.op == Op::BvDecide ? henpeck::solvers::sat::bv_decide() : proof::linarith();
             return s.apply(id, proof::restricted(tactic, local)) ? std::optional<Goals>(Goals{}) : std::nullopt;
         }
         case Op::First: {

@@ -4,6 +4,7 @@
 #include "GroundResolution.hpp"
 #include "Equality.hpp"
 #include "SMT.hpp"
+#include "SatProof.hpp"
 #include <functional>
 namespace henpeck::solvers {
 namespace fp=Firestone::proof;
@@ -27,7 +28,7 @@ public:
     }
     static Engine standard(std::vector<fp::Term> witnesses={}) {
         Engine e;e.add("focused",focused(std::move(witnesses)));e.add("dpll",dpll());e.add("ground-resolution",ground_resolution());e.add("equality",equality());
-        e.add("linarith",fp::linarith());e.add("affine-smt",affine_smt());e.add("bitblast",fp::bv_decide());e.add("finite",fp::finite_tactic());
+        e.add("linarith",fp::linarith());e.add("affine-smt",affine_smt());e.add("bitblast",sat::bv_decide());e.add("finite",fp::finite_tactic());
         e.add("auto",fp::auto_tactic());return e;
     }
     Result solve(const fp::Theory& t,const fp::Judgment& j,const fp::Policy& p={},fp::Limits l={}) const {

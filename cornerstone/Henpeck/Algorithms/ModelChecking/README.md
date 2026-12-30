@@ -51,8 +51,8 @@ counterexample. Replay does not depend on search frames or statistics.
 `prove_invariant(graph, safe, evidence, limits)` replays the finite evidence
 and encodes the same invariant in the three existing Classical HOL
 bitvector-state judgments. It tries bounded kernel finite reflection for
-each judgment, with existing bit-blast/RUP generation and kernel replay as
-a fallback. Encoding, reflection, generation, and kernel replay draw from
+each judgment, with bit-blasting, SMTLIB2 search, and LibProof RUP replay as
+a fallback. Encoding, reflection, search, and kernel replay draw from
 the same metered step budget. Each finite-reflection attempt gets half the
 remaining steps so it can leave room for the fallback. The bridge may return
 `ResourceLimit` even when direct finite evidence replays successfully. Use

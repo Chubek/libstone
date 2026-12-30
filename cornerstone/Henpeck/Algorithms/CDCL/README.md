@@ -1,10 +1,11 @@
 # CDCL SAT and bit-blasting
 
-This layer supersedes decision-trail negation learning for new callers while preserving
-LibProof's existing trusted replay rules. It provides deterministic watched-literal
-Boolean constraint propagation, a decision-level trail, antecedent (reason) clauses,
-first-UIP reverse-resolution analysis, an asserting clause, nonchronological backjump,
-conflict activity branching and phase saving. It is an addition-only CDCL engine.
+The default search is Headstone SMTLIB2's deterministic exact-CNF CDCL,
+with watched literals, first-UIP learning, nonchronological backjumping, and
+lowest-variable/false-first branching. LibProof's existing trusted replay rules
+are unchanged. The former Henpeck engine is available explicitly through
+`cdcl::LegacySolver` and `cdcl::solve_legacy`; those retain their original
+activity-based branching and phase saving.
 
 `cdcl::solve(CNF, variable_count, Limits)` distinguishes Satisfiable, Unsatisfiable,
 ResourceLimit and Invalid. SAT results provide a total indexed Boolean assignment,

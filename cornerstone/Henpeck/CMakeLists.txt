@@ -5,6 +5,7 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 get_filename_component(LIBSTONE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(_smtlib2_include "${LIBSTONE_DIR}/headstone/SMTLIB2/include")
 add_library(henpeck_core INTERFACE)
 add_library(Henpeck::henpeck ALIAS henpeck_core)
 set_target_properties(henpeck_core PROPERTIES EXPORT_NAME henpeck)
@@ -12,6 +13,7 @@ target_compile_features(henpeck_core INTERFACE cxx_std_17)
 target_include_directories(henpeck_core INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
   $<BUILD_INTERFACE:${LIBSTONE_DIR}/firestone>
+  $<BUILD_INTERFACE:${_smtlib2_include}>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/henpeck>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/firestone>)
 target_link_libraries(henpeck_core INTERFACE ${CMAKE_DL_LIBS})
@@ -81,6 +83,10 @@ target_link_libraries(henpeck_embedding PUBLIC Henpeck::henpeck PRIVATE Henpeck:
 hp_warnings(henpeck_embedding)
 
 if(BUILD_TESTING)
+  add_executable(hp_test_bigint_compat Tests/bigint_compat.cpp Tests/bigint_compat_other.cpp)
+  target_link_libraries(hp_test_bigint_compat PRIVATE Henpeck::henpeck)
+  hp_warnings(hp_test_bigint_compat)
+  add_test(NAME henpeck.bigint_compat COMMAND hp_test_bigint_compat)
   foreach(suite IN ITEMS ir constructive synthesis inductive_synthesis hol_equations verified functional imperative target_sdk pipeline sdk checked_word advanced)
     add_executable(hp_proofgen_${suite} Tests/proofgen/${suite}.cpp)
     target_link_libraries(hp_proofgen_${suite} PRIVATE Henpeck::proofgen)
@@ -276,8 +282,7 @@ if(BUILD_TESTING)
   endif()
 endif()
 
-# Self-contained installed headers: the shared LibProof/BigInt headers are
-# vendored from this exact Libstone checkout, not a divergent kernel.
+# Bundle the exact Libstone headers used by this build for relocated consumers.
 install(TARGETS henpeck_core henpeck_algorithms henpeck_embedding henpeck_proofgen EXPORT HenpeckTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -289,6 +294,8 @@ endforeach()
 install(DIRECTORY "${LIBSTONE_DIR}/firestone/libproof/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/firestone/libproof"
   FILES_MATCHING PATTERN "*.hpp" PATTERN tools EXCLUDE)
 install(FILES "${LIBSTONE_DIR}/firestone/libbignum/BigInt.hpp" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/firestone/libbignum")
+install(DIRECTORY "${_smtlib2_include}/smtlib2" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/henpeck"
+  FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "*.cpp")
 install(PROGRAMS Tools/henpeck_tool.py DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME henpeck-tool)
 install(PROGRAMS ChickenML/chickenml.py DESTINATION "${CMAKE_INSTALL_DATADIR}/henpeck/ChickenML")
 install(DIRECTORY ChickenML/examples DESTINATION "${CMAKE_INSTALL_DATADIR}/henpeck/ChickenML"

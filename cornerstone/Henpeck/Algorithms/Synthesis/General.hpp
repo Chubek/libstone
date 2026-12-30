@@ -228,7 +228,7 @@ enum class Order {Cost,Lexical};
 struct Strategy {
     std::vector<Witness> witnesses;
     std::vector<p::Tactic> verifiers{default_verifier()};
-    Oracle counterexample;
+    Oracle counterexample; // replaces default Headstone model search when supplied
     Order order=Order::Cost;
     bool optimize=true;
     std::size_t max_candidates=4096;
@@ -354,8 +354,13 @@ inline Outcome solve(const Plan& plan,const Problem& q,const CostModel& cost={},
                 // reason to suppress the proof portfolio for this candidate.
                 Query samples{{},q.inputs,q.inputs.empty()?p::Term::free("$sample",p::Type::boolean()):q.inputs.front(),goal};
                 auto domains=sample_domains(samples,SearchLimits{},b);
-                auto value=sample_counterexample(normalized(plan.theory(),goal,b),samples,domains,256,b);
+                const auto normal=normalized(plan.theory(),goal,b);
+                auto value=sample_counterexample(normal,samples,domains,256,b);
                 if(value&&refutation(plan,q,c,*value,b))model=std::move(value);
+                if(!model&&!strategy.counterexample){
+                    value=detail::headstone_model(normal,q.inputs,b);
+                    if(value&&valid_values(q.inputs,*value,b)&&refutes(normal,*value,b))model=std::move(value);
+                }
                 if(!model&&std::all_of(q.inputs.begin(),q.inputs.end(),[](const auto& v){
                     return v.type().kind()==p::Sort::Bool||v.type().kind()==p::Sort::BitVector;
                 })){

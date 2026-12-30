@@ -1,6 +1,7 @@
 #pragma once
 #include <libproof/LibProof.hpp>
 #include "../Solvers/Engine.hpp"
+#include "../Solvers/SatProof.hpp"
 #include <map>
 #include <string>
 #include <vector>
@@ -32,7 +33,7 @@ public:
         : theory_(logic), policy_(std::move(policy)), limits_(limits) {
         tactics_.emplace("auto", lp::auto_tactic());
         tactics_.emplace("finite", lp::finite_tactic());
-        tactics_.emplace("bv_decide", lp::bv_decide());
+        tactics_.emplace("bv_decide", solvers::sat::bv_decide());
         tactics_.emplace("linarith", lp::linarith());
         tactics_.emplace("simp", lp::auto_tactic());
         tactics_.emplace("focused",solvers::focused());

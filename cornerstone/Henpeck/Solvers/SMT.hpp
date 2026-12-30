@@ -53,8 +53,8 @@ public:
         // replace it by the independently checkable proof above.
         auto expanded=j;
         for(const auto& item:learned_)expanded.assumptions.insert(item.first);
-        auto encoding=fp::encode_refutation(expanded,budget_);auto left=budget_.limits();left.steps-=budget_.used();
-        auto proof=DPLL(std::move(encoding.clauses),encoding.variables.size(),left).prove();if(!proof)return {};
+        auto encoding=fp::encode_refutation(expanded,budget_);
+        auto proof=sat::refute(encoding.clauses,encoding.variables.size(),budget_);if(!proof)return {};
         auto id=add({fp::Rule::RUP,{},fp::certificate_terms(expanded),{},std::move(*proof)});
         for(const auto& item:learned_)id=add({fp::Rule::ImpIntro,{id},{item.first}});
         for(auto i=learned_.rbegin();i!=learned_.rend();++i)id=add({fp::Rule::ImpElim,{id,i->second}});

@@ -150,9 +150,9 @@ The new CMake tests are `henpeck.proofgen.advanced` and
 
 ```sh
 cd cornerstone/Henpeck
-c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I. -I../../firestone \
+c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I. -I../../firestone -I../../headstone/SMTLIB2/include \
   Tests/proofgen/advanced.cpp -o /tmp/proofgen-advanced
-c++ -std=c++17 -I. -I../../firestone \
+c++ -std=c++17 -I. -I../../firestone -I../../headstone/SMTLIB2/include \
   CLI/ProofGen.cpp CLI/ProofGenMain.cpp -ldl -pthread -o /tmp/henpeck-proofgen
 python3 Tests/proofgen/advanced_exec.py /tmp/proofgen-advanced c++ \
   "$PWD/../../firestone" /tmp/henpeck-proofgen

@@ -75,7 +75,7 @@ clause/literal caps. Only checked HOL certificates authorize theorems.
 ## Test
 
 ```sh
-c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I firestone \
+c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I firestone -I headstone/SMTLIB2/include \
   cornerstone/Henpeck/Algorithms/Resolution/test.cpp -o /tmp/resolution
 /tmp/resolution
 ```

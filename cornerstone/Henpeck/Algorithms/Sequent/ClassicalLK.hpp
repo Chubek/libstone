@@ -1,5 +1,6 @@
 #pragma once
 #include "Sequent.hpp"
+#include "../../Solvers/SatProof.hpp"
 namespace henpeck::algorithms::sequent::lk {
 using fp::Term;using fp::Context;using fp::Op;
 struct Sequent{
@@ -78,7 +79,7 @@ inline std::vector<Sequent> premises(const fp::Theory& t,const Node& n,fp::Budge
 }
 namespace detail {
 inline fp::ProofId rup(nd::Arena& arena,fp::Judgment j,fp::Budget& b){
-    auto proof=fp::generate_rup(j,b);fp::require(bool(proof),"LK propositional bridge failed");
+    auto proof=solvers::sat::generate_rup(j,b);fp::require(bool(proof),"LK propositional bridge failed");
     auto terms=fp::certificate_terms(j);
     return arena.derive({fp::Rule::RUP,{},std::move(terms),{},std::move(*proof)},std::move(j));
 }

@@ -1,6 +1,8 @@
 #pragma once
 #include <libproof/LibProof.hpp>
 #include "../../Solvers/Focused.hpp"
+#include "../../Solvers/SatProof.hpp"
+#include "HeadstoneModels.hpp"
 #ifdef HENPECK_WITH_SIMDETTE
 #include "SimdSampler.hpp"
 #endif
@@ -324,7 +326,8 @@ struct Result {
 };
 inline p::Tactic default_verifier(){
     return [](const p::Theory& t,const p::Judgment& j,const p::Policy& policy,p::Limits limits)->std::optional<p::Certificate>{
-        std::vector<p::Tactic> solvers{p::auto_tactic(),henpeck::solvers::focused(),p::linarith(),p::bv_decide(),p::finite_tactic()};
+        std::vector<p::Tactic> solvers{p::auto_tactic(),henpeck::solvers::focused(),p::linarith(),
+                                      henpeck::solvers::sat::bv_decide(),p::finite_tactic()};
         auto each=limits;each.steps/=solvers.size();
         for(const auto& tactic:solvers){
             try{auto c=p::run_tactic(tactic,t,j,policy,each);if(c)return c;}
@@ -390,8 +393,8 @@ inline std::optional<p::Values> sample_counterexample(const p::Judgment& goal,co
     return scalar_sample_counterexample(goal,q,domains,limit,b);
 }
 
-// An external SAT/SMT model producer is optional and untrusted: the
-// returned valuation is checked on the original goal before it may prune.
+// A caller-supplied producer replaces Headstone's default model search.
+// Its valuation is checked on the original goal before it may prune.
 using CounterexampleOracle=std::function<std::optional<p::Values>(
     const p::Theory&,const p::Judgment&,const std::vector<p::Term>&,p::Limits)>;
 
@@ -452,13 +455,17 @@ inline Result cegis(const p::Theory& t,const Query& input,SearchLimits search={}
             auto each=limits;
             each.steps=std::max(base_slice,64*std::min(goal_steps,limits.steps/256));
             p::bounded(each.steps>0,"synthesis verifier step budget");
-            if(models&&oracle){
-                b.tick(each.steps);
+            if(models){
                 std::optional<p::Values> witness;
-                try{
-                    witness=oracle(t,goal,q.inputs,each);
-                }catch(const p::Error& e){
-                    if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit)throw;
+                if(oracle){
+                    b.tick(each.steps);
+                    try{
+                        witness=oracle(t,goal,q.inputs,each);
+                    }catch(const p::Error& e){
+                        if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit)throw;
+                    }
+                }else{
+                    witness=detail::headstone_model(*normal,q.inputs,b);
                 }
                 if(witness){
                     if(valid_values(q.inputs,*witness,b)&&refutes(*normal,*witness,b)){

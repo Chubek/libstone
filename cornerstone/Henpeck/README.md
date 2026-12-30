@@ -33,6 +33,14 @@ A lean core build uses `-DHENPECK_EXTENSIONS_CCAMR=OFF
 -DHENPECK_EXTENSIONS_XTL=OFF`. QuoinTeX's extension requires the
 Quoinstone::TeX SDK and C++20, separate from the portable exporter.
 
+Henpeck uses the in-tree [Headstone SMTLIB2](../../headstone/SMTLIB2)
+headers for SAT/SMT search. The installed CMake SDK includes those headers;
+there is no solver executable to install. When compiling against a source
+checkout without CMake, add `headstone/SMTLIB2/include` to your include paths.
+The bundled SMTLIB2 BigInt snapshot and LibProof's source BigInt share a
+header guard and the same reviewed definition, so either header include order
+works. This compatibility requires the matching headers from this checkout.
+
 ### Simdette synthesis sampling
 
 CMake enables `HENPECK_WITH_SIMDETTE` by default when the in-tree

@@ -1,4 +1,5 @@
 #pragma once
+#include "../../Solvers/SatProof.hpp"
 #include "../../Logics/Temporal.hpp"
 #include <tuple>
 
@@ -235,7 +236,7 @@ inline logics::SafetyResult prove_invariant(const Kripke& g,const States& safe,c
             auto checked=fp::Kernel().check(theory,cert,{},local);
             b.tick(checked.steps);
             if(checked.diagnostic.status==fp::Status::ResourceLimit){
-                auto proof=fp::generate_bitblast(claim,b);
+                auto proof=solvers::sat::generate_bitblast(claim,b);
                 fp::bounded(proof.has_value(),"limited finite reflection and no bit-blast proof");
                 cert.nodes.front().rule=fp::Rule::BitBlastRUP;
                 cert.nodes.front().clauses=std::move(*proof);

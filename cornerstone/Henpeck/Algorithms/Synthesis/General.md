@@ -106,7 +106,13 @@ relative to the operator; it does not establish a native callback's adequacy.
 
 The engine enumerates a bounded Cartesian product of target frontiers, orders
 it by cost or term ordering, promotes witness hints, reuses verified
-counterexamples, and runs an ordered verifier portfolio. A rejected or unknown
+counterexamples, and runs an ordered verifier portfolio. By default it
+tries the bounded Headstone model search on normalized Bool/BV judgments
+and its witness-only Bool/Int scalar fragment
+after sampling and before finite reflection. A supplied `Strategy::counterexample`
+replaces Headstone. A model must pass exact source evaluation before it
+can contribute a refutation; only a replayed refutation table can establish
+bounded infeasibility or optimality. A rejected or unknown
 proof is not evidence that a candidate is incorrect. Native callbacks are
 trusted for process safety and must honor resource limits; no sandbox is
 provided. Non-scalar inputs can be proven with HOL tactics but are not assigned
@@ -156,11 +162,12 @@ This API does not claim that arbitrary compiled native code is verified.
 Tests/synthesis_general.cpp covers coupled and nested calls, custom operators
 over a named sort, typed encodings and state/effect composition, cost proof
 replay, root witnesses and invalid oracle hints, tampered evidence, translation
-model equality, original scalar wire evidence and nested DSLGen materialization.
+model equality, original scalar wire evidence, nested DSLGen materialization,
+and bounded infeasibility replay with a BV65 model outside the sample domain.
 
     g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I. -I../../firestone \
-        Tests/synthesis_general.cpp -o /tmp/henpeck-general
-    /tmp/henpeck-general
+        -I../../headstone/SMTLIB2/include Tests/synthesis_general.cpp -o /tmp/opencode/henpeck-general
+    /tmp/opencode/henpeck-general
 
 The CMake test suite registers both this test and a joint CLI example.
 

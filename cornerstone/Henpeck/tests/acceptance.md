@@ -50,6 +50,8 @@ See [COMPLETION.md](../COMPLETION.md) for the later implementation pass and its 
 | Finite CTL-to-HOL circuit translation and portable evidence | IMPLEMENTED | `henpeck.temporal_wire`; meta-theorem of translator soundness remains open |
 | Positive fair `EG` claims with replayed finite lassos | IMPLEMENTED | `henpeck.fair_ctl`, `henpeck.temporal_wire` |
 | Source tactic catalog, algorithm portfolio and C embedding registration | IMPLEMENTED | `henpeck.cli`, `henpeck.algorithm_cli`, `henpeck.algorithm_registry`, `henpeck.embedding` |
+| Default SMTLIB2 SAT search with LibProof certificate replay | IMPLEMENTED | `henpeck.algorithm.cdcl`, `henpeck.algorithm.smt`, `henpeck.solvers`, `henpeck.temporal_wire`, `henpeck.proofgen.relocated_sdk` |
+| SMTLIB2 disjunctive scalar synthesis witnesses | PARTIAL | `henpeck.sygus`; replayed witnesses only, incomplete beyond supported scalar fragments |
 | Checked cut in natural deduction and explicit sequent replay | IMPLEMENTED | `henpeck.algorithm.naturaldeduction`, `henpeck.algorithm.sequent` |
 | Classical LK with compound witnesses and closed-target resolution over supported assumptions | IMPLEMENTED | `henpeck.classical_lk`, `henpeck.clausification`, `henpeck.cli` |
 | Named dependent case binders and proof-carrying application and projection | IMPLEMENTED | `henpeck.dependent`, `henpeck.normal_form`, `henpeck.cli` |
@@ -80,6 +82,15 @@ The algorithm refinement passed 38/38 CTests in a clean Linux GCC 16.2.1
 Debug build with Tree-sitter 0.26.9 and CCAMR. The 14 miniature tests also
 passed. Installed C and C++ consumers exercised embedding, tactic
 registration and independent replay.
+
+The SMTLIB2 integration was also exercised with a separate GCC 16 C++17
+profile (`HENPECK_WITH_SIMDETTE=OFF`): `henpeck.bigint_compat`,
+`henpeck.sygus`, `henpeck.synthesis_general`, and `henpeck.solvers` passed.
+A clean GCC 16 Debug Henpeck build passed 81/81 CTests, including relocated SDK
+consumption. The standalone SMTLIB2 build passed all 31 CTests, including
+installed consumers and the Python binding; its Firestone and LibDSL snapshot
+regeneration target passed. These are regression results, not a proof of the
+encoders or their semantics.
 
 Before the algorithm series, the Linux GCC 16.2.1 Debug build passed 21/21
 CTests with Tree-sitter 0.26.9 and CCAMR enabled. The separate Xtl-enabled

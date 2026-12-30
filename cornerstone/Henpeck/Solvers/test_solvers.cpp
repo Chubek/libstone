@@ -91,6 +91,19 @@ int main(){
     // two pigeons, one hole; independently replay RUP proof.
     fp::Judgment sat{{fp::disjunction(p,q),fp::disjunction(fp::negate(p),q),fp::disjunction(p,fp::negate(q)),fp::disjunction(fp::negate(p),fp::negate(q))},fp::Term::truth(false)};
     auto satproof=fp::run_tactic(hs::dpll(),classical,sat);checked(classical,sat,satproof);check(satproof->nodes.front().clauses.size()>1,"DPLL split not exercised");
+    const fp::CNF split{{1,2},{1,-2},{-1,2},{-1,-2}};
+    hs::DPLL once(split,2,{});
+    const auto trace=once.prove();
+    const auto shared=hs::sat::solve(split,2);
+    check(trace&&*trace==shared.additions,"DPLL did not use the shared exact-CNF search");
+    const auto legacy=hs::LegacyDPLL(split,2,{}).prove();
+    check(legacy&&*legacy!=*trace&&hs::sat::verify_refutation(split,2,*legacy),"legacy DPLL unavailable");
+    try {
+        (void)once.prove();
+        check(false,"DPLL session reused");
+    } catch (const fp::Error& e) {
+        check(e.status()==fp::Status::Error,"DPLL reuse misclassified");
+    }
     // A malicious provider supplies a valid proof of a different theorem.
     hs::Engine registry;registry.add("wrong",[&](const auto&,const auto&,const auto&,auto){return satproof;});
     auto wrong=registry.solve(classical,excluded);check(!wrong.theorem,"accepted different claim");

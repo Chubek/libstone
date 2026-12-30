@@ -1,68 +1,22 @@
 #pragma once
-#include <libproof/LibProof.hpp>
+#include "../../Solvers/Sat.hpp"
 
 namespace henpeck::algorithms::cdcl {
 namespace fp = Firestone::proof;
 
-// The Boolean search engine has no theorem authority. The proof trace is
-// independent of its mutable clause/watch/trail state.
-enum class Verdict { Satisfiable, Unsatisfiable, ResourceLimit, Invalid };
-struct Statistics {
-    std::size_t decisions=0, propagations=0, conflicts=0;
-    std::size_t learned=0, backjumps=0, nonchronological=0;
-    std::size_t watch_moves=0, steps=0;
-};
-struct Result {
-    Verdict verdict=Verdict::Invalid;
-    // Index zero is unused. Every declared variable has a 1/-1 assignment.
-    std::vector<std::int8_t> model;
-    fp::CNF additions;
-    Statistics stats;
-    std::string diagnostic;
-};
-inline void check_payload(const fp::CNF& formula,fp::Budget& b){
-    fp::bounded(formula.size()<=b.limits().nodes,"SAT clause count limit");
-    auto left=b.limits().bytes/sizeof(fp::Literal);
-    for(const auto& row:formula){
-        b.tick();fp::bounded(row.size()<=left,"SAT certificate literal limit");
-        left-=row.size();
-    }
-}
-inline bool verify_model_with_budget(const fp::CNF& formula,std::size_t variables,
-                                     const std::vector<std::int8_t>& model,fp::Budget& b) {
-    fp::bounded(variables<=b.limits().nodes&&formula.size()<=b.limits().nodes,"SAT dimensions");
-    check_payload(formula,b);
-    if(model.empty()||model.size()-1!=variables||model[0]!=0)return false;
-    for(std::size_t i=1;i<model.size();++i){b.tick();if(model[i]!=1&&model[i]!=-1)return false;}
-    bool valid=true;
-    for(const auto& raw:formula){
-        auto row=fp::canonical_clause(raw,variables,b);
-        bool sat=false;
-        for(auto l:row){b.tick();if(model[fp::variable(l)]==(l>0?1:-1))sat=true;}
-        if(!sat)valid=false;
-    }
-    return valid;
-}
-inline bool verify_model(const fp::CNF& formula,std::size_t variables,
-                         const std::vector<std::int8_t>& model,fp::Limits limits={}) {
-    try{fp::Budget b(limits);return verify_model_with_budget(formula,variables,model,b);}
-    catch(const fp::Error&){return false;}
-}
-inline bool verify_refutation_with_budget(const fp::CNF& formula,std::size_t variables,
-                                          const fp::CNF& additions,fp::Budget& b) {
-    fp::bounded(variables<=b.limits().nodes&&formula.size()<=b.limits().nodes,"SAT dimensions");
-    check_payload(formula,b);check_payload(additions,b);
-    fp::CNF normalized;
-    for(const auto& c:formula) normalized.push_back(fp::canonical_clause(c,variables,b));
-    return fp::verify_rup_encoding(std::move(normalized),variables,additions,b);
-}
-inline bool verify_refutation(const fp::CNF& formula,std::size_t variables,
-                              const fp::CNF& additions,fp::Limits limits={}) {
-    try{fp::Budget b(limits);return verify_refutation_with_budget(formula,variables,additions,b);}
-    catch(const fp::Error&){return false;}
-}
+using solvers::sat::Verdict;
+using solvers::sat::Statistics;
+using solvers::sat::Result;
+using solvers::sat::Solver;
+using solvers::sat::solve;
+using solvers::sat::check_payload;
+using solvers::sat::verify_model_with_budget;
+using solvers::sat::verify_model;
+using solvers::sat::verify_refutation_with_budget;
+using solvers::sat::verify_refutation;
 
-class Solver {
+// Original Henpeck search; callers can still select it explicitly.
+class LegacySolver {
     static constexpr std::size_t no_clause=std::numeric_limits<std::size_t>::max();
     struct Watched {fp::Clause literals;std::size_t first=0,second=0;};
     struct Assignment {std::int8_t value=0;std::size_t level=0,reason=no_clause;};
@@ -265,7 +219,7 @@ class Solver {
         }
     }
 public:
-    Solver(const fp::CNF& formula,std::size_t variables,fp::Limits limits={})
+    LegacySolver(const fp::CNF& formula,std::size_t variables,fp::Limits limits={})
         :budget_(limits),variables_(variables){
         fp::bounded(variables<=limits.nodes&&formula.size()<=limits.nodes&&
             variables<static_cast<std::size_t>(std::numeric_limits<fp::Literal>::max())&&
@@ -307,8 +261,8 @@ public:
     }
 };
 
-inline Result solve(const fp::CNF& formula,std::size_t variables,fp::Limits limits={}){
-    try{return Solver(formula,variables,limits).solve();}
+inline Result solve_legacy(const fp::CNF& formula,std::size_t variables,fp::Limits limits={}){
+    try{return LegacySolver(formula,variables,limits).solve();}
     catch(const fp::Error& e){return {e.status()==fp::Status::ResourceLimit?Verdict::ResourceLimit:Verdict::Invalid,{},{},{},e.what()};}
     catch(const std::bad_alloc&){return {Verdict::ResourceLimit,{},{},{},"SAT allocation failed"};}
 }

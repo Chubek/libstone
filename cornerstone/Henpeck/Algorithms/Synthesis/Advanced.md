@@ -220,6 +220,6 @@ examples. A direct compiler invocation is also supported:
 
 ```sh
 g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I. -I../../firestone \
-    Tests/synthesis_advanced.cpp -o /tmp/henpeck-advanced
-/tmp/henpeck-advanced
+    -I../../headstone/SMTLIB2/include Tests/synthesis_advanced.cpp -o /tmp/opencode/henpeck-advanced
+/tmp/opencode/henpeck-advanced
 ```

@@ -1,7 +1,7 @@
 # Lazy DPLL(T) SMT with checked theory lemmas
 
 `henpeck::algorithms::smt::Solver(options).solve(theory, judgment, policy, limits)`
-runs a lazy CDCL Boolean abstraction. The active Boolean assignment selects signed
+runs a lazy Boolean abstraction over the Headstone SMTLIB2 CDCL backend. The active Boolean assignment selects signed
 atoms. A theory-conflict provider must return a certificate of False from a subset
 of those exact signed atoms. Its certificate is independently replayed through
 LibProof; the assumptions are discharged into a closed blocking lemma, and the next

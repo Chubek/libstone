@@ -1,5 +1,6 @@
 #pragma once
 #include "HenpeckPlugin.h"
+#include "../Solvers/SatProof.hpp"
 #include <libproof/LibProof.hpp>
 #include <functional>
 #include <string_view>
@@ -54,7 +55,7 @@ inline std::optional<std::string> tactic_candidate(const Request& r, std::string
     fp::Tactic tactic;
     if (method == "auto") tactic = fp::auto_tactic();
     else if (method == "finite") tactic = fp::finite_tactic();
-    else if (method == "bv_decide") tactic = fp::bv_decide();
+    else if (method == "bv_decide") tactic = henpeck::solvers::sat::bv_decide();
     else if (method == "linarith") tactic = fp::linarith();
     else throw fp::Error("unknown built-in tactic");
     auto candidate = fp::run_tactic(tactic, *r.theory, r.goal, r.policy, r.limits);

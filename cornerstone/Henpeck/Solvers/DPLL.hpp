@@ -1,12 +1,12 @@
 #pragma once
-#include <libproof/LibProof.hpp>
+#include "Sat.hpp"
 namespace henpeck::solvers {
 namespace fp = Firestone::proof;
 
 // A chronological DPLL refutation search that learns the negated decision
 // trail at conflicts. Each learned clause is RUP (unit conflict, or the two
 // already-learned child clauses). No learned clause is trusted by Henpeck.
-class DPLL {
+class LegacyDPLL {
     fp::Budget budget_;
     fp::CNF clauses_, additions_;
     std::size_t variables_;
@@ -56,19 +56,29 @@ class DPLL {
         decisions.pop_back();learn(decisions);return true;
     }
 public:
-    DPLL(fp::CNF clauses,std::size_t variables,fp::Limits limits):budget_(limits),clauses_(std::move(clauses)),variables_(variables){
+    LegacyDPLL(fp::CNF clauses,std::size_t variables,fp::Limits limits):budget_(limits),clauses_(std::move(clauses)),variables_(variables){
         fp::bounded(variables_<=limits.nodes&&clauses_.size()<=limits.nodes&&variables_<static_cast<std::size_t>(std::numeric_limits<fp::Literal>::max()),"DPLL dimensions");
         for(auto& c:clauses_)c=fp::canonical_clause(std::move(c),variables_,budget_);
     }
     std::optional<fp::CNF> prove(){fp::require(!used_,"DPLL session already consumed");used_=true;fp::Clause decisions;if(!refute(decisions,0))return {};return additions_;}
 };
+
+// Keep the single-use refutation API and its distinction between an absent
+// proof (SAT) and failures (exceptions). SMT and GroundResolution reuse it.
+class DPLL {
+    sat::Solver solver_;
+public:
+    DPLL(fp::CNF clauses, std::size_t variables, fp::Limits limits)
+        : solver_(std::move(clauses), variables, limits) {}
+
+    std::optional<fp::CNF> prove() { return sat::detail::refutation(solver_.solve()); }
+};
+
 inline fp::Tactic dpll() {
     return [](const fp::Theory& t,const fp::Judgment& j,const fp::Policy& p,fp::Limits l)->std::optional<fp::Certificate>{
         if(t.logic()!=fp::Logic::ClassicalHOL||!p.allow_classical)return {};
         fp::Budget b(l);t.validate(j,b);auto e=fp::encode_refutation(j,b);
-        // Share remaining generation budget with DPLL after encoding.
-        auto remaining=l;remaining.steps-=b.used();
-        auto proof=DPLL(std::move(e.clauses),e.variables.size(),remaining).prove();if(!proof)return {};
+        auto proof=sat::refute(e.clauses,e.variables.size(),b);if(!proof)return {};
         auto c=fp::certificate(t,{{fp::Rule::RUP,{},fp::certificate_terms(j),{},std::move(*proof)}},0,j,l);
         if(!fp::Kernel().check(t,c,p,l))return {};
         return c;

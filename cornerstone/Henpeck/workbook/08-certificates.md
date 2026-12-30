@@ -27,7 +27,13 @@ Never grant checked status to a raw solver string, an unchecked translation, a b
 7. Equality saturation: capture explanations from firestone/libeqsat or add an explanation-producing adapter, then reconstruct transitivity and congruence derivations.
 
 ## Existing component
-headstone/SMTLIB2 is a restricted SMT-LIB foundation, not a fully general solver. Its supported fragments and resource bounds must be surveyed at implementation time. The internal solver and external backend may both provide hints, but the certificate bridge is mandatory for checked claims.
+Headstone SMTLIB2 is the default SAT search backend for Henpeck's SAT-backed
+algorithms. For HOL proofs, Henpeck submits the CNF that LibProof will reconstruct
+during replay. The backend supplies candidate assignments or RUP additions; the
+LibProof encoding, RUP checker, and logic and policy checks remain the theorem
+authority. DPLL(T) adds only theory lemmas with checked derivations. This
+integration does not extend the supported HOL fragments or certify SMT-LIB
+session results as HOL theorems.
 
 ### Lab
 Solve examples/bitvector.smt2 with an appropriate solver if available; independently check a generated certificate. A naked UNSAT must remain unknown for proof admission. Change modular multiplication to signed overflow semantics and verify the translation refuses the mismatch.

@@ -20,12 +20,12 @@ auto result = henpeck::solvers::Engine::standard().solve(
 | Provider | Implemented behavior |
 |---|---|
 | `focused` | Bounded constructive backward/forward ND search, decomposition, disjunction and existential elimination, quantifier introduction and matching by explicit typed witnesses, implication closure, positive affine leaf subproofs in the classical foundation. |
-| `dpll` | Chronological Boolean DPLL, unit propagation, branch splitting, learning RUP clauses from conflicting decision trails, exact final kernel RUP replay. Not CDCL with nonchronological backjumping. |
-| `ground-resolution` | Bounded first-order ground instantiation of universal prefixes with typed term pools and optional closure under named non-Boolean functions, followed by propositional DPLL. Each instance has a `ForallElim` proof; universal goal variables are introduced by checked eigenvariable rules. No Skolemization or general FOL completeness. |
+| `dpll` | Headstone SMTLIB2 exact-CNF CDCL search, independent RUP checking and exact final kernel replay. The former chronological implementation remains available as `LegacyDPLL`. |
+| `ground-resolution` | Bounded first-order ground instantiation of universal prefixes with typed term pools and optional closure under named non-Boolean functions, followed by SMTLIB2 CDCL. Each instance has a `ForallElim` proof; universal goal variables are introduced by checked eigenvariable rules. No Skolemization or general FOL completeness. |
 | `equality` | Existing LibProof congruence closure for equality, plus ground predicate transport using congruence and `EqMp`. |
 | `linarith` | Existing exact positive affine contradiction multiplier search/checker. |
 | `affine-smt` | Bounded propositional abstraction + independently proven positive affine theory conflict/implication lemmas. Every arithmetic lemma has a `Linear` proof, and its temporary SAT assumption is discharged and reapplied via ND. This restricted lemma-learning composition is not general DPLL(T) or complete QF_LIA. |
-| `bitblast` | Existing LibProof bitvector circuits and RUP replay. |
+| `bitblast` | LibProof bitvector circuits, SMTLIB2 CDCL search and LibProof RUP replay. |
 | `finite` | Existing exact finite reflection. |
 | `auto` | Existing LibProof bounded natural deduction and propositional resolution. |
 
@@ -58,7 +58,8 @@ From `cornerstone/Henpeck/Solvers`:
 
 ```sh
 c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
-  -I ../../../firestone test_solvers.cpp -o /tmp/henpeck-solvers
+  -I ../../../firestone -I ../../../headstone/SMTLIB2/include \
+  test_solvers.cpp -o /tmp/henpeck-solvers
 /tmp/henpeck-solvers
 ```
 

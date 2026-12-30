@@ -20,7 +20,7 @@ inline constexpr Snapshot snapshots[] = {
     {"libbignum/BigFloat.hpp", "AMALGAM8_BUNDLED_FIRESTONE_LIBBIGNUM_BIGFLOAT_HPP",
      8795, 0x3239fca328ac02cdULL, "#include \"BigInt.hpp\"\n", "libbignum/BigInt.hpp"},
     {"libbignum/BigInt.hpp", "AMALGAM8_BUNDLED_FIRESTONE_LIBBIGNUM_BIGINT_HPP",
-     12931, 0x1ed828fbaa863b92ULL, {}, {}},
+     13263, 0xddb2ab1cab3c7f89ULL, {}, {}},
     {"libbignum/Complex128.hpp", "AMALGAM8_BUNDLED_FIRESTONE_LIBBIGNUM_COMPLEX128_HPP",
      366, 0x2816b69f4387192aULL, {}, {}},
 };
