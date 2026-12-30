@@ -39,10 +39,12 @@ public:
     const Limits& limits()const noexcept{return budget_.limits();}
     void node(std::size_t depth){budget_.tick();budget_.depth(depth);bounded(depth<=512&&++nodes_<=limits().nodes,"wire structural limit");}
     std::string field(){
-        budget_.tick();auto colon=bytes_.find(':',cursor_);
-        require(colon!=std::string_view::npos,"missing wire length");
-        auto digits=bytes_.substr(cursor_,colon-cursor_);require(digits.size()<=20,"wire length overflow");
-        auto n=decimal(digits);cursor_=colon+1;require(n<=bytes_.size()-cursor_,"truncated wire field");
+        budget_.tick();
+        const auto prefix=bytes_.substr(cursor_,21);
+        const auto colon=prefix.find(':');
+        require(colon!=std::string_view::npos,"missing or oversized wire length");
+        const auto n=decimal(prefix.substr(0,colon));cursor_+=colon+1;
+        require(n<=bytes_.size()-cursor_,"truncated wire field");
         auto out=std::string(bytes_.substr(cursor_,n));cursor_+=n;return out;
     }
     std::size_t count(std::size_t cap){auto n=decimal(field());bounded(n<=cap,"wire count limit");return n;}

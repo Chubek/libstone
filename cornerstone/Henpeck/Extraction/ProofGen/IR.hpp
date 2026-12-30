@@ -80,7 +80,9 @@ inline void valid_name(const std::string& n){
     require(!n.empty(),"empty ProofGen name");
 }
 inline Integer literal(std::string_view s,const Type& t,const Limits& limits={}){
-    bounded(!s.empty()&&s.size()<=limits.bytes&&s.size()<=limits.bits+2,"numeric literal exceeds limit");
+    require(!s.empty(),"empty numeric literal");
+    bounded(s.size()<=limits.bytes&&s.size()-std::min(s.size(),std::size_t(2))<=limits.bits,
+            "numeric literal exceeds limit");
     if(s.front()=='-'&&t.kind!=Ty::Int)throw Error("negative unsigned literal");
     require(s.front()!='+',"noncanonical numeric literal");
     Integer n(s);
@@ -95,16 +97,18 @@ inline bool equality_type(const Type& t){return t.kind==Ty::Unit||t.kind==Ty::Bo
 class Checker {
     const Program& p_;
     Budget budget_;
-    std::size_t nodes_{};
+    std::size_t nodes_{}, bytes_{};
     std::map<std::string,std::set<std::string>,std::less<>> calls_;
     std::string owner_;
     void node(std::size_t d){
         budget_.tick();budget_.depth(d);bounded(d<=512,"hard structural depth limit");
         bounded(++nodes_<=budget_.limits().nodes,"ProofGen IR node limit");
     }
-    void string_limit(const std::string& s){bounded(s.size()<=budget_.limits().bytes,"ProofGen string limit");}
+    void string_limit(const std::string& s){
+        bounded(s.size()<=budget_.limits().bytes-bytes_,"ProofGen IR byte limit");bytes_+=s.size();
+    }
     void type(const Type& t,std::size_t depth=0){
-        node(depth);
+        node(depth);string_limit(t.name);
         switch(t.kind){
             case Ty::Unit:case Ty::Bool:case Ty::Nat:case Ty::Int:case Ty::BV64:
                 require(t.args.empty()&&t.name.empty(),"malformed scalar type");return;
@@ -138,9 +142,12 @@ class Checker {
             same(2);require(e.type==bv64_type()&&e.kids[0].type==bv64_type(),"word primitive expects BV64");return;}
         throw Error("unknown ProofGen primitive: "+e.text);
     }
-    void expr(const Expr& e,const Env& env,std::size_t depth){
-        node(depth);type(e.type,depth);string_limit(e.text);
+    void expression_node(const Expr& e,std::size_t depth){
+        node(depth);type(e.type,depth+1);string_limit(e.text);
         for(auto& n:e.names)string_limit(n);
+    }
+    void expr(const Expr& e,const Env& env,std::size_t depth){
+        expression_node(e,depth);
         auto child=[&](std::size_t i,const Env& v){expr(e.kids[i],v,depth+1);};
         auto each=[&](){for(std::size_t i=0;i<e.kids.size();++i)child(i,env);};
         switch(e.op){
@@ -183,7 +190,7 @@ class Checker {
                 const auto& t=e.kids[0].type;require(t.kind==Ty::Data,"match requires data");
                 const auto& d=datatype(p_,t.name);require(e.kids.size()==d.constructors.size()+1,"nonexhaustive match");
                 for(std::size_t i=0;i<d.constructors.size();++i){
-                    const auto& c=d.constructors[i];const auto& branch=e.kids[i+1];node(depth+1);
+                    const auto& c=d.constructors[i];const auto& branch=e.kids[i+1];expression_node(branch,depth+1);
                     require(branch.op==Op::Branch&&branch.text==c.name&&branch.type==e.type&&branch.kids.size()==1,"bad branch");
                     auto params=c.fields;if(e.op==Op::Fold)for(auto& f:c.fields)if(f==t)params.push_back(e.type);
                     require(params.size()==branch.names.size(),"branch binder count mismatch");
@@ -197,27 +204,29 @@ class Checker {
 public:
     Checker(const Program& p,Limits l):p_(p),budget_(l){}
     void run(){
+        string_limit(p_.entry);
         std::set<std::string> data_names,fn_names;bounded(!p_.functions.empty()&&p_.functions.size()<=budget_.limits().nodes,"function count limit");
-        for(auto& d:p_.data){node(0);valid_name(d.name);require(data_names.insert(d.name).second,"duplicate datatype");require(!d.constructors.empty(),"empty datatype");
+        for(auto& d:p_.data){node(0);string_limit(d.name);valid_name(d.name);require(data_names.insert(d.name).second,"duplicate datatype");require(!d.constructors.empty(),"empty datatype");
             // First-order, directly recursive positive families. No nested or
             // mutually recursive representation is admitted by this profile.
             std::set<std::string> ctor_names;bool base=false;
-            for(auto& c:d.constructors){node(0);valid_name(c.name);require(ctor_names.insert(c.name).second,"duplicate constructor");
+            for(auto& c:d.constructors){node(0);string_limit(c.name);valid_name(c.name);require(ctor_names.insert(c.name).second,"duplicate constructor");
                 bool recursive=false;for(auto& t:c.fields){type(t);if(t.kind==Ty::Data){require(t.name==d.name,"cross-family fields not supported");recursive=true;}
                     else require(t.kind!=Ty::Function&&t.kind!=Ty::Pair,"non-first-order field type");}
                 if(!recursive)base=true;}
             require(base,"datatype has no finite inhabitant");
         }
-        for(auto& f:p_.functions){node(0);valid_name(f.name);require(fn_names.insert(f.name).second,"duplicate function");type(f.result);}
+        for(auto& f:p_.functions){node(0);string_limit(f.name);valid_name(f.name);require(fn_names.insert(f.name).second,"duplicate function");type(f.result);}
         (void)entry(p_);
         for(auto& f:p_.functions){
             owner_=f.name;std::set<std::string> seen;Env env;
-            for(auto& a:f.params){type(a.type);binder(env,a.name,a.type,seen);}
+            for(auto& a:f.params){type(a.type);string_limit(a.name);binder(env,a.name,a.type,seen);}
             expr(f.body,env,0);require(f.body.type==f.result,"function result mismatch");
         }
         std::map<std::string,unsigned,std::less<>> colors;
         std::function<void(const std::string&,std::size_t)> visit=[&](const std::string& f,std::size_t d){
-            budget_.tick();budget_.depth(d);require(colors[f]!=1,"recursive named call; use structural recursion");
+            budget_.tick();budget_.depth(d);bounded(d<=512,"hard call graph depth limit");
+            require(colors[f]!=1,"recursive named call; use structural recursion");
             if(colors[f]==2)return;
             colors[f]=1;for(auto& g:calls_[f])visit(g,d+1);colors[f]=2;
         };
