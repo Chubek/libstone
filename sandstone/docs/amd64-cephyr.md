@@ -13,7 +13,7 @@ assembler library or compiler subprocess is used by SandAS.
 
 | Producer and purpose | Emitted instruction or directive families |
 | --- | --- |
-| `cornerstone/Archon/archon/irgen/native/AMD64GAS.c`: frame, parameters, constants, memory | `subq`, `addq`, `leaq`, `movabsq`, `movb/w/l/q`, `movsbq`, `movzbq`, `movswq`, `movzwq`, `movslq`, `movzbl`, `movzwl`; `movss/sd`, XMM↔GPR `movd/q`, vararg `movaps` stores |
+| `cornerstone/ArchML/archml/irgen/native/AMD64GAS.c`: frame, parameters, constants, memory | `subq`, `addq`, `leaq`, `movabsq`, `movb/w/l/q`, `movsbq`, `movzbq`, `movswq`, `movzwq`, `movslq`, `movzbl`, `movzwl`; `movss/sd`, XMM↔GPR `movd/q`, vararg `movaps` stores |
 | Same file: integer arithmetic/control | `imulq`, `divq`, `idivq`, `cqto`, `andb/l/q`, `orw/q`, `xorl/q`, `cmpq`, `testb/q`, `shlq`, `shrq`, `sarq` (`$imm8`/`%cl`); `sete/l/b/be/np`; direct and register-indirect `call`, `ret`, `jmp`, `jz`, `jnz`, `jne`, `jb`, `jns`, `jno`, `int3` |
 | Same file: scalar floating point | `add/sub/mul/div` with `ss`/`sd`, `comiss/sd`, `ucomiss/sd`, `cvtsi2ssq/sdq`, `cvttss2siq`, `cvttsd2siq`, `cvtss2sd`, `cvtsd2ss`, `btcq`, `btsq` |
 | Same file: x87 long double | `fldt/s/l`, `fstpt/s/l`, `fildq`, `fistpq`, `faddl`, `faddp`, `fmulp`, AT&T `fsubp/rp`, `fdivrp`, `fucomi`, `fucomip`, `fcomip`, `fstp`, `fxch`, `fnstcw`, `fldcw` |

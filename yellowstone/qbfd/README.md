@@ -6,6 +6,11 @@ required. All four backends are registered once on the first front-end open.
 Legacy `QBFD_IMPLEMENTATION` / `QBFD_ENABLE_*` definitions are unnecessary and
 have no effect. The public Mach-O filename is `qMachO.hpp`.
 
+For a compiled application interface, see [ArchBFD.md](ArchBFD.md):
+`BFDBinABI.h` provides a C ABI and `BFDBinAPI.hpp` provides move-only C++20
+handles. The `ArchBFD::archbfd` and `ArchBFD::cpp` CMake targets include archive
+access, examples and installable package metadata.
+
 ## Opening and ownership
 
 ```cpp
@@ -99,10 +104,10 @@ auto result = qbfd::strip::strip(bytes, options);
 `Result::symbolsRemoved` and `Result::sectionsRemoved` count what no longer
 exists, which includes the name tables this pass rebuilds.
 
-The readers expose the on-disk geometry a rewriter needs, so the layout is
-stated once rather than re-derived: `Layout` and `rawSections()` on all four
-backends, plus `relocationPointer()`, `relocationCountOffset()` and the
-`rawSymbol*` accessors on COFF and PE, and `symbolSlot()` on Mach-O.
+The readers expose the on-disk geometry a rewriter needs: `Layout` on all four
+backends, `rawSections()` on ELF and PE, section/relocation-field offsets and
+`rawSymbol*` accessors on COFF and PE, and `symbolSlot()` on Mach-O. These are
+format-specific interfaces, not one uniform raw-layout API.
 
 ## Inspection helpers
 
@@ -117,12 +122,51 @@ if (const auto* symbol = object.symbolAtAddress(address))
 
 auto bytes = object.bytesAtAddress(address, length);
 auto offset = object.fileOffsetForAddress(address);
+auto reverse = object.addressForFileOffset(fileOffset);
+auto image = qbfd::imageInfo(object);
+auto imported = qbfd::imports(object);
+auto exported = qbfd::exports(object);
 ```
 
-`bytesAtAddress()` refuses BSS/NOBITS and truncated file-backed ranges, while
-`symbolAtAddress()` ignores undefined symbols and prefers the most specific
-covering definition. `findSymbol()` searches both the static and dynamic
-symbol collections.
+Address helpers take linked virtual addresses, not live process addresses.
+RVA helpers (`fileOffsetForRva`, `bytesAtRva`) subtract no implicit load bias:
+they add RVA to the preferred `imageBase()` with overflow checks. Executable,
+shared, and core images use their file-backed load map when available
+(including the PE headers); other objects use allocated sections. Reads stay
+within one mapping, reject contradictory overlaps and never synthesize zero-fill.
+File offsets are relative to `ObjectFile::data()`, including for universal
+Mach-O slices. Relocatable sections may overlap in the address space; use
+`sectionContents()` when the intended section is known.
+
+`imageInfo()` normalizes image format, architecture, byte order, address
+width, kind, call ABI, preferred base and entry. Its ABI is descriptive rather
+than proof of signature or host compatibility. It excludes unsupported cases
+such as x32, RISC-V ABIs other than LP64D/ILP32D, Windows Arm64 and arm64e,
+rather than falling back to the host ABI. The older `abi::convFor(Format,
+Arch)` is still the coarse default for callers that have no object.
+
+`symbols()` and `dynamicSymbols()` retain native spelling and indices.
+`symbolAtAddress()` skips undefined symbols; `findSymbol()` checks both
+collections. For loader-facing symbols, `imports()` and `exports()` report
+optional linked addresses and ordinals, explicit forwarding/reexports, and
+separate ELF version and default-version fields. ELF `PT_DYNAMIC` can recover
+dependencies, SONAME and hash-bounded symbols and versions without section
+headers. PE uses its eager import and export directories; an import address
+is its IAT slot, not the imported implementation. Mach-O uses the dyld export
+trie (or nlist fallback); nlist imports can include the two-level dylib
+identity. `openMachOSlice(path, arch)` or its vector overload selects exactly
+one matching slice (or validates thin architecture); duplicate matches are
+ambiguous. COFF objects have static symbols but no runtime import/export
+inventory.
+
+`neededLibraries()` reports direct dependency names as recorded in an image.
+`soname()` reports ELF `DT_SONAME`, a PE export module name, or Mach-O
+`LC_ID_DYLIB`; neither query resolves dependencies or loads code. The reader
+does not infer sectionless ELF symbol counts without a recognized hash table,
+expand sectionless dynamic relocations, decode PE delay imports or COFF
+short-import objects, or reconstruct Mach-O imports from dyld bind opcodes
+or chained fixups when nlist is absent. A Mach-O export graph with reused
+nodes is rejected rather than expanded without a bound.
 
 ## Native C++ DSL
 
@@ -189,7 +233,10 @@ in which case it indexes `dynamicSymbols()`. Mach-O local relocations use
 Unknown relocation types retain their numeric type; width and PC relativity
 are only supplied for recognized encodings. COFF instruction-field addends
 outside x86/x64 are not decoded. ELF RELA addends are preserved for all machines;
-implicit ELF addends are decoded only for recognized x86/x64 types.
+the current implicit ELF path reads a contiguous integer according to the
+reported bit width. That is not a general decoder for split instruction fields,
+even when a relocation type has a known name. See `BFD.yaml` for the distinction
+between storage width, significant bits, masks and addend encoding.
 
 Universal Mach-O opening requires explicit slice selection:
 
@@ -204,24 +251,25 @@ Automatic universal opening returns `Unsupported` rather than choosing an
 architecture. Dyld export tries, chained fixups, bind/rebase streams,
 `LC_UNIXTHREAD` entry decoding, ELF RELR expansion, dynamic symbol recovery
 without section headers, PE delay/bound imports and resource/debug-directory
-decoding are outside the current interface. A Windows import library's symbol
-index is not decoded: its first `/` member is an import lookup table rather than
-a big-endian armap, and guessing that layout would invent entries. BSD's
-`__.SYMDEF` is likewise recognised but not decoded, for the same reason. Both
-still expose every member. Unknown load commands are skipped after checking
+decoding are outside the current interface. Windows archive symbol indices are
+not decoded by qBFD; the first `/` member has the big-endian armap layout that
+BFD reads, while the second has a different layout. BSD's target-endian
+`__.SYMDEF` is also recognised but not decoded. Both archive readers still
+expose the members. This does not add decoding of short ILF import objects.
+Unknown load commands are skipped after checking
 their envelope. Compressed section bytes are returned as stored.
 
 ## Build and tests
 
 ```sh
-cmake -S qobjfile/qobjbfd -B /tmp/qbfd-build
-cmake --build /tmp/qbfd-build
-ctest --test-dir /tmp/qbfd-build --output-on-failure
+cmake -S yellowstone/qbfd -B /tmp/opencode/qbfd-build -DQBFD_BUILD_TESTS=ON
+cmake --build /tmp/opencode/qbfd-build
+ctest --test-dir /tmp/opencode/qbfd-build --output-on-failure
 ```
 
-qBFD is header-only and depends on the `qDSL` toolkit, which is found via
-`QOBJFILE_QDSL_DIR`, the sibling `qdsl/` directory, or an installed `qDSL`
-package. CMake exposes the interface target `qbfd::qbfd`. `QBFD_SANITIZE=ON`
+qBFD is header-only and uses DSLtk through the repository's
+`MLVM_METATK_SOURCE_DIR` configuration and `common/qdsl.hpp` compatibility
+include. CMake exposes the interface target `qbfd::qbfd`. `QBFD_SANITIZE=ON`
 enables AddressSanitizer and UndefinedBehaviorSanitizer with GCC/Clang. In
 ptrace-based environments where LeakSanitizer cannot run, use
 `ASAN_OPTIONS=detect_leaks=0`.

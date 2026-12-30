@@ -59,11 +59,12 @@ bool openOneObject(LinkState& state, std::vector<uint8_t> bytes,
     error = label + ": unexpected archive in object slot";
     return false;
   }
+  const bool lto = !state.options.ltoScript.empty();
+  if (lto && !validateLtoInput(bytes, label, error)) return false;
   auto opened = qbfd::open(bytes, label);
   if (!opened) {
     // Not an object: maybe a linker script.
-    std::vector<uint8_t> probe = bytes;
-    if (isScriptText(probe)) {
+    if (!lto && isScriptText(bytes)) {
       LoadedObject lo;
       lo.label = label;
       lo.bytes = std::move(bytes);
@@ -75,6 +76,7 @@ bool openOneObject(LinkState& state, std::vector<uint8_t> bytes,
     error = label + ": " + opened.error().message;
     return false;
   }
+  if (lto && !validateLtoObject(*opened->object, label, error)) return false;
   LoadedObject lo;
   lo.label = label;
   lo.archivePath = archivePath;
@@ -95,12 +97,25 @@ bool openOneObject(LinkState& state, std::vector<uint8_t> bytes,
 }
 
 std::string resolveLib(const LinkState& state, const std::string& name,
-                       std::string& error) {
+                       size_t index, std::string& error) {
   std::vector<std::string> candidates;
-  candidates.push_back("lib" + name + ".a");
-  candidates.push_back("lib" + name + ".so");
+  if (name.starts_with(':')) candidates.push_back(name.substr(1));
+  else {
+    bool dynamic = !state.options.staticLink &&
+        (index < state.options.librariesDynamic.size()
+             ? state.options.librariesDynamic[index]
+             : (state.options.mode == Mode::Shared || state.options.pie ||
+                state.options.preferSharedLibraries));
+    if (dynamic && state.format == qbfd::Format::ELF)
+      candidates.push_back("lib" + name + ".so");
+    candidates.push_back("lib" + name + ".a");
+    if (state.format == qbfd::Format::COFF) {
+      candidates.push_back(name + ".lib");
+      candidates.push_back("lib" + name + ".lib");
+    }
+  }
   std::vector<std::string> dirs = state.options.libPaths;
-  dirs.insert(dirs.begin(), std::string("."));
+  dirs.push_back(".");
   // Scripts may add SEARCH_DIR entries; those are appended to libPaths by
   // ldscript.cpp before archives are resolved, so reading them here is
   // sufficient.
@@ -144,8 +159,9 @@ bool loadInputs(LinkState& state, std::string& error) {
   // It is kept in options; loader only handles file inputs here.
   std::vector<std::string> queue = state.options.inputs;
   // -l libraries resolve to files and join the queue in order.
-  for (const auto& lib : state.options.libs) {
-    std::string resolved = resolveLib(state, lib, error);
+  for (size_t i = 0; i < state.options.libs.size(); ++i) {
+    const auto& lib = state.options.libs[i];
+    std::string resolved = resolveLib(state, lib, i, error);
     if (resolved.empty()) return false;
     queue.push_back(resolved);
   }
@@ -191,33 +207,42 @@ bool loadInputs(LinkState& state, std::string& error) {
     if (!openOneObject(state, std::move(bytes), path, {}, error)) return false;
   }
 
-  if (state.objects.empty() && state.archives.empty()) {
+  if (state.objects.empty() && state.archives.empty() && !hasScript(state)) {
     error = "no input files";
     return false;
   }
   // Establish a common ELF geometry from the first real object. Archives
   // contribute later during member selection; their geometry must match.
-  bool geometrySet = false;
   for (const auto& o : state.objects) {
     if (o.isScript || !o.object) continue;
-    if (o.object->format() != qbfd::Format::ELF) {
-      error = o.label + ": only ELF inputs are supported (got " +
+    if (o.object->format() != state.format) {
+      error = o.label + ": input format mismatch (got " +
               std::string(qbfd::toString(o.object->format())) + ")";
       return false;
     }
-    if (!geometrySet) {
+    if (!state.geometrySet) {
       state.wide = o.object->is64Bit();
       state.endian = o.object->endian();
       state.arch = o.object->arch();
-      geometrySet = true;
+      state.geometrySet = true;
     }
     break;
   }
   // Validate the rest eagerly so mixed-class links fail fast.
   for (const auto& o : state.objects) {
     if (o.isScript || !o.object) continue;
-    if (o.object->format() != qbfd::Format::ELF) {
-      error = o.label + ": only ELF inputs are supported";
+    if (o.object->format() != state.format) {
+      error = o.label + ": input format mismatch";
+      return false;
+    }
+    auto type = o.object->fileType();
+    bool dynamicInput = type == qbfd::FileType::SharedObject &&
+                        state.format == qbfd::Format::ELF &&
+                        !state.options.staticLink &&
+                        state.options.mode != Mode::Relocatable;
+    if (type != qbfd::FileType::Relocatable && !dynamicInput) {
+      error = o.label + ": native linker requires a relocatable object"
+              " (or an ELF shared object for a dynamic link)";
       return false;
     }
     if (o.object->is64Bit() != state.wide) {

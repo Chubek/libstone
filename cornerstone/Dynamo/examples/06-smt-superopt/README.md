@@ -31,7 +31,7 @@ solver reasons; Dynamo orchestrates the search.
 | Concern | Pebble |
 | --- | --- |
 | SMT scripts and solving | `headstone/SMTLIB2`, `third_party/satie` |
-| Instruction semantics | `sandstone/archml`, `cornerstone/Archon` |
+| Instruction semantics | `sandstone/archml`, `cornerstone/ArchML` |
 | Selection cost | `firestone/libisel`, `novostone/CostCC` |
 | Proof-carrying output | `novostone/PCC` |
 | Data plane | `third_party/valijson` |

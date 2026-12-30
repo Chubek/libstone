@@ -20,7 +20,7 @@ root = options.root.resolve()
 # Paths and output names mirror the generation recipes. This deliberately
 # doesn't build each consumer's unrelated parser-generator and runtime deps.
 recipes = [
-    ("cornerstone/Archon/examples/translate/Lang.asdl", None, None, None, False),
+    ("cornerstone/ArchML/examples/translate/Lang.asdl", None, None, None, False),
     ("limestone/traceml/TraceSource.asdl", "TraceSourceAST.h", "TraceSourceAST.c", None, False),
     ("limestone/vmweave/Abstract.asdl", "AbstractAST.h", "AbstractAST.c", None, False),
     ("moonstone/exoml/ExoML.asdl", "exoml_ast.h", None, "exoml_visitor.h", True),

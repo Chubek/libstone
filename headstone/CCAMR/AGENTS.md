@@ -142,7 +142,7 @@ to the development executable. See `repl/README.md` for the console contract.
    amd64, AArch64 and riscv64. Specify OS calling conventions and stack
    alignment, register allocation, callee saves, relocations, code models,
    indirect calls, barriers, exact runtime ABI, safepoints, stack maps,
-   deoptimization if needed, errors and coroutine unwinding. Integrate Archon,
+   deoptimization if needed, errors and coroutine unwinding. Integrate ArchML,
    instruction selection, register allocation, assembler/object/linker facilities
    where their actual APIs permit. Preserve header-only distribution: emit code
    or object bytes at runtime using an in-process backend, or explicitly expose

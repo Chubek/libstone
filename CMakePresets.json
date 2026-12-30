@@ -66,9 +66,9 @@
     },
     {
       "name": "archstone",
-      "displayName": "Archstone: Archon embedding library and compiler tests",
+      "displayName": "Archstone: ArchML embedding library and compiler tests",
       "inherits": "subsystem",
-      "cacheVariables": { "LIBSTONE_BUILD_ARCHSTONE": "ON", "ARCHON_BUILD_TESTS": "ON" }
+      "cacheVariables": { "LIBSTONE_BUILD_ARCHSTONE": "ON", "ARCHML_BUILD_TESTS": "ON" }
     },
     {
       "name": "blackstone",

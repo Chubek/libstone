@@ -96,7 +96,10 @@ Config loadConfig() {
 
 int emitOutput(const std::string& text, const Flags& flags) {
   if (!flags.tui || !flags.pager) { std::cout << text; return 0; }
-  if (flags.pagerCommand.empty() && qobj::pageWithDomterm(text)) return 0;
+  if (flags.pagerCommand.empty()) {
+    qobj::DomtermPager pager;
+    if (pager.run(text)) return 0;
+  }
   std::string command = flags.pagerCommand;
   if (command.empty()) { const char* p = std::getenv("PAGER"); command = p && *p ? p : "less -R"; }
   FILE* pipe = popen(command.c_str(), "w");

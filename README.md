@@ -24,7 +24,7 @@ I'll allow the following diagram to explain the curent state of libstone:
   | CORNERSTONE    |         | FLINTSTONE       |       | MOONSTONE        |
   | Generators     |         | Multi-level IL   |       | Language runtime |
   |                |         | and compiler SDK |       | and safety tools |
-  | Archon         |         |                  |       |                  |
+  | ArchML         |         |                  |       |                  |
   | ASDL           |         | Dialects, types  |       | ExoML / Exotract |
   | Aurocks        |         | passes, targets  |       | Plaid            |
   | LLSynth        |         | C ABI, CLI       |       | Chisel, Syren    |
@@ -140,7 +140,7 @@ ctest --preset mortarstone
 
 | Preset | Build scope |
 | --- | --- |
-| `archstone` | Archon embedding library and compiler tests |
+| `archstone` | ArchML embedding library and compiler tests |
 | `blackstone` | Lua optimization kernels, catalog tool, and Firestone adapter |
 | `cornerstone` | ASDL, Amalgam8, and Aurocks; focused Amalgam8 tests |
 | `firestone` | Compiler construction libraries and MuLL tools |
@@ -221,7 +221,7 @@ host compiler with REPLGen support.
   `LIBSTONE_BUILD_ASDL`, `LIBSTONE_BUILD_AMALGAM8`, `LIBSTONE_BUILD_AUROCKS`,
   `LIBSTONE_BUILD_DYNAMO`, `LIBSTONE_BUILD_HENPECK`, `LIBSTONE_BUILD_LLSYNTH`,
   `LIBSTONE_BUILD_SHIBA30`, and `LIBSTONE_BUILD_TRIA`. Archstone also exposes
-  `LIBSTONE_BUILD_ARCHON`, `LIBSTONE_BUILD_ARCHBOX`, and `LIBSTONE_BUILD_ARCHVIRT`.
+  `LIBSTONE_BUILD_ARCHML`, `LIBSTONE_BUILD_ARCHBOX`, and `LIBSTONE_BUILD_ARCHVIRT`.
 - `LIBSTONE_BUILD_YELLOWSTONE=ON` enables the active Yellowstone linker and
   object tools. The full suite is off by default; Tourchstone can still use
   the standalone qBFD reader when its native facilities are enabled.

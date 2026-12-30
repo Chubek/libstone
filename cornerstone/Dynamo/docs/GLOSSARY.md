@@ -24,6 +24,6 @@ another Pebble, Dynamo uses that meaning.
 | **Provenance** | `authored`, `solver`, `llm`, `measured`, or `external`, recorded per contract. |
 | **Profile** (Mahak) | A named history of benchmark sessions; Dynamo's is `dynamo`. |
 | **Suite** (Mahak) | A strict JSON manifest of targets, benchmarks, oracles and metrics. |
-| **ASIR** | Architecture Semantic IR in `cornerstone/Archon`; the precedent for Dynamo's normalised control-plane model. |
+| **ASIR** | Architecture Semantic IR in `cornerstone/ArchML`; the precedent for Dynamo's normalised control-plane model. |
 | **PCC** | Proof-carrying code, implemented in `novostone/PCC`. |
 | **`ldynamo`** | The planned default-loaded host library for Dynamo projects. |

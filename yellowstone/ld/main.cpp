@@ -9,6 +9,8 @@
 #include <iostream>
 
 #include "ld.h"
+#include "ScriptSDK.hpp"
+#include "Backend.hpp"
 
 using qobj::OptionSpec;
 
@@ -18,9 +20,11 @@ constexpr OptionSpec kHelp{0, "help", false, "", "show this help"};
 constexpr OptionSpec kVersion{0, "version", false, "", "print version"};
 constexpr OptionSpec kOutput{'o', "output", true, "file", "write output here"};
 constexpr OptionSpec kEntry{'e', "entry", true, "symbol", "entry symbol"};
-constexpr OptionSpec kScript{'T', "script", true, "file", "linker script file"};
+constexpr OptionSpec kScript{'T', "script", true, "file", "linker script file (ld syntax or .lua)"};
 constexpr OptionSpec kScriptText{0, "script-text", true, "text",
                                  "linker script text"};
+constexpr OptionSpec kLtoScript{0, "lto-script", true, "file",
+                               "run a Lua optimization hook for native static ELF"};
 constexpr OptionSpec kLibPath{'L', "library-path", true, "dir",
                               "add a -l search directory"};
 constexpr OptionSpec kLib{'l', "library", true, "name",
@@ -46,7 +50,71 @@ constexpr OptionSpec kBase{0, "image-base", true, "addr",
                            "base address (e.g. 0x400000)"};
 constexpr OptionSpec kVerbose{'v', "verbose", false, "", "be verbose"};
 constexpr OptionSpec kCheckScript{0, "check-script", false, "",
-                                  "validate the script and exit"};
+                                   "validate the script and exit"};
+constexpr OptionSpec kDynamic{0, "dynamic", false, "", "explicitly use an enabled external compatibility bridge"};
+constexpr OptionSpec kElfLinker{0, "elf-linker", true, "executable", "select the ELF toolchain linker"};
+constexpr OptionSpec kFormat{0, "format", true, "auto|elf|pe|macho", "select output format (default: input magic)"};
+constexpr OptionSpec kPeLinker{0, "pe-linker", true, "executable", "select lld-link-compatible PE backend"};
+constexpr OptionSpec kMachOLinker{0, "macho-linker", true, "executable", "select ld64-compatible Mach-O backend"};
+
+// Dynamic invocations retain the original token order, which is essential for
+// --as-needed, archive groups, -Bstatic/-Bdynamic and compiler-driver use.
+bool elfInvocation(const std::vector<std::string>& args) {
+  bool selected = false;
+  for (size_t i = 0; i < args.size(); ++i) {
+    std::string_view a = args[i];
+    if (a == "--help" || a == "--version" || a == "--check-script") return false;
+    if (a == "--") break;
+    if (a == "--dynamic" || a == "--shared" || a == "-shared" || a == "--pie" || a == "-pie" ||
+        a == "--elf-linker" || a.starts_with("--elf-linker=") ||
+        a == "--lto-script" || a.starts_with("--lto-script=") ||
+        a == "--dynamic-linker" || a == "-dynamic-linker" ||
+        a.starts_with("--dynamic-linker=") || a.starts_with("-dynamic-linker=") ||
+        a == "--static" || a == "-static" || a == "-Bstatic" || a == "-Bdynamic" ||
+        a == "--library" || a.starts_with("--library=") || a.starts_with("-l") ||
+        a == "--as-needed" || a == "--no-as-needed" || a == "--start-group" ||
+        a == "--whole-archive" || a == "-z" || a.starts_with("--soname") ||
+        a.starts_with("--rpath") || a.starts_with("--version-script") ||
+        a.starts_with('@')) selected = true;
+    i += qld::detail::toolchain::optionArity(args[i]);
+  }
+  return selected;
+}
+
+int elfMain(int argc, char **argv) {
+  qld_options_t opts{};
+  qld_options_init(&opts);
+  opts.output = "a.out";
+  qld_elf_options_t elf{};
+  qld_elf_options_init(&elf);
+  std::vector<const char *> args;
+  for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+  elf.arguments = args.data(); elf.n_arguments = args.size();
+  elf.diagnostic = [](void *, const char *message) { std::cerr << message; };
+  char *error = nullptr;
+  int rc = qld_link_elf(&opts, &elf, &error);
+  if (rc) std::cerr << "qobjld: " << (error ? error : "ELF link failed") << '\n';
+  qld_free_string(error);
+  return rc ? 1 : 0;
+}
+
+int foreignMain(int argc, char **argv, qld::detail::Backend backend) {
+  qld_options_t opts{};
+  qld_options_init(&opts);
+  opts.output = backend == qld::detail::Backend::PE ? "a.exe" : "a.out";
+  qld_elf_options_t config{};
+  qld_elf_options_init(&config);
+  std::vector<const char *> args;
+  for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+  config.arguments = args.data(); config.n_arguments = args.size();
+  config.diagnostic = [](void *, const char *message) { std::cerr << message; };
+  char *error = nullptr;
+  int rc = backend == qld::detail::Backend::PE ? qld_link_pe(&opts, &config, &error)
+                                              : qld_link_macho(&opts, &config, &error);
+  if (rc) std::cerr << "qobjld: " << (error ? error : "link failed") << '\n';
+  qld_free_string(error);
+  return rc ? 1 : 0;
+}
 
 uint64_t parseAddr(const std::string& t, bool& ok) {
   ok = false;
@@ -64,12 +132,29 @@ uint64_t parseAddr(const std::string& t, bool& ok) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
+  std::vector<std::string> raw(argv + 1, argv + argc);
+  bool query = false, explicitFormat = false;
+  for (size_t i = 0; i < raw.size(); ++i) {
+    const auto& a = raw[i];
+    if (a == "--") break;
+    if (a == "--help" || a == "--version" || a == "--check-script") query = true;
+    if (a.starts_with("--format=") || a == "--format") explicitFormat = true;
+    i += qld::detail::toolchain::optionArity(a);
+  }
+  if (!query) {
+    auto backend = qld::detail::invocationBackend(raw);
+    if (backend == qld::detail::Backend::PE || backend == qld::detail::Backend::MachO)
+      return foreignMain(argc, argv, backend);
+    if (explicitFormat && backend == qld::detail::Backend::ELF) return elfMain(argc, argv);
+  }
+  if (elfInvocation(raw)) return elfMain(argc, argv);
   std::vector<OptionSpec> specs = {
       kHelp,      kVersion,   kOutput,    kEntry,     kScript,
-      kScriptText, kLibPath,  kLib,       kMap,       kEmulator,
+      kScriptText, kLtoScript, kLibPath,  kLib,       kMap,       kEmulator,
       kShared,    kPie,       kReloc,     kStatic,    kGc,
-      kStrip,     kAllowUndef, kBase,     kVerbose,   kCheckScript,
+      kStrip,     kAllowUndef, kBase,     kVerbose,   kCheckScript, kDynamic, kElfLinker,
+      kFormat, kPeLinker, kMachOLinker,
       {'M', "", false, "", "print a link map to stdout"},
       {'r', "", false, "", "emit a relocatable object"},
       {'M', "", false, "", ""},  // placeholder keeps -M visible
@@ -106,11 +191,16 @@ int main(int argc, char** argv) {
   }
 
   if (options.has(kCheckScript)) {
+    if (options.has(kLtoScript)) {
+      std::cerr << "qobjld: --lto-script needs a link, not --check-script\n";
+      return 2;
+    }
     std::string text = options.value("script-text");
     if (text.empty() && options.has(kScript)) {
       try {
         auto bytes = qobj::readFile(options.value(kScript));
         text.assign(bytes.begin(), bytes.end());
+        text = qld::ScriptSDK{}.preprocess(text, options.value(kScript));
       } catch (const std::exception& e) {
         std::cerr << "qobjld: " << e.what() << '\n';
         return 1;
@@ -132,7 +222,8 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  if (options.positional().empty() && options.valueList(kLib).empty()) {
+  if (options.positional().empty() && options.valueList(kLib).empty() &&
+      !options.has(kScript) && options.value("script-text").empty()) {
     std::cerr << "qobjld: no input files\n\n" << options.usage();
     return 2;
   }
@@ -211,4 +302,7 @@ int main(int argc, char** argv) {
   }
   if (c.verbose) std::cerr << "qobjld: wrote " << output << '\n';
   return 0;
+} catch (const std::exception& e) {
+  std::cerr << "qobjld: " << e.what() << '\n';
+  return 1;
 }

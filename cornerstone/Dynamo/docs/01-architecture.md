@@ -118,8 +118,8 @@ feature predicates and versioned schemas keep generated artefacts reproducible.
 ## 1.7 Relationship to the rest of libstone
 
 Dynamo sits with the other Cornerstone generators. Where ASDL generates ASTs,
-LLSynth generates language tools, Archon generates architecture databases and
-Cephyr consumes Archon's machine IR, Dynamo generates *intermediate
+LLSynth generates language tools, ArchML generates architecture databases and
+Cephyr consumes ArchML's machine IR, Dynamo generates *intermediate
 representations and the reasoning attached to them*. The repository-wide
 [MANIFEST.yaml](../../../MANIFEST.yaml) catalogs the subsystems. Dynamo's own bindings are in
 [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml).

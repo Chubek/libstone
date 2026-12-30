@@ -226,7 +226,7 @@ inline. A historical absence is not necessarily a current limitation.
 
 - **No general native lifting or object decoding.** A restricted register-VM to
   x86-64 ELF path was added later; see [binary lifting](docs/11-binary-lifting.md).
-  Archon, Sandstone, Objchain, limestone and flintstone are documented Pebble
+  ArchML, Sandstone, Objchain, limestone and flintstone are documented Pebble
   bindings for this round
   ([docs/16-binary-lifting-and-lowering-scope.md](docs/16-binary-lifting-and-lowering-scope.md)).
   The DRVM v1 / DSVM v1 readers are toy wire formats, not native decoders.
@@ -303,7 +303,7 @@ example.
 machine-readable registry. In prose:
 
 - **Control plane**: `headstone/CCAMR`, `firestone`, `flintstone`,
-  `cornerstone/Archon`.
+  `cornerstone/ArchML`.
 - **Analysis facet**: `wetstone`, `weighstone`, `novostone/Datalog` + `CCDB`,
   `limestone/tunah`.
 - **Rewrite facet**: `blackstone`, `firestone/librewrite` + `libeqsat`,

@@ -5,7 +5,7 @@
 // examples/02-graphical-ssa/contracts/obligation.schema.json). The adapter is
 // deliberately thin: it extracts the obligation fields, runs the SMT-LIB2
 // script through a real `smtlib2::Session`, and translates the bounded result
-// into one of the four Archon verdicts.
+// into one of the four ArchML verdicts.
 //
 // Truth rules (cornerstone/Dynamo/AGENTS.md §7, docs/06-verification.md §6.2):
 //   - `unsat` (with `expect: unsat`, the negated-goal convention) => `proved`.
@@ -230,7 +230,7 @@ ProofResult discharge_obligation(const std::string &contract_json)
     // (dynamo::sem::a06::classify_check). CRITICAL FIX (instruction 73): a
     // `sat` result under an `expect:sat` obligation is only a satisfiability
     // witness and must NEVER be reported as `proved`. A solver unknown/timeout
-    // is handled above and stays `unknown`. The adapter keeps the four Archon
+    // is handled above and stays `unknown`. The adapter keeps the four ArchML
     // verdict strings of the existing JSON output contract.
     const std::string solver_result =
         (*check == smtlib2::CheckResult::unsat) ? "unsat" : "sat";

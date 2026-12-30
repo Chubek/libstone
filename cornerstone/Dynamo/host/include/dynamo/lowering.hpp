@@ -59,7 +59,7 @@
 // witness in `rules` so `recheck_certificate` can RE-DERIVE the canonical forms
 // from the original semantics without trusting the producer.
 //
-// BINDINGS / TRUST (instruction 54, integration with A12): Archon ADL,
+// BINDINGS / TRUST (instruction 54, integration with A12): ArchML ADL,
 // Sandstone, and native/binary decoding tooling are DOCUMENTED as bindings
 // ONLY. THIS MODULE DOES NOT IMPLEMENT OR CLAIM ANY NATIVE/BINARY DECODING.
 // It verifies lowering between two already-parsed SemanticModels. See

@@ -71,7 +71,7 @@ successful proof.
 | Security | Information-flow verification: non-interference, confidentiality and related properties | `wetstone/path-analysis` |
 | Resources | Resource-bound verification: upper or lower bounds on time, memory, stack and other resources | `novostone/CostCC`, `moonstone/mahak` |
 | Rewrite systems | Termination, confluence, local confluence and correctness of critical-pair resolution | `firestone/libtrs`, `novostone/QueryBasedIR` |
-| Foundations | Analysis soundness: conservative approximation of the intended property; ABI and ISA conformance: calling conventions, register constraints, memory layouts and instruction semantics | `cornerstone/Archon`, `sandstone` |
+| Foundations | Analysis soundness: conservative approximation of the intended property; ABI and ISA conformance: calling conventions, register constraints, memory layouts and instruction semantics | `cornerstone/ArchML`, `sandstone` |
 | Certificates | **Proof-carrying code**: associating generated or rewritten code with independently checkable proofs or certificates | `novostone/PCC`, `third_party/satie` |
 
 ## 2.4 Synthesis

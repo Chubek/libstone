@@ -3,7 +3,7 @@
 // Exercises dynamo::adapter::run_proof against a real headstone/SMTLIB2
 // session through a linear control plane, without needing the graphical
 // example (whose control-plane normalisation is still being generalised).
-// The four Archon verdicts are each driven by an inline `dynamo.obligation.v1`
+// The four ArchML verdicts are each driven by an inline `dynamo.obligation.v1`
 // contract; the invariants under test are:
 //
 //   - negated goal `unsat` (expect:unsat)  -> proved

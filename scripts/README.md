@@ -41,7 +41,7 @@ python3 scripts/manifest.py list --tag status=functional --tag scope=root
 python3 scripts/manifest.py list --domain binary-tooling --format table
 python3 scripts/manifest.py stats --json
 python3 scripts/manifest.py graph --format dot -o subsystems.dot
-python3 scripts/manifest.py show cornerstone/Archon
+python3 scripts/manifest.py show cornerstone/ArchML
 ```
 
 `validate` distinguishes **errors** (contract violations: unknown tags, broken

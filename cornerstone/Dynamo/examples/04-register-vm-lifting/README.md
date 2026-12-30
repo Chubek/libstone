@@ -41,7 +41,7 @@ need. The addresses and symbols are illustrative.
 | Object inspection (illustrative here) | `sandstone/objchain` |
 | Binary translation | `limestone/bin2bin`, `limestone/metacode/machine-ir` |
 | Symbolic and pointer analysis | `wetstone/symbolic-exec`, `wetstone/pointer-analysis` |
-| ISA descriptions | `cornerstone/Archon`, `sandstone/archml` |
+| ISA descriptions | `cornerstone/ArchML`, `sandstone/archml` |
 | Data plane | `third_party/valijson` |
 
 ## Limits stated by the example

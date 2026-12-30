@@ -10,7 +10,7 @@ configurations and deferred target profiles."
 
 ## 0. How to read "proof scope"
 
-The toolkit keeps four Archon verdicts (`AGENTS.md` §2): **proved**,
+The toolkit keeps four ArchML verdicts (`AGENTS.md` §2): **proved**,
 **disproved**, **unknown**, **trusted assumption**. Those apply to individual
 obligations. For a *whole release row* this table instead classifies the scope of
 the evidence:

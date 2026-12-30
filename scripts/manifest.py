@@ -22,7 +22,7 @@ Typical use
     python3 scripts/manifest.py list --domain binary-tooling --format table
     python3 scripts/manifest.py stats --json
     python3 scripts/manifest.py graph --format dot -o subsystems.dot
-    python3 scripts/manifest.py show cornerstone/Archon --json
+    python3 scripts/manifest.py show cornerstone/ArchML --json
 
 Exit codes are CI-friendly: ``validate`` exits 0 when valid and 1 on any error.
 """

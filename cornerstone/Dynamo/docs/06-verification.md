@@ -37,7 +37,7 @@ SMT-LIB2 is the language in which the semantics, constraints and proof
 obligations of the search are expressed. The solver is the reasoning engine;
 the superoptimizer orchestrates the search. `headstone/SMTLIB2` supplies the
 script surface and the bounded solving facilities; `firestone/libisel` supplies
-selection plans; `sandstone/archml` and `cornerstone/Archon` supply instruction
+selection plans; `sandstone/archml` and `cornerstone/ArchML` supply instruction
 semantics and cost data.
 
 ## 6.2 Obligations

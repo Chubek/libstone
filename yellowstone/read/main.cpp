@@ -23,8 +23,5 @@ int main(int argc, char** argv) {
   out<<"Idx  Name                         Size       VMA          Offset Flags\n";
   for(const auto&s:f.sections()) if(s.index||!s.name.empty()) out<<s.index<<"    "<<s.name<<std::string(s.name.size()<27?27-s.name.size():1,' ')<<std::setw(8)<<s.size<<"  0x"<<std::hex<<std::setw(10)<<s.vma<<"  0x"<<std::setw(8)<<s.fileOffset<<std::dec<<" "<<qobj::sectionFlags(s)<<"\n";
   if(!f.symbols().empty()){out<<"\n"<<c("\033[1m")<<"Symbols"<<c("\033[0m")<<"\n";for(const auto&s:f.symbols())out<<"0x"<<std::hex<<s.value<<std::dec<<" "<<s.name<<"\n";}
-  const std::string text = out.str();
-  if (tui && qobj::pageWithDomterm(text)) return 0;
-  std::cout << text;
-  return 0;
+  std::string text=out.str(); if(tui){qobj::DomtermPager p;if(p.run(text))return 0;} std::cout<<text; return 0;
 }

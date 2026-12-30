@@ -11,7 +11,7 @@ for register allocation, instruction selection, and instruction scheduling.
 read the `backend` extension from the emitted JSON; the existing SymAS
 builder does not persist that extension.
 
-The AArch64 bank covers the scalar ELF GAS forms emitted by Archon's
+The AArch64 bank covers the scalar ELF GAS forms emitted by ArchML's
 `AArch64GAS.c` for Cephyr. These include X/W/S/D/Q register transfers,
 scaled unsigned memory offsets, checked integer arithmetic, FP arithmetic
 and casts, conditional branches, large stack frames, and direct and GOT

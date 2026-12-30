@@ -222,7 +222,7 @@ symas.form{ mnemonic = "rndr", encoder = "rndr", required = { "rng" }, operands 
 symas.form{ mnemonic = "bti", encoder = "bti", required = { "bti" } }
 symas.form{ mnemonic = "sb", encoder = "sb", required = { "sb" } }
 
--- Cephyr/Archon GAS subset. A64 operands specify a syntax constraint as
+-- Cephyr/ArchML GAS subset. A64 operands specify a syntax constraint as
 -- well as their public register class/width. The syntax reader binds r0..r3
 -- in source order, disp in bytes, and sym without quotes/reloc modifiers.
 for _,m in ipairs({"adds","subs","udiv","msub","smulh","lslv","lsrv","asrv","cmn",

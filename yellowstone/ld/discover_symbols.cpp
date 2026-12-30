@@ -44,9 +44,16 @@ bool openCandidate(LinkState& state, ArchiveCandidate& cand,
     error = label + ": " + opened.error().message;
     return false;
   }
-  if (opened->object->format() != qbfd::Format::ELF) {
-    error = label + ": only ELF archive members are supported";
+  if (opened->object->format() != state.format ||
+      opened->object->fileType() != qbfd::FileType::Relocatable) {
+    error = label + ": archive member format/type mismatch; native linking requires relocatable objects";
     return false;
+  }
+  if (!state.geometrySet) {
+    state.wide = opened->object->is64Bit();
+    state.endian = opened->object->endian();
+    state.arch = opened->object->arch();
+    state.geometrySet = true;
   }
   if (opened->object->is64Bit() != state.wide ||
       opened->object->endian() != state.endian) {
@@ -68,6 +75,22 @@ bool openCandidate(LinkState& state, ArchiveCandidate& cand,
   lo.fromArchive = true;
   state.objects.push_back(std::move(lo));
   return true;
+}
+
+bool weakUndefinedOnly(const LinkState& state, const std::string& name) {
+  bool found = false;
+  for (const auto& input : state.objects) {
+    if (!input.object ||
+        input.object->fileType() != qbfd::FileType::Relocatable)
+      continue;
+    for (const auto& symbol : input.object->symbols()) {
+      if (symbol.name != name || !(symbol.flags & qbfd::sym::Undefined))
+        continue;
+      found = true;
+      if (symbol.binding != qbfd::SymbolBinding::Weak) return false;
+    }
+  }
+  return found;
 }
 
 }  // namespace
@@ -94,7 +117,7 @@ bool discoverSymbols(LinkState& state, std::string& error) {
   std::vector<std::vector<ArchiveCandidate>> candidates(state.archives.size());
   std::vector<std::vector<bool>> taken(state.archives.size());
   for (size_t a = 0; a < state.archives.size(); ++a) {
-    candidates[a] = expandArchive(state.archives[a], error);
+    candidates[a] = expandArchive(state.archives[a], !state.options.ltoScript.empty(), error);
     if (!error.empty()) return false;
     for (auto& c : candidates[a]) c.archiveIndex = a;
     taken[a].assign(candidates[a].size(), false);
@@ -108,13 +131,18 @@ bool discoverSymbols(LinkState& state, std::string& error) {
       bool hasIndex = !index.empty();
       for (size_t m = 0; m < candidates[a].size(); ++m) {
         if (taken[a][m]) continue;
+        auto roots = state.undefined;
+        // An executable entry can itself live in a lazy archive, including
+        // an archive supplied solely by INPUT(-l...).
+        if (state.options.mode == Mode::Exec || state.options.pie)
+          roots.push_back(state.options.entry);
         bool needed = false;
         if (hasIndex) {
           // Use the armap: pull when the member is the index's recorded
           // definer of a needed symbol.
           for (const auto& e : index) {
             bool want = false;
-            for (const auto& u : state.undefined)
+            for (const auto& u : roots)
               if (u == e.symbol) {
                 want = true;
                 break;
@@ -133,7 +161,7 @@ bool discoverSymbols(LinkState& state, std::string& error) {
           if (!needed) {
             auto probe = qbfd::open(candidates[a][m].bytes,
                                     candidates[a][m].member.name);
-            if (probe && definesUndefined(*probe->object, state.undefined,
+            if (probe && definesUndefined(*probe->object, roots,
                                           state.defs))
               needed = true;
           }
@@ -142,7 +170,7 @@ bool discoverSymbols(LinkState& state, std::string& error) {
           auto probe = qbfd::open(candidates[a][m].bytes,
                                   candidates[a][m].member.name);
           if (!probe) continue;  // unreadable member: skip, error later
-          if (definesUndefined(*probe->object, state.undefined, state.defs))
+          if (definesUndefined(*probe->object, roots, state.defs))
             needed = true;
           else if (state.undefined.empty() && state.defs.empty()) {
             // First object from an index-less archive with no prior
@@ -166,14 +194,33 @@ bool discoverSymbols(LinkState& state, std::string& error) {
     }
   }
 
+  for (const auto& [name, value] : state.options.absoluteSymbols) {
+    Def def;
+    def.symbol.name = name;
+    def.symbol.value = value;
+    def.symbol.binding = qbfd::SymbolBinding::Global;
+    def.symbol.flags = qbfd::sym::Absolute;
+    if (!state.defs.emplace(name, std::move(def)).second) {
+      error = "--defsym conflicts with input definition of `" + name + "'";
+      return false;
+    }
+  }
   if (!resolveCommons(state, error)) return false;
 
   // Final undefined check (deferred so --allow-undefined can pass).
-  if (!state.options.allowUndefined && state.options.mode != Mode::Relocatable) {
-    // Shared links may leave dynamic undefined symbols; executables may not.
+  bool requireDefined = state.options.noUndefined ||
+      (state.options.mode == Mode::Exec && !state.options.allowUndefined);
+  if (requireDefined && state.options.mode != Mode::Relocatable) {
+    // A DSO export satisfies link-time resolution but deliberately does not
+    // acquire an address until the runtime loader processes the image.
     std::vector<std::string> missing;
     for (const auto& u : state.undefined) {
-      if (state.defs.count(u)) continue;
+      if (u == "__global_pointer$" && state.arch == qbfd::Arch::RISCV64 &&
+          !hasScript(state) && state.options.mode == Mode::Exec && !state.options.pie) continue;
+      if (state.defs.count(u) || state.dynamicDefs.count(u) ||
+          state.scriptSymbols.count(u))
+        continue;
+      if (weakUndefinedOnly(state, u)) continue;
       missing.push_back(u);
     }
     if (!missing.empty()) {

@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <stdexcept>
 
 namespace qld::script {
 
@@ -97,7 +98,8 @@ void Lexer::skipSpaceAndComments() {
       while (pos_ < text_.size() &&
              !(text_[pos_] == '*' && peekChar() == '/'))
         advance();
-      if (pos_ < text_.size()) advance(2);
+      if (pos_ == text_.size()) throw std::runtime_error("unterminated script comment");
+      advance(2);
       continue;
     }
     if (cur() == '#') {
@@ -140,7 +142,8 @@ Token Lexer::makeNumber(size_t line, size_t col) {
   tok.line = line;
   tok.col = col;
   uint64_t v = 0;
-  if (parseScriptNumber(t, v)) tok.number = v;
+  if (!parseScriptNumber(t, v)) throw std::runtime_error("line " + std::to_string(line) + ": invalid script number: " + t);
+  tok.number = v;
   return tok;
 }
 
@@ -174,7 +177,8 @@ Token Lexer::makeString(size_t line, size_t col) {
       advance();
     }
   }
-  if (pos_ < text_.size()) advance();  // closing quote
+  if (pos_ == text_.size()) throw std::runtime_error("unterminated script string");
+  advance();  // closing quote
   Token tok;
   tok.kind = TokKind::String;
   tok.text = s;
@@ -184,6 +188,21 @@ Token Lexer::makeString(size_t line, size_t col) {
 }
 
 Token Lexer::readNext() {
+  skipSpaceAndComments();
+  size_t offset = pos_;
+  auto token = readToken();
+  token.offset = offset;
+  return token;
+}
+
+void Lexer::seek(size_t offset) {
+  if (offset > text_.size()) throw std::runtime_error("expression offset outside source");
+  pushed_.reset();
+  if (offset < pos_) { pos_ = 0; line_ = col_ = 1; }
+  advance(offset - pos_);
+}
+
+Token Lexer::readToken() {
   skipSpaceAndComments();
   size_t line = line_, col = col_;
   char c = cur();
@@ -200,7 +219,7 @@ Token Lexer::readNext() {
     return Token{TokKind::Dot, ".", 0, line, col};
   }
   if (std::isalpha((unsigned char)c) || c == '_' || c == '.' ||
-      (c == '*' && std::isalnum((unsigned char)peekChar())))
+      (c == '/' && text_.compare(pos_, 9, "/DISCARD/") == 0))
     return makeIdentOrKeyword(line, col);
   // Multi-char operators.
   char n = peekChar();
@@ -294,8 +313,7 @@ Token Lexer::readNext() {
     case '?': return Token{TokKind::Question, "?", 0, line, col};
     default: break;
   }
-  Token tok{TokKind::Eof, std::string(1, c), 0, line, col};
-  return tok;
+  throw std::runtime_error("line " + std::to_string(line) + ": invalid script character: " + c);
 }
 
 Token Lexer::next() {
@@ -387,6 +405,7 @@ bool parseScriptNumber(const std::string& text, uint64_t& value) {
   } catch (...) {
     return false;
   }
+  if (v > UINT64_MAX / mult) return false;
   value = v * mult;
   return true;
 }
@@ -419,9 +438,11 @@ bool Parser::expect(TokKind k, std::string& error, const char* what) {
 
 void Parser::fail(const std::string& msg) { error_ = msg; }
 
-bool parseText(const std::string& text, ScriptFile& out, std::string& error) {
+bool parseText(const std::string& text, ScriptFile& out, std::string& error) try {
   Parser p(text);
   return p.parse(out, error);
+} catch (const std::exception &e) {
+  error = e.what(); return false;
 }
 
 bool Parser::parse(ScriptFile& out, std::string& error) {
@@ -430,6 +451,7 @@ bool Parser::parse(ScriptFile& out, std::string& error) {
     error = error_.empty() ? "script parse error" : error_;
     return false;
   }
+  if (!error_.empty()) { error = error_; return false; }
   if (cur_.kind != TokKind::Eof) {
     error = "line " + std::to_string(cur_.line) +
             ": unexpected trailing '" + cur_.text + "'";
@@ -454,11 +476,11 @@ bool Parser::parseTopLevel(ScriptFile& out) {
     if (kw == "ENTRY") {
       if (!parseEntry(out)) return false;
     } else if (kw == "OUTPUT_FORMAT") {
-      if (!parseOutputFormat(out)) return false;
+      fail("OUTPUT_FORMAT is unsupported; the input objects select the ELF format"); return false;
     } else if (kw == "OUTPUT_ARCH") {
-      if (!parseOutputArch(out)) return false;
+      fail("OUTPUT_ARCH is unsupported; the input objects select the architecture"); return false;
     } else if (kw == "OUTPUT") {
-      if (!parseOutput(out)) return false;
+      fail("OUTPUT is unsupported; use -o or the output API option"); return false;
     } else if (kw == "SEARCH_DIR") {
       if (!parseSearchDir(out)) return false;
     } else if (kw == "GROUP") {
@@ -467,14 +489,28 @@ bool Parser::parseTopLevel(ScriptFile& out) {
       if (!parseGroup(out, false)) return false;
     } else if (kw == "MEMORY") {
       if (!parseMemory(out)) return false;
+    } else if (kw == "REGION_ALIAS") {
+      advance();
+      std::string err;
+      if (!expect(TokKind::LParen, err, "'('")) { fail(err); return false; }
+      auto regionName = [&]() {
+        if (cur_.kind != TokKind::String && cur_.kind != TokKind::Ident) return std::string();
+        std::string name = cur_.text; advance(); return name;
+      };
+      auto alias = regionName();
+      if (alias.empty() || !expect(TokKind::Comma, err, "','")) { fail("REGION_ALIAS expects alias, region"); return false; }
+      auto target = regionName();
+      if (target.empty() || !expect(TokKind::RParen, err, "')'")) { fail("REGION_ALIAS expects alias, region"); return false; }
+      out.regionAliases.emplace_back(std::move(alias), std::move(target));
+      accept(TokKind::Semicolon);
     } else if (kw == "SECTIONS") {
       if (!parseSections(out)) return false;
     } else if (kw == "PHDRS") {
-      if (!parsePhdrs(out)) return false;
+      fail("PHDRS is not supported by the ELF segment writer"); return false;
     } else if (kw == "VERSION") {
-      if (!parseVersion(out)) return false;
+      fail("VERSION scripts require dynamic symbol versioning support"); return false;
     } else if (kw == "INSERT") {
-      if (!parseInsert(out)) return false;
+      fail("INSERT is not supported; specify a complete SECTIONS layout"); return false;
     } else if (kw == "ASSERT") {
       // ASSERT(expr, msg); — record for execution.
       advance();
@@ -505,6 +541,7 @@ bool Parser::parseTopLevel(ScriptFile& out) {
       out.sectionsBody.push_back(std::move(st));
     } else if (kw == "PROVIDE" || kw == "HIDDEN" ||
                kw == "PROVIDE_HIDDEN") {
+      if (kw != "PROVIDE") { fail("hidden script symbols are unsupported"); return false; }
       // PROVIDE(sym = expr); at top level defines a symbol when undefined.
       std::string kind = kw;
       advance();
@@ -537,30 +574,12 @@ bool Parser::parseTopLevel(ScriptFile& out) {
       auto st = std::make_unique<AssignStmt>();
       st->name = name;
       st->value = std::move(e);
-      st->provide = true;
+      st->provide = kind != "HIDDEN";
       st->hidden = (kind != "PROVIDE");
       out.sectionsBody.push_back(std::move(st));
-    } else if (kw == "KEEP" || kw == "NOCROSSREFS" || kw == "REGION_ALIAS" ||
+    } else if (kw == "KEEP" || kw == "NOCROSSREFS" ||
                kw == "INCLUDE") {
-      // Tolerate miscellaneous top-level commands by skipping their
-      // parenthesised/braced payload.
-      advance();
-      if (accept(TokKind::LParen)) {
-        int depth = 1;
-        while (depth && cur_.kind != TokKind::Eof) {
-          if (cur_.kind == TokKind::LParen) ++depth;
-          if (cur_.kind == TokKind::RParen) --depth;
-          advance();
-        }
-      } else if (accept(TokKind::LBrace)) {
-        int depth = 1;
-        while (depth && cur_.kind != TokKind::Eof) {
-          if (cur_.kind == TokKind::LBrace) ++depth;
-          if (cur_.kind == TokKind::RBrace) --depth;
-          advance();
-        }
-      }
-      accept(TokKind::Semicolon);
+      fail("unsupported top-level directive: " + kw); return false;
     } else {
       // A bare assignment at top level (e.g. `foo = 0x1000;`).
       std::string name = cur_.text;
@@ -737,7 +756,12 @@ bool Parser::parseGroup(ScriptFile& out, bool isGroup) {
       continue;
     }
     std::string f;
-    if (cur_.kind == TokKind::String) {
+    if (accept(TokKind::Minus)) {
+      if (cur_.kind != TokKind::Ident || !cur_.text.starts_with('l')) {
+        fail("INPUT/GROUP expects -lNAME"); return false;
+      }
+      f = "-" + cur_.text; advance();
+    } else if (cur_.kind == TokKind::String) {
       f = cur_.text;
       advance();
     } else if (cur_.kind == TokKind::Ident) {
@@ -823,6 +847,10 @@ bool Parser::parseMemory(ScriptFile& out) {
         advance();
       }
       r.attrs = attrs;
+      if (attrs.empty() || attrs.find_first_not_of("rRwWxXaAiIlL!") != attrs.npos ||
+          std::count(attrs.begin(), attrs.end(), '!') > 1 || attrs.back() == '!') {
+        fail("invalid MEMORY attributes: " + attrs); return false;
+      }
       if (!expect(TokKind::RParen, err, "')'")) {
         fail(err);
         return false;
@@ -850,9 +878,9 @@ bool Parser::parseMemory(ScriptFile& out) {
         return false;
       }
       if (key == "ORIGIN" || key == "org" || key == "o")
-        r.origin = std::move(e);
+        { if (r.origin) { fail("duplicate MEMORY ORIGIN"); return false; } r.origin = std::move(e); }
       else if (key == "LENGTH" || key == "len" || key == "l")
-        r.length = std::move(e);
+        { if (r.length) { fail("duplicate MEMORY LENGTH"); return false; } r.length = std::move(e); }
       else {
         fail("MEMORY region expects ORIGIN/LENGTH, got '" + key + "'");
         return false;
@@ -860,6 +888,7 @@ bool Parser::parseMemory(ScriptFile& out) {
       if (accept(TokKind::Comma)) continue;
       break;
     }
+    if (!r.origin || !r.length) { fail("MEMORY requires ORIGIN and LENGTH"); return false; }
     out.memory.push_back(std::move(r));
   }
   if (!expect(TokKind::RBrace, err, "'}'")) {
@@ -970,6 +999,7 @@ std::unique_ptr<Stmt> Parser::parseSectionsStmt() {
   if (cur_.kind == TokKind::Ident &&
       (cur_.text == "PROVIDE" || cur_.text == "HIDDEN" ||
        cur_.text == "PROVIDE_HIDDEN")) {
+    if (cur_.text != "PROVIDE") { fail("hidden script symbols are unsupported"); return nullptr; }
     std::string kind = cur_.text;
     advance();
     std::string err;
@@ -1058,38 +1088,29 @@ std::unique_ptr<Stmt> Parser::parseSectionsStmt() {
   // already consumed; reconstruct: optional address/type already? Handle:
   //   name [addr] [(type)] : [AT(...)] { ... } [>region] [AT>region] [:phdr]
   OutputSection sec;
-  sec.name = (name == "OVERLAY") ? name : name;
+  sec.name = name;
   // Optional address expression before the colon: `name addr :`.
   if (cur_.kind != TokKind::Colon) {
-    // Could be `(type)` or an address. Try parsing an expression; if the
-    // next token after it is a colon, it was the address.
+    auto isType = [&]() {
+      if (cur_.kind != TokKind::LParen) return false;
+      auto token = lex_.peek();
+      return token.kind == TokKind::Ident &&
+        (token.text == "NOLOAD" || token.text == "COPY" || token.text == "DSECT" ||
+         token.text == "INFO" || token.text == "OVERLAY");
+    };
+    if (!isType()) {
+      sec.address = parseExpr();
+      if (!sec.address) return nullptr;
+    }
     if (cur_.kind == TokKind::LParen) {
-      // Section type `(NOLOAD)` etc.
       advance();
-      std::string ty;
-      if (cur_.kind == TokKind::Ident) {
-        ty = cur_.text;
-        advance();
-      }
+      if (cur_.kind != TokKind::Ident) { fail("expected output section type"); return nullptr; }
+      sec.type = cur_.text;
+      advance();
       std::string err;
       if (!expect(TokKind::RParen, err, "')'")) {
         fail(err);
         return nullptr;
-      }
-      sec.type = ty;
-    } else if (cur_.kind == TokKind::Number || cur_.kind == TokKind::Ident ||
-               cur_.kind == TokKind::Dot || cur_.kind == TokKind::LParen) {
-      // Attempt address parse with lexer pushback on failure: parse an
-      // expression, then require a colon.
-      Lexer backup = lex_;
-      Token curBackup = cur_;
-      ExprPtr addr = parseExpr();
-      if (addr && cur_.kind == TokKind::Colon) {
-        sec.address = std::move(addr);
-      } else {
-        // Not an address; restore and continue (e.g. OVERLAY).
-        lex_ = backup;
-        cur_ = curBackup;
       }
     }
   }
@@ -1158,6 +1179,13 @@ bool Parser::parseOutputSection(OutputSection& section) {
       return false;
     }
   }
+  if (cur_.kind == TokKind::Ident && cur_.text == "ALIGN") {
+    advance();
+    if (!expect(TokKind::LParen, err, "'('")) { fail(err); return false; }
+    section.alignExpr = parseExpr();
+    if (!section.alignExpr || !expect(TokKind::RParen, err, "')'")) { fail("invalid section ALIGN"); return false; }
+    section.hasAlign = true;
+  }
   if (!expect(TokKind::LBrace, err, "'{'")) {
     fail(err);
     return false;
@@ -1169,15 +1197,15 @@ bool Parser::parseOutputSection(OutputSection& section) {
   }
   // Trailing `>region`, `AT>region`, `:phdr`, `=fillexp`.
   while (true) {
-    if (cur_.kind == TokKind::Greater) {
+    if (cur_.kind == TokKind::Greater || cur_.kind == TokKind::Gt) {
       advance();
       if (cur_.kind == TokKind::Ident) {
         section.region = cur_.text;
         advance();
-      }
+      } else { fail("expected MEMORY region after '>'"); return false; }
     } else if (cur_.kind == TokKind::Ident && cur_.text == "AT") {
       advance();
-      if (cur_.kind == TokKind::Greater) {
+      if (cur_.kind == TokKind::Greater || cur_.kind == TokKind::Gt) {
         advance();
         if (cur_.kind == TokKind::Ident) {
           section.lmaRegion = cur_.text;
@@ -1192,12 +1220,11 @@ bool Parser::parseOutputSection(OutputSection& section) {
         }
       }
     } else if (cur_.kind == TokKind::Colon) {
-      advance();  // :phdr — accepted and ignored
-      if (cur_.kind == TokKind::Ident) advance();
+      fail("explicit program-header assignment is unsupported"); return false;
     } else if (cur_.kind == TokKind::Assign) {
-      advance();  // =fillexp — accepted and ignored
-      ExprPtr fill = parseExpr();
-      (void)fill;
+      advance();
+      section.fillExpr = parseExpr();
+      if (!section.fillExpr) { fail("invalid section fill expression"); return false; }
     } else {
       break;
     }
@@ -1209,7 +1236,7 @@ bool Parser::parseOutputSection(OutputSection& section) {
 bool Parser::parseInputPatterns(OutputSection& section) {
   // Contents: a sequence of `*(sections)`, `file(sections)`,
   // `EXCLUDE_FILE(...) *(...)`, `KEEP(...)`, assignments and `. = .` etc.
-  while (cur_.kind != TokKind::RBrace && cur_.kind != TokKind::Eof) {
+  while (cur_.kind != TokKind::RBrace && cur_.kind != TokKind::Eof && cur_.kind != TokKind::RParen) {
     if (cur_.kind == TokKind::Semicolon) {
       advance();
       continue;
@@ -1218,31 +1245,51 @@ bool Parser::parseInputPatterns(OutputSection& section) {
     if (cur_.kind == TokKind::Dot) {
       auto st = parseAssign("=");
       if (!st) return false;
-      // Stash as raw line for the executor: assignments inside output
-      // sections define symbols at the current dot. Represent by appending
-      // a synthetic pattern? Instead record in rawLines and handle in
-      // ldscript execution via re-parse? Simpler: the executor re-walks
-      // the section body? For now, record the assignment text so the
-      // executor can evaluate it. We stash into inputs as a marker with
-      // an empty file/section and keep the statement in a side list.
-      // To avoid changing the AST shape, encode as a SectionPattern with
-      // file=="=assign" and section==dump. The executor recognises it.
+      // Preserve the typed expression and source order for layout.
       SectionPattern p;
-      p.file = "=assign";
-      p.section = dynamic_cast<AssignStmt*>(st.get())->value->dump();
-      // Also keep the symbol name in sort field.
-      p.sort = dynamic_cast<AssignStmt*>(st.get())->name;
+      auto *a = static_cast<AssignStmt *>(st.get());
+      p.action = SectionPattern::Action::Assign;
+      p.expression = std::move(a->value);
+      p.symbol = a->name;
+      p.operation = a->op;
       section.inputs.push_back(std::move(p));
       continue;
     }
     std::string word =
         cur_.kind == TokKind::Ident ? cur_.text : std::string();
+    if (word == "BYTE" || word == "SHORT" || word == "LONG" || word == "QUAD" ||
+        word == "FILL" || word == "ASSERT" || word == "PROVIDE" || word == "HIDDEN" || word == "PROVIDE_HIDDEN") {
+      if (word == "HIDDEN" || word == "PROVIDE_HIDDEN") { fail("hidden script symbols are unsupported"); return false; }
+      SectionPattern p;
+      p.action = word == "FILL" ? SectionPattern::Action::Fill : word == "ASSERT" ? SectionPattern::Action::Assert :
+          (word == "PROVIDE" || word == "HIDDEN" || word == "PROVIDE_HIDDEN") ? SectionPattern::Action::Assign : SectionPattern::Action::Data;
+      p.width = word == "BYTE" ? 1 : word == "SHORT" ? 2 : word == "LONG" ? 4 : 8;
+      p.provide = word == "PROVIDE" || word == "PROVIDE_HIDDEN";
+      advance(); std::string err;
+      if (!expect(TokKind::LParen, err, "'('")) { fail(err); return false; }
+      if (p.action == SectionPattern::Action::Assign) {
+        if (cur_.kind != TokKind::Ident) { fail("expected symbol name"); return false; }
+        p.symbol = cur_.text; advance();
+        if (!expect(TokKind::Assign, err, "'='")) { fail(err); return false; }
+      }
+      p.expression = parseExpr();
+      if (!p.expression) { fail("invalid expression in " + word); return false; }
+      if (p.action == SectionPattern::Action::Assert && accept(TokKind::Comma)) {
+        if (cur_.kind != TokKind::String) { fail("ASSERT expects a string message"); return false; }
+        p.message = cur_.text; advance();
+      }
+      if (!expect(TokKind::RParen, err, "')'")) { fail(err); return false; }
+      accept(TokKind::Semicolon); section.inputs.push_back(std::move(p)); continue;
+    }
     if (word == "KEEP" || word == "EXCLUDE_FILE" || word == "INPUT_SECTION_FLAGS" ||
         word == "SORT" || word == "SORT_BY_NAME" || word == "SORT_BY_ALIGNMENT" ||
         word == "SORT_NONE" || word == "SORT_BY_INIT_PRIORITY") {
       // KEEP(*( ... )) — unwrap one level.
       bool isKeep = (word == "KEEP");
       bool isExclude = (word == "EXCLUDE_FILE");
+      if (isExclude || word == "INPUT_SECTION_FLAGS" || word == "SORT_BY_INIT_PRIORITY") {
+        fail("unsupported section selector: " + word); return false;
+      }
       advance();
       {
         std::string err;
@@ -1272,6 +1319,8 @@ bool Parser::parseInputPatterns(OutputSection& section) {
       if (isKeep) {
         for (size_t i = before; i < section.inputs.size(); ++i)
           section.inputs[i].keep = true;
+      } else {
+        for (size_t i = before; i < section.inputs.size(); ++i) section.inputs[i].sort = word;
       }
       std::string err;
       if (!expect(TokKind::RParen, err, "')'")) {
@@ -1280,36 +1329,24 @@ bool Parser::parseInputPatterns(OutputSection& section) {
       }
       continue;
     }
-    if (word == "PROVIDE" || word == "HIDDEN" || word == "PROVIDE_HIDDEN" ||
-        word == "ASSERT" || word == "FILL" || word == "CREATE_OBJECT_SYMBOLS" ||
-        word == "CONSTRUCTORS") {
-      // Skip balanced payload.
-      advance();
-      if (accept(TokKind::LParen)) {
-        int depth = 1;
-        while (depth && cur_.kind != TokKind::Eof) {
-          if (cur_.kind == TokKind::LParen) ++depth;
-          if (cur_.kind == TokKind::RParen) --depth;
-          if (depth) {
-            // Record PROVIDE assignments inside sections too.
-            advance();
-          } else
-            break;
-        }
-        accept(TokKind::RParen);
-      }
-      accept(TokKind::Semicolon);
-      continue;
+    if (word == "CREATE_OBJECT_SYMBOLS" || word == "CONSTRUCTORS") {
+      fail("unsupported section directive: " + word); return false;
     }
     // `file ( sections )` or `*( sections )`.
-    if (cur_.kind == TokKind::Ident || cur_.kind == TokKind::Star ||
+    if (cur_.kind == TokKind::Ident || cur_.kind == TokKind::Star || cur_.kind == TokKind::Question ||
         cur_.kind == TokKind::LParen) {
       std::string file;
       if (cur_.kind == TokKind::Ident) {
         file = cur_.text;
         advance();
+        if (cur_.kind == TokKind::Assign) {
+          advance(); SectionPattern p; p.action = SectionPattern::Action::Assign;
+          p.symbol = file; p.expression = parseExpr();
+          if (!p.expression) { fail("invalid symbol assignment"); return false; }
+          accept(TokKind::Semicolon); section.inputs.push_back(std::move(p)); continue;
+        }
         // Suffix wildcards: `file*.o` lexes as Ident + Star pieces.
-        while (cur_.kind == TokKind::Star) {
+        while (cur_.kind == TokKind::Star || cur_.kind == TokKind::Question) {
           file += cur_.text;
           advance();
           if (cur_.kind == TokKind::Ident) {
@@ -1317,14 +1354,14 @@ bool Parser::parseInputPatterns(OutputSection& section) {
             advance();
           }
         }
-      } else if (cur_.kind == TokKind::Star) {
-        file = "*";
+      } else if (cur_.kind == TokKind::Star || cur_.kind == TokKind::Question) {
+        file = cur_.text;
         advance();
         // `*.o` / `*crt.o`: reassemble the file pattern.
         while (cur_.kind == TokKind::Ident) {
           file += cur_.text;
           advance();
-          if (cur_.kind == TokKind::Star) {
+          if (cur_.kind == TokKind::Star || cur_.kind == TokKind::Question) {
             file += cur_.text;
             advance();
           }
@@ -1335,8 +1372,7 @@ bool Parser::parseInputPatterns(OutputSection& section) {
       // `file` without parens means a bare filename (INPUT-like)? Treat
       // `*(...)` shape only; a bare word followed by ';' is ignored.
       if (cur_.kind != TokKind::LParen) {
-        if (cur_.kind == TokKind::Semicolon) advance();
-        continue;
+        fail("expected section selector or assignment after " + file); return false;
       }
       advance();  // '('
       // Section list inside.
@@ -1354,6 +1390,9 @@ bool Parser::parseInputPatterns(OutputSection& section) {
              cur_.text == "EXCLUDE_FILE" || cur_.text == "KEEP" ||
              cur_.text == "INPUT_SECTION_FLAGS")) {
           std::string wrap = cur_.text;
+          if (wrap == "EXCLUDE_FILE" || wrap == "INPUT_SECTION_FLAGS" || wrap == "SORT_BY_INIT_PRIORITY") {
+            fail("unsupported section selector: " + wrap); return false;
+          }
           advance();
           if (accept(TokKind::LParen)) {
             // EXCLUDE_FILE takes file patterns then the real list; skip
@@ -1369,14 +1408,21 @@ bool Parser::parseInputPatterns(OutputSection& section) {
             while (cur_.kind != TokKind::RParen &&
                    cur_.kind != TokKind::Eof) {
               if (cur_.kind == TokKind::Ident ||
-                  cur_.kind == TokKind::Star) {
+                  cur_.kind == TokKind::Star || cur_.kind == TokKind::Question) {
                 SectionPattern p;
                 p.file = file;
                 p.section = cur_.text;
+                size_t end = cur_.offset + cur_.text.size();
+                advance();
+                while (cur_.offset == end && (cur_.kind == TokKind::Star || cur_.kind == TokKind::Question)) {
+                  p.section += cur_.text; end += cur_.text.size(); advance();
+                  if (cur_.offset == end && cur_.kind == TokKind::Ident) {
+                    p.section += cur_.text; end += cur_.text.size(); advance();
+                  }
+                }
                 p.sort = wrap;
                 if (wrap == "KEEP") p.keep = true;
                 section.inputs.push_back(std::move(p));
-                advance();
               } else if (cur_.kind == TokKind::LParen) {
                 // Nested parens (e.g. SORT_BY_NAME(COMMON)): skip.
                 advance();
@@ -1392,18 +1438,21 @@ bool Parser::parseInputPatterns(OutputSection& section) {
           }
           continue;
         }
-        if (cur_.kind == TokKind::Ident || cur_.kind == TokKind::Star) {
+        if (cur_.kind == TokKind::Ident || cur_.kind == TokKind::Star || cur_.kind == TokKind::Question) {
           std::string sec = cur_.text;
+          size_t end = cur_.offset + cur_.text.size();
           advance();
           // Reassemble split wildcards: `.bss*` lexes as Ident + Star,
           // `*` alone stays as-is.
-          for (int k = 0; k < 4; ++k) {
-            if (cur_.kind == TokKind::Star) {
+          for (;;) {
+            if (cur_.offset == end && (cur_.kind == TokKind::Star || cur_.kind == TokKind::Question)) {
               sec += cur_.text;
+              end += cur_.text.size();
               advance();
-            } else if (cur_.kind == TokKind::Ident &&
-                       (sec.ends_with("*") || sec == "*")) {
+            } else if (cur_.offset == end && cur_.kind == TokKind::Ident &&
+                       (sec.ends_with("*") || sec.ends_with("?"))) {
               sec += cur_.text;
+              end += cur_.text.size();
               advance();
             } else {
               break;
@@ -1422,236 +1471,28 @@ bool Parser::parseInputPatterns(OutputSection& section) {
         }
         advance();
       }
-      accept(TokKind::RParen);
+      if (!accept(TokKind::RParen)) { fail("unterminated input section selector"); return false; }
       continue;
     }
-    // Unknown token: skip to avoid infinite loop.
-    advance();
+    if (cur_.kind == TokKind::RParen) break;
+    fail("unexpected token in output section: " + cur_.text); return false;
   }
   return true;
 }
 
 // --- Expressions -----------------------------------------------------------
 
-ExprPtr Parser::parseExpr() { return parseTernary(); }
-
-ExprPtr Parser::parseTernary() {
-  ExprPtr c = parseOrOr();
-  if (!c) return nullptr;
-  if (accept(TokKind::Question)) {
-    ExprPtr y = parseExpr();
-    if (!y) return nullptr;
-    std::string err;
-    if (!expect(TokKind::Colon, err, "':'")) {
-      fail(err);
-      return nullptr;
-    }
-    ExprPtr n = parseTernary();
-    if (!n) return nullptr;
-    return std::make_unique<TernaryExpr>(std::move(c), std::move(y),
-                                         std::move(n));
-  }
-  return c;
-}
-
-ExprPtr Parser::parseOrOr() {
-  ExprPtr l = parseAndAnd();
-  while (cur_.kind == TokKind::OrOr) {
+ExprPtr Parser::parseExpr() {
+  try {
+    size_t consumed = 0;
+    auto expression = parseExpression(lex_.sourceAt(cur_.offset), consumed);
+    lex_.seek(cur_.offset + consumed);
     advance();
-    ExprPtr r = parseAndAnd();
-    l = std::make_unique<BinaryExpr>("||", std::move(l), std::move(r));
+    return expression;
+  } catch (const std::exception& e) {
+    fail("line " + std::to_string(cur_.line) + ":" + std::to_string(cur_.col) + ": " + e.what());
+    return nullptr;
   }
-  return l;
-}
-
-ExprPtr Parser::parseAndAnd() {
-  ExprPtr l = parseOr();
-  while (cur_.kind == TokKind::AndAnd) {
-    advance();
-    ExprPtr r = parseOr();
-    l = std::make_unique<BinaryExpr>("&&", std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseOr() {
-  ExprPtr l = parseXor();
-  while (cur_.kind == TokKind::Or) {
-    advance();
-    ExprPtr r = parseXor();
-    l = std::make_unique<BinaryExpr>("|", std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseXor() {
-  ExprPtr l = parseAnd();
-  while (cur_.kind == TokKind::Caret) {
-    advance();
-    ExprPtr r = parseAnd();
-    l = std::make_unique<BinaryExpr>("^", std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseAnd() {
-  ExprPtr l = parseEquality();
-  while (cur_.kind == TokKind::And) {
-    advance();
-    ExprPtr r = parseEquality();
-    l = std::make_unique<BinaryExpr>("&", std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseEquality() {
-  ExprPtr l = parseRelational();
-  while (cur_.kind == TokKind::Eq || cur_.kind == TokKind::Ne) {
-    std::string op = cur_.kind == TokKind::Eq ? "==" : "!=";
-    advance();
-    ExprPtr r = parseRelational();
-    l = std::make_unique<BinaryExpr>(op, std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseRelational() {
-  ExprPtr l = parseShift();
-  while (cur_.kind == TokKind::Lt || cur_.kind == TokKind::Gt ||
-         cur_.kind == TokKind::Le || cur_.kind == TokKind::Ge ||
-         cur_.kind == TokKind::Greater) {
-    std::string op;
-    if (cur_.kind == TokKind::Lt) op = "<";
-    else if (cur_.kind == TokKind::Greater || cur_.kind == TokKind::Gt) op = ">";
-    else if (cur_.kind == TokKind::Le) op = "<=";
-    else op = ">=";
-    advance();
-    ExprPtr r = parseShift();
-    l = std::make_unique<BinaryExpr>(op, std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseShift() {
-  ExprPtr l = parseAdd();
-  while (cur_.kind == TokKind::Shl || cur_.kind == TokKind::Shr) {
-    std::string op = cur_.kind == TokKind::Shl ? "<<" : ">>";
-    advance();
-    ExprPtr r = parseAdd();
-    l = std::make_unique<BinaryExpr>(op, std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseAdd() {
-  ExprPtr l = parseMul();
-  while (cur_.kind == TokKind::Plus || cur_.kind == TokKind::Minus) {
-    std::string op = cur_.kind == TokKind::Plus ? "+" : "-";
-    advance();
-    ExprPtr r = parseMul();
-    l = std::make_unique<BinaryExpr>(op, std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseMul() {
-  ExprPtr l = parseUnary();
-  while (cur_.kind == TokKind::Star || cur_.kind == TokKind::Slash ||
-         cur_.kind == TokKind::Percent) {
-    std::string op = cur_.kind == TokKind::Star ? "*"
-                     : cur_.kind == TokKind::Slash ? "/" : "%";
-    advance();
-    ExprPtr r = parseUnary();
-    l = std::make_unique<BinaryExpr>(op, std::move(l), std::move(r));
-  }
-  return l;
-}
-
-ExprPtr Parser::parseUnary() {
-  if (cur_.kind == TokKind::Minus) {
-    advance();
-    return std::make_unique<UnaryExpr>("-", parseUnary());
-  }
-  if (cur_.kind == TokKind::Plus) {
-    advance();
-    return parseUnary();
-  }
-  if (cur_.kind == TokKind::Bang) {
-    advance();
-    return std::make_unique<UnaryExpr>("!", parseUnary());
-  }
-  if (cur_.kind == TokKind::Tilde) {
-    advance();
-    return std::make_unique<UnaryExpr>("~", parseUnary());
-  }
-  return parsePrimary();
-}
-
-ExprPtr Parser::parsePrimary() {
-  if (cur_.kind == TokKind::Number) {
-    uint64_t v = cur_.number;
-    advance();
-    return std::make_unique<NumberExpr>(v);
-  }
-  if (cur_.kind == TokKind::Dot) {
-    advance();
-    return std::make_unique<DotExpr>();
-  }
-  if (cur_.kind == TokKind::LParen) {
-    advance();
-    ExprPtr e = parseExpr();
-    std::string err;
-    if (!expect(TokKind::RParen, err, "')'")) {
-      fail(err);
-      return nullptr;
-    }
-    return e;
-  }
-  if (cur_.kind == TokKind::Ident) {
-    std::string name = cur_.text;
-    advance();
-    if (cur_.kind == TokKind::LParen) {
-      advance();
-      std::vector<ExprPtr> args;
-      while (cur_.kind != TokKind::RParen && cur_.kind != TokKind::Eof) {
-        if (cur_.kind == TokKind::Comma) {
-          advance();
-          continue;
-        }
-        // String args (e.g. CONSTANT (MAXPAGESIZE)): keep as symbols.
-        if (cur_.kind == TokKind::String) {
-          args.push_back(
-              std::make_unique<SymbolExpr>(cur_.text));
-          advance();
-          continue;
-        }
-        ExprPtr a = parseExpr();
-        if (!a) return nullptr;
-        args.push_back(std::move(a));
-        if (cur_.kind == TokKind::Comma) advance();
-      }
-      std::string err;
-      if (!expect(TokKind::RParen, err, "')'")) {
-        fail(err);
-        return nullptr;
-      }
-      // PROVIDE/HIDDEN as expression-level wrappers.
-      if (name == "PROVIDE" || name == "HIDDEN" ||
-          name == "PROVIDE_HIDDEN" || name == "ABSOLUTE") {
-        if (args.size() == 1) return std::move(args[0]);
-        fail(name + " expects one argument");
-        return nullptr;
-      }
-      return std::make_unique<CallExpr>(name, std::move(args));
-    }
-    return std::make_unique<SymbolExpr>(name);
-  }
-  if (cur_.kind == TokKind::String) {
-    std::string s = cur_.text;
-    advance();
-    return std::make_unique<SymbolExpr>(s);
-  }
-  return nullptr;
 }
 
 std::string Parser::parseStringLiteral() {

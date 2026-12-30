@@ -38,7 +38,7 @@ pointer and a heap — and shows two things at once:
 | Control plane | `firestone/libvm` (verification and execution); `limestone/vmweave` (illustrative abstract semantics binding) |
 | Analysis | `wetstone/abstract-interp`, `limestone/traceml` |
 | Homoiconic data | `third_party/S7`, `third_party/sfsexp` |
-| Encodings | `sandstone/dsymspec`, `cornerstone/Archon` |
+| Encodings | `sandstone/dsymspec`, `cornerstone/ArchML` |
 | Data plane | `third_party/valijson` |
 
 ## Why homoiconic data is needed

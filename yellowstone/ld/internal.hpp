@@ -7,20 +7,32 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "qBFD.hpp"
 
+namespace qld { class ScriptSDK; }
 namespace qld::detail {
 
 // ---------------------------------------------------------------------------
 // Link modes
 // ---------------------------------------------------------------------------
 enum class Mode : uint8_t { Exec, Shared, Relocatable };
+
+struct ToolchainOptions {
+  bool enabled = false;
+  std::string linker;
+  std::vector<std::string> arguments;
+  std::function<void(const std::string&)> diagnostic;
+};
+using ElfOptions = ToolchainOptions;
 
 // ---------------------------------------------------------------------------
 // Public-facing options (mirrors ld.hpp Options; internal copy avoids a
@@ -32,9 +44,11 @@ struct LinkOptions {
   std::vector<std::string> libs;        // -l names (without lib/.a)
   std::string output;                   // -o
   std::string entry = "_start";         // -e
+  bool hasEntry = false;
   std::string script;                   // -T path
   std::string scriptText;               // -T text via --script-text (or GROUP)
   bool scriptIsText = false;
+  std::string ltoScript;                // --lto-script (native static ELF only)
   bool hasBase = false;
   uint64_t base = 0x400000;             // --image-base / -Ttext
   Mode mode = Mode::Exec;               // -shared / -r / default exec
@@ -44,8 +58,27 @@ struct LinkOptions {
   bool verbose = false;                 // --verbose
   bool allowUndefined = false;          // --allow-undefined / -z undefs
   bool deterministic = true;            // -D not yet; placeholder
+  bool staticLink = false;               // --static / current -Bstatic state
+  bool preferSharedLibraries = false;    // current -Bdynamic state
+  std::vector<bool> librariesDynamic;    // parallel to libs when specified
+  std::string initSymbol, finiSymbol; // ELF DT_INIT / DT_FINI
+  std::map<std::string, uint64_t> absoluteSymbols; // literal --defsym values
+  std::string soname;                    // DT_SONAME
+  std::string runpath;                   // DT_RUNPATH / DT_RPATH
+  std::string dynamicLinker;             // PT_INTERP
+  enum class HashStyle : uint8_t { SysV, GNU, Both };
+  HashStyle hashStyle = HashStyle::Both;
+  bool newDtags = true;                  // RUNPATH rather than legacy RPATH
+  bool bindNow = false;                  // -z now
+  bool relro = false;                    // -z relro
+  bool noUndefined = false;              // -z defs / --no-undefined
+  bool exportDynamic = false;            // -E / --export-dynamic
+  bool asNeeded = false;                 // --as-needed (global native subset)
   std::string mapFile;                  // -M / -Map
   std::string emulator;                 // -m (accepted, selects arch check)
+  ElfOptions elf;
+  ToolchainOptions pe;
+  ToolchainOptions macho;
 };
 
 // ---------------------------------------------------------------------------
@@ -90,11 +123,13 @@ struct Def {
   bool common = false;
   uint64_t commonSize = 0;
   uint64_t commonAlign = 1;
+  std::optional<uint32_t> commonOutputSection;
 };
 
 // Per-output-section accumulator.
 struct OutputSection {
   std::string name;
+  std::string region;                   // canonical MEMORY region, if placed
   uint32_t flags = 0;                   // sec::Flags union of contributors
   uint64_t alignment = 1;
   uint64_t vma = 0;
@@ -106,15 +141,33 @@ struct OutputSection {
   bool executable = false;
   bool writable = false;
   std::vector<size_t> inputs;           // indices into LinkState::inputSections
+  std::vector<uint8_t> scriptData;      // script-emitted data and padding
   uint32_t index = 0;                   // output section index (0 == NULL)
 };
 
+struct LtoPlan {
+  bool gcSections = false;
+  std::vector<std::string> keepSymbols;
+};
+inline constexpr size_t ltoSectionLimit = 0xff00 - 4; // ELF numbering below SHN_LORESERVE
+inline constexpr uint64_t ltoImageLimit = 256 * 1024 * 1024;
+
 struct LinkState {
   LinkOptions options;
+  qbfd::Format format = qbfd::Format::ELF;
+  bool geometrySet = false;
   std::vector<LoadedObject> objects;    // selected objects in link order
   std::vector<LoadedArchive> archives;  // archives seen (for -M reporting)
   std::vector<InputSection> inputSections;
+  // Static GOT offsets keyed by the input object and its symbol-table index.
+  std::map<std::pair<size_t, uint32_t>, uint64_t> staticGot;
+  std::optional<size_t> staticGotInput;
   std::map<std::string, Def> defs;      // global symbol table
+  // Dynamic providers never contribute loadable sections.  The map identifies
+  // the first DSO exporting each symbol; dynamicObjects preserves input order
+  // for deterministic DT_NEEDED emission.
+  std::map<std::string, size_t> dynamicDefs;
+  std::vector<size_t> dynamicObjects;
   std::vector<std::string> undefined;   // ordered undefined externals
   std::vector<OutputSection> outSections;
   std::map<std::string, uint64_t> symAddr; // resolved absolute addresses
@@ -126,6 +179,10 @@ struct LinkState {
   uint64_t entryAddr = 0;
   // Diagnostics collected along the way.
   std::vector<std::string> warnings;
+  bool scriptExtrasOnly = false;
+  bool scriptPrepared = false;
+  std::set<std::string> scriptSymbols;
+  LtoPlan ltoPlan;
 };
 
 struct LinkError {
@@ -148,7 +205,7 @@ struct ArchiveCandidate {
   qbfd::Archive::Member member;
   std::vector<uint8_t> bytes;
 };
-std::vector<ArchiveCandidate> expandArchive(LoadedArchive& archive,
+std::vector<ArchiveCandidate> expandArchive(LoadedArchive& archive, bool lto,
                                             std::string& error);
 
 // Symbol handling (symbol.cpp).
@@ -161,7 +218,23 @@ bool discoverSymbols(LinkState& state, std::string& error);
 
 // Address assignment (position_dependenc.cpp). Honours the linker script
 // when one is present, otherwise uses the default layout.
+bool collectInputSections(LinkState& state, bool scriptLayout, std::string& error);
 bool assignAddresses(LinkState& state, std::string& error);
+
+// Native static ELF optimization (--lto-script).
+bool validateLtoInput(std::span<const uint8_t> bytes, const std::string& label,
+                      std::string& error);
+bool validateLtoObject(const qbfd::ObjectFile& object, const std::string& label,
+                       std::string& error);
+bool runLtoScript(LinkState& state, std::string& error);
+enum class LtoSectionUse { Available, Keep, Discard };
+bool collectLtoSections(LinkState& state, const std::vector<LtoSectionUse>& uses,
+                        const std::set<std::string>& scriptRoots, std::string& error);
+inline bool usesGlobalRelocationSymbol(const qbfd::Symbol& symbol) {
+  return (symbol.flags & qbfd::sym::Undefined) ||
+         (symbol.binding != qbfd::SymbolBinding::Local &&
+          symbol.kind != qbfd::SymbolKind::Section && symbol.kind != qbfd::SymbolKind::File);
+}
 
 // Relocation (relocate.cpp). Applies relocations to the staged section
 // contents after assignAddresses() has fixed every symbol address.
@@ -178,17 +251,16 @@ bool loadScriptExtras(LinkState& state, std::string& error);
 
 // Top-level driver (driver.cpp).
 bool linkState(LinkState& state, std::vector<uint8_t>& out,
-               std::string& error);
+               std::string& error, const qld::ScriptSDK *sdk = nullptr);
 
 // Output emission (binarizer.cpp).
 bool emitExecutable(const LinkState& state,
                     const std::vector<std::vector<uint8_t>>& staged,
                     std::vector<uint8_t>& out, std::string& error);
-bool emitShared(const LinkState& state,
-                const std::vector<std::vector<uint8_t>>& staged,
-                std::vector<uint8_t>& out, std::string& error);
 bool emitRelocatable(const LinkState& state, std::vector<uint8_t>& out,
                      std::string& error);
+bool emitDynamicElf(LinkState& state, std::vector<uint8_t>& out,
+                    std::string& error);
 
 // Mode drivers (static.cpp / shared.cpp).
 bool linkStatic(LinkState& state, std::vector<uint8_t>& out,

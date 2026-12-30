@@ -129,7 +129,7 @@ path does not call these facilities or reimplement their algorithms
 
 | Pebble | Facet / contract / trust | Documented capability (NOT provided by Dynamo) |
 | --- | --- | --- |
-| `cornerstone/Archon` | control_plane / `dynamo.isa.v1` / `checked` | ADL / ASIR / capability matrices; an ISA-level source that could produce a `SemanticModel` upstream. |
+| `cornerstone/ArchML` | control_plane / `dynamo.isa.v1` / `checked` | ADL / ASIR / capability matrices; an ISA-level source that could produce a `SemanticModel` upstream. |
 | `sandstone` | analysis / `dynamo.encoding.v1` / `checked` | SymAS/DSymspec/ArchML encodings, assemblers and **decoders** for instruction semantics. |
 | `sandstone/objchain` | analysis / `dynamo.object.v1` / `checked` | ELF section, symbol, relocation and load-segment inspection for native lifting. |
 | `limestone` | rewrite / `dynamo.mir.v1` / `checked` | Machine IR, binary translation, lowering infrastructure (Bin2Bin). |

@@ -182,9 +182,9 @@ bindings:
     usage: "Generated bindings and foreign-call surfaces for the C11 ABI header"
     example: examples/01-linear-3ac
 
-  - pebble: cornerstone/Archon
+  - pebble: cornerstone/ArchML
     facet: control_plane
-    adapter: interop/adapters/archon-asir.lua
+    adapter: interop/adapters/archml-asir.lua
     contract: dynamo.isa.v1
     trust: checked
     usage: "Architecture descriptions, ASIR and capability matrices for ISA-level control planes"
@@ -219,7 +219,7 @@ bindings:
     adapter: interop/adapters/cephyr-mir.lua
     contract: dynamo.mir.v1
     trust: checked
-    usage: "A C11 compiler driver built on Archon MIR; a worked consumer of generated IR"
+    usage: "A C11 compiler driver built on ArchML MIR; a worked consumer of generated IR"
     example: examples/04-register-vm-lifting
 
   - pebble: cornerstone/Amalgam8
@@ -313,7 +313,7 @@ bindings:
   # Pebbles an engine named. Every Pebble path used here resolves to a real
   # directory in the checkout (validated by A12's Pebble-path gate).
   # ------------------------------------------------------------------------
-  - pebble: cornerstone/Archon
+  - pebble: cornerstone/ArchML
     facet: canonical_model
     adapter: host/include/dynamo/semantic_ext.hpp
     contract: dynamo.semantic-model/v1
@@ -322,7 +322,7 @@ bindings:
     engine: A01
     model: dynamo.semantic-model/v1
     trust_detail: "no libstone Pebble reimplemented (A01 dependency message)"
-    usage: "Canonical semantic model / registry. A01 consumes the frozen semantic.hpp as-is (designated authority, DO NOT EDIT); ASIR (cornerstone/Archon) is the §3 precedent for a unified, representation-independent model + capability matrices. Adds strict validation, a versioned ModelRegistry, effect/trait/representation/id queries and structurally_equivalent — a reflexivity fast path ONLY (false = Unknown, NOT Disproved)."
+    usage: "Canonical semantic model / registry. A01 consumes the frozen semantic.hpp as-is (designated authority, DO NOT EDIT); ASIR (cornerstone/ArchML) is the §3 precedent for a unified, representation-independent model + capability matrices. Adds strict validation, a versioned ModelRegistry, effect/trait/representation/id queries and structurally_equivalent — a reflexivity fast path ONLY (false = Unknown, NOT Disproved)."
     example: examples/09-wave-dialect
 
   - pebble: headstone/CCAMR
@@ -584,7 +584,7 @@ bindings:
   # (A09 dependency + report messages). A09 supports NO native/binary decoding; it
   # operates only on already-parsed SemanticModels. flintstone also appears as the
   # A09 primary (lowering-facet) row above; this is its documented precedent facet.
-  - pebble: cornerstone/Archon
+  - pebble: cornerstone/ArchML
     facet: control_plane
     adapter: host/include/dynamo/lowering.hpp
     contract: dynamo.isa.v1

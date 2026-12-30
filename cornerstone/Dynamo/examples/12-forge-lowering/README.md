@@ -23,6 +23,6 @@ stated precisely so nothing is presented as executable output that is not.
 
 `dynamo check 12-forge-lowering` passes (paired contracts). `Dynamo.toml` pins
 `dynamo.ir/v1`; benchmarking stays opt-in. Pebbles bound (documented, not
-reimplemented): cornerstone/Archon, Sandstone, flintstone, limestone - NO native
+reimplemented): cornerstone/ArchML, Sandstone, flintstone, limestone - NO native
 binary/object decoding is claimed (see
 [../../docs/16-binary-lifting-and-lowering-scope.md](../../docs/16-binary-lifting-and-lowering-scope.md)).
