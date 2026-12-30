@@ -1217,7 +1217,12 @@ tdyn_status_t tdyn_library_section_bytes(const tdyn_library_t* library,
   if (!library->object) return fail(TDYN_INSPECT_ERROR, "library has no inspection data");
   const auto& sections=library->object->sections();
   if (index>=sections.size()) return fail(TDYN_NOT_FOUND, "section index out of range");
-  const auto bytes=library->object->sectionContents(sections[index]);
+  const auto& section=sections[index];
+  const auto objectBytes=library->object->data();
+  if(section.fileOffset>objectBytes.size() ||
+     section.fileSize>objectBytes.size()-section.fileOffset)
+    return fail(TDYN_INSPECT_ERROR, "section outside inspected object");
+  const auto bytes=library->object->sectionContents(section);
   if(!bytes) return fail(TDYN_INSPECT_ERROR, "cannot read section contents");
   *size=bytes.value().size(); *data=bytes.value().data();
   return ok();
@@ -1242,7 +1247,7 @@ tdyn_status_t tdyn_library_krnidl(const tdyn_library_t* library,
   const void* raw=nullptr; size_t length=0;
   auto status=tdyn_library_section_bytes(library,found,&raw,&length);
   if(status!=TDYN_OK) return status;
-  if(length<16 || std::memcmp(raw,"KRNIDL1\0",8)!=0)
+  if(length<16 || length>16u*1024u*1024u+4096u || std::memcmp(raw,"KRNIDL1\0",8)!=0)
     return fail(TDYN_INSPECT_ERROR,"invalid KrnIDL section signature");
   const auto* bytes=static_cast<const unsigned char*>(raw);
   uint64_t payload=0;

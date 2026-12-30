@@ -25,7 +25,8 @@ public:
         try {
             if(bytes.size()>16u*1024u*1024u)throw Error("KrnIDL size limit");
             data_=Json::parse(bytes.begin(),bytes.end(),[](int depth,Json::parse_event_t,Json&){
-                if(depth>32)throw Error("KrnIDL nesting limit");return true;});
+                if(depth>32)throw Error("KrnIDL nesting limit");
+                return true;});
             if(data_.at("format")!="KrnIDL/1"||!data_.at("functions").is_array()||
                 !data_.at("target").is_object()||!data_.at("portable").is_object())
                 throw Error("invalid KrnIDL document");
@@ -111,7 +112,7 @@ public:
     const Interface& interface() const noexcept {return interface_;}
     template<class R,class... A> std::function<R(A...)> function(std::string_view name) const {
         const auto& m=interface_.function(name);const auto& args=m.at("parameters");
-        if(!scalar<R>(m.at("return_type"))||args.size()!=sizeof...(A))
+        if(m.value("call_abi",std::string{})!="c-default"||!scalar<R>(m.at("return_type"))||args.size()!=sizeof...(A))
             throw Error("KrnIDL return type or arity mismatch");
         std::size_t i=0;
         if(!((scalar<A>(args.at(i++).at("type")))&&...))throw Error("KrnIDL argument type mismatch");

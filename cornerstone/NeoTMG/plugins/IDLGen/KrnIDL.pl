@@ -32,7 +32,7 @@ sub generate {
             && ident($fn->{symbol}) && !$names{$fn->{name}}++ && !$symbols{$fn->{symbol}}++
             && $fn->{definition} && !$fn->{variadic} && ref($fn->{parameters}) eq 'ARRAY';
         my $result=wire($fn->{return_type},$m->{target});
-        my @args; my $ok=defined $result;
+        my @args; my $ok=defined($result) && ($fn->{call_abi}//"") eq "c-default";
         my %params; my $index=0;
         for my $p (@{$fn->{parameters}}) {
             my $n=$p->{name} || "arg".$index++;
@@ -57,8 +57,19 @@ sub install {
     $sdk->register(pass=>'krnidl'=>sub {
         my ($a)=@_; return {kind=>'krnidl',data=>generate($a->{data})};
     });
+    $sdk->register(pass=>'krnidl-portable'=>sub {
+        my ($a)=@_; my $json=JSON::PP->new->canonical->utf8->max_depth(32);
+        die "KrnIDL size limit\n" if length($a->{data})>16*1024*1024;
+        my $m=$json->decode($a->{data});
+        die "invalid KrnIDL\n" unless ref($m) eq 'HASH' && ($m->{format}//'') eq 'KrnIDL/1';
+        my $digest=delete $m->{interface_sha256};
+        die "KrnIDL digest mismatch\n" unless defined($digest) && sha256_hex($json->encode($m)) eq $digest;
+        my $portable=NeoTMG::IDL::validate($m->{portable});
+        return {kind=>'neo-ir',data=>NeoTMG::json($portable),model=>$portable};
+    });
     if($sdk->can('register_pass_contract')) {
         $sdk->register_pass_contract('krnidl',input=>['*'],output=>['krnidl']);
+        $sdk->register_pass_contract('krnidl-portable',input=>['*'],output=>['neo-ir']);
     }
 }
 1;

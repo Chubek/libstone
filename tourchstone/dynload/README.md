@@ -132,3 +132,13 @@ backends: D, Go, Java, Lua, NodeJS, OCaml, Python, Ruby, and Rust. APIs that
 return record structs (`tdyn_symbol_info_t`, `tdyn_section_info_t`,
 `tdyn_relocation_info_t`) or require out-pointers remain deferred until XBind IR
 supports records and out-parameter lowering.
+
+## Self-describing kernel interfaces
+
+`tdyn_library_section_bytes` returns borrowed, bounded section contents from
+the inspected file. `tdyn_library_krnidl` finds exactly one `.interface`
+(ELF), `.krnidl` (PE), or `__interface` (Mach-O) section and unwraps the
+KRNIDL1 frame: eight magic bytes, a little-endian 64-bit JSON size, and the
+length-delimited payload. Up to 16 MiB of metadata is accepted. Open using
+`TDYN_OPEN_INSPECT_ONLY`; this never executes library constructors. No
+declaration is considered authenticated by inspection alone.

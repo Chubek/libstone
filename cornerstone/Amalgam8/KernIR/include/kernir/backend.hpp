@@ -26,6 +26,7 @@ public:
 };
 Registry default_registry();
 Artifact amir(const Module&,const BackendRequest& = {});
+Artifact wasm32(const Module&,const BackendRequest& = {});
 Artifact c_source(const Module&,const BackendRequest& = {});
 Artifact interface_model(const Module&);
 Artifact analysis_report(const Module&);

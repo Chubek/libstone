@@ -43,10 +43,10 @@ struct Export {
     std::vector<Parameter> parameters;
     std::uint32_t node = 0;
     bool definition = false, local = false, variadic = false;
-    std::string contract = "unknown";
+    std::string contract = "unknown", call_abi = "unknown";
 };
 struct Module {
-    std::string name, filename, prepared;
+    std::string name, filename, original, prepared;
     Json options = Json::object(), target = Json::object(), evidence = Json::object();
     std::vector<Node> nodes;
     std::vector<Export> exports;
@@ -77,24 +77,24 @@ inline void from_json(const Json& j, Parameter& p) {
 inline void to_json(Json& j, const Export& e) {
     j={{"name",e.name},{"symbol",e.symbol},{"declaration",e.declaration},{"result",e.result},
        {"parameters",e.parameters},{"node",e.node},{"definition",e.definition},
-       {"local",e.local},{"variadic",e.variadic},{"contract",e.contract}};
+       {"local",e.local},{"variadic",e.variadic},{"contract",e.contract},{"call_abi",e.call_abi}};
 }
 inline void from_json(const Json& j, Export& e) {
     j.at("name").get_to(e.name); j.at("symbol").get_to(e.symbol);
     j.at("declaration").get_to(e.declaration); j.at("result").get_to(e.result);
     j.at("parameters").get_to(e.parameters); j.at("node").get_to(e.node);
     j.at("definition").get_to(e.definition); j.at("local").get_to(e.local);
-    j.at("variadic").get_to(e.variadic); j.at("contract").get_to(e.contract);
+    j.at("variadic").get_to(e.variadic); j.at("contract").get_to(e.contract); j.at("call_abi").get_to(e.call_abi);
 }
 inline void to_json(Json& j, const Module& m) {
-    j={{"format",format},{"name",m.name},{"filename",m.filename},{"prepared",m.prepared},
+    j={{"format",format},{"name",m.name},{"filename",m.filename},{"original",m.original},{"prepared",m.prepared},
        {"options",m.options},{"target",m.target},{"evidence",m.evidence},{"nodes",m.nodes},
        {"exports",m.exports},{"dependencies",m.dependencies},{"root",m.root}};
 }
 inline void from_json(const Json& j, Module& m) {
     if(j.at("format") != format) throw Error("unsupported KernIR format");
     j.at("name").get_to(m.name); j.at("filename").get_to(m.filename);
-    j.at("prepared").get_to(m.prepared); m.options=j.at("options"); m.target=j.at("target");
+    j.at("original").get_to(m.original); j.at("prepared").get_to(m.prepared); m.options=j.at("options"); m.target=j.at("target");
     m.evidence=j.at("evidence"); j.at("nodes").get_to(m.nodes); j.at("exports").get_to(m.exports);
     j.at("dependencies").get_to(m.dependencies); j.at("root").get_to(m.root);
 }

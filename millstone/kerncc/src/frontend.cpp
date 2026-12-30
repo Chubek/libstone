@@ -84,6 +84,13 @@ void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& spec
     if(!same_file(node.origin.file,m.filename)&&p.exports.empty())return;
     Export e; e.name=node.text; e.node=id; e.definition=def; e.local=local;
     e.symbol=local?"krn_export_"+e.name:e.name;
+    e.call_abi="c-default";
+    auto unsafe=[&](auto&& self,const Node& n)->bool {
+        if(n.kind.find("attribute")!=std::string::npos||n.kind=="asm-name")return true;
+        for(auto c:n.children)if(self(self,m.nodes[c]))return true;
+        return false;
+    };
+    if(unsafe(unsafe,specs)||unsafe(unsafe,decl))e.call_abi="unknown";
     e.result="";
     for(auto i:specs.children) {
         const auto& s=m.nodes[i];
@@ -160,7 +167,7 @@ Module Compiler::compile(Input input) const {
         throw Error("Shiba30 did not produce checked semantics");
     if(!sh_pipeline_relinquished(c)||sh_pipeline_artifact(c)!=SH_ARTIFACT_ANALYZED)
         throw Error("missing analyzed AST handoff");
-    Module m; m.name=f.input.name; m.filename=f.input.filename;
+    Module m; m.name=f.input.name; m.filename=f.input.filename; m.original=f.input.bytes;
     size_t bytes=0; auto s=sh_source(c,&bytes); if(!s||bytes>p.limits.bytes)throw Error("invalid prepared source");
     m.prepared.assign(s,bytes);
     m.options={{"preset",p.preset==Preset::OneAndDone?"One-and-Done":"Ever-Lasting"},
@@ -177,12 +184,21 @@ Module Compiler::compile(Input input) const {
     m.evidence={{"frontend","Shiba30"},{"semantic_status",status==SH_SEMANTIC_CHECKED?"checked":"incomplete"},
         {"c_standard",201112},{"prepared_sha256",am8::kernir::sha256(m.prepared)},
         {"filter_chain",std::move(f.history)}};
-    if(p.retain_filter_history)m.evidence["filtered_sha256"]=am8::kernir::sha256(f.input.bytes);
+    m.evidence["filtered_sha256"]=am8::kernir::sha256(f.input.bytes);
     Capture cap{c,m,p,{}, {},0}; m.root=cap.visit(sh_root(c,SH_AST)); cap.finish();
     std::set<std::string> files;
     for(const auto& n:m.nodes)if(!n.origin.file.empty()&&!same_file(n.origin.file,m.filename))files.insert(n.origin.file);
     m.dependencies.assign(files.begin(),files.end());
-    extract(m,p); if(p.collect_analysis)analyze(m);
+    extract(m,p);
+    if(p.collect_analysis) {
+        analyze(m); Json digests=Json::object();
+        for(const auto& dependency:m.dependencies) {
+            std::error_code ec;
+            if(std::filesystem::is_regular_file(dependency,ec))
+                digests[dependency]=am8::kernir::sha256(read_file(dependency,p.limits.bytes));
+        }
+        m.evidence["observed_dependency_sha256"]=std::move(digests);
+    }
     am8::kernir::verify(m,p.limits); return m;
 }
 Module Compiler::compile_file(const std::filesystem::path& path,std::string name) const {

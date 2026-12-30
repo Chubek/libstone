@@ -185,3 +185,18 @@ shapes before evaluating anything, but permits extra metadata for external
 frontends. These APIs validate canonical values, not serialized protobuf
 or WIT binaries; integration with a specific transport still needs its
 codec or generated bindings.
+
+## KernIR native IDL
+
+The built-in `krnidl` pass accepts a KernIR-derived `KrnIDL-input/1` JSON
+descriptor and emits versioned `KrnIDL/1`. Native types and declarations are
+retained independently of portable wire types. Only supported scalar
+signatures are projected through the genuine NeoIDL validator; all others
+are recorded in `portable_excluded`. No pointer ownership or marshaling
+contract is inferred. The `krnidl-portable` pass checks the descriptor digest
+and returns the validated NeoIDL projection for `idlgen:wit` or
+`idlgen:proto3`, for example:
+
+```sh
+bin/neotmg pipe arithmetic.krnidl.json --pass krnidl-portable --pass idlgen:wit
+```

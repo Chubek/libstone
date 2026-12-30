@@ -33,7 +33,9 @@ Catalog Catalog::read(const std::filesystem::path& dir) {
         e={}; deps=false;
     };
     auto adddep=[&](std::string d) {
-        d=trim(d); if(!simple(d)||std::find(e.dependencies.begin(),e.dependencies.end(),d)!=e.dependencies.end())
+        d=trim(d);
+        if(d.size()>=2&&((d.front()=='"'&&d.back()=='"')||(d.front()=='\''&&d.back()=='\'')))d=d.substr(1,d.size()-2);
+        if(!simple(d)||std::find(e.dependencies.begin(),e.dependencies.end(),d)!=e.dependencies.end())
             throw Error("invalid or duplicate catalog dependency: "+d);
         e.dependencies.push_back(d);
     };
@@ -42,6 +44,7 @@ Catalog Catalog::read(const std::filesystem::path& dir) {
         if(line.starts_with("- name: ")){finish();e.name=trim(line.substr(8));continue;}
         if(line.starts_with("  - ")&&deps){adddep(line.substr(4));continue;}
         if(line.empty()||line[0]=='#')continue;
+        if(line=="project_files:")break;
         if(!line.starts_with("  "))throw Error("unsupported manifest module syntax");
         deps=false;
         if(line.starts_with("  header: "))e.header=trim(line.substr(10));

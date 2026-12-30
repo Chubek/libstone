@@ -8,7 +8,7 @@ Artifact analysis_report(const Module& m) {
 }
 Registry default_registry() {
     Registry r;
-    r.add("amir",amir);r.add("c11",c_source);
+    r.add("amir",amir);r.add("c11",c_source);r.add("wasm32",wasm32);
     r.add("krnidl-input",[](const Module& m,const BackendRequest&){return interface_model(m);});
     r.add("analysis",[](const Module& m,const BackendRequest&){return analysis_report(m);});
     r.add("markdown",[](const Module& m,const BackendRequest&) {

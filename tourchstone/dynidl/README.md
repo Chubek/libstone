@@ -46,3 +46,23 @@ its declaration and reference it with e.g. `(type $checkAbi)` in a function
 or import. The generated module declares types only.
 
 Run the regeneration checks with `prove tourchstone/dynidl/t`.
+
+## KrnIDL native kernel interfaces
+
+Include `<dynidl/krnidl.hpp>` from the KernCC SDK. Link the KernCC core and
+DynLOAD. The C++20 `inspect(path)` operation checks the KrnIDL/1 metadata
+digest and declared native function exports without native loading.
+
+```cpp
+auto lib = tourchstone::dynidl::Library::load("arithmetic.so", true);
+auto add = lib.function<int, int, int>("add");
+assert(add(18, 24) == 42);
+```
+
+The second argument is explicit trust in the native library and stable path.
+The function object retains the library handle. The scalar signature must
+agree with the checked descriptor, and the target widths and alignments
+must match the host. Pointers, callbacks, records, varargs and unknown
+calling conventions are not reflectively called. The native descriptor
+and portable NeoIDL projection are distinct; the latter can generate
+WIT or Protobuf declarations through NeoTMG's `krnidl-portable` pass.

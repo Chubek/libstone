@@ -3,7 +3,7 @@
 #include <unordered_set>
 namespace am8::kernir {
 void verify(const Module& m, Limits l) {
-    if(m.name.empty() || m.name.size()>256 || m.filename.empty() || m.prepared.size()>l.bytes ||
+    if(m.name.empty() || m.name.size()>256 || m.filename.empty() || m.prepared.size()>l.bytes || m.original.size()>l.bytes ||
        m.nodes.empty() || m.nodes.size()>l.nodes || m.root>=m.nodes.size() ||
        !m.options.is_object() || !m.target.is_object() || !m.evidence.is_object())
         throw Error("invalid KernIR module header");

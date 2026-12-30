@@ -9,7 +9,7 @@ int main(int argc,char** argv) {
     try {
         if(argc<2||std::string_view(argv[1])=="--help"){
             std::cout<<"kernir targets | verify INPUT | inspect LIBRARY\n"
-                       "kernir emit INPUT --target amir|c11|analysis|krnidl-input|markdown|obligations -o OUTPUT\n"
+                       "kernir emit INPUT --target amir|c11|wasm32|analysis|krnidl-input|markdown|obligations -o OUTPUT\n"
                        "kernir emit INPUT --target object|archive|shared --trusted-native [--cc CC] [--neotmg FILE] [-O0..3] [-l LIB] -o OUTPUT\n";
             return argc<2?2:0;
         }

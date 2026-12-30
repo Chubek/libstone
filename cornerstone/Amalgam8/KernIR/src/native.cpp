@@ -1,4 +1,5 @@
 #include <kernir/backend.hpp>
+#include <dynidl/krnidl.hpp>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -24,7 +25,8 @@ std::string read_checked(const fs::path& p,std::size_t limit) {
     while(in){in.read(b,sizeof b);auto n=std::size_t(in.gcount());
         if(n>limit-out.size())throw Error("backend output exceeded limit");
         out.append(b,n);}
-    if(!in.eof())throw Error("backend output read failed");return out;
+    if(!in.eof())throw Error("backend output read failed");
+    return out;
 }
 #if defined(__unix__) || defined(__APPLE__)
 struct Temp {
@@ -52,6 +54,14 @@ std::string wrappers(const Module& m) {
     for(const auto& e:m.exports) {
         if(!e.definition)throw Error("native export lacks a definition: "+e.name);
         if(e.variadic)throw Error("native export lacks a fixed prototype: "+e.name);
+        if(e.call_abi!="c-default")throw Error("unsupported native calling convention: "+e.name);
+        // Verify the actual host compiler sees the same prototype.
+        {
+            out+="\n_Static_assert(_Generic(&"+e.name+", "+e.result+" (*)(";
+            if(e.parameters.empty())out+="void";
+            for(std::size_t i=0;i<e.parameters.size();i++){if(i)out+=", ";out+=e.parameters[i].declaration;}
+            out+="): 1, default: 0), \"KrnIDL prototype mismatch\");\n";
+        }
         if(!e.local)continue;
         out+="\n"+e.result+" "+e.symbol+"(";
         if(e.parameters.empty())out+="void";
@@ -98,6 +108,20 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
     if(r.optimization>3)throw Error("invalid optimization level");
     if(m.evidence.value("semantic_status",std::string{})!="checked")throw Error("native backend requires checked semantics");
     auto original=c_source(m,r).bytes;
+    // System-header preprocessing is compiler-sensitive: Shiba may expose
+    // different typedef guards than GCC. Replay the filtered source when
+    // physical dependencies are present and check signatures in the backend.
+    const bool replay=!m.dependencies.empty();
+    if(replay) {
+        if(m.evidence.value("filtered_sha256",std::string{})!=sha256(m.original))
+            throw Error("filtered-source digest mismatch");
+        if(m.evidence.contains("observed_dependency_sha256")) {
+            for(auto& [path,digest]:m.evidence["observed_dependency_sha256"].items())
+                if(sha256(read_checked(path,64u*1024u*1024u))!=digest.get<std::string>())
+                    throw Error("observed dependency changed: "+path);
+        }
+        original=m.original;
+    }
     auto parent=fs::absolute(output).parent_path(); Temp temp(parent);
     auto src=temp.path/"kernel.c",obj=temp.path/"kernel.o",result=temp.path/"result";
     original+=abi_checks(m); original+=wrappers(m);
@@ -113,6 +137,13 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
     write_checked(src,original);
     std::vector<std::string> args={r.compiler,"-x","c","-std=c11","-fPIC","-O"+std::to_string(r.optimization),
         "-c",src.string(),"-o",obj.string()};
+    if(replay) {
+        args.insert(args.begin()+1,{"-iquote",fs::absolute(m.filename).parent_path().string()});
+        const auto includes=m.options.at("include_paths").get<std::vector<std::string>>();
+        const auto defines=m.options.at("defines").get<std::vector<std::string>>();
+        for(auto it=includes.rbegin();it!=includes.rend();++it)args.insert(args.begin()+1,"-I"+*it);
+        for(auto it=defines.rbegin();it!=defines.rend();++it)args.insert(args.begin()+1,"-D"+*it);
+    }
     run(args);
     if(kind=="archive")run({r.archiver,"rcs",result.string(),obj.string()});
     else if(kind=="object")fs::rename(obj,result);
@@ -124,6 +155,8 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
         std::vector<std::string> link={r.compiler,"-shared","-Wl,-z,defs",
             "-Wl,--version-script="+script.string(),obj.string(),"-o",result.string()};
         link.insert(link.end(),r.link_arguments.begin(),r.link_arguments.end());run(link);
+        auto validated=tourchstone::dynidl::inspect(result);
+        validated.check_host();
     }
     fs::rename(result,fs::absolute(output));
 #else
