@@ -28,6 +28,13 @@
 namespace lazuli {
 namespace vm_detail {
 enum class Visibility { Public, Private, Protected };
+struct LoadRoot {
+    std::filesystem::path path, canonical;
+};
+struct SourceOrigin {
+    std::filesystem::path path, canonical;
+    LoadRoot root;
+};
 struct Scope {
     std::shared_ptr<Scope> parent;
     std::map<std::string,Value,std::less<>> values;
@@ -47,6 +54,7 @@ struct Scope {
 };
 struct Frame {
     std::shared_ptr<const Program> program;
+    std::shared_ptr<const SourceOrigin> source;
     std::shared_ptr<Scope> scope;
     Value self, block;
     std::string lexical_class, owner, method;
@@ -62,6 +70,7 @@ struct Closure {
 };
 struct Method {
     std::shared_ptr<const Program> program;
+    std::shared_ptr<const SourceOrigin> source;
     std::size_t function{};
     std::string lexical_class;
     std::optional<std::string> accessor;
@@ -84,6 +93,11 @@ struct Control {
 struct LimitError: Error {
     explicit LimitError(std::string msg):Error(std::move(msg),"RuntimeError"){}
 };
+struct LoadError: Error {
+    std::string path;
+    explicit LoadError(std::string missing)
+        :Error("cannot load such file -- "+missing,"LoadError"),path(std::move(missing)){}
+};
 inline std::string symbol_name(const Value& v) {
     if(!v.is_string()&&!v.is_symbol())throw Error("expected Symbol or String","TypeError");
     return v.as_string();
@@ -105,6 +119,10 @@ class Interpreter final:public NativeContext {
     using Closure=vm_detail::Closure;
     using Control=vm_detail::Control;
     using Visibility=vm_detail::Visibility;
+    using Path=std::filesystem::path;
+    using LoadRoot=vm_detail::LoadRoot;
+    using SourceOrigin=vm_detail::SourceOrigin;
+    enum class LoadMode { Require, Relative, Load };
     Heap heap_; // declared first so roots are released before collection at teardown
     Registry registry_;
     Options options_;
@@ -112,7 +130,11 @@ class Interpreter final:public NativeContext {
     Value main_=Value::instance("Object");
     std::map<std::string,Value,std::less<>> constants_,globals_;
     std::map<std::string,ClassData,std::less<>> classes_;
-    std::set<std::string,std::less<>> loaded_,loading_;
+    std::vector<LoadRoot> load_roots_;
+    Value load_path_=Value::array(),loaded_features_=Value::array();
+    std::set<std::string,std::less<>> loaded_native_;
+    std::set<Path> loading_files_;
+    std::map<Path,std::string> loaded_file_names_;
     std::unordered_map<const Object*,std::weak_ptr<Closure>> closures_;
     Frame* active_{};
     std::size_t steps_{},depth_{},output_size_{};
@@ -162,6 +184,8 @@ class Interpreter final:public NativeContext {
     }
     void initialize_classes(){
         add_builtin("BasicObject","");add_builtin("Object","BasicObject");
+        add_builtin("Kernel","",true);
+        classes_["Object"].includes.push_back("Kernel");
         add_builtin("Module","Object");add_builtin("Class","Module");
         add_builtin("Numeric","Object");add_builtin("Integer","Numeric");add_builtin("Float","Numeric");add_builtin("Rational","Numeric");add_builtin("Complex","Numeric");
         for(auto name:{"NilClass","TrueClass","FalseClass","String","Symbol","Array","Hash","Range","Regexp","Proc","Method","IO","Time","Binding"})
@@ -284,6 +308,12 @@ class Interpreter final:public NativeContext {
         }
         return {};
     }
+    static bool loader_method(std::string_view name){
+        return name=="require"||name=="require_relative"||name=="load";
+    }
+    static bool kernel_receiver(const Value& receiver){
+        return module(receiver)&&receiver.ptr()->name=="Kernel";
+    }
     bool builtin_available(const Value& receiver,std::string_view name,bool implicit) const{
         if(name=="class"||name=="is_a?"||name=="kind_of?"||name=="instance_of?"||
            name=="respond_to?"||name=="instance_variable_get"||name=="instance_variable_set"||
@@ -294,6 +324,8 @@ class Interpreter final:public NativeContext {
            name=="private"||name=="protected"||name=="public"||name=="alias_method"||name=="remove_method"||
            name=="undef_method"||name=="const_get"||name=="const_set"||name=="const_defined?"||
            name=="==="||(!module(receiver)&&name=="new")))return true;
+        if(name=="path"&&receiver.class_name()=="LoadError")return true;
+        if(loader_method(name))return kernel_receiver(receiver)||(implicit&&is_kind(receiver,"Kernel"));
         return implicit&&(name=="block_given?"||name=="proc"||name=="lambda");
     }
     bool is_kind(const Value& receiver,std::string_view name) const{
@@ -347,6 +379,11 @@ class Interpreter final:public NativeContext {
         auto copy=std::make_shared<Closure>(*c);copy->call_break_target=break_target;return make_closure(std::move(copy));
     }
     std::optional<Value> builtin(const Value& receiver,std::string_view method,const std::vector<Value>& args,const Value& block,bool implicit) {
+        if(method=="path"&&receiver.class_name()=="LoadError"){
+            arity(args,0,0);
+            const auto& ivars=receiver.ptr()->ivars;
+            auto path=ivars.find("@path");return path==ivars.end()?Value{}:path->second;
+        }
         if(method=="class"){arity(args,0,0);return class_data(receiver.class_name()).ref;}
         if(method=="is_a?"||method=="kind_of?"||method=="instance_of?"){
             arity(args,1,1);if(!args[0].is_class())throw Error("class or module required","TypeError");
@@ -553,6 +590,7 @@ class Interpreter final:public NativeContext {
         }
         const auto& fn=method.program->functions.at(method.function);
         Frame f;f.program=method.program;f.scope=std::make_shared<Scope>();f.self=receiver;
+        f.source=method.source;
         f.block=block;f.lexical_class=method.lexical_class;f.owner=found.owner;f.method=std::string(name);f.arguments=args;
         f.return_target=target();
         declare(f.scope,fn,false);
@@ -574,6 +612,15 @@ class Interpreter final:public NativeContext {
             remember(receiver);remember(result);return result;
         }
         if(after.empty()){
+            if(loader_method(method)&&(kernel_receiver(receiver)||(implicit&&is_kind(receiver,"Kernel")))){
+                arity(args,1,method=="load"?2:1);
+                auto name=coerce_load_path(args[0]);
+                if(method=="require")return Value::boolean(require(name));
+                if(method=="load"&&args.size()==2&&args[1].truthy())
+                    throw Error("load with wrap is not supported","NotImplementedError");
+                auto mode=method=="load"?LoadMode::Load:LoadMode::Relative;
+                return Value::boolean(load_source(std::move(name),mode));
+            }
             // Treat Kernel-like global natives as implicit methods only,
             // after a user's class-specific implementation.
             if(implicit){
@@ -671,7 +718,7 @@ class Interpreter final:public NativeContext {
         if(name.empty())throw Error("empty method name","NameError");
         auto& info=class_data(owner);
         auto& methods=singleton?info.singletons:info.methods;
-        Method method;method.program=frame.program;method.function=i.arg;method.lexical_class=frame.lexical_class;
+        Method method;method.program=frame.program;method.source=frame.source;method.function=i.arg;method.lexical_class=frame.lexical_class;
         method.visibility=singleton?Visibility::Public:frame.scope->default_visibility;
         if(name=="initialize"&&!singleton)method.visibility=Visibility::Private;
         methods[name]=std::move(method);
@@ -712,6 +759,8 @@ class Interpreter final:public NativeContext {
                     if(!matches)continue;
                     matched=true;
                     Value exception=Value::exception(e.ruby_class,e.what());
+                    if(auto* load=dynamic_cast<const vm_detail::LoadError*>(&e))
+                        exception.ptr()->ivars.emplace("@path",Value::string(load->path));
                     auto previous=globals_.find("$!");std::optional<Value> old;
                     if(previous!=globals_.end())old=previous->second;
                     globals_["$!"]=exception;
@@ -794,8 +843,7 @@ class Interpreter final:public NativeContext {
                 auto ptr=frame.self.ptr();auto value=ptr->ivars.find(i.text);
                 push(value==ptr->ivars.end()?Value{}:value->second);break;}
             case Op::ClassVar:push(class_var(frame,i.text,false));break;
-            case Op::Global:{
-                auto it=globals_.find(i.text);push(it==globals_.end()?Value{}:it->second);break;}
+            case Op::Global:push(get_global(i.text));break;
             case Op::Constant:{
                 auto value=lexical_constant(i.text,frame.lexical_class);
                 if(!value)throw Error("uninitialized constant "+i.text,"NameError");
@@ -805,7 +853,7 @@ class Interpreter final:public NativeContext {
                 if(frame.self.frozen())throw Error("can't modify frozen object","FrozenError");
                 frame.self.ptr()->ivars[i.text]=peek();remember(frame.self);break;
             case Op::StoreClassVar:(void)class_var(frame,i.text,true,peek());break;
-            case Op::StoreGlobal:globals_[i.text]=peek();break;
+            case Op::StoreGlobal:set_global(i.text,peek());break;
             case Op::StoreConstant:set_constant(qualify(i.text,frame.lexical_class),peek());break;
             case Op::Pop:(void)pop();break;
             case Op::Dup:push(peek());break;
@@ -874,6 +922,7 @@ class Interpreter final:public NativeContext {
             case Op::Jump:pc=i.arg;break;
             case Op::JumpFalse:if(!pop().truthy())pc=i.arg;break;
             case Op::JumpTrue:if(pop().truthy())pc=i.arg;break;
+            case Op::JumpNil:if(pop().is_nil())pc=i.arg;break;
             case Op::Return:
                 if(!frame.return_target)throw Error("unexpected return","LocalJumpError");
                 throw Control{Control::Kind::Return,frame.return_target,pop()};
@@ -900,21 +949,194 @@ class Interpreter final:public NativeContext {
         try{return callback();}
         catch(const Control&){throw Error("unexpected nonlocal control flow","LocalJumpError");}
     }
-    Value execute_owned(std::shared_ptr<const Program> program,std::shared_ptr<Scope> scope) {
+    void apply_directives(const std::vector<Directive>& directives, std::string_view source_name) {
+        std::optional<Registry> staged;
+        for(const auto& directive:directives){
+            const auto* handler=options_.directives.find(directive.name);
+            if(!handler)continue;
+            tick();
+            if(!staged)staged.emplace(registry_);
+            DirectiveContext context{*staged,source_name};
+            (*handler)(directive,context);
+        }
+        if(staged)registry_=std::move(*staged);
+    }
+    Value execute_owned(std::shared_ptr<const Program> program,std::shared_ptr<Scope> scope,
+                        std::shared_ptr<const SourceOrigin> source={}) {
         Frame f;f.program=std::move(program);f.scope=std::move(scope);f.self=main_;
+        f.source=std::move(source);
         auto entry=f.program->entry;declare(f.scope,f.program->functions[entry],true);
         return run(entry,f);
     }
-    static std::string read_file(const std::filesystem::path& path,std::size_t limit){
-        std::ifstream in(path,std::ios::binary);if(!in)throw Error("cannot load file "+path.string(),"LoadError");
+    static std::string read_file(const SourceOrigin& source,std::size_t limit){
+        std::ifstream in(source.canonical,std::ios::binary);
+        if(!in)throw vm_detail::LoadError(source.path.string());
         std::string text;char buffer[4096];
         while(in){
             in.read(buffer,sizeof buffer);auto n=static_cast<std::size_t>(in.gcount());
             if(n>limit-text.size())throw vm_detail::LimitError("source size limit exceeded");
             text.append(buffer,n);
         }
-        if(!in.eof())throw Error("cannot read file "+path.string(),"LoadError");
+        if(in.bad()||!in.eof())throw vm_detail::LoadError(source.path.string());
         return text;
+    }
+    static bool in_root(const Path& path,const Path& root){
+        auto relative=path.lexically_relative(root);
+        return !relative.empty()&&!relative.is_absolute()&&*relative.begin()!="..";
+    }
+    static std::optional<LoadRoot> load_root(const Path& path){
+        if(path.empty())return {};
+        std::error_code ec;
+        auto absolute=std::filesystem::absolute(path,ec);
+        if(ec)return {};
+        absolute=absolute.lexically_normal();
+        auto canonical=std::filesystem::weakly_canonical(absolute,ec);
+        if(ec)return {};
+        return LoadRoot{std::move(absolute),std::move(canonical)};
+    }
+    std::shared_ptr<const SourceOrigin> source_origin(std::string_view source_name) const {
+        if(!capability(Capability::Filesystem)||source_name.empty()||source_name=="-"||source_name=="-e"||
+           source_name.front()=='('||source_name.find('\0')!=source_name.npos)return {};
+        std::error_code ec;
+        auto path=std::filesystem::absolute(Path(source_name),ec).lexically_normal();
+        if(ec)return {};
+        auto root=load_root(path.parent_path());
+        if(!root)return {};
+        auto canonical=std::filesystem::weakly_canonical(path,ec);
+        if(ec||!in_root(canonical,root->canonical))return {};
+        return std::make_shared<const SourceOrigin>(SourceOrigin{std::move(path),std::move(canonical),std::move(*root)});
+    }
+    std::string coerce_load_path(const Value& value){
+        Value path=value;
+        auto conversion=lookup(path,"to_path");
+        if(conversion.user||conversion.native)path=dispatch(path,"to_path",{}, {},true,{},false);
+        if(!path.is_string()){
+            conversion=lookup(path,"to_str");
+            if(conversion.user||conversion.native)path=dispatch(path,"to_str",{}, {},true,{},false);
+        }
+        if(!path.is_string())throw Error("no implicit conversion of "+value.class_name()+" into String","TypeError");
+        return path.as_string();
+    }
+    static bool explicit_path(const Path& path){
+        return path.is_absolute()||(!path.empty()&&(*path.begin()=="."||*path.begin()==".."));
+    }
+    static void validate_load_name(std::string_view name){
+        if(name.find('\0')!=name.npos)throw Error("path name contains null byte","ArgumentError");
+        if(name.empty())throw vm_detail::LoadError("");
+    }
+    bool file_loaded(const SourceOrigin& file){
+        const auto actual=file.canonical.string();
+        const auto display=file.path.string();
+        auto found=loaded_file_names_.find(file.canonical);
+        for(const auto& item:loaded_features_.array_items()){
+            tick();
+            if(!item.is_string())continue;
+            const auto& listed=item.as_string();
+            if(listed==actual||listed==display||
+               (found!=loaded_file_names_.end()&&listed==found->second))return true;
+        }
+        return false;
+    }
+    void check_feature_space(){
+        if(loaded_features_.frozen())throw Error("can't modify frozen $LOADED_FEATURES","FrozenError");
+        if(loaded_features_.array_items().size()>=limits().max_collection)
+            throw vm_detail::LimitError("loaded feature count limit exceeded");
+    }
+    std::optional<SourceOrigin> find_source(Path path,const std::vector<LoadRoot>& roots,LoadMode mode){
+        path=path.lexically_normal();
+        for(const auto& root:roots){
+            tick();
+            // Check the user spelling before consulting the filesystem, then
+            // check the resolved path again so symlinks cannot widen access.
+            if(!in_root(path,root.path)&&!in_root(path,root.canonical))continue;
+            std::error_code ec;
+            auto canonical=std::filesystem::weakly_canonical(path,ec);
+            if(ec||!in_root(canonical,root.canonical))continue;
+            SourceOrigin file{path,std::move(canonical),root};
+            if(mode!=LoadMode::Load&&(loading_files_.contains(file.canonical)||file_loaded(file)))return file;
+            if(std::filesystem::is_regular_file(file.canonical,ec)&&!ec)return file;
+        }
+        return {};
+    }
+    void execute_feature(const SourceOrigin& file){
+        auto source=read_file(file,limits().max_source);
+        auto source_name=file.path.string();
+        std::vector<Directive> directives;
+        std::shared_ptr<const Program> program;
+        try{
+            program=std::make_shared<const Program>(lazuli::compile(parse(source,source_name,{},&directives),bytecode_limits()));
+            verify(*program,bytecode_limits());
+        }catch(const ParseError& e){throw Error(source_name+": "+e.what(),"SyntaxError");}
+        catch(const BytecodeError& e){throw Error(source_name+": "+e.what(),"SyntaxError");}
+        auto scope=std::make_shared<Scope>();scope->default_visibility=Visibility::Private;
+        auto origin=std::make_shared<const SourceOrigin>(file);
+        (void)protect([&]{
+            apply_directives(directives,source_name);
+            return execute_owned(program,scope,origin);
+        });
+    }
+    bool load_source(std::string name,LoadMode mode){
+        validate_load_name(name);
+        if(!capability(Capability::Filesystem))throw vm_detail::LoadError(std::move(name));
+        auto source=active_?active_->source:nullptr;
+        if(mode==LoadMode::Relative&&!source)throw Error("cannot infer basepath","LoadError");
+
+        auto roots=load_roots_;
+        // A host-named script can reference its own directory. Ruby code
+        // cannot add authorized roots by mutating $LOAD_PATH.
+        if(source)roots.push_back(source->root);
+
+        Path request(name);
+        if(mode==LoadMode::Relative){
+            request=(source->canonical.parent_path()/request).lexically_normal();
+            name=request.string();
+        }
+        bool explicit_request=explicit_path(request);
+        if(mode!=LoadMode::Load&&!request.string().ends_with(".rb"))request+=".rb";
+        std::optional<SourceOrigin> file;
+        if(mode==LoadMode::Relative||explicit_request){
+            std::error_code ec;
+            auto absolute=std::filesystem::absolute(request,ec);
+            if(!ec)file=find_source(std::move(absolute),roots,mode);
+        }else{
+            for(const auto& entry:load_path_.array_items()){
+                tick();
+                if(!entry.is_string()||entry.as_string().find('\0')!=std::string::npos)continue;
+                std::error_code ec;
+                const Path directory(entry.as_string());
+                auto absolute=directory.empty()?std::filesystem::current_path(ec):std::filesystem::absolute(directory,ec);
+                if(ec)continue;
+                auto candidate=find_source(absolute/request,roots,mode);
+                if(!candidate)continue;
+                if(mode==LoadMode::Require&&(loading_files_.contains(candidate->canonical)||file_loaded(*candidate)))
+                    return false;
+                if(!file)file=std::move(candidate);
+                if(mode==LoadMode::Load)break;
+            }
+            if(!file&&mode==LoadMode::Load){
+                std::error_code ec;
+                auto absolute=std::filesystem::absolute(request,ec);
+                if(!ec)file=find_source(std::move(absolute),roots,mode);
+            }
+        }
+        if(!file)throw vm_detail::LoadError(std::move(name));
+        if(mode==LoadMode::Load){
+            execute_feature(*file);return true;
+        }
+        if(loading_files_.contains(file->canonical)||file_loaded(*file))return false;
+        check_feature_space();
+        auto loading=loading_files_.insert(file->canonical).first;
+        struct Guard{
+            std::set<Path>& files;
+            std::set<Path>::iterator entry;
+            ~Guard(){files.erase(entry);}
+        } guard{loading_files_,loading};
+        execute_feature(*file);
+        check_feature_space();
+        auto feature=Value::string(file->path.string());feature.freeze();
+        loaded_file_names_[file->canonical]=feature.as_string();
+        loaded_features_.array_items().push_back(std::move(feature));
+        return true;
     }
 public:
     explicit Interpreter(Registry registry={},Options options={})
@@ -925,6 +1147,18 @@ public:
         // Class metadata and embedding roots are permanent until this VM is
         // destroyed; dynamically allocated user values are accounted by Heap.
         initialize_classes();
+        for(const auto& path:options_.load_paths){
+            // Snapshot host roots before any script can change the process's
+            // working directory or a configured symlink's target.
+            if(capability(Capability::Filesystem)){
+                if(auto root=load_root(path)){
+                    load_path_.array_items().push_back(Value::string(root->path.string()));
+                    load_roots_.push_back(std::move(*root));
+                    continue;
+                }
+            }
+            load_path_.array_items().push_back(Value::string(path));
+        }
     }
     Interpreter(const Interpreter&)=delete;Interpreter& operator=(const Interpreter&)=delete;
     Interpreter(Interpreter&&)=delete;Interpreter& operator=(Interpreter&&)=delete;
@@ -954,8 +1188,17 @@ public:
     void set_cancel_flag(const std::atomic_bool* cancel){if(evaluating_)throw std::logic_error("cannot set cancellation flag while executing");options_.cancel=cancel;}
     void set_local(std::string name,Value value){if(name.empty())throw Error("empty local name","NameError");top_->assign(std::move(name),std::move(value));}
     Value get_local(std::string_view name)const{auto* v=top_->find(name);return v?*v:Value{};}
-    void set_global(std::string name,Value value){if(name.empty())throw Error("empty global name","NameError");globals_[std::move(name)]=std::move(value);}
-    Value get_global(std::string_view name)const{auto it=globals_.find(name);return it==globals_.end()?Value{}:it->second;}
+    void set_global(std::string name,Value value){
+        if(name.empty())throw Error("empty global name","NameError");
+        if(name=="$LOAD_PATH"||name=="$:"||name=="$LOADED_FEATURES"||name=="$\"")
+            throw Error(name+" is a read-only variable","NameError");
+        globals_[std::move(name)]=std::move(value);
+    }
+    Value get_global(std::string_view name)const{
+        if(name=="$LOAD_PATH"||name=="$:")return load_path_;
+        if(name=="$LOADED_FEATURES"||name=="$\"")return loaded_features_;
+        auto it=globals_.find(name);return it==globals_.end()?Value{}:it->second;
+    }
     void set_constant(std::string name,Value value){
         if(name.starts_with("::"))name.erase(0,2);
         if(name.empty())throw Error("empty constant name","NameError");
@@ -970,7 +1213,7 @@ public:
         std::vector<std::string> names;for(auto& [n,v]:top_->values)names.push_back(n);return names;
     }
     std::vector<std::string> method_names()const{
-        std::set<std::string> names;
+        std::set<std::string> names{"require","require_relative","load"};
         for(auto& n:registry_.global_names())names.insert(n);
         for(auto& cls:ancestry("Object")){
             for(auto& n:registry_.method_names(cls))names.insert(n);
@@ -987,17 +1230,18 @@ public:
     }
     /// Public verifier/compilation entry: complete parsing and verification
     /// before touching persistent state.
-    Value eval(std::string_view source){
+    Value eval(std::string_view source, std::string_view source_name="(eval)"){
         if(source.size()>limits().max_source)throw vm_detail::LimitError("source byte limit exceeded");
-        auto ast=parse(source,"(eval)",local_names());
+        std::vector<Directive> directives;
+        auto ast=parse(source,source_name,local_names(),&directives);
         auto p=lazuli::compile(ast,bytecode_limits());
-        return execute(p);
+        return execute(p,directives,source_name);
     }
     Value evaluate_toplevel(std::string_view source,const Value& locals={}) override{
         try{
-            if(locals.is_nil())return eval(source);
-            if(!locals.is_hash())throw Error("expected hash of locals","TypeError");
             if(source.size()>limits().max_source)throw vm_detail::LimitError("source byte limit exceeded");
+            if(locals.is_nil())return execute(lazuli::compile(parse(source,"(eval)",local_names()),bytecode_limits()));
+            if(!locals.is_hash())throw Error("expected hash of locals","TypeError");
             auto scope=std::make_shared<Scope>();scope->values=top_->values;scope->default_visibility=top_->default_visibility;
             for(auto& [key,value]:locals.hash_items()){
                 if(!key.is_string()&&!key.is_symbol())throw Error("invalid local variable name","NameError");
@@ -1016,12 +1260,16 @@ public:
         }catch(const ParseError& e){throw Error(e.what(),"SyntaxError");}
         catch(const BytecodeError& e){throw Error(e.what(),"SyntaxError");}
     }
-    Value execute(const Program& p){
+    Value execute(const Program& p, const std::vector<Directive>& directives={}, std::string_view source_name="(eval)"){
         verify(p,bytecode_limits());
         auto owned=std::make_shared<const Program>(p);
+        auto origin=source_origin(source_name);
         Evaluation evaluation(*this);HeapScope heap_scope(heap_);
-        if(evaluation.outer)return protect([&]{return execute_owned(owned,top_);});
-        return execute_owned(owned,top_);
+        auto callback=[&]{
+            apply_directives(directives,source_name);
+            return execute_owned(owned,top_,origin);
+        };
+        return evaluation.outer?protect(callback):callback();
     }
     Value invoke(const Value& receiver,std::string_view method,const std::vector<Value>& args={},const Value& block={}) override {
         Evaluation evaluation(*this);HeapScope heap_scope(heap_);
@@ -1051,32 +1299,23 @@ public:
     }
     bool require(std::string_view feature) override {
         HeapScope heap_scope(heap_);Evaluation evaluation(*this);
-        auto name=vm_detail::normalize_feature(feature);
-        if(name.empty()||name.find('\0')!=name.npos)throw Error("invalid feature name","LoadError");
-        if(loaded_.count(name)||loading_.count(name))return false;
-        loading_.insert(name);
-        struct LoadingGuard{std::set<std::string,std::less<>>& loading;std::string name;~LoadingGuard(){loading.erase(name);}}guard{loading_,name};
-        if(registry_.load(name)){loaded_.insert(name);return true;}
-        if(!capability(Capability::Filesystem))throw Error("cannot load such file -- "+name,"LoadError");
-        std::filesystem::path relative(name+".rb"),selected;
-        std::error_code ec;
-        for(auto& root:options_.load_paths){
-            auto base=std::filesystem::weakly_canonical(root,ec);if(ec){ec.clear();continue;}
-            auto candidate=std::filesystem::weakly_canonical(base/relative,ec);if(ec){ec.clear();continue;}
-            auto in_root=candidate.lexically_relative(base);
-            if(in_root.empty()||in_root.is_absolute()||*in_root.begin()=="..")continue;
-            if(std::filesystem::is_regular_file(candidate,ec)&&!ec){selected=std::move(candidate);break;}
-            ec.clear();
+        validate_load_name(feature);
+        if(!explicit_path(Path(feature))){
+            auto native=vm_detail::normalize_feature(feature);
+            if(registry_.find_feature(native)){
+                if(loaded_native_.contains(native))return false;
+                check_feature_space();
+                auto record=Value::string(native+".rb");record.freeze();
+                auto& recorded=loaded_features_.array_items();
+                recorded.reserve(recorded.size()+1);
+                auto entry=loaded_native_.insert(native).first;
+                try{registry_.load(native);}
+                catch(...){loaded_native_.erase(entry);throw;}
+                recorded.push_back(std::move(record));
+                return true;
+            }
         }
-        if(selected.empty())throw Error("cannot load such file -- "+name,"LoadError");
-        auto identity=selected.string();
-        if(loaded_.count(identity)||loading_.count(identity)){loaded_.insert(name);return false;}
-        loading_.insert(identity);LoadingGuard file_guard{loading_,identity};
-        auto source=read_file(selected,limits().max_source);
-        auto program=std::make_shared<const Program>(lazuli::compile(parse(source),bytecode_limits()));
-        auto scope=std::make_shared<Scope>();scope->default_visibility=Visibility::Private;
-        (void)protect([&]{return execute_owned(program,scope);});
-        loaded_.insert(name);loaded_.insert(identity);return true;
+        return load_source(std::string(feature),LoadMode::Require);
     }
 };
 }

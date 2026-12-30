@@ -191,6 +191,8 @@ class Lexer {
     std::size_t pos_=0;
     bool expression_begin_=true;
     bool had_space_=false;
+    bool after_receiver_operator_=false;
+    bool receiver_name_=false;
     std::vector<Token> tokens_;
     // Ruby decides slash/argument ambiguity with a local-variable table.
     // The parser owns exact lexical scopes; this lexer retains names
@@ -209,7 +211,7 @@ class Lexer {
         if (tokens_.size() >= 262144) error({begin,pos_},false,"token limit exceeded");
         if(kind==TokenKind::Operator) {
             auto op=generated::find_operator(text);
-            if(op&&op->precedence==3&&!tokens_.empty()&&tokens_.back().kind==TokenKind::Identifier)
+            if(op&&op->precedence==3&&!receiver_name_&&!tokens_.empty()&&tokens_.back().kind==TokenKind::Identifier)
                 local_names_.insert(tokens_.back().text);
             if(text=="|"&&!tokens_.empty()){
                 const auto& prev=tokens_.back();
@@ -226,6 +228,11 @@ class Lexer {
         if(kind==TokenKind::Newline||(kind==TokenKind::Punctuation&&text==";"))method_header_=false;
         tokens_.push_back({kind,span(begin),std::move(text),std::move(flags)});
         const auto& t=tokens_.back();
+        if(kind!=TokenKind::Comment&&kind!=TokenKind::Newline){
+            receiver_name_=after_receiver_operator_&&kind==TokenKind::Identifier;
+            after_receiver_operator_=(kind==TokenKind::Punctuation&&t.text==".")||
+                (kind==TokenKind::Operator&&t.text=="&.");
+        }
         switch(kind) {
         case TokenKind::Comment: return;
         case TokenKind::Identifier:case TokenKind::Constant:case TokenKind::Ivar:
@@ -286,16 +293,19 @@ class Lexer {
         }
         token(TokenKind::Regex,begin,std::move(raw),std::move(flags));
     }
+    bool command_identifier() const {
+        return !tokens_.empty()&&tokens_.back().kind==TokenKind::Identifier&&
+            (receiver_name_||!local_names_.contains(tokens_.back().text));
+    }
     bool possible_regex() const {
         if(expression_begin_)return true;
-        if(!had_space_ || tokens_.empty())return false;
         // Ruby's command argument form permits a slash literal without
         // parentheses. A whitespace-delimited slash remains division.
-        const auto k=tokens_.back().kind;
-        return k==TokenKind::Identifier && !local_names_.contains(tokens_.back().text) && peek(1)!='\0' && !space(peek(1)) && peek(1)!='=';
+        return had_space_&&command_identifier()&&peek(1)!='\0'&&!space(peek(1))&&peek(1)!='=';
     }
     bool percent(std::size_t begin) {
-        if(!expression_begin_ && (!had_space_ || (!tokens_.empty() && tokens_.back().kind==TokenKind::Identifier && local_names_.contains(tokens_.back().text)))) return false;
+        if(!expression_begin_ && (!had_space_ || (!tokens_.empty() &&
+            tokens_.back().kind==TokenKind::Identifier && !command_identifier())))return false;
         char form='Q';
         std::size_t intro=1;
         if(std::string_view("qQwWiIrsx").find(peek(1))!=std::string_view::npos && peek(1)!='\0') {
@@ -330,8 +340,7 @@ class Lexer {
         char quote='\0';
         if(p<source_.size() && (source_[p]=='\'' || source_[p]=='"'))quote=source_[p++];
         if(p==source_.size() || !ascii_alpha(static_cast<unsigned char>(source_[p])))return false;
-        if(!expression_begin_ && !modifier && !quote && (tokens_.empty() ||
-            tokens_.back().kind!=TokenKind::Identifier || local_names_.contains(tokens_.back().text)))return false;
+        if(!expression_begin_&&!modifier&&!quote&&!command_identifier())return false;
         std::size_t start=p;
         while(p<source_.size() && ident_continue(static_cast<unsigned char>(source_[p])))++p;
         const auto marker=source_.substr(start,p-start);
@@ -343,7 +352,13 @@ class Lexer {
         // line: deferred multiple heredocs and trailing delimiters are
         // explicitly rejected rather than corrupting token order.
         while(p<source_.size() && horiz(source_[p]))++p;
-        if(p<source_.size() && source_[p]=='#')while(p<source_.size()&&source_[p]!='\n')++p;
+        auto comment_begin=std::string_view::npos;
+        auto comment_end=p;
+        if(p<source_.size() && source_[p]=='#'){
+            comment_begin=p;
+            while(p<source_.size()&&source_[p]!='\n')++p;
+            comment_end=p;
+        }
         if(p==source_.size())error({begin,p},true,"heredoc needs a body");
         if(source_[p]!='\n')error({begin,p},false,"heredoc with trailing syntax is not supported");
         std::size_t body=++p, finish=p, terminator=p;
@@ -387,6 +402,12 @@ class Lexer {
         if(quote!='\''&&interpolated(raw))token(TokenKind::Interpolated,begin,std::move(raw));
         else if(quote=='\'')token(TokenKind::String,begin,std::move(raw));
         else token(TokenKind::String,begin,decode_string(raw,false,span(begin)));
+        if(comment_begin!=std::string_view::npos){
+            // The opening-line comment is Ruby source, unlike the heredoc body.
+            pos_=comment_end;
+            token(TokenKind::Comment,comment_begin,std::string(source_.substr(comment_begin,comment_end-comment_begin)));
+            pos_=terminator;
+        }
         return true;
     }
     void number(std::size_t begin) {
@@ -476,7 +497,7 @@ public:
                 ++pos_;while(!eof()&&ident_continue(static_cast<unsigned char>(peek())))++pos_;
                 if((peek()=='?'||peek()=='!')&&peek(1)!='=')++pos_;
                 std::string s(source_.substr(begin,pos_-begin));
-                TokenKind k=keyword(s)?TokenKind::Keyword:
+                TokenKind k=!after_receiver_operator_&&keyword(s)?TokenKind::Keyword:
                     (c>='A'&&c<='Z'?TokenKind::Constant:TokenKind::Identifier);
                 token(k,begin,std::move(s));continue;
             }
@@ -495,8 +516,7 @@ public:
             }
             if(c=='\''||c=='"'){++pos_;string_literal(begin,c);continue;}
             if(c=='`')error({begin,begin+1},false,"command execution literal is not supported");
-            bool symbol_boundary=expression_begin_ || (had_space_ && !tokens_.empty() &&
-                tokens_.back().kind==TokenKind::Identifier && !local_names_.contains(tokens_.back().text));
+            bool symbol_boundary=expression_begin_||(had_space_&&command_identifier());
             if(c==':'&&peek(1)!=':'&&symbol_boundary && (ascii_alpha(static_cast<unsigned char>(peek(1)))||peek(1)=='\''||peek(1)=='"')) {
                 ++pos_;
                 if(peek()=='\''||peek()=='"') {
@@ -520,9 +540,7 @@ public:
                 }
                 if(found)continue;
             }
-            if(c=='?'&&peek(1)&&!space(peek(1))&&
-               (expression_begin_||(had_space_&&!tokens_.empty()&&tokens_.back().kind==TokenKind::Identifier&&
-                !local_names_.contains(tokens_.back().text)))) {
+            if(c=='?'&&peek(1)&&!space(peek(1))&&symbol_boundary) {
                 // Ruby's character literal is a one-character String.
                 ++pos_;auto start=pos_;
                 if(get()=='\\') {
@@ -545,9 +563,11 @@ public:
                 }
                 token(TokenKind::String,begin,decode_string(source_.substr(start,pos_-start),false,span(begin)));continue;
             }
-            if(c=='/'&&peek(1)!='='&&possible_regex()){++pos_;regex_literal(begin,'/','/');continue;}
-            if(c=='%'&&percent(begin))continue;
-            if(c=='<'&&heredoc(begin))continue;
+            if(!after_receiver_operator_){
+                if(c=='/'&&peek(1)!='='&&possible_regex()){++pos_;regex_literal(begin,'/','/');continue;}
+                if(c=='%'&&percent(begin))continue;
+                if(c=='<'&&heredoc(begin))continue;
+            }
             constexpr std::string_view ops[]={"<=>","===","...","**=","<<=",">>=","&&=","||=","+@","-@",
                 "..","==","!=","<=",">=","=~","!~","**","&&","||","<<",">>","+=","-=","*=","/=","%=",
                 "&=","|=","^=","=>","::","&.","->"};

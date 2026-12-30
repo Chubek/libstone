@@ -4,6 +4,7 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 set(LAZULI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+set(LAZULI_SDK_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/SDK/include/lazuli/sdk.hpp")
 option(LAZULI_BUILD_TOOLS "Build Amalgam8 generator and Ruby CLI" OFF)
 option(LAZULI_BUILD_TESTS "Build Lazuli tests" OFF)
 option(LAZULI_BUILD_NATIVE "Enable linked MLVM native CLI" OFF)
@@ -17,12 +18,14 @@ set_target_properties(lazuli PROPERTIES EXPORT_NAME Lazuli)
 target_compile_features(lazuli INTERFACE cxx_std_20)
 target_include_directories(lazuli INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/SDK/include>
   $<BUILD_INTERFACE:${LAZULI_ROOT}/firestone/libbignum>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/lazuli/deps>)
 
 install(TARGETS lazuli EXPORT LazuliTargets)
 install(DIRECTORY include/lazuli DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES "${LAZULI_SDK_HEADER}" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/lazuli)
 install(FILES "${LAZULI_ROOT}/firestone/libbignum/BigInt.hpp"
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/lazuli/deps)
 install(EXPORT LazuliTargets NAMESPACE Headstone:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Lazuli)
@@ -71,16 +74,16 @@ if(LAZULI_BUILD_TOOLS)
   file(GLOB runtime_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/lazuli/*")
   add_custom_command(OUTPUT "${gendir}/Lazuli.hpp"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${gendir}"
-    COMMAND lazuli_am8 amalgamate "${CMAKE_CURRENT_SOURCE_DIR}/include/lazuli/lazuli.hpp"
+    COMMAND lazuli_am8 amalgamate "${LAZULI_SDK_HEADER}"
             "${gendir}/Lazuli.hpp" "${CMAKE_CURRENT_SOURCE_DIR}/include" "${LAZULI_ROOT}/firestone/libbignum"
-    DEPENDS lazuli_am8 ${runtime_headers} "${LAZULI_ROOT}/firestone/libbignum/BigInt.hpp" VERBATIM)
+    DEPENDS lazuli_am8 "${LAZULI_SDK_HEADER}" ${runtime_headers} "${LAZULI_ROOT}/firestone/libbignum/BigInt.hpp" VERBATIM)
   add_custom_target(lazuli_dist ALL DEPENDS "${gendir}/Lazuli.hpp")
   install(TARGETS lazuli_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES "${gendir}/Lazuli.hpp" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 endif()
 if(LAZULI_BUILD_TESTS)
   enable_testing()
-  foreach(name IN ITEMS value frontend vm core stdlib stdlib_vm services stdlib_extra host_io)
+  foreach(name IN ITEMS value frontend vm core stdlib stdlib_vm services stdlib_extra host_io directives)
     add_executable(lazuli_${name}_test tests/${name}.cpp)
     target_link_libraries(lazuli_${name}_test PRIVATE Headstone::Lazuli)
     add_test(NAME lazuli.${name} COMMAND lazuli_${name}_test)
@@ -88,4 +91,15 @@ if(LAZULI_BUILD_TESTS)
   add_executable(lazuli_c_embed_test tests/c_embed.c tests/c_embed_bridge.cxx)
   target_link_libraries(lazuli_c_embed_test PRIVATE Headstone::Lazuli)
   add_test(NAME lazuli.c_embed COMMAND lazuli_c_embed_test)
+  add_executable(lazuli_sdk_example SDK/examples/host_extension.cpp)
+  target_link_libraries(lazuli_sdk_example PRIVATE Headstone::Lazuli)
+  add_test(NAME lazuli.sdk COMMAND lazuli_sdk_example)
+  if(LAZULI_BUILD_TOOLS)
+    add_executable(lazuli_sdk_amalgamated_example SDK/examples/host_extension.cpp)
+    add_dependencies(lazuli_sdk_amalgamated_example lazuli_dist)
+    target_compile_features(lazuli_sdk_amalgamated_example PRIVATE cxx_std_20)
+    target_compile_definitions(lazuli_sdk_amalgamated_example PRIVATE LAZULI_SDK_AMALGAMATED)
+    target_include_directories(lazuli_sdk_amalgamated_example PRIVATE "${gendir}")
+    add_test(NAME lazuli.sdk_amalgamated COMMAND lazuli_sdk_amalgamated_example)
+  endif()
 endif()

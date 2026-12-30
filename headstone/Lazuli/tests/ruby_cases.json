@@ -42,6 +42,18 @@
     "oracle": "MRI 3.3.8"
   },
   {
+    "name": "safe-navigation-sends",
+    "source": "def bad; raise 'argument evaluated'; end\np(nil&.unknown(bad) { bad }, nil&.unknown(&bad), nil&.one&.two, false&.to_s, [1,2]&.map { |i| i * 2 })\np(12\n# continued send\n&./(3)\n.to_s)\np(begin; false&.unknown; rescue NoMethodError; :missing; end)",
+    "stdout": "nil\nnil\nnil\n\"false\"\n[2, 4]\n\"4\"\n:missing\n",
+    "oracle": "MRI 3.4.13"
+  },
+  {
+    "name": "safe-navigation-assignments",
+    "source": "$receiver_calls = 0\n$rhs_calls = 0\ndef counted(receiver); $receiver_calls += 1; receiver; end\ndef rhs; $rhs_calls += 1; 3; end\nclass Counter\n attr_reader :value\n def nil?; raise 'safe navigation called nil?'; end\n def initialize; @value = false; end\n def value=(n); @value = n; :ignored; end\nend\nx = Counter.new\np((counted(nil)&.value = rhs), (counted(nil)&.value += rhs), (counted(nil)&.value ||= rhs), (counted(nil)&.value &&= rhs))\np $rhs_calls\np((counted(x)&.value ||= rhs), (counted(x)&.value ||= rhs), (counted(x)&.value += rhs), (counted(x)&.value &&= false), (counted(x)&.value &&= rhs))\np((counted(x)&.value = rhs), x.value, $receiver_calls, $rhs_calls)",
+    "stdout": "nil\nnil\nnil\nnil\n0\n3\n3\n6\nfalse\nfalse\n3\n3\n10\n3\n",
+    "oracle": "MRI 3.4.13"
+  },
+  {
     "name": "if",
     "source": "x = 0\nif 0\n x = 7\nelse\n x = 8\nend\np(x)",
     "stdout": "7\n",

@@ -16,7 +16,7 @@ enum class Kind {
     Array, Hash, Pair, Range, Var, Constant, Ivar, Cvar, Gvar, Self, Implicit,
     Assign, Binary, Unary, Call, Index, If, While, Until, Return, Break, Next,
     Def, Class, Module, Lambda, BlockLiteral, Begin, Rescue, Ensure, Yield, Super,
-    Case, When, Logical, Splat
+    Case, When, Logical, Splat, SafeCall
 };
 inline const char* kind_name(Kind kind) noexcept {
     switch(kind) {
@@ -28,7 +28,7 @@ inline const char* kind_name(Kind kind) noexcept {
         LAZ_KIND(Call);LAZ_KIND(Index);LAZ_KIND(If);LAZ_KIND(While);LAZ_KIND(Until);LAZ_KIND(Return);
         LAZ_KIND(Break);LAZ_KIND(Next);LAZ_KIND(Def);LAZ_KIND(Class);LAZ_KIND(Module);LAZ_KIND(Lambda);
         LAZ_KIND(BlockLiteral);LAZ_KIND(Begin);LAZ_KIND(Rescue);LAZ_KIND(Ensure);LAZ_KIND(Yield);
-        LAZ_KIND(Super);LAZ_KIND(Case);LAZ_KIND(When);LAZ_KIND(Logical);LAZ_KIND(Splat);
+        LAZ_KIND(Super);LAZ_KIND(Case);LAZ_KIND(When);LAZ_KIND(Logical);LAZ_KIND(Splat);LAZ_KIND(SafeCall);
 #undef LAZ_KIND
     }
     return "Unknown";

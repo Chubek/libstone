@@ -23,12 +23,14 @@ CLI_CPP = $(BUILD)/generated/LazuliCLI.cpp
 CLI = $(BUILD)/lazuli
 DIST = $(BUILD)/dist/Lazuli.hpp
 HEADERS = $(wildcard include/lazuli/*.hpp)
+SDK_HEADER = SDK/include/lazuli/sdk.hpp
+SDK_EXAMPLE = SDK/examples/host_extension.cpp
 COMPILER_HEADERS = $(wildcard $(ROOT)/cornerstone/Amalgam8/*.hpp) $(ROOT)/cornerstone/Amalgam8/REPLGen/Plugin.hpp
 REPL_HEADERS = $(wildcard $(ROOT)/cornerstone/Amalgam8/REPLGen/include/replgen/*.hpp)
 TEST_SOURCES = $(filter-out tests/native.cpp tests/repl.cpp,$(wildcard tests/*.cpp))
 TEST_PROGRAMS = $(patsubst tests/%.cpp,$(BUILD)/tests/%, $(TEST_SOURCES))
 
-.PHONY: all regen check-generated dist native mlvm check check-c-abi check-cli check-native check-repl check-cpp check-standalone check-differential inventory
+.PHONY: all regen check-generated dist native mlvm check check-c-abi check-cli check-native check-repl check-cpp check-sdk check-standalone check-differential inventory
 all: $(CLI) $(DIST)
 dist: $(DIST)
 
@@ -59,9 +61,9 @@ $(CLI_CPP): $(AM8) amalgam8/LazuliCLI.am8
 $(CLI): $(CLI_CPP) $(HEADERS) $(REPL_HEADERS)
 	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) $(CLI_CPP) $(REPL_LIBS) -o $@
 
-$(DIST): $(AM8) $(HEADERS) $(ROOT)/firestone/libbignum/BigInt.hpp
+$(DIST): $(AM8) $(HEADERS) $(SDK_HEADER) $(ROOT)/firestone/libbignum/BigInt.hpp
 	mkdir -p $(BUILD)/dist
-	$(AM8) amalgamate include/lazuli/lazuli.hpp $@ include $(ROOT)/firestone/libbignum
+	$(AM8) amalgamate $(SDK_HEADER) $@ include $(ROOT)/firestone/libbignum
 
 $(BUILD)/lazuli-native: $(CLI_CPP) $(HEADERS) $(REPL_HEADERS) $(MLVM_LIBS)
 	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) $(MLVM_CPPFLAGS) $(CLI_CPP) $(MLVM_LIBS) $(REPL_LIBS) -o $@
@@ -99,6 +101,18 @@ check-c-abi: $(BUILD)/tests/c_embed
 check-cpp: $(TEST_PROGRAMS)
 	@set -e; for program in $(TEST_PROGRAMS); do echo "run $$program"; "$$program"; done
 
+$(BUILD)/tests/sdk: $(SDK_EXAMPLE) $(SDK_HEADER) $(HEADERS)
+	mkdir -p $(BUILD)/tests
+	$(CXX) $(CPP20) $(CXXFLAGS) $(RUBY_CPPFLAGS) -ISDK/include $< -o $@
+
+$(BUILD)/tests/sdk-amalgamated: $(SDK_EXAMPLE) $(DIST)
+	mkdir -p $(BUILD)/tests
+	$(CXX) $(CPP20) $(CXXFLAGS) -DLAZULI_SDK_AMALGAMATED -I$(dir $(DIST)) $< -o $@
+
+check-sdk: $(BUILD)/tests/sdk $(BUILD)/tests/sdk-amalgamated
+	$(BUILD)/tests/sdk
+	$(BUILD)/tests/sdk-amalgamated
+
 check-repl: $(BUILD)/tests/repl
 	$(BUILD)/tests/repl
 
@@ -120,7 +134,7 @@ check-native: $(BUILD)/lazuli-native $(BUILD)/tests/native
 check-differential: $(CLI)
 	$(PYTHON) tests/differential.py $(CLI)
 
-check: check-generated check-cpp check-c-abi check-repl check-cli check-standalone check-differential
+check: check-generated check-cpp check-c-abi check-repl check-cli check-sdk check-standalone check-differential
 
 inventory:
 	$(PYTHON) tools/reference_inventory.py --root $(ROOT)

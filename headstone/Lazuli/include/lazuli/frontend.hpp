@@ -1,4 +1,5 @@
 #pragma once
+#include "directives.hpp"
 #include "frontend_lexer.hpp"
 #include <initializer_list>
 #include <set>
@@ -59,6 +60,20 @@ class Parser {
         return source_.substr(a,b-a).find('\n')!=std::string_view::npos;
     }
     bool separated(std::size_t a,std::size_t b) const {return a<b&&!line_break(a,b);}
+    void receiver_continuation(){
+        if(!kind(TokenKind::Newline))return;
+        std::size_t next=1;
+        // A leading . or &. continues over comment-only lines. A blank
+        // line (or an embedded =begin comment) ends the expression.
+        while(kind(TokenKind::Newline,next)){
+            auto line=source_.substr(current(next-1).span.end,
+                current(next).span.begin-current(next-1).span.end);
+            while(!line.empty()&&horiz(line.front()))line.remove_prefix(1);
+            if(!line.starts_with('#'))return;
+            ++next;
+        }
+        if(is(".",next)||is("&.",next))at_+=next;
+    }
     Span from(std::size_t begin) const {return {begin,previous().span.end};}
     Node node(Kind k,Span s,std::string text={},std::vector<Node> c={},std::vector<std::string> n={}) {
         if(++nodes_>262144)error(s,false,"AST node limit exceeded");
@@ -350,6 +365,12 @@ class Parser {
         expect("]");
         return node(Kind::Array,from(t.span.begin),"",std::move(elems));
     }
+    bool forwarding_argument() const {
+        if(!is("..."))return false;
+        std::size_t next=1;
+        while(kind(TokenKind::Newline,next))++next;
+        return is(")",next)||is(",",next)||is(";",next);
+    }
     std::vector<Node> arguments(bool parens,bool allow_nested=true) {
         std::vector<Node> args;
         if(parens)newlines();
@@ -376,16 +397,19 @@ class Parser {
                 if(parens)newlines();
                 if(is(","))fail("passed block must be last argument");
                 break;
-            }else if(one_of({"**","..."}))fail("keyword splat and argument forwarding are not supported");
+            }else if(is("**"))fail("keyword splat is not supported");
+            else if(forwarding_argument())fail("argument forwarding is not supported");
             else args.push_back(expression(3,allow_nested,false));
             if(parens)newlines();
             if(!eat(","))break;
-            if(parens)newlines();
+            newlines();
             if(parens&&is(")"))break;
-            if(!parens&&(!begins_value(true)&&!label_start()))fail("expected command argument after ','");
+            if(!parens&&!begins_value(true)&&!label_start()&&!one_of({"..","..."}))
+                fail("expected command argument after ','");
         }
         return args;
     }
+    static bool receiver_call(Kind kind){return kind==Kind::Call||kind==Kind::SafeCall;}
     Node call_from(Node left,std::vector<Node> args,std::size_t end) {
         if(left.kind==Kind::Var||(left.kind==Kind::Constant&&left.text.find("::")==std::string::npos)){
             auto begin=left.span.begin;auto name=std::move(left.text);
@@ -393,7 +417,7 @@ class Parser {
             for(auto& arg:args)c.push_back(std::move(arg));
             return node(Kind::Call,{begin,end},std::move(name),std::move(c));
         }
-        if(left.kind==Kind::Call&&left.children.size()==1){
+        if(receiver_call(left.kind)&&left.children.size()==1){
             for(auto& arg:args)left.children.push_back(std::move(arg));
             left.span.end=end;return left;
         }
@@ -401,13 +425,12 @@ class Parser {
     }
     std::string method_name() {
         if(kind(TokenKind::Identifier)||kind(TokenKind::Constant)||kind(TokenKind::Keyword))return take().text;
-        if(eat("[")){expect("]");return eat("=")?"[]=":"[]";}
-        if(one_of({"+","-","+@","-@","*","/","%","**","==","===","!=","<",">","<=",">=","<=>","=~","!~","<<",">>","&","|","^","~","!"})){
-            auto name=take().text;
-            // Lexer represents @ only as a variable token, so unary
-            // operator declaration syntax is accepted via + and - only.
-            return name;
+        if(eat("[")){
+            auto close=expect("]");
+            return close.span.end==current().span.begin&&eat("=")?"[]=":"[]";
         }
+        if(one_of({"+","-","+@","-@","*","/","%","**","==","===","!=","<",">","<=",">=","<=>","=~","!~","<<",">>","&","|","^","~","!"}))
+            return take().text;
         fail("expected method name");
     }
     Node constant_value() {
@@ -446,7 +469,8 @@ class Parser {
         if(is("case"))return case_statement();
         if(is("->"))return lambda();
         if(one_of({"..","..."})){
-            auto op=take();auto right=expression(6,allow_command,allow_do);auto end=right.span.end;
+            auto op=take();newlines();
+            auto right=expression(6,allow_command,allow_do);auto end=right.span.end;
             return node(Kind::Range,{op.span.begin,end},op.text,{nothing(op.span.begin),std::move(right)});
         }
         if(is("["))return array();
@@ -489,11 +513,12 @@ class Parser {
         bool callable_without_arguments=left.kind==Kind::Var||
             (left.kind==Kind::Constant&&left.text.find("::")==std::string::npos);
         for(;;){
-            if(is("&."))fail("safe navigation is not supported");
-            if(eat(".")){
+            receiver_continuation();
+            if(is(".")||is("&.")){
+                bool safe=take().text=="&.";
                 newlines();
                 auto begin=left.span.begin;auto name=is("(")?std::string("call"):method_name();
-                left=node(Kind::Call,from(begin),std::move(name),{std::move(left)});
+                left=node(safe?Kind::SafeCall:Kind::Call,from(begin),std::move(name),{std::move(left)});
                 callable_without_arguments=true;
                 continue;
             }
@@ -531,7 +556,7 @@ class Parser {
                 if(left.kind==Kind::Var) {
                     auto end=left.span.end;left=call_from(std::move(left),{},end);
                 }
-                if(left.kind!=Kind::Call)break;
+                if(!receiver_call(left.kind))break;
                 if(!left.children.empty()&&(left.children.back().kind==Kind::BlockLiteral||
                     (left.children.back().kind==Kind::Splat&&left.children.back().text=="&")))
                     fail("method call already has a block");
@@ -550,9 +575,14 @@ class Parser {
         return spec?int(spec->precedence)+(spec->precedence>=4?1:0):0;
     }
     bool valid_target(const Node& left) const {
+        // A named selector is writable, but an explicit argument list
+        // (including empty parentheses) or a grouped call is not.
         return left.kind==Kind::Var||left.kind==Kind::Constant||left.kind==Kind::Ivar||
             left.kind==Kind::Cvar||left.kind==Kind::Gvar||left.kind==Kind::Index||
-            (left.kind==Kind::Call&&left.children.size()==1);
+            (receiver_call(left.kind)&&left.children.size()==1&&left.span.end>left.span.begin&&
+             source_[left.span.end-1]!=')'&&
+             !left.text.empty()&&ascii_alpha(static_cast<unsigned char>(left.text.front()))&&
+             ident_continue(static_cast<unsigned char>(left.text.back())));
     }
     Node expression(int minimum=1,bool allow_command=true,bool allow_do=true) {
         Depth guard(*this);
@@ -756,10 +786,16 @@ class Parser {
     }
 public:
     explicit Parser(std::string_view source,std::string_view source_name="(eval)",unsigned interpolation_depth=0,
-                    const std::vector<std::string>& initial_locals={}):
+                    const std::vector<std::string>& initial_locals={},std::vector<Directive>* directives=nullptr):
         source_(source),source_name_(source_name),interpolation_depth_(interpolation_depth) {
         locals_.back().insert(initial_locals.begin(),initial_locals.end());
-        for(auto& t:lex(source,initial_locals))if(t.kind!=TokenKind::Comment)tokens_.push_back(std::move(t));
+        for(auto& t:lex(source,initial_locals)){
+            if(t.kind!=TokenKind::Comment)tokens_.push_back(std::move(t));
+            else if(interpolation_depth==0){
+                auto directive=DirectiveParser(t.text,t.span.begin).parse();
+                if(directive&&directives)directives->push_back(std::move(*directive));
+            }
+        }
     }
     Node program() {
         auto n=body({},Kind::Program);n.span={0,source_.size()};
@@ -768,7 +804,10 @@ public:
 };
 }
 inline Node parse(std::string_view source,std::string_view source_name="(eval)",
-                  const std::vector<std::string>& initial_locals={}) {
-    return frontend_detail::Parser(source,source_name,0,initial_locals).program();
+                  const std::vector<std::string>& initial_locals={},std::vector<Directive>* directives=nullptr) {
+    std::vector<Directive> parsed;
+    auto program=frontend_detail::Parser(source,source_name,0,initial_locals,directives?&parsed:nullptr).program();
+    if(directives)*directives=std::move(parsed);
+    return program;
 }
 } // namespace lazuli

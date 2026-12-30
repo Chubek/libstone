@@ -1,6 +1,6 @@
 #ifndef LAZULI_RUNTIME_HPP
 #define LAZULI_RUNTIME_HPP
-#include "ast.hpp"
+#include "directives.hpp"
 #include "value.hpp"
 #include <atomic>
 #include <functional>
@@ -18,6 +18,7 @@ struct Options {
     std::function<void(std::string_view)> output;
     const std::atomic_bool* cancel{};
     std::vector<std::string> load_paths;
+    DirectiveRegistry directives;
 };
 class Registry;
 class NativeContext {

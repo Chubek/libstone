@@ -1,5 +1,5 @@
 #include <lazuli/lazuli.hpp>
-#include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -137,6 +137,75 @@ int main() {
         {"true & nil","false"},
         {"Integer === 5","true"},
     }) expect(input,output);
+
+    // RubySpec core/array/{at,element_reference,element_set,slice,values_at}.
+    expect("a = [1,2,3]; [a.at(-1), a.at(0.5), a.at(3), a[3,1], a[4,0]]",
+           "[3, 1, nil, [], nil]");
+    rejects("[1,2].at(0,1)", "ArgumentError");
+    rejects("[1,2].at(0..1)", "TypeError");
+    expect("class CoreArrayIndex; def to_int; 1; end; end; i = CoreArrayIndex.new; "
+           "a = [1,2,3]; [a[i], a[i,i], a.values_at(i,i)]", "[2, [2], [2, 2]]");
+    rejects("class CoreBadArrayIndex; def to_int; '1'; end; end; [1].at(CoreBadArrayIndex.new)",
+            "TypeError");
+    expect("[1,2,3,4,5].values_at(2..-2, 5..6, -1, -8, 6..4)",
+           "[3, 4, nil, nil, 5, nil]");
+    expect("[1,2,3,4].values_at((1..), (3...), (..2), (...2), (4..))",
+           "[2, 3, 4, 4, 1, 2, 3, 1, 2]");
+    expect("[1,2,3].values_at(0..-4, 0...-4)", "[]");
+    rejects("[1,2,3].values_at(-4..-1)", "RangeError");
+    expect("[1].values_at(9223372036854775806..9223372036854775806)", "[nil]");
+    rejects("[1].values_at(0..9223372036854775807)", "RangeError");
+
+    expect("a = [1,2,3,4,5]; other = a; x = a.slice!(-3...-1); y = a.slice!(-1); "
+           "z = a.slice!(2,1); [x, y, z, a.slice!(3,0), a.slice!(1,-1), other]",
+           "[[3, 4], 5, [], nil, nil, [1, 2]]");
+    expect("a = [1,2,3,4]; x = a.slice!((...2)); y = a.slice!((1..)); [x,y,a]",
+           "[[1, 2], [4], [3]]");
+    expect("a = [nil,2]; [a.slice!(0), a]", "[nil, [2]]");
+    rejects("[1].freeze.slice!(100)", "FrozenError");
+    rejects("a = [1,2,3]; a[-4..-1] = []", "RangeError");
+    rejects("a = [1,2,3]; a[-4,1] = []", "IndexError");
+    expect("a = [1,2,3]; a[1,1] = a; a[5..6] = [4,5]; a",
+           "[1, 1, 2, 3, 3, 4, 5]");
+    expect("a = [1,2,3]; a[..1] = []; a[3..] = [4]; a", "[3, nil, nil, 4]");
+    expect("class CoreArrayReplacement; def to_ary; [8,9]; end; end; "
+           "rhs = CoreArrayReplacement.new; a = [1,2,3]; b = [1,2,3]; "
+           "returned = (a[1,1] = rhs); b[1..2] = rhs; b[0] = rhs; "
+           "[a, b[1..], returned.equal?(rhs), b[0].equal?(rhs)]",
+           "[[1, 8, 9, 3], [8, 9], true, true]");
+    expect("class CoreNilArrayReplacement; def to_ary; nil; end; end; "
+           "rhs = CoreNilArrayReplacement.new; a = [1,2,3]; a[1,2] = rhs; "
+           "[a.length, a[1].equal?(rhs)]", "[2, true]");
+    expect("class CoreBadArrayReplacement; def to_ary; 42; end; end; a = [1,2]; "
+           "begin; a[0,1] = CoreBadArrayReplacement.new; rescue TypeError; a; end", "[1, 2]");
+    expect("class CoreGrowingArrayReplacement; def initialize(a); @a = a; end; "
+           "def to_ary; @a << 4; [9]; end; end; a = [1,2,3]; b = [1,2,3]; "
+           "a[-1,1] = CoreGrowingArrayReplacement.new(a); "
+           "b[-1..-1] = CoreGrowingArrayReplacement.new(b); [a,b]",
+           "[[1, 2, 3, 9], [1, 2, 9, 4]]");
+    expect("class CoreFreezingArrayReplacement; def initialize(a); @a = a; end; "
+           "def to_ary; @a.freeze; [9]; end; end; a = [1,2]; "
+           "begin; a[0,1] = CoreFreezingArrayReplacement.new(a); rescue FrozenError; a; end", "[1, 2]");
+    expect("class CoreFreezingArrayIndex; def initialize(a); @a = a; end; "
+           "def to_int; @a.freeze; 0; end; end; "
+           "a = [1,2]; begin; a.slice!(CoreFreezingArrayIndex.new(a)); rescue FrozenError; a; end",
+           "[1, 2]");
+    {
+        lazuli::Options limits;
+        limits.limits.max_collection = 4;
+        Session limited(limits);
+        auto selection = limited.eval("[1,2].values_at(0,0..3)");
+        auto assignment = limited.eval("a = [1,2,3]; a[1,1] = a");
+        auto receiver = limited.eval("a");
+        if (selection.ok() || selection.exception_class != "RangeError" ||
+            assignment.ok() || assignment.exception_class != "RangeError" ||
+            !receiver.ok() || receiver.value.inspect() != "[1, 2, 3]") {
+            std::cerr << "Array selections and assignments must enforce the collection limit "
+                         "without changing the receiver\n";
+            std::abort();
+        }
+        checks += 3;
+    }
 
     expect("arr = [1,2]; alias_arr = arr; arr[4] = 9; alias_arr","[1, 2, nil, nil, 9]");
     expect("str = 'abc'; alias_str = str; str[1] = 'XYZ'; alias_str","\"aXYZc\"");

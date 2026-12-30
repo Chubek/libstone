@@ -74,9 +74,10 @@ inline constexpr std::string_view usage=
     "Usage: lazuli [options] [program.rb | -] [arguments...]\n"
     "  -e SOURCE             execute program (repeat to append source)\n"
     "  -c                    syntax/bytecode check, no execution\n"
-    "  -r FEATURE            require a standard library before execution\n"
+    "  -r FEATURE            require a library before execution\n"
     "  -I DIRECTORY          add a Ruby feature load path\n"
     "  --ast                 display parsed AST, no execution\n"
+    "  --directives          display source directives, no execution\n"
     "  --bytecode            display verified bytecode, no execution\n"
     "  --emit-mlvm FILE      lower checked numeric subset to MLVM IR\n"
     "  --native              compile and run admissible subset (MLVM build only)\n"
@@ -104,7 +105,7 @@ inline int cli_main(int argc,char** argv,ReplMain repl) {
             return repl(argc,argv);
         }
         if(argc==1&&::isatty(STDIN_FILENO))return repl(argc,argv);
-        enum class Mode {Vm,Check,Ast,Bytecode,IR,Native,Object};
+        enum class Mode {Vm,Check,Ast,Directives,Bytecode,IR,Native,Object};
         Mode mode=Mode::Vm;
         Options options;
         options.output=[](std::string_view text){std::cout.write(text.data(),static_cast<std::streamsize>(text.size()));};
@@ -139,6 +140,7 @@ inline int cli_main(int argc,char** argv,ReplMain repl) {
                 else if(arg=="-I")options.load_paths.emplace_back(next_arg());
                 else if(arg=="-c")set_mode(Mode::Check);
                 else if(arg=="--ast")set_mode(Mode::Ast);
+                else if(arg=="--directives")set_mode(Mode::Directives);
                 else if(arg=="--bytecode")set_mode(Mode::Bytecode);
                 else if(arg=="--emit-mlvm"){set_mode(Mode::IR);outpath=next_arg();}
                 else if(arg=="--native")set_mode(Mode::Native);
@@ -157,7 +159,14 @@ inline int cli_main(int argc,char** argv,ReplMain repl) {
             throw std::invalid_argument("output would overwrite source file");
         std::string source=have_expression?std::move(expression):cli_detail::source_file(file.empty()?"-":file,options.limits.max_source);
         try {
-            auto program=parse(source,have_expression?"-e":file.empty()||file=="-"?"-":file);
+            std::string_view source_name=have_expression?"-e":file.empty()?"-":std::string_view(file);
+            std::vector<Directive> directives;
+            auto program=parse(source,source_name,{},&directives);
+            if(mode==Mode::Directives){
+                for(const auto& directive:directives)
+                    std::cout<<std::string_view(source).substr(directive.span.begin,directive.span.end-directive.span.begin)<<'\n';
+                return 0;
+            }
             if(mode==Mode::Ast){cli_detail::ast(std::cout,program);return 0;}
             if(mode==Mode::IR){cli_detail::write_text(outpath,native::emit_ir(program));return 0;}
             if(mode==Mode::Native||mode==Mode::Object) {
@@ -187,7 +196,7 @@ inline int cli_main(int argc,char** argv,ReplMain repl) {
             vm->set_constant("ARGV",Value::array(std::move(argv_values)));
             vm->set_global("$0",Value::string(have_expression?"-e":file.empty()?"-":file));
             for(const auto& feature:required)vm->require(feature);
-            (void)vm->execute(bytecode);
+            (void)vm->execute(bytecode,directives,source_name);
             return 0;
         }catch(const ParseError& e){
             std::size_t line=1,column=1;

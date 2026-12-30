@@ -1,4 +1,5 @@
 #include "lazuli/frontend.hpp"
+#include "lazuli/bytecode.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -63,6 +64,12 @@ int main(int argc,char** argv){
         check(n.children[1].kind==Kind::Range&&n.children[1].children[1].kind==Kind::Nil,"endless range");
         n=single("p(..3)");
         check(n.children[1].kind==Kind::Range&&n.children[1].children[0].kind==Kind::Nil,"beginless range");
+        n=single("p(...\n3)");
+        check(n.children[1].kind==Kind::Range&&n.children[1].text=="..."&&
+              n.children[1].children[0].kind==Kind::Nil&&n.children[1].children[1].text=="3",
+              "beginless exclusive range with an endpoint is a positional argument");
+        n=single("p 1, ...3");
+        check(n.children[2].kind==Kind::Range&&n.children[2].text=="...","beginless range after a command argument");
 
         auto tree=lazuli::parse("p a; a=1; p a");
         check(tree.children[0].children[1].names==std::vector<std::string>{"unbound"},"identifier before declaration is implicit send");
@@ -84,6 +91,31 @@ int main(int argc,char** argv){
         check(n.kind==Kind::Call&&n.children[1].kind==Kind::Call&&n.children[1].children.back().kind==Kind::BlockLiteral,"brace block binds nearest command");
         n=single("[1].map(&:to_s)");
         check(n.children.back().kind==Kind::Splat&&n.children.back().text=="&","block argument transport");
+        n=single("nil&.unknown(1) { 2 }&.to_s");
+        check(n.kind==Kind::SafeCall&&n.children[0].kind==Kind::SafeCall&&
+              n.children[0].children.back().kind==Kind::BlockLiteral,"safe chained send with arguments and a block");
+        n=single("nil\n# continued send\n&./(2)");
+        check(n.kind==Kind::SafeCall&&n.text=="/","safe operator send across a comment line");
+        n=single("nil&.unknown 1,\n 2");
+        check(n.kind==Kind::SafeCall&&n.children.size()==3,"safe command arguments continue after comma");
+        tree=lazuli::parse("send = 1; nil&.send /abc/; nil&.send %q[a]; nil&.send ?b; nil&.send :x");
+        check(tree.children.size()==5&&tree.children[1].children[1].kind==Kind::Regex&&
+              tree.children[2].children[1].kind==Kind::String&&tree.children[3].children[1].kind==Kind::String&&
+              tree.children[4].children[1].kind==Kind::Symbol,"selector is a send even when a local shares its name");
+        n=single("nil&.return(1)");
+        check(n.kind==Kind::SafeCall&&n.text=="return","keyword spelling can be a selector");
+        n=single("nil&.value &&= 42");
+        check(n.kind==Kind::Assign&&n.children[0].kind==Kind::SafeCall,"safe attribute assignment target");
+        auto code=lazuli::compile(n);
+        auto& branch=code.functions[code.entry].code.at(2);
+        check(branch.op==lazuli::Op::JumpNil&&
+              code.functions[code.entry].code.at(branch.arg).op==lazuli::Op::Ret,
+              "safe assignment branches past getter and setter");
+        branch.arg=code.functions[code.entry].code.size();
+        bool bad_target=false;
+        try{lazuli::verify(code);}
+        catch(const lazuli::BytecodeError&){bad_target=true;}
+        check(bad_target,"verifier rejects out-of-range nil branch");
         n=single("def f(a,b=2,*rest,c,&block); [a,b,*rest,c]; end");
         check(n.kind==Kind::Def&&n.names==std::vector<std::string>({"a","b","*rest","c","&block"}),"method parameter ordering and kinds");
         check(n.children.size()==2&&n.children[0].kind==Kind::Assign&&n.children[0].children[0].text=="b","default parameter AST");
@@ -146,7 +178,8 @@ int main(int argc,char** argv){
         };
         for(auto source:examples)valid(source);
         for(auto source:{"if true\n1","def f(x)\n","[1,2","\"unterminated","x=<<~END\nfoo\n","foo("})rejected(source,true);
-        for(auto source:{"x&.foo","foo(&b) { 1 }","yield(&b)","def f(x:);end","1 + )","123__4","0xg","\0x"}) {
+        for(auto source:{"x&. {}","x&.foo() = 1","(x&.foo) = 1","x&.foo? = 1","x&.[] = 1","x\n\n&.foo",
+             "foo(&b) { 1 }","yield(&b)","foo(...)","foo(...\n)","foo(..., 2)","def f(x:);end","1 + )","123__4","0xg","\0x"}) {
             if(*source)rejected(source,false);
         }
         rejected(std::string_view("\0x",2),false);

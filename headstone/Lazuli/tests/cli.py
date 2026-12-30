@@ -21,6 +21,9 @@ assert run("-e", "x = 40", "-e", "puts x + 2").stdout == "42\n"
 assert run("-c", "-e", "if true\n  puts 42\nend").stdout == "Syntax OK\n"
 assert "SyntaxError" in run("-c", "-e", "if true", ok=False).stderr
 assert "Assign" in run("--ast", "-e", "x = 1").stdout
+assert run("--directives", "-e", '# {!build#app:(fast, "dev")}\nraise "no execution"').stdout == '{!build#app:(fast, "dev")}\n'
+assert "SyntaxError" in run("-c", "-e", "# {!bad:(x,)}\n", ok=False).stderr
+assert run("-e", "# {!unregistered}\nputs 42").stdout == "42\n"
 assert run("--bytecode", "-e", "1 + 2").stdout.strip()
 assert run(stdin="x = 40\nputs x + 2\n").stdout == "42\n"
 assert run("-e", "puts ARGV[0]", "--", "test").stdout == "test\n"
@@ -30,6 +33,10 @@ with tempfile.TemporaryDirectory() as d:
     p = pathlib.Path(d)/"file.rb"
     p.write_text("puts 42\n")
     assert run(str(p)).stdout == "42\n"
+    (p.parent/"sibling.rb").write_text("SIBLING = 42\n")
+    loader = p.parent/"loader.rb"
+    loader.write_text('p(require_relative("sibling"))\np(require_relative("sibling.rb"))\nputs SIBLING\n')
+    assert run("--allow-filesystem", str(loader)).stdout == "true\nfalse\n42\n"
     ir = pathlib.Path(d)/"main.mlvm"
     run("--emit-mlvm", str(ir), "-e", "6 * 7")
     assert ir.stat().st_size>0

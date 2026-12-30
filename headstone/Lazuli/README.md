@@ -120,12 +120,30 @@ versioned C11 facade when a single C++ translation unit defines
 the next evaluation or destruction. C consumers cannot compile a C++20 VM
 using a C compiler alone.
 
+### Source directives
+
+Lazuli recognizes CCAMR-style metadata inside Ruby line comments:
+
+```ruby
+# {!feature}
+# {!configure#cache:"memory"}
+# {!configure#cache:(local, fast, "memory")}
+```
+
+`--directives` lists the annotations without running the script. The C++ SDK
+lets the host assign semantics by registering handlers in `Options::directives`.
+Lazuli calls matching handlers in source order after bytecode verification and
+before the source runs. Unknown names are inert; annotations do not confer host
+capabilities. This facility is separate from the REPL's `@:` commands.
+See the [SDK guide](SDK/README.md) for a runnable example.
+
 ## Runtime profile
 
 Implemented and tested in the supported profile:
 
 - lexical scopes and persistent top-level locals, Ruby command/receiver calls,
-  blocks, lambdas, optional and rest positional arguments, splats, classes,
+  safe-navigation calls and assignments, blocks, lambdas, optional and rest
+  positional arguments, splats, classes,
   modules, method visibility, inheritance, include/prepend/extend, singleton
   class methods, return/break/next and begin/rescue/else/ensure;
 - arbitrary-precision integers via Firestone, Float, UTF-8 string operations,
@@ -160,6 +178,21 @@ File, IO and temporary resource APIs are POSIX-oriented and require explicit
 filesystem capability; ENV reads require Environment. Host policies are not
 an OS sandbox, and blocking native operations cannot always be interrupted.
 
+### Loading Ruby files
+
+`require` loads a registered feature or a Ruby source file and returns `true`
+on the first successful load and `false` on repeated or circular requests.
+`require_relative` resolves Ruby source relative to the file containing the
+call. `load` runs the specified Ruby source on each call.
+
+Filesystem loading requires `Options::capabilities` to include Filesystem
+(`--allow-filesystem` on the CLI). Authorized roots come from
+`Options::load_paths` (`-I`) and the directory of a host-named entry script.
+Ruby may reorder `$LOAD_PATH` within those roots. When embedding, pass a
+trusted filename to `Session::eval` if the entry script needs a source-relative
+load root. Native extension files and `load` with a wrapping argument are
+outside this profile.
+
 ## Reference and conformance boundary
 
 The vendored `.aux/sources-of-truth/ruby/spec` tree at commit
@@ -176,7 +209,7 @@ The tests include independent MRI 3.3 behavioral comparisons plus direct
 VM, frontend, core, standard-library, native, PTY and relocation tests.
 The MSpec harness and the entire 3,810-file RubySpec suite are not executed.
 Known gaps include keyword parameters/forwarding, multiple assignment,
-for/alias/undef/defined?, pattern matching, safe navigation, arbitrary
+for/alias/undef/defined?, pattern matching, arbitrary
 eigenclasses, full Unicode/encoding and coercion behavior, advanced
 Onigmo-compatible regular expressions, blockless Enumerator behavior,
 full reflection and Binding, complete stdlib APIs, native extensions,

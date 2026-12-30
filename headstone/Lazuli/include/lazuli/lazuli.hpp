@@ -48,8 +48,8 @@ public:
     explicit Session(Options options={}):engine_(make_interpreter(std::move(options))){}
     Interpreter& engine() noexcept{return *engine_;}
     const Interpreter& engine()const noexcept{return *engine_;}
-    EvalResult eval(std::string_view text) {
-        try{return {EvalStatus::Ok,engine_->eval(text),{}, {}, {}};}
+    EvalResult eval(std::string_view text,std::string_view source_name="(eval)") {
+        try{return {EvalStatus::Ok,engine_->eval(text,source_name),{}, {}, {}};}
         catch(const ParseError& e){return {e.incomplete?EvalStatus::Incomplete:EvalStatus::SyntaxError,{},e.span,"SyntaxError",e.what()};}
         catch(const BytecodeError& e){return {EvalStatus::SyntaxError,{},e.span,"SyntaxError",e.what()};}
         catch(const Error& e){return {EvalStatus::RuntimeError,{}, {},e.ruby_class,e.what()};}

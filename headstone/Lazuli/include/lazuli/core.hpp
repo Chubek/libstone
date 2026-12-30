@@ -584,6 +584,70 @@ inline const Args& arr(const Value& v){if(!v.is_array())error("TypeError","no im
 inline Args& mutable_array(const Value& v){mutable_object(v);return v.array_items();}
 inline Value slice_array(const Value& a,const Args& x){auto& v=arr(a);auto span=slice_bounds(x,v.size(),true);if(!span)return {};
     auto [i,n]=*span;if(x.size()==1&&!x[0].is_range())return v[i];return av(Args(v.begin()+static_cast<std::ptrdiff_t>(i),v.begin()+static_cast<std::ptrdiff_t>(i+n)));}
+inline I array_index_arg(NativeContext& c,const Value& value){
+    if(value.is_int())return value.as_int();
+    if(value.is_float()){
+        auto d=value.as_double();
+        if(!std::isfinite(d)||d< -0x1p63||d>=0x1p63)error("RangeError","array index outside Integer range");
+        return static_cast<I>(d);
+    }
+    if(!c.invoke(value,"respond_to?",{Value::symbol("to_int")}).truthy())
+        error("TypeError","no implicit conversion of "+value.class_name()+" into Integer");
+    auto converted=c.invoke(value,"to_int");
+    if(!converted.is_int())error("TypeError","to_int did not return Integer");
+    return converted.as_int();
+}
+inline Value array_at(NativeContext& c,const Value& a,const Value& at){
+    auto pos=array_index_arg(c,at);
+    auto i=index(pos,arr(a).size());
+    return i?arr(a)[*i]:Value{};
+}
+struct ArraySpan {
+    I start;
+    std::uint64_t length;
+};
+inline ArraySpan array_range_span(NativeContext& c,const Value& a,const Value& range){
+    auto r=range.ptr();
+    auto start=nil(r->first)?0:array_index_arg(c,r->first);
+    auto end=nil(r->last)?std::optional<I>{}:array_index_arg(c,r->last);
+    auto size=sized(arr(a).size());
+    if(start<0)start+=size;
+    auto stop=end.value_or(size);
+    if(stop<0)stop+=size;
+    if(start<0||stop<start)return {start,0};
+    auto length=static_cast<std::uint64_t>(stop-start);
+    if(end&&!r->exclusive)++length;
+    return {start,length};
+}
+inline std::optional<ArraySpan> array_span(NativeContext& c,const Value& a,const Args& x){
+    if(x.size()==1&&x[0].is_range())return array_range_span(c,a,x[0]);
+    auto start=array_index_arg(c,x[0]);
+    auto length=x.size()==2?array_index_arg(c,x[1]):1;
+    if(length<0)return std::nullopt;
+    if(start<0)start+=sized(arr(a).size());
+    return ArraySpan{start,static_cast<std::uint64_t>(length)};
+}
+inline Value array_slice(NativeContext& c,const Value& a,const Args& x,bool remove){
+    args_arity(x,1,2);
+    if(remove)mutable_object(a);
+    auto span=array_span(c,a,x);
+    if(remove)mutable_object(a); // Index conversion may freeze the receiver.
+    auto& values=arr(a);
+    if(!span||span->start<0||span->start>sized(values.size()))return {};
+    auto start=static_cast<std::size_t>(span->start);
+    auto length=static_cast<std::size_t>(std::min<std::uint64_t>(span->length,values.size()-start));
+    bool scalar=x.size()==1&&!x[0].is_range();
+    if(scalar&&length==0)return {};
+    auto first=values.begin()+static_cast<std::ptrdiff_t>(start);
+    auto last=first+static_cast<std::ptrdiff_t>(length);
+    auto result=scalar?*first:av(Args(first,last));
+    if(remove){
+        auto& items=a.array_items();
+        items.erase(items.begin()+static_cast<std::ptrdiff_t>(start),
+                    items.begin()+static_cast<std::ptrdiff_t>(start+length));
+    }
+    return result;
+}
 inline void flatten_array(NativeContext& c,const Value& v,Args& out,I depth,std::unordered_set<const Object*>& stack){
     if(depth!=0&&v.is_array()){
         auto ptr=v.ptr().get();if(!stack.insert(ptr).second)error("ArgumentError","tried to flatten recursive array");
@@ -638,27 +702,90 @@ inline void install_array(Registry& r){
     methods(r,"Array",{"to_a","to_ary","deconstruct"},[](NativeContext&,const Value& a,const Args& x,const Value&){args_arity(x,0);return a;});
     methods(r,"Array",{"length","size"},[](NativeContext&,const Value& a,const Args& x,const Value&){args_arity(x,0);return iv(sized(arr(a).size()));});
     methods(r,"Array",{"empty?"},[](NativeContext&,const Value& a,const Args& x,const Value&){args_arity(x,0);return bv(arr(a).empty());});
-    methods(r,"Array",{"[]","slice","at"},[](NativeContext&,const Value& a,const Args& x,const Value&){return slice_array(a,x);});
+    methods(r,"Array",{"[]","slice"},[](NativeContext& c,const Value& a,const Args& x,const Value&){return array_slice(c,a,x,false);});
+    methods(r,"Array",{"slice!"},[](NativeContext& c,const Value& a,const Args& x,const Value&){return array_slice(c,a,x,true);});
+    methods(r,"Array",{"at"},[](NativeContext& c,const Value& a,const Args& x,const Value&){args_arity(x,1);return array_at(c,a,x[0]);});
     methods(r,"Array",{"[]="},[](NativeContext& c,const Value& a,const Args& x,const Value&){
-        args_arity(x,2,3);auto& v=mutable_array(a);auto replacement=x.back();
-        if(x.size()==2&&!x[0].is_range()){
-            I pos=integer(x[0]);if(pos<0){if(magnitude(pos)>v.size())error("IndexError","index too small for array");pos+=sized(v.size());}
-            auto i=count(pos);bounded(c,i+1);if(i>=v.size())v.resize(i+1);v[i]=replacement;return replacement;
+        args_arity(x,2,3);
+        mutable_object(a);
+        const auto& replacement=x.back();
+        bool range=x.size()==2&&x[0].is_range();
+        bool single=x.size()==2&&!range;
+        ArraySpan span{};
+        I length=1;
+        if(range){
+            // Range endpoints are resolved before replacement coercion runs Ruby code.
+            span=array_range_span(c,a,x[0]);
+            if(span.start<0)error("RangeError","range begins before array");
+        }else{
+            span.start=array_index_arg(c,x[0]);
+            if(!single)length=array_index_arg(c,x[1]);
         }
-        Args indices(x.begin(),x.end()-1);auto span=slice_bounds(indices,v.size(),false);std::size_t start=0,remove=0;
-        if(span){start=span->first;remove=span->second;}
-        else {
-            auto pos=x[0].is_range()?integer(x[0].ptr()->first):integer(x[0]);
-            if(pos<0)error("IndexError","index too small for array");
-            if(indices.size()==2&&integer(indices[1])<0)error("IndexError","negative length");start=count(pos);
+        auto items=replacement;
+        if(!single&&!items.is_array()&&c.invoke(items,"respond_to?",{Value::symbol("to_ary")}).truthy()){
+            auto converted=c.invoke(items,"to_ary");
+            if(!nil(converted)){
+                if(!converted.is_array())error("TypeError","to_ary did not return Array");
+                items=std::move(converted);
+            }
         }
-        Args inserts=replacement.is_array()?arr(replacement):Args{replacement};
-        auto start_len=std::max(start,v.size());if(inserts.size()>collection_limit-start_len+remove)error("RangeError","array too large");bounded(c,start_len-remove+inserts.size());
-        if(start>v.size())v.resize(start);auto p=v.begin()+static_cast<std::ptrdiff_t>(start);p=v.erase(p,p+static_cast<std::ptrdiff_t>(remove));v.insert(p,inserts.begin(),inserts.end());return replacement;
+        auto& values=mutable_array(a);
+        if(!range){
+            if(length<0)error("IndexError","negative length");
+            if(span.start<0)span.start+=sized(values.size());
+            if(span.start<0)error("IndexError","index too small for array");
+            span.length=static_cast<std::uint64_t>(length);
+        }
+        auto start=count(span.start);
+        if(single){
+            bounded(c,std::max(start+1,values.size()));
+            if(start>=values.size())values.resize(start+1);
+            values[start]=std::move(items);
+            return replacement;
+        }
+        auto prefix=std::min(start,values.size());
+        auto remove=static_cast<std::size_t>(std::min<std::uint64_t>(span.length,values.size()-prefix));
+        auto retained=std::max(start,values.size())-remove;
+        auto insert_count=items.is_array()?arr(items).size():1;
+        bounded(c,retained+insert_count);
+        Args updated;
+        updated.reserve(retained+insert_count);
+        auto first=values.begin()+static_cast<std::ptrdiff_t>(prefix);
+        updated.insert(updated.end(),values.begin(),first);
+        updated.resize(start);
+        if(items.is_array()){
+            const auto& inserted=arr(items);
+            updated.insert(updated.end(),inserted.begin(),inserted.end());
+        }else{
+            updated.push_back(std::move(items));
+        }
+        updated.insert(updated.end(),first+static_cast<std::ptrdiff_t>(remove),values.end());
+        values=std::move(updated);
+        return replacement;
     });
     methods(r,"Array",{"fetch"},[](NativeContext& c,const Value& a,const Args& x,const Value& b){args_arity(x,1,2);auto p=index(integer(x[0]),arr(a).size());if(p)return arr(a)[*p];if(!nil(b))return yielded(c,b,{x[0]});if(x.size()==2)return x[1];error("IndexError","index outside array");});
-    methods(r,"Array",{"values_at"},[](NativeContext& c,const Value& a,const Args& x,const Value&){Args out;for(auto& i:x){c.tick();if(i.is_range()){auto o=i.ptr();auto lo=integer(o->first),hi=integer(o->last);if(o->exclusive){if(hi==imin)continue;--hi;}if(lo<0)lo=add(lo,sized(arr(a).size()));if(hi<0)hi=add(hi,sized(arr(a).size()));for(I p=lo;p<=hi;){c.tick();bounded(c,out.size()+1);auto at=index(p,arr(a).size());out.push_back(at?arr(a)[*at]:Value{});if(p==hi)break;++p;}}
-        else {bounded(c,out.size()+1);out.push_back(slice_array(a,{i}));}}return av(out);});
+    methods(r,"Array",{"values_at"},[](NativeContext& c,const Value& a,const Args& x,const Value&){
+        Args out;
+        for(const auto& selector:x){
+            c.tick();
+            if(!selector.is_range()){
+                bounded(c,out.size()+1);
+                out.push_back(array_at(c,a,selector));
+                continue;
+            }
+            auto span=array_range_span(c,a,selector);
+            if(span.start<0)error("RangeError","range begins before array");
+            if(span.length>collection_limit-out.size())error("RangeError","array too large");
+            bounded(c,out.size()+static_cast<std::size_t>(span.length));
+            const auto& values=arr(a);
+            for(std::uint64_t i=0;i<span.length;++i){
+                c.tick();
+                auto pos=static_cast<std::uint64_t>(span.start)+i;
+                out.push_back(pos<values.size()?values[static_cast<std::size_t>(pos)]:Value{});
+            }
+        }
+        return av(out);
+    });
     for(auto op:{"first","last","take","drop"})r.method("Array",op,[op](NativeContext&,const Value& a,const Args& x,const Value&){
         auto& v=arr(a);std::string_view o=op;args_arity(x,o=="take"||o=="drop"?1:0,1);
         if(x.empty())return v.empty()?Value{}:o=="first"?v.front():v.back();

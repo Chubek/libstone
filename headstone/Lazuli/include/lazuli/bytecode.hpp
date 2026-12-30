@@ -27,7 +27,7 @@ enum class Op : unsigned char {
     StoreLocal, StoreInstance, StoreClassVar, StoreGlobal, StoreConstant,
     Pop, Dup, DupN, DropBelow, Array, Hash, Range, Interpolate,
     Call, Setter, Yield, Super, Closure, Define, OpenClass, OpenModule,
-    Loop, Try, Case, Jump, JumpFalse, JumpTrue, Return, Break, Next, Ret
+    Loop, Try, Case, Jump, JumpFalse, JumpTrue, Return, Break, Next, Ret, JumpNil
 };
 enum class FunctionKind : unsigned char { Script, Method, Block, Lambda, Shared, ClassBody };
 struct Instruction {
@@ -88,7 +88,7 @@ inline std::string_view opcode_name(Op op) {
     LAZ_OP(Range); LAZ_OP(Interpolate); LAZ_OP(Call); LAZ_OP(Setter); LAZ_OP(Yield);
     LAZ_OP(Super); LAZ_OP(Closure); LAZ_OP(Define); LAZ_OP(OpenClass); LAZ_OP(OpenModule);
     LAZ_OP(Loop); LAZ_OP(Try); LAZ_OP(Case); LAZ_OP(Jump); LAZ_OP(JumpFalse);
-    LAZ_OP(JumpTrue); LAZ_OP(Return); LAZ_OP(Break); LAZ_OP(Next); LAZ_OP(Ret);
+    LAZ_OP(JumpTrue); LAZ_OP(Return); LAZ_OP(Break); LAZ_OP(Next); LAZ_OP(Ret); LAZ_OP(JumpNil);
 #undef LAZ_OP
     }
     return "?";
@@ -166,6 +166,11 @@ class Compiler {
         program_.functions[fn].code.at(at).arg=program_.functions[fn].code.size();
     }
     void nil(std::size_t fn,const Node& n){emit(fn,n,Op::Literal,static_cast<std::size_t>(Kind::Nil));}
+    std::size_t jump_if_nil(std::size_t fn,const Node& n){
+        // Preserve the receiver as the result on the short-circuit path.
+        emit(fn,n,Op::Dup);
+        return emit(fn,n,Op::JumpNil);
+    }
     std::size_t function(const Node& node,FunctionKind kind,std::string name,std::vector<std::string> params={},
                          std::vector<Node> defaults={}) {
         if(program_.functions.size()>=limits_.functions)fail(node,"bytecode function count limit exceeded");
@@ -207,7 +212,10 @@ class Compiler {
     void call(std::size_t fn,const Node& n) {
         if(n.children.empty())fail(n,"call without receiver");
         bool implicit=n.children[0].kind==Kind::Implicit;
+        if(implicit&&n.kind==Kind::SafeCall)fail(n,"safe call requires an explicit receiver");
         if(implicit)emit(fn,n,Op::Self);else expression(fn,n.children[0]);
+        std::optional<std::size_t> skip;
+        if(n.kind==Kind::SafeCall)skip=jump_if_nil(fn,n);
         bool forwarded=n.children.size()>1&&n.children.back().kind==Kind::Splat&&n.children.back().text=="&";
         bool block=forwarded||(n.children.size()>1&&n.children.back().kind==Kind::BlockLiteral);
         auto argc=n.children.size()-1-static_cast<std::size_t>(block);
@@ -215,6 +223,7 @@ class Compiler {
         if(forwarded){count(n.children.back(),1);expression(fn,n.children.back().children[0]);}
         else if(block)expression(fn,n.children.back());
         emit_args(fn,n,Op::Call,argc,(block?1u:0u)|(implicit?2u:0u)|(forwarded?4u:0u),n.text,std::move(splats));
+        if(skip)patch(fn,*skip);
     }
     void sequence(std::size_t fn,const Node& n) {
         if(n.children.empty()){nil(fn,n);return;}
@@ -250,10 +259,14 @@ class Compiler {
             }
             return;
         }
-        if(lhs.kind!=Kind::Index&&lhs.kind!=Kind::Call)fail(lhs,"invalid assignment target");
+        if(lhs.kind!=Kind::Index&&lhs.kind!=Kind::Call&&lhs.kind!=Kind::SafeCall)
+            fail(lhs,"invalid assignment target");
         if(lhs.children.empty())fail(lhs,"assignment target lacks receiver");
-        if(lhs.kind==Kind::Call&&lhs.children.size()!=1)fail(lhs,"attribute assignment cannot have call arguments");
-        expression(fn,lhs.children[0]);auto splats=arguments(fn,lhs.children,1,lhs.children.size());
+        if(lhs.kind!=Kind::Index&&lhs.children.size()!=1)fail(lhs,"attribute assignment cannot have call arguments");
+        expression(fn,lhs.children[0]);
+        std::optional<std::size_t> skip;
+        if(lhs.kind==Kind::SafeCall)skip=jump_if_nil(fn,lhs);
+        auto splats=arguments(fn,lhs.children,1,lhs.children.size());
         auto group=lhs.children.size();auto argc=group-1;
         std::string get=lhs.kind==Kind::Index?"[]":lhs.text;
         auto set=get+"=";
@@ -273,6 +286,7 @@ class Compiler {
         } else {
             finish_compound();emit_args(fn,lhs,Op::Setter,argc,0,set,splats);
         }
+        if(skip)patch(fn,*skip);
     }
     void try_expr(std::size_t fn,const Node& n) {
         if(n.children.empty())fail(n,"empty begin expression");
@@ -343,7 +357,7 @@ class Compiler {
         case Kind::Interpolated:
             for(auto& c:n.children)expression(fn,c);
             emit(fn,n,Op::Interpolate,n.children.size());return;
-        case Kind::Call:call(fn,n);return;
+        case Kind::Call:case Kind::SafeCall:call(fn,n);return;
         case Kind::Index:{
             if(n.children.empty())fail(n,"missing index receiver");
             expression(fn,n.children[0]);auto splats=arguments(fn,n.children,1,n.children.size());
@@ -517,7 +531,7 @@ inline void verify(const Program& p,BytecodeLimits limits={}) {
                 return {0,1};
             case Op::Try:if(i.arg>=p.tries.size())reject("try reference",i.span);return {0,1};
             case Op::Case:if(i.arg>=p.cases.size())reject("case reference",i.span);return {1,1};
-            case Op::Jump:case Op::JumpFalse:case Op::JumpTrue:
+            case Op::Jump:case Op::JumpFalse:case Op::JumpTrue:case Op::JumpNil:
                 if(i.arg>=f.code.size())reject("jump target",i.span);
                 return {i.op==Op::Jump?0u:1u,0};
             case Op::Return:case Op::Break:case Op::Next:case Op::Ret:return {1,0,true};
@@ -551,7 +565,7 @@ inline void verify(const Program& p,BytecodeLimits limits={}) {
             auto out=base+e.put;
             if(e.terminal)continue;
             if(i.op==Op::Jump){visit(i.arg,out,i.span);continue;}
-            if(i.op==Op::JumpTrue||i.op==Op::JumpFalse)visit(i.arg,out,i.span);
+            if(i.op==Op::JumpTrue||i.op==Op::JumpFalse||i.op==Op::JumpNil)visit(i.arg,out,i.span);
             visit(pc+1,out,i.span);
         }
     }
