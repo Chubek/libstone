@@ -136,6 +136,7 @@ unrecognized keyword produces a categorized `unsupported` error.
 | `match`, `par`, quantifiers, mutually recursive definitions | Parsed into typed syntax; execution is unsupported. |
 | `Bool` and 1–4096-bit `(_ BitVec n)` sorts through `Session` | S. Strict single-sort operand typing; strict decimal literals must fit their width. Compatibility mode retains reduction modulo `2^w`. `#b`/`#x` retain exact digit-count width. |
 | `Int` with `+`, `-`, signed numeral multiplication, `<=`, `<`, `>=`, `>`, `=`, `distinct` and integer literals under `QF_LIA` | S for conjunctions (including after lowering negation) whose finite bounds are derivable from single-variable comparisons. Unbounded dimensions can produce a validated SAT witness but exhaustion of a guessed box is inconclusive unless the inferred bounds contradict each other. |
+| Top-level disjunctions in `QF_LIA` and `ALL` | Bounded witness-only branch search; source assertions are replayed before `sat`. All-unsat branches yield `unknown`, as do nested unsupported combinations and branch-budget exhaustion. See `README.md` for limits. |
 | `declare-sort`, `define-sort`, one active `define-fun-rec` with bounded unfolding | S in the Boolean fragment. |
 | Reals, Arrays, FP, Strings, datatype theory, UF with arguments, quantifiers, unbounded `QF_LIA`, logics other than `QF_UF`/`QF_BV`/`QF_LIA`/`ALL` | U. |
 | `QF_BV` operations | See `README.md`. `bvcomp` is supported with equal-width BV operands and a width-1 BV result; `bv2nat` and `(_ int2bv w)` remain unsupported because they cross into `Int`. Bit-blasting above 16 referenced bits is reachable from `Session` up to the referenced-bit and work budgets. |
@@ -274,6 +275,17 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   composition, and script-level reachability of these fragments remain open.
 
 ## 7. Verification evidence
+
+### Scalar disjunction witness search
+
+`tests/session_incremental.cpp` covers two intersecting disjunctions, model
+queries, push/pop, all-unsat branches returning `unknown`, a nested unsupported
+combination, an `ALL` mixed Bool/Int witness, ill-sorted branch rejection and
+the 64-node cap. This fallback does not produce a combined proof or change the
+completeness claim for `QF_LIA` or `ALL`. GCC C++17 runs passed for
+`session`, `session_incremental`, `session_bitvector`, and `protocol`;
+`session_incremental` also passed Clang ASan/UBSan. The work limit is per
+branch, not global; source-copy memory is not bounded in bytes.
 
 ### Wire recovery, file routing and deep assertions (2024-09-20 profile)
 

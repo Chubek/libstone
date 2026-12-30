@@ -6,7 +6,45 @@
 
 using namespace smtlib2;
 
+static void scalar_disjunction_witnesses() {
+    Session s;
+    s.execute("(set-option :produce-models true)(set-logic QF_LIA)"
+              "(declare-const x Int)(assert (<= 0 x 3))"
+              "(assert (or (= x 1) (= x 2)))"
+              "(assert (or (= x 2) (= x 3)))");
+    assert(s.execute("(check-sat)(get-value (x))").back().text == "((x 2))");
+    s.execute("(push 1)(assert (= x 0))");
+    // Each branch is unsatisfiable, but the fallback has no combined proof.
+    assert(s.execute("(check-sat)").back().text == "unknown");
+    s.execute("(pop 1)");
+    assert(s.execute("(check-sat)").back().text == "sat");
+    Session nested;
+    nested.execute("(set-logic QF_LIA)(declare-const x Int)"
+                   "(assert (not (and (= x 1) (= x 2))))");
+    assert(nested.execute("(check-sat)").back().text == "unknown");
+    Session mixed;
+    mixed.execute("(set-option :produce-models true)(set-logic ALL)"
+                  "(declare-const x Int)(declare-const b Bool)"
+                  "(assert (or (and b (= x 1)) (and (not b) (= x 2))))"
+                  "(assert b)(assert (= x 1))");
+    assert(mixed.execute("(check-sat)").back().text == "sat");
+    assert(mixed.execute("(get-value (x b))").back().text == "((x 1) (b true))");
+    mixed.execute("(push 1)(assert (not b))");
+    assert(mixed.execute("(check-sat)").back().text != "sat");
+    mixed.execute("(pop 1)");
+    try { mixed.execute("(assert (or (= x 1) (= x b)))"); assert(false); }
+    catch (const Error& e) { assert(e.category() == ErrorCategory::semantic); }
+    assert(mixed.execute("(check-sat)").back().text == "sat");
+    Session too_many;
+    std::string script = "(set-logic QF_LIA)(declare-const x Int)(assert (or";
+    for (int i = 0; i < 65; ++i) script += " (= x " + std::to_string(i) + ")";
+    script += "))(check-sat)";
+    assert(too_many.execute(script).back().text == "unknown");
+    assert(too_many.last_unknown_diagnostic()->category == UnknownCategory::resource_limit);
+}
+
 int main() {
+    scalar_disjunction_witnesses();
     Session s;
     // Model queries require the now-default-false production option.
     s.execute("(set-option :produce-models true)");

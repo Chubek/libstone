@@ -296,6 +296,15 @@ command or integrates a new theory into `Session`.
   `UnsatCertificate` and the iterative `check_unsat_certificate` checker. It
   validates the caller-supplied CNF and handles hostile or malformed input
   safely; it does not certify a source-to-CNF translation.
+- `<smtlib2/solver.hpp>` also exposes
+  `solve_cnf_cdcl(clauses, variable_count, CnfCdclLimits)` for exact CNF:
+  signed integers identify variables from 1 through `variable_count`, and zero
+  is invalid. The result distinguishes `sat`, `unsat`, `resource_limit`, and
+  `invalid`; SAT includes a total assignment replayed on the input. UNSAT
+  supplies candidate RUP additions ending with the empty clause, which proof
+  consumers must independently replay against their exact input. Work,
+  variable count, original-plus-learned clause/literal counts, and decision
+  depth have separate limits. Search state is not retained between calls.
 - `<smtlib2/lia_solver.hpp>` is **not** part of the umbrella; include it
   explicitly. `ints.hpp` uses it on behalf of `Session`. `solve_lia` decides a conjunction of affine integer constraints
   over an explicitly bounded finite box using arbitrary-precision `Integer`
@@ -323,6 +332,21 @@ command or integrates a new theory into `Session`.
   bounds from single-variable comparisons. When a coordinate is unbounded, it
   tries a candidate point and can return a validated `sat`; exhausting the
   guessed box is `unknown` unless inferred bounds contradict each other.
+  In `QF_LIA` and `ALL`, `Session` additionally searches top-level `or`
+  assertions for SAT witnesses by splitting them into conjunction branches.
+  Every witness is checked against the original assertions. This is not a
+  disjunctive UNSAT procedure: even if all branches are unsatisfiable, the
+  fallback returns `unknown`. Nested disjunctions inside other operators are
+  not split. The search generates at most `min(max_work, 64)` branch-tree
+  nodes including the root, so there are at most 63 branch solves after the
+  initial solve. `max_work` is per branch, **not an aggregate work budget**;
+  each solve retains its existing backend limits and model checks. The pending
+  branches contain up to 63 copies of the source term vector (with selected
+  disjuncts substituted); the current branch, temporary copies and solver
+  allocations add to this. There is no hard byte-memory cap: source size,
+  arbitrary-precision integer size and allocations are not byte-budgeted.
+  Embedders handling untrusted input must impose their own total time and memory
+  limits.
 - `<smtlib2/solver.hpp>` now additionally provides an additive `CDCLBoolSolver`
   (1-UIP learned clauses with explicit backjumping), a generic ordered
   `TheoryPluginRegistry` + DPLL(T) driver that can consult multiple

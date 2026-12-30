@@ -28,6 +28,7 @@ import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
+_BUILD_DIR = tempfile.TemporaryDirectory(prefix="smtlib2-python-")
 
 
 def _compile_local():
@@ -37,10 +38,8 @@ def _compile_local():
     if not os.path.isfile(src):
         raise SystemExit("cannot find C ABI source: %s" % src)
 
-    # Prefer the harness-approved writable temp dir when available.
-    approved = "/mnt/warble/tempdir/opencode"
-    outdir = approved if os.path.isdir(approved) else tempfile.gettempdir()
-    out = os.path.join(outdir, "libsmtlib2_c_pytest.so")
+    # Respect TMPDIR and avoid sharing or overwriting another test's output.
+    out = os.path.join(_BUILD_DIR.name, "libsmtlib2_c_pytest.so")
 
     cxx = os.environ.get("CXX") or "c++"
     cmd = [

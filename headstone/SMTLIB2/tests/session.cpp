@@ -76,7 +76,8 @@ void finite_lia() {
     // The chosen point is ruled out, but x = 2 still satisfies the formula.
     assert(unbounded.execute("(check-sat)").back().text == "unknown");
     unbounded.execute("(pop 1)(assert (or (= x 0) (= x 1)))");
-    assert(unbounded.execute("(check-sat)").back().text == "unknown");
+    assert(unbounded.execute("(check-sat)").back().text == "sat");
+    assert(unbounded.execute("(get-value (x))").back().text == "((x 1))");
     assert(rejects(unbounded, "(assert (= (* x x) 2))").category() == ErrorCategory::unsupported);
     Session exhaustion(10, SatLimits{262144, 2097152, 1, 512});
     exhaustion.execute("(set-logic QF_LIA)(declare-const x Int)(assert (and (<= 0 x) (<= x 3)))");
@@ -1250,7 +1251,7 @@ void typed_unknown_diagnostics() {
 
     Session lia;
     lia.execute("(set-logic QF_LIA)(declare-const x Int)"
-                "(assert (or (= x 1) (= x 2)))(check-sat)");
+                "(assert (not (and (= x 1) (= x 2))))(check-sat)");
     assert(lia.last_unknown_diagnostic()->category == UnknownCategory::unsupported);
     assert(lia.last_unknown_diagnostic()->budget == UnknownBudget::none);
     assert(lia.execute("(get-info :reason-unknown)").back().text == "(:reason-unknown incomplete)");

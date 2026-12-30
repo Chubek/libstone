@@ -13,7 +13,7 @@ def reviewed(path, digest):
 
 def generate(root):
     source = reviewed(root / "firestone/libdsl/LibDSL.hpp",
-                      "8b0bb81a67496a80c811e5306c97e04bbfdd72fbfdc5005f3f551b6673f963e8")
+                      "f0d233bf5b715421256008557381528d996f5f39b26cf534c53d3fa4d417c71d")
     license_text = reviewed(root / "LICENSE",
                             "b6b3e1c6797e1952a82ab917ed111bcb5f1e51e36bd1eeb1ca8f35780dcaf972")
     lines = source.split("\n")

@@ -477,6 +477,48 @@ void watched_cnf_differential() {
     assert(sat_detail::cdcl_search(chain, depth, high, assignment) == CheckResult::unsat);
 }
 
+void exact_cnf_trace_and_limits() {
+    const CnfClauses split{{1, 1, 2}, {1, -2}, {-1, 2}, {-1, -2}, {3, -3}};
+    const auto trace = solve_cnf_cdcl(split, 4);
+    assert(trace.status == CnfCdclStatus::unsat && trace.model.empty());
+    // Under -1 the first two clauses force both 2 and -2. The learned
+    // unit {1} then makes the next two clauses contradict at root level.
+    assert((trace.additions == CnfClauses{{1}, {}}));
+    assert(trace.stats.conflicts == 2 && trace.stats.learned == trace.additions.size());
+    assert(trace.stats.decisions == 1 && trace.stats.backjumps == 1);
+
+    const auto model = solve_cnf_cdcl({{-3, -3}, {1, -1}}, 4);
+    assert(model.status == CnfCdclStatus::sat && model.additions.empty());
+    assert(model.model == (std::vector<signed char>{0, -1, -1, -1, -1}));
+    assert(solve_cnf_cdcl({{}, {0}}, 1).status == CnfCdclStatus::invalid);
+    assert(solve_cnf_cdcl({{1}, {-1}, {2}}, 1).status == CnfCdclStatus::invalid);
+    assert(solve_cnf_cdcl({{std::numeric_limits<int>::min()}}, 1).status == CnfCdclStatus::invalid);
+
+    auto expect_limited = [&](CnfCdclLimits limits) {
+        const auto exhausted = solve_cnf_cdcl(split, 4, limits);
+        assert(exhausted.status == CnfCdclStatus::resource_limit);
+        assert(exhausted.additions.empty() && exhausted.model.empty());
+        assert(exhausted.stats.steps <= limits.max_work);
+    };
+    auto limits = CnfCdclLimits{};
+    limits.max_work = trace.stats.steps - 1; // the terminal empty proof line
+    expect_limited(limits);
+    limits = CnfCdclLimits{};
+    limits.max_clauses = split.size(); // no room to learn a clause
+    expect_limited(limits);
+    limits = CnfCdclLimits{};
+    limits.max_literals = 11; // original literal payload only
+    expect_limited(limits);
+    limits = CnfCdclLimits{};
+    limits.max_decision_depth = 0;
+    expect_limited(limits);
+    assert(solve_cnf_cdcl({{1}, {-1}}, 1, limits).status == CnfCdclStatus::unsat);
+    limits.max_clauses = 2; // The final empty proof clause also occupies a slot.
+    const auto no_final_slot = solve_cnf_cdcl({{1}, {-1}}, 1, limits);
+    assert(no_final_slot.status == CnfCdclStatus::resource_limit);
+    assert(no_final_slot.additions.empty() && no_final_slot.model.empty());
+}
+
 // ---------------------------------------------------------------------------
 // Regression: existing BoolSolver / IncrementalBoolSolver behavior unchanged.
 // ---------------------------------------------------------------------------
@@ -633,6 +675,7 @@ int main() {
     plugin_integration();
     cdcl_correctness_and_differential();
     watched_cnf_differential();
+    exact_cnf_trace_and_limits();
     regression_existing_behavior();
     certificate_acceptance_and_rejection();
     certificate_availability_d7();

@@ -21,6 +21,9 @@ execution path has been validated.
   `libsema`, `libir`, `librewrite`, and `libbignum` for suitable development
   facilities, without making the consumer depend on the repository. Avoid
   duplicating or redefining Firestone namespaces when mixing generated bundles.
+  The BigInt snapshot and `firestone/libbignum/BigInt.hpp` share the
+  `FIRESTONE_LIBBIGNUM_BIGINT_HPP` guard. Keep their definitions identical;
+  Henpeck tests both include orders and links both in separate translation units.
 - Do not silently produce `sat` or `unsat` for unsupported features. `unknown`
   must remain distinct from errors, and SAT answers require a model consistent
   with all assertions. Resource exhaustion, unsupported theory combinations,
@@ -156,6 +159,15 @@ Guessing an unbounded coordinate can yield a
 validated SAT witness; exhausting that guessed box only yields UNSAT if the
 inferred bounds already contradict each other.
 
+`Session` also splits top-level `or` assertions in `QF_LIA`/`ALL` to seek
+SAT witnesses, replaying the original source terms. This fallback is limited
+to `min(max_work, 64)` generated branch-tree nodes, with each branch using its
+own existing solver budget. Exhaustion and all-unsat branches yield `unknown`,
+not a combined proof; nested unsupported combinations remain incomplete.
+There can be at most 63 branch solves in addition to the initial solve and
+up to 63 pending source-term copies; neither total work nor allocated bytes
+are bounded by `max_work` across branches. See README for embedding guidance.
+
 A second layer of **standalone, opt-in** decision procedures now exists for
 theories `Session` does not reach. These headers are NOT in the umbrella and
 are NOT wired into `check-sat`; include each explicitly. Each is C++17
@@ -185,6 +197,11 @@ optional C ABI in `smtlib2_c.h`, implemented by the single translation unit
 no Python emitter, so no generated Python binding is shipped; a hand-written
 `ctypes` Python wrapper over the same C ABI is in `bindings/python`. The stream driver emits wire errors, resumes at safe command
 boundaries, and answers `:error-behavior` according to its policy.
+
+The standalone `solve_cnf_cdcl` entry point accepts exact signed-integer CNF
+without translating assertions, validates all input and SAT witnesses, and can
+return an addition-only candidate RUP refutation. Proof consumers are
+responsible for replaying the trace against their own original CNF.
 
 The command/response surface is tracked in `CONFORMANCE.md`: every one of the
 30 standard commands either executes under stated preconditions or returns a

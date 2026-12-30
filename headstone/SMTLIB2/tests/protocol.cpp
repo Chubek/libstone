@@ -315,7 +315,7 @@ void wire_unknown_diagnostics() {
 
     Session lia(SyntaxMode::smtlib26);
     std::istringstream unsupported("(set-logic QF_LIA)(declare-const x Int)"
-                                   "(assert (or (= x 1) (= x 2)))"
+                                   "(assert (not (and (= x 1) (= x 2))))"
                                    "(check-sat)(get-info :reason-unknown)");
     std::ostringstream incomplete;
     run_protocol(lia, unsupported, incomplete, {}, recover);
@@ -653,8 +653,8 @@ void strict_protocol_modes() {
     expect("(get-value (true))", "((true true))\n");
     expect("(reset)(set-option :produce-models true)(set-option :produce-assignments true)"
            "(set-logic QF_LIA)(declare-const x Int)(assert (! (> x 0) :named positive))"
-           "(assert (or (= x 3) (= x 4)))(check-sat)", "unknown\n");
-    expect("(get-value (x positive))(get-assignment)", "((x 0) (positive false))\n((positive false))\n");
+           "(assert (or (= x 3) (= x 4)))(check-sat)", "sat\n");
+    expect("(get-value (x positive))(get-assignment)", "((x 4) (positive true))\n((positive true))\n");
 }
 
 void strict_recursive_inline_validation() {

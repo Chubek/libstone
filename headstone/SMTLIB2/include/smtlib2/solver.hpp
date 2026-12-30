@@ -70,6 +70,29 @@ struct SatLimits {
     std::size_t max_bv_gates = 262144;
 };
 
+// Exact-CNF CDCL uses signed variable IDs in 1..variables; zero is invalid.
+using CnfClauses = std::vector<std::vector<int>>;
+enum class CnfCdclStatus { sat, unsat, resource_limit, invalid };
+struct CnfCdclLimits {
+    std::size_t max_work = 10000000;
+    std::size_t max_variables = 262144;
+    // Both caps charge the supplied CNF plus learned clauses.
+    std::size_t max_clauses = 262144;
+    std::size_t max_literals = 2097152;
+    std::size_t max_decision_depth = 512;
+};
+struct CnfCdclStatistics {
+    std::size_t decisions = 0, propagations = 0, conflicts = 0;
+    std::size_t learned = 0, backjumps = 0, nonchronological = 0;
+    std::size_t watch_moves = 0, steps = 0;
+};
+struct CnfCdclResult {
+    CnfCdclStatus status = CnfCdclStatus::invalid;
+    std::vector<signed char> model; // on SAT: index zero unused, other entries +/-1
+    CnfClauses additions;           // on UNSAT: addition-only RUP ending with {}
+    CnfCdclStatistics stats;
+};
+
 /// @implstring A generic, ordered, non-owning registry of BooleanTheoryPlugin
 /// instances for DPLL(T)-style checks. It lets MULTIPLE theory plugins take
 /// part in one Boolean search instead of wiring a single plugin by hand. All
@@ -159,12 +182,23 @@ inline constexpr std::size_t safe_depth = 512;
 
 struct WorkBudget {
     std::size_t remaining;
+    bool exhausted = false;
 
     bool spend(std::size_t amount = 1) noexcept {
-        if (amount > remaining) return false;
+        if (amount > remaining) {
+            exhausted = true;
+            return false;
+        }
         remaining -= amount;
         return true;
     }
+};
+
+struct CdclRun {
+    const CnfCdclLimits& limits;
+    CnfCdclResult& result;
+    std::size_t literals_left;
+    bool limited = false;
 };
 
 // Pure-Boolean CDCL SAT search over a clause database `clauses` that already
@@ -179,7 +213,7 @@ struct WorkBudget {
 // assertions. An exhausted work budget yields unknown, never unsat.
 inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
                                std::size_t variables, WorkBudget& work,
-                               std::vector<signed char>& value) {
+                               std::vector<signed char>& value, CdclRun* run = nullptr) {
     if ((!work.remaining && (variables || !clauses.empty())) ||
         variables > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         return CheckResult::unknown;
@@ -210,6 +244,7 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
         lvl[v] = static_cast<int>(dlevel());
         reason[v] = rsn;
         trail.push_back(lit);
+        if (run && rsn != kNoReason) ++run->result.stats.propagations;
     };
 
     auto backtrack_to = [&](std::size_t level) {
@@ -245,9 +280,15 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
             marked[k] = ci;
             c.push_back(lit);
         }
-        if (c.empty()) return CheckResult::unsat;
+        if (c.empty()) {
+            if (run) ++run->result.stats.conflicts;
+            return CheckResult::unsat;
+        }
         if (c.size() == 1) {
-            if (lit_false(c[0])) return CheckResult::unsat;
+            if (lit_false(c[0])) {
+                if (run) ++run->result.stats.conflicts;
+                return CheckResult::unsat;
+            }
             if (!lit_true(c[0])) enqueue(c[0], ci);
         } else watch(ci);
     }
@@ -324,6 +365,7 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
                     watches[key(c[1])].push_back(ci);
                     watching[i] = watching.back();
                     watching.pop_back();
+                    if (run) ++run->result.stats.watch_moves;
                 } else {
                     if (lit_false(other)) { confl = &c; break; }
                     enqueue(other, ci);
@@ -332,11 +374,27 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
             }
         }
         if (confl) {
+            if (run) ++run->result.stats.conflicts;
             if (dlevel() == 0) return CheckResult::unsat;
             std::vector<int> learned;
             std::size_t back_level = 0;
             if (!analyze(*confl, learned, back_level)) return CheckResult::unknown;
+            const auto prior_level = dlevel();
+            if (run) {
+                if (db.size() >= run->limits.max_clauses || learned.size() > run->literals_left) {
+                    run->limited = true;
+                    return CheckResult::unknown;
+                }
+                if (!work.spend(learned.size() + 1)) return CheckResult::unknown;
+            }
             if (!backtrack_to(back_level)) return CheckResult::unknown;
+            if (run) {
+                run->literals_left -= learned.size();
+                run->result.additions.push_back(learned);
+                ++run->result.stats.learned;
+                ++run->result.stats.backjumps;
+                if (prior_level - back_level > 1) ++run->result.stats.nonchronological;
+            }
             const std::size_t idx = db.size();
             db.push_back(std::move(learned));
             watch(idx);
@@ -348,7 +406,14 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
             ++next;
         }
         if (next > variables) return CheckResult::sat;    // complete assignment
+        if (run) {
+            if (dlevel() >= run->limits.max_decision_depth) {
+                run->limited = true;
+                return CheckResult::unknown;
+            }
+        }
         if (!work.spend()) return CheckResult::unknown;
+        if (run) ++run->result.stats.decisions;
         trail_lim.push_back(trail.size());
         enqueue(-static_cast<int>(next), kNoReason);        // decide, false first
     }
@@ -951,6 +1016,67 @@ private:
     std::vector<Clause> clauses_;
 };
 } // namespace sat_detail
+
+/// @implstring Run deterministic CDCL directly on the caller's CNF, with no
+/// assertion encoding or variable remapping. Validate the entire input before
+/// search, and replay the complete SAT assignment on that input. Duplicate
+/// literals and tautologies are admitted. On UNSAT expose the search's learned
+/// clauses and final empty clause as a candidate RUP refutation; callers that
+/// admit proof evidence must independently replay it against the input CNF.
+/// The clause/literal caps bound the original CNF plus learned clauses; the
+/// work cap covers input validation, search, and result construction/replay.
+/// Errors and exhausted limits carry neither a model nor a proof.
+inline CnfCdclResult solve_cnf_cdcl(const CnfClauses& clauses, std::size_t variables,
+                                   CnfCdclLimits limits = {}) {
+    CnfCdclResult result;
+    sat_detail::WorkBudget work{limits.max_work};
+    auto finish = [&](CnfCdclStatus status) {
+        result.status = status;
+        result.stats.steps = limits.max_work - work.remaining;
+        if (status != CnfCdclStatus::sat) result.model.clear();
+        if (status != CnfCdclStatus::unsat) result.additions.clear();
+        return std::move(result);
+    };
+    if (variables > limits.max_variables || clauses.size() > limits.max_clauses ||
+        variables > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        variables > std::numeric_limits<std::size_t>::max() / 2)
+        return finish(CnfCdclStatus::resource_limit);
+    const auto variable_limit = static_cast<int>(variables);
+    sat_detail::CdclRun run{limits, result, limits.max_literals};
+    for (const auto& row : clauses) {
+        if (row.size() > run.literals_left || !work.spend(row.size() + 1))
+            return finish(CnfCdclStatus::resource_limit);
+        run.literals_left -= row.size();
+        for (auto lit : row)
+            if (!lit || lit < -variable_limit || lit > variable_limit)
+                return finish(CnfCdclStatus::invalid);
+    }
+    if (!work.spend(variables + 1)) return finish(CnfCdclStatus::resource_limit);
+
+    switch (sat_detail::cdcl_search(clauses, variables, work, result.model, &run)) {
+    case CheckResult::sat:
+        if (!work.spend(variables)) return finish(CnfCdclStatus::resource_limit);
+        for (std::size_t v = 1; v <= variables; ++v)
+            if (result.model[v] != 1 && result.model[v] != -1) return finish(CnfCdclStatus::invalid);
+        for (const auto& row : clauses) {
+            if (!work.spend(row.size() + 1)) return finish(CnfCdclStatus::resource_limit);
+            if (std::none_of(row.begin(), row.end(), [&](int lit) {
+                    return result.model[sat_detail::variable(lit)] == (lit > 0 ? 1 : -1);
+                })) return finish(CnfCdclStatus::invalid);
+        }
+        return finish(CnfCdclStatus::sat);
+    case CheckResult::unsat:
+        if (result.additions.size() >= limits.max_clauses - clauses.size() || !work.spend())
+            return finish(CnfCdclStatus::resource_limit);
+        result.additions.emplace_back();
+        ++result.stats.learned;
+        return finish(CnfCdclStatus::unsat);
+    case CheckResult::unknown:
+        break;
+    }
+    return finish(run.limited || work.exhausted || !work.remaining ?
+                  CnfCdclStatus::resource_limit : CnfCdclStatus::invalid);
+}
 
 /// @implstring Bounded deterministic DPLL over a fresh, definitional Tseitin
 /// CNF for each check. Takes normalized Core Boolean terms with valid token

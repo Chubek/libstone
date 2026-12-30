@@ -152,7 +152,9 @@ struct Response {
 /// uses the same finite-box solver and checkers as the LIA plugin. Unbounded
 /// coordinates can contribute to a validated SAT witness; exhaustion of a
 /// guessed box gives unknown unless inferred bounds contradict each other.
-/// Other Boolean combinations are validated but incomplete and unsupported
+/// A bounded witness-only fallback splits top-level disjunctive assertions;
+/// it replays a candidate against all original assertions and never proves
+/// UNSAT from branch exhaustion. Other Boolean combinations are incomplete and unsupported
 /// arithmetic operators are rejected. SAT witnesses and finite-box UNSAT
 /// certificates are independently checked; source translation is trusted.
 /// QF_LIA proof output describes the independently checked finite-box problem
@@ -1256,7 +1258,62 @@ private:
     CheckResult solve_profile(const std::vector<SExpr>& terms, ProfileModel& model,
                               ProofComponent& component, std::optional<UnknownDiagnostic>& unknown) const {
         for (const auto& c : profile_constants_) model.emplace(c.first, 0);
-        try { return solve_profile_terms(terms, model, component, unknown); }
+        try {
+            const auto initial = solve_profile_terms(terms, model, component, unknown);
+            if (initial != CheckResult::unknown) return initial;
+
+            // This is a witness-only fallback, not an UNSAT proof rule. Bound
+            // both the number of pending branches and the number of solver
+            // invocations independently of the size of the input disjunction.
+            const auto branch_limit = std::min<std::size_t>(limits_.max_work, 64);
+            std::vector<std::vector<SExpr>> pending;
+            pending.push_back(terms);
+            std::size_t generated = 1, checked = 0;
+            while (!pending.empty() && checked < branch_limit) {
+                auto branch = std::move(pending.back());
+                pending.pop_back();
+                std::size_t split = branch.size();
+                for (std::size_t i = 0; i < branch.size(); ++i)
+                    if (form(branch[i], "or") && branch[i].children.size() >= 3) {
+                        split = i;
+                        break;
+                    }
+                if (split != branch.size()) {
+                    const auto& disjunction = branch[split];
+                    const auto alternatives = disjunction.children.size() - 1;
+                    if (alternatives > branch_limit - generated) {
+                        unknown.emplace(UnknownCategory::resource_limit, UnknownBudget::lia_work,
+                                        branch_limit, "scalar disjunction branch limit");
+                        break;
+                    }
+                    for (std::size_t i = 1; i < disjunction.children.size(); ++i) {
+                        auto next = branch;
+                        next[split] = disjunction.children[i];
+                        pending.push_back(std::move(next));
+                    }
+                    generated += alternatives;
+                    continue;
+                }
+                // Avoid rerunning the original conjunction when no split exists.
+                if (generated == 1) break;
+                ++checked;
+                ProfileModel candidate;
+                for (const auto& c : profile_constants_) candidate.emplace(c.first, 0);
+                ProofComponent ignored = ProofComponent::none;
+                std::optional<UnknownDiagnostic> branch_unknown;
+                if (solve_profile_terms(branch, candidate, ignored, branch_unknown) != CheckResult::sat)
+                    continue;
+                bool valid = true;
+                for (const auto& term : terms)
+                    if (profile_term(term, candidate).scalar.value == 0) { valid = false; break; }
+                if (valid) {
+                    model = std::move(candidate);
+                    unknown.reset();
+                    return CheckResult::sat;
+                }
+            }
+            return CheckResult::unknown;
+        }
         catch (const Error& e) {
             if (e.category() != ErrorCategory::resource_limit) throw;
             unknown.emplace(UnknownCategory::resource_limit, UnknownBudget::term_expansion,
