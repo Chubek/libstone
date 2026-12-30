@@ -4,6 +4,9 @@ ProofGen is a C++17 library and command-line tool. It separates three
 pipelines that share a typed, pure computational IR, independently replayable
 transformation witnesses, and a pluggable target registry.
 
+See the [completion matrix](COMPLETION.md) for the audited scope, evidence,
+and open proof obligations.
+
 | Pipeline | Input | Evidence | Output |
 |---|---|---|---|
 | Constructive extraction | Checked FSD1/FHI1 term | Original certificate and deterministic relevance-aware lowering | HPIR1 |
@@ -28,6 +31,7 @@ h=build/henpeck/henpeck-proofgen
 "$h" extract my-function.fsd --target ocaml --out extracted
 "$h" synth specification.sl --height 4 --target python --out synthesized
 "$h" hol theory.fst definition.fsp Qualified.function --target cpp --out implementation
+"$h" language calculator.hen --target python --out language
 "$h" compile program.hpir --target x86-64 --out compiled
 "$h" compiler-demo --target python --out compiler
 "$h" replay compiler/proofgen.hppg --artifacts compiler/target
@@ -67,6 +71,19 @@ auto wire = serialize_constructive_pipeline(output);
 auto replayed = load_constructive_pipeline(wire, checked, engine.targets());
 ```
 
+For dependent domains, use `apply_constructive` (or `apply_constructive_for`
+with a pinned FHI1 signature) to apply a certificate to closed source terms.
+It checks each exact argument, including erased inputs, against the instantiated
+source type. The resulting evidence certifies the closed application or
+specialization. Running a generated entry point or `proofgen run` with ordinary
+HPIR values checks the runtime domain and does not check erased source indices.
+
+For HOL and SyGuS, `synthesize_general_with_strategy` accepts proposal tactics.
+`extension_verifier` adapts a registered ChickenML, CCAMR or Xtl prover to
+that interface. Replay checks the exact candidate without running its
+extension. `replay_bounded_exhaustion` checks the separate bounded refutation
+evidence; exhaustion cannot authorize executable output.
+
 A pass plan can specify a parent ordinal for each stage instead of always
 appending to a linear sequence. All nodes, including discarded branches, are
 checked; the last stage is the selected output. The SDK also accepts host stages
@@ -81,7 +98,8 @@ in-process code; use process isolation for untrusted native extensions.
 | python, cpp | Exact arithmetic and supported higher-order/data forms (C++ uses Firestone BigInt) |
 | c, rust | Checked bounded Nat64/Int64 profile, BV64 modular arithmetic, supported scalar and product functions |
 | c-bv64, cpp-bv64 | Independently parsed, checked unsigned fixed-width straight-line source |
-| mlvm | Typed ILKERN scalar BV64 SSA, optional linked MLVM structural verifier |
+| c-bv64-interop | Checked C11 word program plus replayed C header, Amalgam8 wrapper source and Tourchstone XBind spec |
+| mlvm | Independently decoded word-profile ILKERN SSA against the lowered BV64 term, optional linked structural verifier |
 | x86-64 | Independently decoded and proof-checked SysV AMD64 machine bytes for a bounded pure BV64 profile |
 | prefix | Declarative typed token/delimiter profile and independent parse-back |
 
@@ -110,8 +128,9 @@ and explicit arithmetic. FHI1 source proofs are replayed in the exact original
 signature; erased indices and proofs still constrain source-typed inputs.
 Nonuniform dependent computational motives, neutral computational J, nested
 or mutual recursive runtime data and unrestricted general recursion are
-rejected rather than silently miscompiled. Each target has explicit additional
-restrictions. The C/Rust checked bounded arithmetic ABI is not mathematical
+rejected. Local uses of otherwise unsupported representations can be
+specialized by definitional reduction in the original kernel before lowering.
+Each target has explicit additional restrictions. The C/Rust checked bounded arithmetic ABI is not mathematical
 unbounded arithmetic. Neither target resource consumption nor compiler timing is
 proved by a pure denotational equivalence certificate.
 
@@ -127,12 +146,16 @@ MLVM structural validation is not a general proof of MLVM semantic preservation.
 ProofGen is a foundation for CompCert-style developments, not a mechanically
 verified implementation of an entire production compiler.
 
-ProofGen is complementary to DSLGen and CCLog: those produce language
-specifications, frontend grammars and semantic models; ProofGen produces
-computational implementations. Native SDK clients can use their checked HOL
-definitions as ProofGen inputs. Automatic general correspondence proofs across
-the DSLGen/CCLog, Shiba30, Amalgam8 and Tourchstone pipelines remain separate
-work, rather than being asserted from frontend generation alone.
+`language` lowers checked HOL constructor definitions to structural folds in
+the supported scalar-denotation profile and bundles the DSLGen and CCLog
+frontend products under `frontend/`. Replay checks their bytes if that
+directory is present, or explicitly selected with `--frontend`. Shiba30,
+ASDL and NeoTMG consume those products in the interop tests. Their general
+correspondence with the executable fold is not proved.
+
+Changed canonical source emitters can reject older bundles whose target bytes
+no longer match. Regenerate those bundles from the pinned input. A successful
+target proof applies only to the artifact and assumptions it checks.
 
 ## Tests
 
@@ -140,7 +163,12 @@ work, rather than being asserted from frontend generation alone.
 ctest --test-dir build/henpeck -R '^henpeck\.proofgen\.' --output-on-failure
 ```
 
-Enable `HENPECK_PROOFGEN_REQUIRE_TOOLS=ON` to require all source-language
-execution tools rather than silently omitting unavailable toolchain tests.
+Enable `HENPECK_PROOFGEN_REQUIRE_TOOLS=ON` to require Python and all four
+functional execution toolchains. Provide `rustc`, `cc` and `c++` on `PATH`
+to exercise all of the imperative targets.
 Enable `HENPECK_PROOFGEN_WITH_MLVM=ON` and provide an installed MLVM CMake
 package to use the actual ILKERN structural checker.
+Enable `HENPECK_PROOFGEN_INTEROP_TEST=ON` for the Shiba30, ASDL, NeoTMG,
+Amalgam8 and XBind test, which also links a Rust 2024 consumer.
+Those executable paths can be set explicitly through the corresponding
+`HENPECK_PROOFGEN_*` CMake variables.
