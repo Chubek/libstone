@@ -57,7 +57,7 @@ struct Target {
 };
 class TargetRegistry {
     std::map<std::string,Target,std::less<>> targets_;
-    friend TargetRegistry standard_targets(const Profile&);
+    friend TargetRegistry standard_targets_with_profile(const Profile&);
     void insert(Target t){
         require(keyword_valid(t.name)&&!t.contract.empty()&&bool(t.render)&&bool(t.validate),"invalid target registration");
         require(targets_.emplace(t.name,std::move(t)).second,"duplicate target");

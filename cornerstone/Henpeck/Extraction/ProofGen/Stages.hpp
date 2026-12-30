@@ -32,7 +32,7 @@ public:
         for(auto [name,kind]:std::vector<std::pair<std::string,PassKind>>{
           {"scalars",PassKind::Scalars},{"products",PassKind::Products},{"control",PassKind::Control},
           {"substitution",PassKind::Substitution},{"datatypes",PassKind::Datatypes},{"recursion",PassKind::Recursion},{"inline",PassKind::Inline}}){
-            r.add({name,kind,[kind](const Program& p,const VerifiedLimits& l){return compile_verified_dag(p,{{kind,0}},l);}});
+            r.add({name,kind,[pass=kind](const Program& p,const VerifiedLimits& l){return compile_verified_dag(p,{{pass,0}},l);}});
         }
         return r;
     }

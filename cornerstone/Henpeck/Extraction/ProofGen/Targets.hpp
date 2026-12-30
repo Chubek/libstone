@@ -6,25 +6,25 @@
 #include "Targets/CheckedWord.hpp"
 #include "Interop.hpp"
 namespace Henpeck::proofgen {
-inline Target source_target(std::string name,std::string contract,Render render){
+inline Target source_target(std::string name,std::string /*filename*/,std::string contract,Render render){
     auto validator=[render](const Program& p,const Files& files,Limits l){
         try{return render(p,l)==files;}catch(const std::exception&){return false;}
     };
     return {std::move(name),std::move(contract),std::move(render),std::move(validator),Assurance::CanonicalSource};
 }
-inline TargetRegistry standard_targets(const Profile& presentation){
+inline TargetRegistry standard_targets_with_profile(const Profile& presentation){
     std::vector<Target> targets;
     for(auto spec:std::vector<std::pair<std::string,std::string>>{{"ocaml","program.ml"},{"sml","program.sml"},{"scheme","program.scm"},{"haskell","Program.hs"}}){
         auto name=spec.first,file=spec.second;
         std::string contract="Exact computational profile for source-typed inputs; canonical source replay, not mechanized validation of the target compiler/runtime. ";
         contract+=name=="ocaml"?"OCaml Zarith arbitrary integers; ":"Exact target integers; ";
         contract+="Nat is nonnegative, erased FHI indices restrict the source domain; exported proofgen_entry.";
-        targets.push_back(source_target(name,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_functional(p,name,l)}};}));
+        targets.push_back(source_target(name,file,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_functional(p,name,l)}};}));
     }
     for(auto spec:std::vector<std::pair<std::string,std::string>>{{"python","program.py"},{"c","program.c"},{"cpp","program.cpp"},{"rust","program.rs"}}){
         auto name=spec.first,file=spec.second;
         auto contract=imperative_contract(name)+std::string("; source-typed inputs and source proof assumptions only; canonical emitted-byte replay does not prove the downstream compiler/runtime. Export hp_entry.");
-        targets.push_back(source_target(name,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_imperative(p,name,l)}};}));
+        targets.push_back(source_target(name,file,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_imperative(p,name,l)}};}));
     }
     targets.push_back({"mlvm","Verified IR BV64 scalar profile emitted as MLVM ILKERN JSON; optional linked ILKERN structural verification. Canonical source replay, not a proof of arbitrary MLVM execution.",
       [](const Program& p,Limits l){return Files{{"program.mlvm.json",emit_mlvm(p,l)}};},
@@ -51,5 +51,5 @@ inline TargetRegistry standard_targets(const Profile& presentation){
     if(presentation.name!="prefix")registry.add_declarative(Profile{});
     return registry;
 }
-inline TargetRegistry standard_targets(){return standard_targets(Profile{});}
+inline TargetRegistry standard_targets(){return standard_targets_with_profile(Profile{});}
 }

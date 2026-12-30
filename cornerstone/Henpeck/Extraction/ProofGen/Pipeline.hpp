@@ -79,7 +79,7 @@ inline TargetRegistry pipeline_targets(std::string_view profile={},Limits l={}){
     if(profile.empty())return standard_targets();
     auto p=parse_profile(profile,l);
     require(describe_profile(p)==profile,"noncanonical target profile");
-    return standard_targets(p);
+    return standard_targets_with_profile(p);
 }
 inline PipelineArtifact extract_pipeline(std::string_view certificate,std::string_view target,
                                          std::string_view profile={},Limits l={},const std::vector<PassPlan>* dag=nullptr){
