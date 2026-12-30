@@ -37,7 +37,8 @@ make -C millstone/kerncc check \
   DYNLOAD_LIBDIR=/absolute/path/to/dynload/build
 ```
 
-Override `SHIBA_INCLUDE`, `DYNLOAD_INCLUDE`, `JSON_INCLUDE`, `BUILD`,
+Override `SHIBA_INCLUDE`, `DYNLOAD_INCLUDE`, `DYNLOAD_LIB` (default
+`tdynload`, matching the DynLOAD CMake target), `JSON_INCLUDE`, `BUILD`,
 `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, and `NEOTMG` if needed. Install
 headers and both commands with `make install PREFIX=/desired/prefix` and
 the same library settings. The installed SDK uses the separately provided

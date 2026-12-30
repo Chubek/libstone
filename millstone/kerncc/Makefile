@@ -10,6 +10,7 @@ SHIBA_INCLUDE ?= $(ROOT)/cornerstone/Shiba30/include
 SHIBA_LIBDIR ?= $(PREFIX)/lib
 DYNLOAD_INCLUDE ?= $(ROOT)/tourchstone/dynload
 DYNLOAD_LIBDIR ?= $(PREFIX)/lib
+DYNLOAD_LIB ?= tdynload
 JSON_INCLUDE ?= $(ROOT)/third_party/openaipp/third_party/nlohmann-json/single_include
 KERNIR = $(ROOT)/cornerstone/Amalgam8/KernIR
 INCLUDES = -Iinclude -I$(KERNIR)/include -I$(JSON_INCLUDE) -I$(SHIBA_INCLUDE) \
@@ -20,7 +21,7 @@ CFILES = options frontend catalog c_api
 KOBJS = $(KFILES:%=$(BUILD)/kir_%.o)
 COBJS = $(CFILES:%=$(BUILD)/kcc_%.o)
 OBJS = $(KOBJS) $(COBJS) $(BUILD)/hash.o
-LINK = -L$(SHIBA_LIBDIR) -lshiba30 -L$(DYNLOAD_LIBDIR) -ldynload \
+LINK = -L$(SHIBA_LIBDIR) -lshiba30 -L$(DYNLOAD_LIBDIR) -l$(DYNLOAD_LIB) \
  -Wl,-rpath,$(SHIBA_LIBDIR) -Wl,-rpath,$(DYNLOAD_LIBDIR)
 LOCAL = -L$(BUILD) -lkerncc -Wl,-rpath,'$$ORIGIN:$$ORIGIN/../lib'
 .PHONY: all clean check install
