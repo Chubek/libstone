@@ -10,9 +10,11 @@ std::string sha256(std::string_view s) {
 }
 std::string encode(const Module& m, Limits l) {
     verify(m,l);
-    auto s=Json(m).dump();
-    if(s.size()>l.bytes)throw Error("KernIR serialization budget exceeded");
-    return s;
+    try {
+        auto s=Json(m).dump();
+        if(s.size()>l.bytes)throw Error("KernIR serialization budget exceeded");
+        return s;
+    } catch(const Json::exception& e){throw Error(std::string("cannot encode KernIR JSON: ")+e.what());}
 }
 Module decode(std::string_view s, Limits l) {
     if(s.size()>l.bytes)throw Error("KernIR input budget exceeded");
@@ -24,6 +26,13 @@ Module decode(std::string_view s, Limits l) {
         auto j=Json::parse(s.begin(),s.end(),cb);
         if(!j.is_object()||!j.at("nodes").is_array()||j.at("nodes").size()>l.nodes)
             throw Error("KernIR node budget exceeded");
+        std::size_t edges=0;
+        for(const auto& node:j.at("nodes")) {
+            const auto& children=node.at("children");
+            if(!children.is_array()) throw Error("KernIR children must be an array");
+            if(children.size()>l.edges-edges) throw Error("KernIR edge budget exceeded");
+            edges+=children.size();
+        }
         auto m=j.get<Module>(); verify(m,l); return m;
     } catch(const Json::exception& e){throw Error(std::string("invalid KernIR JSON: ")+e.what());}
 }

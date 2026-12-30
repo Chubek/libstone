@@ -2,6 +2,7 @@
 #include <nlohmann/json.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -53,12 +54,31 @@ struct Module {
     std::vector<std::string> dependencies;
     std::uint32_t root = 0;
 };
+// nlohmann's arithmetic conversions permit negative-to-unsigned wrapping,
+// truncation and floating point conversion. None is valid for IR indices.
+template<class T>
+inline void get_unsigned_value(const Json& value, T& out, const char* field) {
+    std::uint64_t number;
+    if(value.is_number_unsigned()) number = value.get<std::uint64_t>();
+    else if(value.is_number_integer()) {
+        const auto signed_number = value.get<std::int64_t>();
+        if(signed_number < 0) throw Error(std::string("negative KernIR field: ")+field);
+        number = static_cast<std::uint64_t>(signed_number);
+    } else throw Error(std::string("non-integer KernIR field: ")+field);
+    if(number > std::numeric_limits<T>::max())
+        throw Error(std::string("out-of-range KernIR field: ")+field);
+    out = static_cast<T>(number);
+}
+template<class T>
+inline void get_unsigned_field(const Json& j, T& out, const char* field) {
+    get_unsigned_value(j.at(field),out,field);
+}
 inline void to_json(Json& j, const Origin& o) {
     j = {{"begin",o.begin},{"end",o.end},{"line",o.line},{"file",o.file}};
 }
 inline void from_json(const Json& j, Origin& o) {
-    j.at("begin").get_to(o.begin); j.at("end").get_to(o.end);
-    j.at("line").get_to(o.line); j.at("file").get_to(o.file);
+    get_unsigned_field(j,o.begin,"begin"); get_unsigned_field(j,o.end,"end");
+    get_unsigned_field(j,o.line,"line"); j.at("file").get_to(o.file);
 }
 inline void to_json(Json& j, const Node& n) {
     j = {{"kind",n.kind},{"text",n.text},{"origin",n.origin},{"children",n.children},
@@ -66,7 +86,23 @@ inline void to_json(Json& j, const Node& n) {
 }
 inline void from_json(const Json& j, Node& n) {
     j.at("kind").get_to(n.kind); j.at("text").get_to(n.text); j.at("origin").get_to(n.origin);
-    j.at("children").get_to(n.children); n.type=j.at("type"); j.at("declaration").get_to(n.declaration);
+    const auto& children=j.at("children");
+    if(!children.is_array()) throw Error("KernIR children must be an array");
+    n.children.clear();
+    for(const auto& child:children) {
+        std::uint32_t index;
+        get_unsigned_value(child,index,"child");
+        n.children.push_back(index);
+    }
+    n.type=j.at("type");
+    const auto& declaration=j.at("declaration");
+    if(declaration.is_number_unsigned()) {
+        const auto index=declaration.get<std::uint64_t>();
+        if(index>std::uint64_t(std::numeric_limits<std::int64_t>::max()))
+            throw Error("out-of-range KernIR field: declaration");
+        n.declaration=static_cast<std::int64_t>(index);
+    } else if(declaration.is_number_integer()) n.declaration=declaration.get<std::int64_t>();
+    else throw Error("non-integer KernIR field: declaration");
 }
 inline void to_json(Json& j, const Parameter& p) {
     j={{"name",p.name},{"declaration",p.declaration},{"type",p.type}};
@@ -82,7 +118,7 @@ inline void to_json(Json& j, const Export& e) {
 inline void from_json(const Json& j, Export& e) {
     j.at("name").get_to(e.name); j.at("symbol").get_to(e.symbol);
     j.at("declaration").get_to(e.declaration); j.at("result").get_to(e.result);
-    j.at("parameters").get_to(e.parameters); j.at("node").get_to(e.node);
+    j.at("parameters").get_to(e.parameters); get_unsigned_field(j,e.node,"node");
     j.at("definition").get_to(e.definition); j.at("local").get_to(e.local);
     j.at("variadic").get_to(e.variadic); j.at("contract").get_to(e.contract); j.at("call_abi").get_to(e.call_abi);
 }
@@ -96,7 +132,7 @@ inline void from_json(const Json& j, Module& m) {
     j.at("name").get_to(m.name); j.at("filename").get_to(m.filename);
     j.at("original").get_to(m.original); j.at("prepared").get_to(m.prepared); m.options=j.at("options"); m.target=j.at("target");
     m.evidence=j.at("evidence"); j.at("nodes").get_to(m.nodes); j.at("exports").get_to(m.exports);
-    j.at("dependencies").get_to(m.dependencies); j.at("root").get_to(m.root);
+    j.at("dependencies").get_to(m.dependencies); get_unsigned_field(j,m.root,"root");
 }
 inline std::string_view source(const Module& m, const Node& n) {
     if(n.origin.begin > n.origin.end || n.origin.end > m.prepared.size()) throw Error("invalid source span");

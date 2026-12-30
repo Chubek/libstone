@@ -14,16 +14,17 @@ void verify(const Module& m, Limits l) {
         const auto& n=m.nodes[i];
         if(n.kind.empty() || n.kind.size()>256 || (!n.type.is_null() && !n.type.is_object()) ||
            n.declaration < -1 || (n.declaration>=0 && std::uint64_t(n.declaration)>=m.nodes.size()))
-            throw Error("invalid KernIR node metadata");
-        (void)source(m,n);
+            throw Error("invalid KernIR node metadata at node "+std::to_string(i));
+        if(n.origin.begin>n.origin.end || n.origin.end>m.prepared.size())
+            throw Error("invalid KernIR source span at node "+std::to_string(i));
         if(n.children.size()>l.edges-edges)throw Error("KernIR edge budget exceeded");
         edges+=n.children.size();
         depth[i]=1;
         for(auto c:n.children) {
-            if(c>=i) throw Error("KernIR child must precede its parent");
+            if(c>=i) throw Error("KernIR child must precede parent at node "+std::to_string(i));
             depth[i]=std::max(depth[i],depth[c]+1);
         }
-        if(depth[i]>l.depth)throw Error("KernIR depth exceeded");
+        if(depth[i]>l.depth)throw Error("KernIR depth exceeded at node "+std::to_string(i));
     }
     std::vector<bool> reached(m.nodes.size());
     reached[m.root]=true;
