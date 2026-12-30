@@ -1,6 +1,7 @@
 #pragma once
 #include "expression.hpp"
 #include <set>
+#include <functional>
 namespace archbfo {
 struct Mapping { std::string key; unsigned string=0; std::vector<Expr> args; };
 struct Table {
@@ -39,9 +40,9 @@ inline void verify_expr(const Expr& e,unsigned depth=0) {
     require(depth<128,"expression depth");auto op=e.op;
     unsigned n=0;
     if(op=="#"||op.starts_with("$"))n=0;
-    else if(op=="!"||op=="u8"||op=="u16"||op=="u32"||op=="u64"||op=="uleb"||op=="uleb_len")n=1;
+    else if(op=="!"||op=="u8"||op=="u16"||op=="u32"||op=="u64"||op=="uleb"||op=="uleb_len"||op=="line_size"||op=="line_span")n=1;
     else if(op=="if")n=3;
-    else {require(Parser::precedence(op)||op=="align"||op=="decimal","unknown expression operator");n=2;}
+    else {require(Parser::precedence(op)||op=="align"||op=="decimal"||op=="decimalz"||op=="hex"||op=="sum8"||op=="hexsum","unknown expression operator");n=2;}
     require(e.args.size()==n,"expression arity");
     for(auto& child:e.args)verify_expr(child,depth+1);
 }
@@ -58,6 +59,7 @@ inline void validate(const Descriptor& d) {
         std::set<std::string> fields;std::vector<Range> ranges;
         for(auto& f:r.fields){
             require(f.width==1||f.width==2||f.width==4||f.width==8,"invalid field width");
+            require(f.name!="pos"&&f.name!="ordinal"&&f.name!="index","reserved field name");
             require(f.offset<=r.size&&f.width<=r.size-f.offset&&fields.insert(f.name).second,"invalid record field");
             for(auto& x:ranges)require(f.offset>=x.offset+x.size||x.offset>=f.offset+f.width,"overlapping fields");
             ranges.push_back({f.offset,f.width});
@@ -128,11 +130,21 @@ class DescriptorParser:public Parser {
     }
 public:
     using Parser::Parser;
-    Descriptor parse(){
-        Descriptor d;expect("format");d.name=id();expect("{");
+    Descriptor parse(const std::function<Descriptor(std::string_view)>& resolver={}){
+        Descriptor d;expect("format");auto name=id();
+        if(accept("extends")){require(bool(resolver),"descriptor inheritance requires resolver");d=resolver(id());}
+        d.name=std::move(name);expect("{");
         while(!accept("}")){
-            if(accept("endian")){if(accept("little"))d.endian=Endian::little;else{expect("big");d.endian=Endian::big;}expect(";");}
-            else if(accept("address_width")){d.bits=unsigned(integer());expect(";");}
+            if(accept("clear")){
+                auto part=id();
+                if(part=="probe")d.probes.clear();else if(part=="validate")d.checks.clear();
+                else if(part=="variables")d.variables.clear();else if(part=="records")d.records.clear();
+                else if(part=="tables")d.tables.clear();else if(part=="relocations")d.relocations.clear();
+                else if(part=="layouts")d.layouts.clear();else throw Error("unknown clear group");
+                expect(";");
+            }
+            else if(accept("endian")){if(accept("little"))d.endian=Endian::little;else{expect("big");d.endian=Endian::big;}expect(";");}
+            else if(accept("address_width")){auto bits=integer();require(bits<=64,"address width overflow");d.bits=unsigned(bits);expect(";");}
             else if(accept("fallback")){d.fallback=true;expect(";");}
             else if(accept("probe"))block_expr(d.probes);
             else if(accept("validate"))block_expr(d.checks);
@@ -146,4 +158,7 @@ public:
     }
 };
 inline Descriptor compile(std::string_view s,Limits l={}){return DescriptorParser(s,l).parse();}
+inline Descriptor derive(std::string_view s,const std::function<Descriptor(std::string_view)>& resolver,Limits l={}){
+    return DescriptorParser(s,l).parse(resolver);
+}
 }

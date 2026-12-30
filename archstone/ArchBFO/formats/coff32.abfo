@@ -1,6 +1,6 @@
-format coff {
- endian little; address_width 64;
- probe { (u16(0)==0x14c || u16(0)==0x8664 || u16(0)==0xaa64 || u16(0)==0x1c4); u16(16)==0; }
+format coff32 {
+ endian little; address_width 32;
+ probe { (u16(0)==0x14c || u16(0)==0x1c4); u16(16)==0; }
  let coff = 0;
  let machine=u16(coff); let count=u16(coff+2); let symoff=u32(coff+8); let symcount=u32(coff+12);
  let optsize=u16(coff+16); let sectoff=coff+20+optsize;
@@ -9,8 +9,9 @@ format coff {
  record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
  record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
  table sections Section at sectoff count count stride 40 as section {
-  name=fixed(r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=r.size;
-  offset=if(r.size==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
+  assert (r.flags&0x01000000)==0;
+  name=choose_str(u8(r.pos)==47,symoff+symcount*18,u32(symoff+symcount*18),decimalz(r.pos+1,7),r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=if(r.offset==0,0,r.size);
+  offset=if(r.size==0 || r.offset==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
  }
  table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
    offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;

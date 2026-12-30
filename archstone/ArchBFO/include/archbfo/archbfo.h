@@ -15,6 +15,14 @@ const char *abfo_last_error(void);
 abfo_registry *abfo_registry_create(void);
 void abfo_registry_destroy(abfo_registry *);
 abfo_status abfo_install(abfo_registry *,const char *source,size_t length);
+typedef struct abfo_provider_v1 {
+    uint32_t version;
+    size_t struct_size;
+    void *context;
+    /* Borrowed buffer remains valid until install_provider returns. */
+    abfo_status (*descriptor)(void *,const uint8_t **,size_t *,int *is_bfoir);
+} abfo_provider_v1;
+abfo_status abfo_install_provider(abfo_registry *,const abfo_provider_v1 *);
 abfo_status abfo_install_bfoir(abfo_registry *,const uint8_t *,size_t);
 abfo_status abfo_open(abfo_registry *,const uint8_t *,size_t,const char *format,abfo_object **);
 void abfo_object_destroy(abfo_object *);

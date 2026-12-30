@@ -48,7 +48,12 @@ int main(int argc,char** argv){
         require(!positional.empty(),"missing command");auto cmd=positional[0];
         if(cmd=="compile"){
             require(positional.size()==2,"compile requires descriptor");
-            auto d=load_descriptor(positional[1]);
+            Descriptor d;
+            if(std::filesystem::path(positional[1]).extension()==".bfoir")d=load_descriptor(positional[1]);
+            else {
+                auto source_text=as_text(load_file(positional[1],Limits{}.descriptor));
+                d=derive(source_text,[&](auto name){return *load_catalog(catalog).get(name);});
+            }
             if(output.empty()){auto p=std::filesystem::path(positional[1]);p.replace_extension(native?".hpp":".bfoir");output=p.string();}
             require(std::filesystem::path(output)!=std::filesystem::path(positional[1]),"refusing to overwrite descriptor");
             if(native){auto s=generate_header(d);save_file(output,View(reinterpret_cast<const uint8_t*>(s.data()),s.size()));}

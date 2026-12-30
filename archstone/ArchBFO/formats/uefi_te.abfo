@@ -1,0 +1,12 @@
+format uefi_te {
+ endian little; address_width 64;
+ probe { u16(0)==0x5a56; }
+ let machine=u16(2); let count=u8(4); let stripped=u16(6);
+ let entry=u32(8); let image_base=u64(16);
+ validate { size>=40; stripped>=40; count>0; }
+ record Section 40 { vsize:u32@8; address:u32@12; size:u32@16; offset:u32@20; flags:u32@36; }
+ table sections Section at 40 count count stride 40 as section {
+   name=fixed(r.pos,8); address=r.address; size=if(r.vsize>r.size,r.vsize,r.size);
+   offset=if(r.size==0,0,r.offset+40-stripped); file_size=r.size; flags=r.flags;
+ }
+}

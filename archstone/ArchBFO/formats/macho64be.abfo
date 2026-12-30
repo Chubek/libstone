@@ -12,8 +12,20 @@ format macho64be {
   name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
  }
  table sections Section at p.pos+72 count p.nsects stride 80 from segments as section {
-  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
+  index=r.index; name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
   file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
   alignment=1<<r.alignment; flags=r.flags;
+ }
+ record SymCommand 24 { cmd:u32@0; size:u32@4; symoff:u32@8; count:u32@12; stroff:u32@16; strsize:u32@20; }
+ record Nlist 16 { strx:u32@0; type:u8@4; sect:u8@5; desc:u16@6; value:u64@8; }
+ record Relocation 8 { address:u32@0; info:u32@4; }
+ table symcmd SymCommand at p.pos count 1 stride p.size from commands when p.cmd==2 {}
+ table symbols Nlist at p.symoff count p.count stride 16 from symcmd as symbol {
+    name=str(p.stroff,p.strsize,r.strx); value=r.value; type=r.type; section=r.sect; desc=r.desc; index=r.ordinal;
+ }
+ table relocations Relocation at p.reloc count p.nreloc stride 8 from sections when p.nreloc!=0 as relocation {
+    offset=r.address; info=r.info; scattered=(r.address>>31);
+    symbol=r.info>>8; type=r.info&15; section=p.ordinal+1;
+    external=(r.info>>4)&1; pcrel=(r.info>>7)&1;
  }
 }

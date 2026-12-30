@@ -102,7 +102,7 @@ install(TARGETS tdynload EXPORT TourchstoneTargets
 if(TARGET tdynload_cli)
   install(TARGETS tdynload_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
-install(FILES dynload.h dynload.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dynload)
+install(FILES dynload.h dynload.hpp dynload_archbfo.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dynload)
 
 if(DYNLOAD_BUILD_TESTS)
   enable_testing()

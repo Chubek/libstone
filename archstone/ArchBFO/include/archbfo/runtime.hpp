@@ -43,12 +43,13 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
             else require(count<=rows_left,"table row limit");
             for(U i=0;t.until?off<count:i<count;++i){
                 require(rows_left,"table row limit");--rows_left;
+                require(gas>=r.fields.size()+t.maps.size(),"record budget exhausted");gas-=r.fields.size()+t.maps.size();
                 auto row=read_record(v,r,off,desc.endian);
                 row.index=dst.size();row.parent=parent?parent->index:UINT64_MAX;
                 // Record fields may themselves be called offset/index; reserved position
                 // variables are spelled r.pos and r.ordinal.
                 for(auto& [key,val]:row.values)env["r."+key]=val;
-                env["r.pos"]=off;env["r.ordinal"]=i;
+                env["r.pos"]=off;env["r.ordinal"]=i;env["r.index"]=row.index;
                 for(auto& test:t.checks)require(eval(test),"table constraint failed: "+t.name);
                 if(t.role!=Role::none){
                     Entity e;e.role=t.role;e.table=t.name;e.row=row.index;e.parent=row.parent;e.source_offset=off;

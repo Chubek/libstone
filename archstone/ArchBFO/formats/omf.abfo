@@ -1,0 +1,10 @@
+format omf {
+ endian little; address_width 32;
+ probe { u8(0)==0x80 || u8(0)==0x82; }
+ record Record 3 { type:u8@0; length:u16@1; }
+ table records Record at 0 until size stride r.length+3 as member {
+   assert r.length>=1;
+   assert u8(r.pos+2+r.length)==0 || sum8(r.pos,r.length+3)==0;
+   type=r.type; offset=r.pos+3; size=r.length-1;
+ }
+}

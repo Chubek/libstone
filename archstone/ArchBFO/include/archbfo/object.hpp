@@ -23,8 +23,14 @@ struct Object {
         for(auto& x:entities)if(x.role==Role::section&&x.text("name")==name){require(!found,"ambiguous section name");found=&x;}
         require(found,"section absent");return *found;
     }
+    Bytes decoded_contents(const Entity& e)const{
+        auto raw=contents(e);if(e.get("encoding")==0)return Bytes(raw.begin(),raw.end());
+        require(e.get("encoding")==1&&!(raw.size()&1),"unknown payload encoding");
+        Bytes result;result.reserve(raw.size()/2);for(U i=0;i<raw.size();i+=2)result.push_back(static_cast<uint8_t>(hex_number(raw,i,2)));return result;
+    }
     View contents(const Entity& e)const{
-        return slice(*native,e.get("offset"),e.get("file_size",e.get("size")));
+        auto size=e.get("file_size",e.get("size"));
+        return size?slice(*native,e.get("offset"),size):View{};
     }
 };
 }

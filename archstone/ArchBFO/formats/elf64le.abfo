@@ -31,7 +31,7 @@ format elf64le {
     size=r.memsz; file_size=r.filesz; alignment=r.alignment;
  }
  table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
-    assert p.link<shcount; assert p.size%p.entsize==0;
+    assert p.link<shcount; assert u32(shoff+p.link*shstride+4)==3; assert p.size%p.entsize==0;
     name=str(u64(shoff + (p.link) * shstride + 24),u64(shoff + (p.link) * shstride + 32),r.name);
     value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
  }

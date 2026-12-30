@@ -14,7 +14,7 @@ public:
     }
     void replace(const Entity& e,View bytes){
         auto old=source_.contents(e);require(bytes.size()==old.size(),"replacement must preserve file extent");
-        std::copy(bytes.begin(),bytes.end(),bytes_.begin()+e.get("offset"));
+        if(!bytes.empty())std::copy(bytes.begin(),bytes.end(),bytes_.begin()+e.get("offset"));
     }
     void patch(U off,View bytes){(void)slice(bytes_,off,bytes.size());std::copy(bytes.begin(),bytes.end(),bytes_.begin()+off);}
     Object finish()const{return decode(source_.format,bytes_,limits_);}

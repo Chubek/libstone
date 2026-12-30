@@ -1,0 +1,31 @@
+.language "ArchBFO";
+.summary "Typed binary object descriptor syntax";
+.unit :descriptor;
+.modular #false;
+
+descriptor ::= (identifier name, identifier? base, declaration* declarations);
+
+declaration ::= Endian(identifier order)
+              | AddressWidth(int bits)
+              | Probe(expression* conditions)
+              | Validate(expression* conditions)
+              | Variable(identifier name, expression value)
+              | Record(identifier name, int size, field* fields)
+              | Table(identifier name, identifier record, expression offset,
+                      expression extent, expression stride, identifier? parent,
+                      expression? condition, identifier role, expression* assertions,
+                      mapping* mappings)
+              | Relocation(identifier name, int machine, int kind, int width,
+                           identifier signedness, expression formula)
+              | Layout(identifier name, layout_step* steps)
+              | Clear(identifier group)
+              | Fallback();
+
+field ::= (identifier name, int offset, int width);
+mapping ::= (identifier name, identifier operation, expression* arguments);
+layout_step ::= Reserve(identifier name, expression size, expression alignment)
+              | Blob(identifier name, expression alignment)
+              | Write(int width, expression offset, expression value);
+expression ::= Number(string value)
+             | VariableRef(identifier name)
+             | Apply(identifier operation, expression* arguments);

@@ -93,6 +93,23 @@ inline U decimal(View v,U off,U size){
     for(auto c:s){if(c==32){if(digit)ended=true;continue;}require(c>='0'&&c<='9'&&!ended,"invalid decimal");digit=true;n=add(mul(n,10),c-'0');}
     require(digit,"empty decimal");return n;
 }
+inline U hex_digit(unsigned c){
+    if(c>='0'&&c<='9')return c-'0';
+    if(c>='a'&&c<='f')return c-'a'+10;
+    if(c>='A'&&c<='F')return c-'A'+10;
+    throw Error("invalid hexadecimal digit");
+}
+inline U hex_number(View v,U off,U count){
+    require(count>0&&count<=16,"hexadecimal field width");
+    U out=0;for(auto c:slice(v,off,count))out=(out<<4)|hex_digit(c);return out;
+}
+inline U line_extent(View v,U off,bool include_newline){
+    require(off<v.size(),"line outside file");U end=off;
+    while(end<v.size()&&v[end]!='\n'){require(end-off<1024,"line length limit");++end;}
+    if(include_newline)return end-off+(end<v.size());
+    if(end>off&&v[end-1]=='\r')--end;
+    return end-off;
+}
 struct Eval {
     View bytes;Endian endian;const std::map<std::string,U,std::less<>>& env;U& gas;
     U operator()(const Expr& e,unsigned depth=0)const {
@@ -103,8 +120,21 @@ struct Eval {
         if(op=="if"){require(e.args.size()==3,"if arity");return a(0)?a(1):a(2);}
         if(op=="!"){require(e.args.size()==1,"not arity");return !a(0);}
         if(op=="u8"||op=="u16"||op=="u32"||op=="u64"){require(e.args.size()==1,"read arity");return read(bytes,a(0),unsigned(number(op.substr(1)))/8,endian);}
+        if(op=="line_size"||op=="line_span"){require(e.args.size()==1,"line arity");auto n=line_extent(bytes,a(0),op=="line_span");require(n<=gas,"line scan budget");gas-=n;return n;}
+        if(op=="hex"){require(e.args.size()==2,"hex arity");auto off=a(0),n=a(1);return hex_number(bytes,off,n);}
+        if(op=="sum8"||op=="hexsum"){
+            require(e.args.size()==2,"checksum arity");auto off=a(0),n=a(1);require(n<=gas,"checksum budget");gas-=n;
+            U result=0;
+            if(op=="sum8"){for(auto c:slice(bytes,off,n))result=(result+c)&255;}
+            else {require(!(n&1),"hex checksum width");(void)slice(bytes,off,n);for(U j=0;j<n;j+=2)result=(result+hex_number(bytes,off+j,2))&255;}
+            return result;
+        }
         if(op=="uleb"||op=="uleb_len"){require(e.args.size()==1,"ULEB arity");auto p=leb(bytes,a(0));return op=="uleb"?p.first:p.second;}
-        if(op=="decimal"){require(e.args.size()==2,"decimal arity");return decimal(bytes,a(0),a(1));}
+        if(op=="decimal"||op=="decimalz"){
+            require(e.args.size()==2,"decimal arity");auto off=a(0),len=a(1);
+            if(op=="decimalz"){auto part=slice(bytes,off,len);len=static_cast<U>(std::find(part.begin(),part.end(),0)-part.begin());}
+            require(len<=32,"decimal field limit");return decimal(bytes,off,len);
+        }
         require(e.args.size()==2,"binary operator arity");
         U x=a(0);
         if(op=="&&")return x&&a(1);

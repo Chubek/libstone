@@ -49,12 +49,42 @@ inline Descriptor load_descriptor(const std::filesystem::path& path,Limits l={})
     auto b=load_file(path,l.descriptor);
     return path.extension()==".bfoir"?decode_bfoir(b,l):compile(as_text(b),l);
 }
+inline std::string cpp_string(std::string_view value){
+    std::ostringstream o;o<<'"';
+    for(unsigned char c:value){ // octal escapes have a fixed width, unlike hexadecimal escapes
+        if(c>=32&&c<=126&&c!='"'&&c!='\\')o<<char(c);
+        else o<<'\\'<<char('0'+(c>>6))<<char('0'+((c>>3)&7))<<char('0'+(c&7));
+    }o<<'"';return o.str();
+}
+inline std::string cpp_expr(const Expr& expr){
+    std::string s="archbfo::Expr{"+cpp_string(expr.op)+","+std::to_string(expr.literal)+"ULL,{";
+    for(auto& x:expr.args)s+=cpp_expr(x)+",";
+    return s+"}}";
+}
 inline std::string generate_header(const Descriptor& d,std::string_view name="descriptor"){
+    validate(d);
     require(!name.empty()&&(std::isalpha(static_cast<unsigned char>(name[0]))||name[0]=='_'),"invalid native identifier");
     for(unsigned char c:name)require(std::isalnum(c)||c=='_',"invalid native identifier");
-    auto bytes=encode_bfoir(d);std::ostringstream o;
-    o<<"#pragma once\n#include <archbfo/bfoir.hpp>\nnamespace archbfo_generated {\ninline archbfo::Descriptor "<<name<<"() {\n  static constexpr std::uint8_t data[] = {";
-    for(std::size_t i=0;i<bytes.size();++i){if(i%24==0)o<<"\n  ";o<<unsigned(bytes[i])<<',';}
-    o<<"\n  };\n  return archbfo::decode_bfoir(data);\n}\n}\n";return o.str();
+    std::ostringstream o;o<<"#pragma once\n#include <archbfo/descriptor.hpp>\nnamespace archbfo_generated {\ninline archbfo::Descriptor "<<name<<"() {\n  using namespace archbfo;\n  Descriptor d;\n";
+    auto q=[](std::string_view s){return cpp_string(s);};
+    auto x=[](const Expr& e){return cpp_expr(e);};
+    o<<"d.name="<<q(d.name)<<";d.endian=Endian::"<<(d.endian==Endian::little?"little":"big")<<";d.bits="<<d.bits<<";d.fallback="<<d.fallback<<";\n";
+    for(auto& p:d.probes)o<<"d.probes.push_back("<<x(p)<<");\n";
+    for(auto& p:d.checks)o<<"d.checks.push_back("<<x(p)<<");\n";
+    for(auto& [k,e]:d.variables)o<<"d.variables.emplace_back("<<q(k)<<","<<x(e)<<");\n";
+    for(auto& r:d.records){
+        o<<"d.records.push_back(Record{"<<q(r.name)<<","<<r.size<<"ULL,{";
+        for(auto& f:r.fields)o<<"Field{"<<q(f.name)<<","<<f.width<<","<<f.offset<<"ULL},";
+        o<<"}});\n";
+    }
+    for(auto& t:d.tables){
+        o<<"{Table t;t.name="<<q(t.name)<<";t.record="<<q(t.record)<<";t.parent="<<q(t.parent)<<";t.offset="<<x(t.offset)<<";t.count="<<x(t.count)<<";t.stride="<<x(t.stride)<<";t.when="<<x(t.when)<<";t.until="<<t.until<<";t.role=Role("<<unsigned(t.role)<<");\n";
+        for(auto& e:t.checks)o<<"t.checks.push_back("<<x(e)<<");\n";
+        for(auto& m:t.maps){o<<"t.maps.push_back(Mapping{"<<q(m.key)<<","<<m.string<<",{";for(auto& e:m.args)o<<x(e)<<",";o<<"}});\n";}
+        o<<"d.tables.push_back(std::move(t));}\n";
+    }
+    for(auto& r:d.relocations)o<<"d.relocations.push_back(Reloc{"<<r.machine<<"ULL,"<<r.id<<"ULL,"<<q(r.name)<<","<<r.width<<","<<r.sign<<","<<r.s<<","<<r.a<<","<<r.p<<"});\n";
+    for(auto& l:d.layouts){o<<"{LayoutRecipe r;r.name="<<q(l.name)<<";\n";for(auto& s:l.steps)o<<"r.steps.push_back(LayoutStep{LayoutStep::Kind("<<unsigned(s.kind)<<"),"<<q(s.name)<<","<<x(s.a)<<","<<x(s.b)<<","<<x(s.c)<<","<<s.width<<"});\n";o<<"d.layouts.push_back(std::move(r));}\n";}
+    o<<"validate(d);return d;\n}\n}\n";return o.str();
 }
 }

@@ -14,6 +14,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#if defined(__unix__) || defined(__APPLE__)
+#include <cerrno>
+#include <cstdlib>
+#include <unistd.h>
+#endif
 
 namespace archbfo {
 using U = std::uint64_t;
@@ -64,9 +69,23 @@ inline Bytes load_file(const std::filesystem::path& path,U max=Limits{}.file) {
 }
 inline std::string as_text(View v) { return v.empty()?std::string{}:std::string(reinterpret_cast<const char*>(v.data()),v.size()); }
 inline void save_file(const std::filesystem::path& path,View v) {
-    std::ofstream f(path,std::ios::binary|std::ios::trunc); require(bool(f),"cannot create output");
-    if(!v.empty()) f.write(reinterpret_cast<const char*>(v.data()),v.size());
-    f.close(); require(bool(f),"output write failed");
+#if defined(__unix__) || defined(__APPLE__)
+    std::string pattern=path.string()+".tmp.XXXXXX";
+    std::vector<char> temp(pattern.begin(),pattern.end());temp.push_back(0);
+    int fd=::mkstemp(temp.data());require(fd>=0,"cannot create exclusive temporary output");
+    try {
+        std::size_t written=0;
+        while(written<v.size()){
+            auto n=::write(fd,v.data()+written,std::min<std::size_t>(v.size()-written,1u<<20));
+            if(n<0&&errno==EINTR)continue;
+            require(n>0,"output write failed");written+=static_cast<std::size_t>(n);
+        }
+        int status=::close(fd);fd=-1;require(status==0,"output close failed");
+        std::filesystem::rename(temp.data(),path);
+    }catch(...){if(fd>=0)::close(fd);::unlink(temp.data());throw;}
+#else
+    (void)path;(void)v;throw Error("atomic publication unavailable on this host");
+#endif
 }
 inline bool power2_or_zero(U v) { return !v || !(v&(v-1)); }
 struct Range { U offset=0,size=0; };
