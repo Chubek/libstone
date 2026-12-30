@@ -10,6 +10,14 @@ includes canonical theory, model and evidence. Reserved certificate paths
 cannot be replaced or invented by a plugin. Native callbacks must be
 trusted or run in a separate process.
 
+## ProofGen
+
+The [ProofGen SDK](../Extraction/ProofGen/README.md) is available through
+`Plugins/ProofGen/Plugin.hpp`. It generates executable computational code from
+checked constructive terms, exact equations and synthesis specifications,
+with independently replayable IR transformations and extensible target
+profiles. It is separate from the presentation/frontend generator registry.
+
 ## DSLGen
 
 `CompiledLanguage` accepts a finite many-sorted constructor signature,

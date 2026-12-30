@@ -40,6 +40,13 @@ CMake enables `HENPECK_WITH_SIMDETTE` by default when the in-tree
 Use `-DHENPECK_WITH_SIMDETTE=OFF` for the C++17 scalar build. The exported
 target propagates the selected profile. See [sampler coverage](Algorithms/Synthesis/README.md#simdette-sampling).
 
+## ProofGen
+
+[ProofGen](Extraction/ProofGen/README.md) provides three composable pipelines:
+constructive extraction, proof-directed synthesis and certificate-checked IR
+compilation, with a public target/stage SDK and explicit target assurance.
+Use `henpeck proofgen --help` or the standalone `henpeck-proofgen`.
+
 ## Quick start
 
 See the [standard-library guide](Stdlib/README.md) for available modules,

@@ -1,5 +1,8 @@
 # Constructive extraction
 
+For general computational extraction, proof-directed synthesis, verified IR
+transformation and language backends, see [ProofGen](ProofGen/README.md).
+
 Extract.hpp consumes checked FSD1 or FHI1 terms, not HOL theorem handles or
 solver verdicts. For a closed computational Sigma with a Nat first component,
 natural_witness normalizes its first projection to a canonical numeral
@@ -75,7 +78,8 @@ budgets to generate and verify the result before writing either output.
 |---|---|---|
 | Named indexed and mutual cases, including binder shorthand | IMPLEMENTED | `henpeck.dependent`, `henpeck.inductive` |
 | Dependent application and Sigma projection with exact equality evidence | IMPLEMENTED | `henpeck.normal_form`, `henpeck.cli` |
-| Verified erasure, native compilation, and checker metatheory | NOT IMPLEMENTED | — |
+| Computational erasure and proof-checked restricted native compilation | Supported profiles in [ProofGen](ProofGen/README.md) | `henpeck.proofgen.*` |
+| Mechanized checker metatheory | NOT IMPLEMENTED | — |
 
 The trusted replay code is the FSD1 reader/checker in LibProof and, for
 inductive terms, the HIS1 admission and FHI1 checker in `Inductives/`.
