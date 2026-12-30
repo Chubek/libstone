@@ -1,5 +1,5 @@
 #include <Python.h>
-#include <archon/Archon.hpp>
+#include <archml/ArchML.hpp>
 
 #include <iostream>
 
@@ -9,8 +9,8 @@ int main(int argc, char** argv) {
     Py_Initialize();
     int result = 0;
     try {
-        archon::add_package_path(argv[1]);
-        const auto ast = archon::parse_source("architecture Attached {}");
+        archml::add_package_path(argv[1]);
+        const auto ast = archml::parse_source("architecture Attached {}");
         if (ast.at("name").as_string() != "Attached" || !PyGILState_Check())
             throw std::runtime_error("facade did not leave the caller's GIL state intact");
     } catch (const std::exception& e) {

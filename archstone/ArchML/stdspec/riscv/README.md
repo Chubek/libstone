@@ -52,8 +52,8 @@ qualification additionally requires a reviewed ISA/ABI provider.
 `encoding-golden.tsv` contains literal little-endian instruction bytes followed
 by an assembly spelling. Its 18 vectors cover all 13 instructions, both
 signed immediate endpoints, a write to `x0`, and both aliases for `x8`.
-Run the Archon encoding, round-trip, and register-effect tests from
-`cornerstone/Archon/`:
+Run the ArchML encoding, round-trip, and register-effect tests from
+`cornerstone/ArchML/`:
 
 ```sh
 python3 -m unittest discover -s stdspec/riscv

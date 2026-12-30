@@ -9,7 +9,7 @@ file, or annotation sidecar.
 Generate the layer with the other IR sources:
 
 ```sh
-python3 -m archon irgen gated rv32.archdb -o generated
+python3 -m archml irgen gated rv32.archdb -o generated
 cc -D_POSIX_C_SOURCE=200809L -std=c99 -Wall -Wextra -Werror \
   -pedantic-errors generated/Oracle.c client.c -o client -lrt
 ```
@@ -21,7 +21,7 @@ configuration and are never embedded in generated output.
 
 ## Artifact and sidecar names
 
-`archon_oracle_process_file` accepts every regular artifact whose final,
+`archml_oracle_process_file` accepts every regular artifact whose final,
 case-sensitive suffix is `.i`. It does not use a fixed allowlist such as
 `Program.i` or `MIR.i`. `custom output.i`, `.i`, and
 `subdirectory/example.i` are valid; `Program`, `Program.I`, and
@@ -31,7 +31,7 @@ For `DIR/NAME.i`, annotations are written to
 `DIR/NAME.oracle.i`. Only the final `.i` is replaced, so the sidecar for
 `NAME.oracle.i` is `NAME.oracle.oracle.i`. The artifact and sidecar stay in the
 artifact's directory so their final installation can use same-filesystem
-atomic renames. `archon_oracle_default_annotation_path` computes this name into
+atomic renames. `archml_oracle_default_annotation_path` computes this name into
 a caller-provided buffer.
 
 ## Client API and runtime configuration
@@ -39,65 +39,65 @@ a caller-provided buffer.
 The public client entry point is:
 
 ```c
-ArchonOracleStatus archon_oracle_process_file(
+ArchMLOracleStatus archml_oracle_process_file(
     const char *artifact_path,
-    ArchonOracleStage stage,
-    const ArchonOracleOptions *options,
-    ArchonOracleDiagnostic *diagnostic);
+    ArchMLOracleStage stage,
+    const ArchMLOracleOptions *options,
+    ArchMLOracleDiagnostic *diagnostic);
 ```
 
 The stage argument is required and is carried unchanged to the worker in
-`ArchonOracleWorkerRequest.stage`. Generated `ArchonOracleStage` values are:
+`ArchMLOracleWorkerRequest.stage`. Generated `ArchMLOracleStage` values are:
 
 | Value | Intended boundary |
 | --- | --- |
-| `ARCHON_ORACLE_STAGE_INVALID` | Sentinel only; rejected by client and server |
-| `ARCHON_ORACLE_STAGE_REWRITE` | Rewrite output |
-| `ARCHON_ORACLE_STAGE_SCHEDULE` | Machine-IR scheduling input/output |
-| `ARCHON_ORACLE_STAGE_ISEL` | Instruction-selection boundary |
-| `ARCHON_ORACLE_STAGE_ISCHED` | Selected-instruction scheduling boundary |
-| `ARCHON_ORACLE_STAGE_REGALLOC` | Register-allocation boundary |
-| `ARCHON_ORACLE_STAGE_EMIT` | Final emission boundary |
+| `ARCHML_ORACLE_STAGE_INVALID` | Sentinel only; rejected by client and server |
+| `ARCHML_ORACLE_STAGE_REWRITE` | Rewrite output |
+| `ARCHML_ORACLE_STAGE_SCHEDULE` | Machine-IR scheduling input/output |
+| `ARCHML_ORACLE_STAGE_ISEL` | Instruction-selection boundary |
+| `ARCHML_ORACLE_STAGE_ISCHED` | Selected-instruction scheduling boundary |
+| `ARCHML_ORACLE_STAGE_REGALLOC` | Register-allocation boundary |
+| `ARCHML_ORACLE_STAGE_EMIT` | Final emission boundary |
 
 Callers must not infer a stage from the filename. Unknown enum values are
 rejected before connecting to an endpoint, including when Oracle operation
 would otherwise be an unconfigured no-op. Servers likewise reject unknown
 stage values in request frames before invoking the callback.
 
-Initialize `ArchonOracleOptions` with `archon_oracle_options_init`. The runtime
+Initialize `ArchMLOracleOptions` with `archml_oracle_options_init`. The runtime
 does not read environment variables and does not discover or spawn a worker.
 The caller configures these fields explicitly:
 
-| `ArchonOracleOptions` field | Meaning |
+| `ArchMLOracleOptions` field | Meaning |
 | --- | --- |
 | `socket_path` | AF_UNIX pathname. `NULL` or empty makes the call an inactive no-op. |
 | `annotation_path` | Optional sidecar override; `NULL` derives the `.oracle.i` path. |
 | `request_options` | Optional bounded opaque text delivered as `request_options` to the callback. |
-| `max_artifact_bytes` | Input/output shm-region capacity; zero selects `ARCHON_ORACLE_MAX_ARTIFACT_BYTES`. |
-| `max_annotation_bytes` | Annotation shm-region capacity; zero selects `ARCHON_ORACLE_MAX_ANNOTATION_BYTES`. |
-| `timeout_ms` | Connect/send/receive deadline; zero selects `ARCHON_ORACLE_DEFAULT_TIMEOUT_MS`. |
+| `max_artifact_bytes` | Input/output shm-region capacity; zero selects `ARCHML_ORACLE_MAX_ARTIFACT_BYTES`. |
+| `max_annotation_bytes` | Annotation shm-region capacity; zero selects `ARCHML_ORACLE_MAX_ANNOTATION_BYTES`. |
+| `timeout_ms` | Connect/send/receive deadline; zero selects `ARCHML_ORACLE_DEFAULT_TIMEOUT_MS`. |
 
 Values over the generated compile-time maxima, an overlong path, or a sidecar
 path equal to the artifact are rejected. No shell parsing, variable expansion,
 TCP fallback, endpoint discovery, or environment override occurs.
 
-`archon_oracle_status_string` gives a stable diagnostic spelling.
-`archon_oracle_diagnostic_init` initializes an optional
-`ArchonOracleDiagnostic`; failures also populate its fixed-capacity `message`
-and `system_error`. Public statuses are `ARCHON_ORACLE_STATUS_OK`,
+`archml_oracle_status_string` gives a stable diagnostic spelling.
+`archml_oracle_diagnostic_init` initializes an optional
+`ArchMLOracleDiagnostic`; failures also populate its fixed-capacity `message`
+and `system_error`. Public statuses are `ARCHML_ORACLE_STATUS_OK`,
 `INACTIVE`, `INVALID_ARGUMENT`, `LIMIT_EXCEEDED`, `IO_ERROR`, `TIMEOUT`,
 `PROTOCOL_ERROR`, `OUT_OF_MEMORY`, `WORKER_ERROR`, `NOT_FOUND`, and
 `TYPE_MISMATCH`. An unconfigured no-op returns
-`ARCHON_ORACLE_STATUS_INACTIVE`, not `OK`, while leaving files untouched.
+`ARCHML_ORACLE_STATUS_INACTIVE`, not `OK`, while leaving files untouched.
 
 ### Generated pipeline convention
 
 `Oracle.c` itself never reads the environment. The generated command-line
-stages and linked driver use `ARCHON_ORACLE_SOCKET` only as a convenience:
-they copy its value into an initialized `ArchonOracleOptions.socket_path`
+stages and linked driver use `ARCHML_ORACLE_SOCKET` only as a convenience:
+they copy its value into an initialized `ArchMLOracleOptions.socket_path`
 before calling the explicit API. An unset or empty value remains inactive.
-Embedding applications set `ArchonEmbedOptions.oracle` directly; the facade
-passes that same value through `ArchonPipelineOptions` and `Emitter_Options`
+Embedding applications set `ArchMLEmbedOptions.oracle` directly; the facade
+passes that same value through `ArchMLPipelineOptions` and `Emitter_Options`
 and never reads the convenience variable. Oracle-disabled generation omits
 those fields and all Oracle headers and link dependencies.
 
@@ -147,7 +147,7 @@ connection:
    object, checks its exact total size and every declared length, and invokes
    the callback.
 5. A 56-byte response header repeats the magic, version, kind, and request
-   identifier and supplies a public `ArchonOracleStatus`, response flags,
+   identifier and supplies a public `ArchMLOracleStatus`, response flags,
    transformed-artifact size, annotation size, and diagnostic length. The
    diagnostic bytes follow. The client rejects mismatched IDs, reserved bits,
    unknown flags/statuses, out-of-range lengths, early EOF, and version or
@@ -163,8 +163,8 @@ and are rejected by v1 peers.
 The client owns the shared-memory name and unlinks it on success, refusal,
 timeout, malformed or truncated response, allocation failure, and callback
 failure. The server unmaps and closes mappings but does not unlink arbitrary
-client-supplied names. The `ArchonOracleServer` owns its socket after
-`archon_oracle_server_open`; `archon_oracle_server_dispose` closes it and
+client-supplied names. The `ArchMLOracleServer` owns its socket after
+`archml_oracle_server_open`; `archml_oracle_server_dispose` closes it and
 removes the pathname on every caller-controlled exit path.
 
 ## Generated server callback API
@@ -172,61 +172,61 @@ removes the pathname on every caller-controlled exit path.
 A worker uses the same generated source:
 
 ```c
-static ArchonOracleStatus transform(
-    const ArchonOracleWorkerRequest *request,
-    ArchonOracleWorkerResponse *response,
+static ArchMLOracleStatus transform(
+    const ArchMLOracleWorkerRequest *request,
+    ArchMLOracleWorkerResponse *response,
     void *user,
-    ArchonOracleDiagnostic *diagnostic)
+    ArchMLOracleDiagnostic *diagnostic)
 {
-    ArchonOracleStatus status;
+    ArchMLOracleStatus status;
 
     (void)user;
     (void)diagnostic;
-    if (request->stage != ARCHON_ORACLE_STAGE_REWRITE)
-        return ARCHON_ORACLE_STATUS_INVALID_ARGUMENT;
+    if (request->stage != ARCHML_ORACLE_STAGE_REWRITE)
+        return ARCHML_ORACLE_STATUS_INVALID_ARGUMENT;
     if (request->artifact_size == request->artifact_capacity)
-        return ARCHON_ORACLE_STATUS_LIMIT_EXCEEDED;
+        return ARCHML_ORACLE_STATUS_LIMIT_EXCEEDED;
     request->artifact_data[request->artifact_size] = '\n';
     response->artifact_size = request->artifact_size + 1u;
     response->artifact_changed = 1;
-    status = archon_oracle_response_add_u64(
+    status = archml_oracle_response_add_u64(
         response, "cost", UINT64_C(42));
-    if (status != ARCHON_ORACLE_STATUS_OK)
+    if (status != ARCHML_ORACLE_STATUS_OK)
         return status;
-    return archon_oracle_response_add_bool(response, "accepted", 1);
+    return archml_oracle_response_add_bool(response, "accepted", 1);
 }
 
 int main(void)
 {
-    ArchonOracleServer server;
-    ArchonOracleDiagnostic diagnostic;
-    ArchonOracleStatus status;
+    ArchMLOracleServer server;
+    ArchMLOracleDiagnostic diagnostic;
+    ArchMLOracleStatus status;
 
-    archon_oracle_server_init(&server);
-    archon_oracle_diagnostic_init(&diagnostic);
-    status = archon_oracle_server_open(
+    archml_oracle_server_init(&server);
+    archml_oracle_diagnostic_init(&diagnostic);
+    status = archml_oracle_server_open(
         &server, "/tmp/opencode/my-oracle.sock", 1u, 0u, &diagnostic);
-    if (status == ARCHON_ORACLE_STATUS_OK)
-        status = archon_oracle_server_serve_once(
+    if (status == ARCHML_ORACLE_STATUS_OK)
+        status = archml_oracle_server_serve_once(
             &server, transform, NULL, &diagnostic);
-    archon_oracle_server_dispose(&server);
-    return status == ARCHON_ORACLE_STATUS_OK ? 0 : 1;
+    archml_oracle_server_dispose(&server);
+    return status == ARCHML_ORACLE_STATUS_OK ? 0 : 1;
 }
 ```
 
-`ArchonOracleWorkerRequest` exposes the validated stage, request ID, full
+`ArchMLOracleWorkerRequest` exposes the validated stage, request ID, full
 artifact path, opaque request options, and a mutable `artifact_data` region
 with `artifact_size` and `artifact_capacity`. This permits one worker callback
 to dispatch stage-specific transformations without guessing from a path.
-After an in-place edit, set `ArchonOracleWorkerResponse.artifact_size` and
+After an in-place edit, set `ArchMLOracleWorkerResponse.artifact_size` and
 `artifact_changed`. The response owns a bounded annotation collection; add
 unsigned, signed, Boolean, and string records with:
 
 ```c
-archon_oracle_response_add_u64
-archon_oracle_response_add_i64
-archon_oracle_response_add_bool
-archon_oracle_response_add_string
+archml_oracle_response_add_u64
+archml_oracle_response_add_i64
+archml_oracle_response_add_bool
+archml_oracle_response_add_string
 ```
 
 Keys must be nonempty, unique bounded C strings. String values are likewise
@@ -234,7 +234,7 @@ bounded and cannot contain embedded NUL bytes. The serializer escapes
 non-printing bytes. The server rejects an output larger than its mapped
 artifact region, duplicate keys, an invalid callback status, and annotations
 whose serialized form exceeds the mapped annotation region.
-`archon_oracle_server_serve_once` serves exactly one connection. A long-lived
+`archml_oracle_server_serve_once` serves exactly one connection. A long-lived
 supervisor can call it again after inspecting the status or spawn one bounded
 worker per request.
 
@@ -243,16 +243,16 @@ worker per request.
 The sidecar is ASCII X-macro data, not source to execute. Its schema is:
 
 ```c
-ARCHON_ORACLE_BEGIN(1, 1)
-ARCHON_ORACLE_U64("cost", UINT64_C(42))
-ARCHON_ORACLE_I64("delta", INT64_C(-7))
-ARCHON_ORACLE_BOOL("accepted", 1)
-ARCHON_ORACLE_STRING("phase", "peephole")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 1)
+ARCHML_ORACLE_U64("cost", UINT64_C(42))
+ARCHML_ORACLE_I64("delta", INT64_C(-7))
+ARCHML_ORACLE_BOOL("accepted", 1)
+ARCHML_ORACLE_STRING("phase", "peephole")
+ARCHML_ORACLE_END()
 ```
 
 The begin record contains the protocol version and numeric
-`ArchonOracleStage`; `1` is `ARCHON_ORACLE_STAGE_REWRITE`. Body order is
+`ArchMLOracleStage`; `1` is `ARCHML_ORACLE_STAGE_REWRITE`. Body order is
 callback insertion order and emission is deterministic. Strings use strict C
 string-literal escaping so a sidecar can be included as an X-macro fragment,
 but the runtime parser does **not** run a C preprocessor. It accepts only the
@@ -260,43 +260,43 @@ six records above, their exact arities and integer token forms, bounded
 whitespace, and one complete begin/end envelope. Unknown or duplicate records
 and keys, bad escapes, invalid Booleans, integer overflow, invalid versions or
 stages, trailing tokens, truncation, and files larger than
-`ARCHON_ORACLE_MAX_ANNOTATION_BYTES` are rejected.
+`ARCHML_ORACLE_MAX_ANNOTATION_BYTES` are rejected.
 
 Runtime consumers parse and query sidecars without preprocessing:
 
 ```c
-ArchonOracleAnnotations annotations;
-ArchonOracleDiagnostic diagnostic;
+ArchMLOracleAnnotations annotations;
+ArchMLOracleDiagnostic diagnostic;
 uint64_t cost;
 const char *phase;
 
-archon_oracle_annotations_init(&annotations);
-archon_oracle_diagnostic_init(&diagnostic);
-if (archon_oracle_annotations_load(
+archml_oracle_annotations_init(&annotations);
+archml_oracle_diagnostic_init(&diagnostic);
+if (archml_oracle_annotations_load(
         "Program.oracle.i",
-        &annotations, &diagnostic) == ARCHON_ORACLE_STATUS_OK) {
-    if (annotations.stage == ARCHON_ORACLE_STAGE_REWRITE &&
-            archon_oracle_annotations_get_u64(
+        &annotations, &diagnostic) == ARCHML_ORACLE_STATUS_OK) {
+    if (annotations.stage == ARCHML_ORACLE_STAGE_REWRITE &&
+            archml_oracle_annotations_get_u64(
                 &annotations, "cost", &cost) ==
-                ARCHON_ORACLE_STATUS_OK) {
+                ARCHML_ORACLE_STATUS_OK) {
         /* use cost */
     }
-    if (archon_oracle_annotations_get_string(
+    if (archml_oracle_annotations_get_string(
             &annotations, "phase", &phase) ==
-            ARCHON_ORACLE_STATUS_OK) {
+            ARCHML_ORACLE_STATUS_OK) {
         /* phase is owned by annotations */
     }
 }
-archon_oracle_annotations_dispose(&annotations);
+archml_oracle_annotations_dispose(&annotations);
 ```
 
-`archon_oracle_annotations_load` is the canonical file loader. The validated
+`archml_oracle_annotations_load` is the canonical file loader. The validated
 records are exposed through `annotations.entries` and `annotations.count`;
 `annotations.protocol_version` and `annotations.stage` preserve the begin
 record. The typed `get_u64`, `get_i64`, `get_bool`, and `get_string` functions
-return `ARCHON_ORACLE_STATUS_NOT_FOUND` for an absent key and
-`ARCHON_ORACLE_STATUS_TYPE_MISMATCH` for a wrong kind. Values are never
-coerced. `archon_oracle_annotations_dispose` releases all owned keys and
+return `ARCHML_ORACLE_STATUS_NOT_FOUND` for an absent key and
+`ARCHML_ORACLE_STATUS_TYPE_MISMATCH` for a wrong kind. Values are never
+coerced. `archml_oracle_annotations_dispose` releases all owned keys and
 strings.
 
 ## Commit and failure behavior

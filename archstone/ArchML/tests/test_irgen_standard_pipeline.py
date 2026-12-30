@@ -7,10 +7,10 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.irgen import generate_ir, write_generated_directory
-from archon.irgen.core import compile_standard_architectures
-from archon.irgen.macros import validate_stream
-from archon.runtime import Target
+from archml.irgen import generate_ir, write_generated_directory
+from archml.irgen.core import compile_standard_architectures
+from archml.irgen.macros import validate_stream
+from archml.runtime import Target
 
 
 def anf(width, primitive, rhs="IR_ARG_VALUE(right);"):
@@ -33,30 +33,30 @@ IR_PROGRAM_END();
 
 def gated_effects(target, *instructions):
     lines = [
-        'ARCHON_IR_PROGRAM_BEGIN(1, "gated")',
-        'ARCHON_IR_BLOCK(1, 0, "entry")',
-        'ARCHON_IR_NODE(1, 1, ARCHON_IR_OP_EFFECT_START, '
-        'ARCHON_IR_TYPE_EFFECT, 0, UINT64_C(0))',
+        'ARCHML_IR_PROGRAM_BEGIN(1, "gated")',
+        'ARCHML_IR_BLOCK(1, 0, "entry")',
+        'ARCHML_IR_NODE(1, 1, ARCHML_IR_OP_EFFECT_START, '
+        'ARCHML_IR_TYPE_EFFECT, 0, UINT64_C(0))',
     ]
     for i, instruction in enumerate(instructions, 2):
         lines.extend((
-            f"ARCHON_IR_NODE({i}, 1, ARCHON_IR_OP_{target}_{instruction}, "
-            "ARCHON_IR_TYPE_EFFECT, 0, UINT64_C(0))",
-            f"ARCHON_IR_INPUT({i}, {i - 1}, 0)",
+            f"ARCHML_IR_NODE({i}, 1, ARCHML_IR_OP_{target}_{instruction}, "
+            "ARCHML_IR_TYPE_EFFECT, 0, UINT64_C(0))",
+            f"ARCHML_IR_INPUT({i}, {i - 1}, 0)",
         ))
-    return "\n".join(lines + ["ARCHON_IR_PROGRAM_END()", ""])
+    return "\n".join(lines + ["ARCHML_IR_PROGRAM_END()", ""])
 
 
 PDP11 = """\
-ARCHON_IR_PROGRAM_BEGIN(1, "gated")
-ARCHON_IR_BLOCK(1, 0, "entry")
-ARCHON_IR_NODE(1, 1, ARCHON_IR_OP_EFFECT_START, ARCHON_IR_TYPE_EFFECT, 0, UINT64_C(0))
-ARCHON_IR_NODE(2, 1, ARCHON_IR_OP_PDP11_SEC, ARCHON_IR_TYPE_EFFECT, 0, UINT64_C(0))
-ARCHON_IR_INPUT(2, 1, 0)
-ARCHON_IR_NODE(3, 1, ARCHON_IR_OP_PARAMETER, ARCHON_IR_TYPE_UINT, 16, UINT64_C(0))
-ARCHON_IR_NODE(4, 1, ARCHON_IR_OP_PDP11_MOV, ARCHON_IR_TYPE_UINT, 16, UINT64_C(0))
-ARCHON_IR_INPUT(4, 3, 0)
-ARCHON_IR_PROGRAM_END()
+ARCHML_IR_PROGRAM_BEGIN(1, "gated")
+ARCHML_IR_BLOCK(1, 0, "entry")
+ARCHML_IR_NODE(1, 1, ARCHML_IR_OP_EFFECT_START, ARCHML_IR_TYPE_EFFECT, 0, UINT64_C(0))
+ARCHML_IR_NODE(2, 1, ARCHML_IR_OP_PDP11_SEC, ARCHML_IR_TYPE_EFFECT, 0, UINT64_C(0))
+ARCHML_IR_INPUT(2, 1, 0)
+ARCHML_IR_NODE(3, 1, ARCHML_IR_OP_PARAMETER, ARCHML_IR_TYPE_UINT, 16, UINT64_C(0))
+ARCHML_IR_NODE(4, 1, ARCHML_IR_OP_PDP11_MOV, ARCHML_IR_TYPE_UINT, 16, UINT64_C(0))
+ARCHML_IR_INPUT(4, 3, 0)
+ARCHML_IR_PROGRAM_END()
 """
 
 STACK_CASES = {
@@ -77,35 +77,35 @@ REGISTER_CASES = {
 
 MISPLACED = {
     "gated": """\
-ARCHON_IR_PROGRAM_BEGIN(1, "gated")
-ARCHON_IR_BLOCK(1, 0, "entry")
-ARCHON_IR_NODE(1, 1, ARCHON_IR_OP_PARAMETER, ARCHON_IR_TYPE_UINT, 64, UINT64_C(0))
-ARCHON_IR_NODE(2, 1, ARCHON_IR_OP_PARAMETER, ARCHON_IR_TYPE_UINT, 64, UINT64_C(0))
-ARCHON_IR_NODE(3, 1, ARCHON_IR_OP_RISCV64_ADD, ARCHON_IR_TYPE_UINT, 64, UINT64_C(0))
-ARCHON_IR_INPUT(3, 1, 0)
-ARCHON_IR_INPUT(3, 2, 0)
-ARCHON_IR_NODE(4, 1, ARCHON_IR_OP_RISCV64IM_ADD, ARCHON_IR_TYPE_UINT, 64, UINT64_C(0))
-ARCHON_IR_INPUT(4, 3, 0)
-ARCHON_IR_INPUT(4, 2, 0)
-ARCHON_IR_PROGRAM_END()
+ARCHML_IR_PROGRAM_BEGIN(1, "gated")
+ARCHML_IR_BLOCK(1, 0, "entry")
+ARCHML_IR_NODE(1, 1, ARCHML_IR_OP_PARAMETER, ARCHML_IR_TYPE_UINT, 64, UINT64_C(0))
+ARCHML_IR_NODE(2, 1, ARCHML_IR_OP_PARAMETER, ARCHML_IR_TYPE_UINT, 64, UINT64_C(0))
+ARCHML_IR_NODE(3, 1, ARCHML_IR_OP_RISCV64_ADD, ARCHML_IR_TYPE_UINT, 64, UINT64_C(0))
+ARCHML_IR_INPUT(3, 1, 0)
+ARCHML_IR_INPUT(3, 2, 0)
+ARCHML_IR_NODE(4, 1, ARCHML_IR_OP_RISCV64IM_ADD, ARCHML_IR_TYPE_UINT, 64, UINT64_C(0))
+ARCHML_IR_INPUT(4, 3, 0)
+ARCHML_IR_INPUT(4, 2, 0)
+ARCHML_IR_PROGRAM_END()
 """,
     "memory-ssa": """\
-ARCHON_IR_DECLARE_BLOCK(0, "entry");
-ARCHON_IR_ENTRY(0);
-ARCHON_IR_BLOCK(0);
-ARCHON_IR_PARAMETER(0, IR_TYPE_BITS, 64, "left");
-ARCHON_IR_PARAMETER(1, IR_TYPE_BITS, 64, "right");
+ARCHML_IR_DECLARE_BLOCK(0, "entry");
+ARCHML_IR_ENTRY(0);
+ARCHML_IR_BLOCK(0);
+ARCHML_IR_PARAMETER(0, IR_TYPE_BITS, 64, "left");
+ARCHML_IR_PARAMETER(1, IR_TYPE_BITS, 64, "right");
 {
     const IR_value_id operands[2] = {0, 1};
-ARCHON_IR_TARGET(2, IR_NO_VALUE, ARCHON_IR_OP_RISCV64_ADD,
+ARCHML_IR_TARGET(2, IR_NO_VALUE, ARCHML_IR_OP_RISCV64_ADD,
                      IR_TYPE_BITS, 64, IR_NO_VALUE, 2, operands);
 }
 {
     const IR_value_id operands[2] = {2, 1};
-    ARCHON_IR_TARGET(3, IR_NO_VALUE, ARCHON_IR_OP_RISCV64IM_ADD,
+    ARCHML_IR_TARGET(3, IR_NO_VALUE, ARCHML_IR_OP_RISCV64IM_ADD,
                      IR_TYPE_BITS, 64, IR_NO_VALUE, 2, operands);
 }
-ARCHON_IR_RETURN(3, IR_NO_VALUE);
+ARCHML_IR_RETURN(3, IR_NO_VALUE);
 """,
 }
 
@@ -120,7 +120,7 @@ class StandardPipelineTests(unittest.TestCase):
             raise unittest.SkipTest("GCC or Clang is required")
 
     def build(self, directory, representation, source, name, *,
-              mixed=False, assembler="archon"):
+              mixed=False, assembler="archml"):
         databases = self.databases if mixed else [self.by_name[name]]
         options = {"assembler": assembler, "oracle": False}
         if mixed:
@@ -131,8 +131,8 @@ class StandardPipelineTests(unittest.TestCase):
         (directory / "Program.i").write_text(source, encoding="ascii")
         result = subprocess.run(
             [self.compiler, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic",
-             '-DARCHON_IR_PROGRAM_FILE="Program.i"', "-DARCHON_ISEL_NO_MAIN",
-             "-DARCHON_REGALLOC_NO_MAIN", "-I.", "IR.c", "Graphs.c", "Rewrite.c",
+             '-DARCHML_IR_PROGRAM_FILE="Program.i"', "-DARCHML_ISEL_NO_MAIN",
+             "-DARCHML_REGALLOC_NO_MAIN", "-I.", "IR.c", "Graphs.c", "Rewrite.c",
              "ISel.c", "Pipeline.c", "ISched.c", "Regalloc.c", "Emitter.c",
              "Driver.c", "-o", "driver"],
             cwd=directory, capture_output=True, text=True,
@@ -192,7 +192,7 @@ class StandardPipelineTests(unittest.TestCase):
     def test_pipeline_fixtures_run_individually_and_with_all_bundled_specs(self):
         cases = REGISTER_CASES.keys() | STACK_CASES.keys()
         self.assertLessEqual(cases, self.by_name.keys())
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-std-pipeline-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-std-pipeline-") as raw:
             for name in sorted(cases):
                 binary_by_mode = {}
                 for mixed in (False, True):
@@ -223,7 +223,7 @@ class StandardPipelineTests(unittest.TestCase):
 
     def test_unsupported_stack_arithmetic_is_not_emitted_as_executable(self):
         cases = {"Wasm32": "I32_ADD", "JVM": "IADD", "CIL": "ADD"}
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-stack-reject-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-stack-reject-") as raw:
             for name, opcode in cases.items():
                 with self.subTest(target=name):
                     directory = Path(raw) / name
@@ -247,7 +247,7 @@ class StandardPipelineTests(unittest.TestCase):
                     self.assertFalse((directory / "Program.archs").exists())
 
     def test_stack_profiles_reject_gas_and_generic_ssa(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-stack-profile-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-stack-profile-") as raw:
             for name in STACK_CASES:
                 with self.subTest(target=name):
                     directory = Path(raw) / f"{name}-gated"
@@ -264,7 +264,7 @@ class StandardPipelineTests(unittest.TestCase):
                     self.assertFalse((directory / "Program.archs").exists())
 
     def test_amd64_restart_checks_encoding_register_ranges(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-restart-range-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-restart-range-") as raw:
             directory = Path(raw) / "amd64"
             self.build(directory, *self.source("AMD64"), "AMD64")
             allocated = self.run_in(
@@ -287,7 +287,7 @@ class StandardPipelineTests(unittest.TestCase):
     def test_mixed_explicit_opcodes_keep_architecture_provenance(self):
         # Both profiles have ADD with identical widths/operands. Rejecting this
         # requires looking at the source opcode's architecture, not its name.
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-target-cross-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-target-cross-") as raw:
             for representation, source in MISPLACED.items():
                 with self.subTest(representation=representation):
                     directory = Path(raw) / representation
@@ -300,7 +300,7 @@ class StandardPipelineTests(unittest.TestCase):
                     self.assertFalse((directory / "Program.archs").exists())
 
     def test_selected_profile_does_not_borrow_the_riscv_m_extension(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-std-feature-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-std-feature-") as raw:
             directory = Path(raw) / "rv64i"
             self.build(directory, "anf", anf(64, "MUL"), "RISCV64", mixed=True)
             rejected = self.run_in(directory, "./driver", "--keep-artifacts")
@@ -312,7 +312,7 @@ class StandardPipelineTests(unittest.TestCase):
     def test_unsigned_word_constant_can_use_a_sign_extended_riscv_immediate(self):
         source = anf(32, "ADD", "IR_ARG_INT(IR_TYPE_I32, UINT32_C(0xffffffff));")
         source = source.replace("IR_TYPE_I32", "IR_TYPE_U32")
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-rv32-immediate-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-rv32-immediate-") as raw:
             directory = Path(raw) / "rv32i"
             self.build(directory, "anf", source, "RISCV32")
             completed = self.run_in(directory, "./driver")
@@ -349,7 +349,7 @@ IR_BLOCK_END();
 IR_FUNCTION_END();
 IR_PROGRAM_END();
 """
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-live-in-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-live-in-") as raw:
             directory = Path(raw) / "rv32i"
             self.build(directory, "anf", source, "RISCV32")
             completed = self.run_in(directory, "./driver")
@@ -375,7 +375,7 @@ IR_PROGRAM_END();
         objcopy = shutil.which("llvm-objcopy")
         if not llvm_mc or not objcopy:
             self.skipTest("requires LLVM MC and llvm-objcopy")
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archon-std-gas-") as raw:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="archml-std-gas-") as raw:
             for name in ("AArch64", "AMD64", "MIPS32", "RISCV32", "RISCV64", "RISCV64IM"):
                 with self.subTest(target=name):
                     directory = Path(raw) / name

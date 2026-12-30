@@ -10,10 +10,10 @@ import sys
 import tempfile
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen.native_target import resolve_native_target
+from archml import database
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen.native_target import resolve_native_target
 
 
 STDSPEC = Path(__file__).resolve().parents[1] / "stdspec"
@@ -78,7 +78,7 @@ class ABIFactsV2Tests(unittest.TestCase):
         for db in (self.arm, self.amd):
             with self.subTest(arch=db["architecture"]):
                 self.assertEqual(resolve_native_target(db)[ABI], db[ABI])
-        with self.assertRaisesRegex(ArchonError, "architecture is"):
+        with self.assertRaisesRegex(ArchMLError, "architecture is"):
             resolve_native_target(self.pdp)
         legacy = compile_file(STDSPEC / "riscv/rv64im.arch")
         text = database.dumps(legacy)
@@ -91,9 +91,9 @@ class ABIFactsV2Tests(unittest.TestCase):
         self.assertEqual(database.dumps(database.loads(text)), text)
 
     def assert_bad_db(self, db, message):
-        with self.assertRaisesRegex(ArchonError, message):
+        with self.assertRaisesRegex(ArchMLError, message):
             database.dumps(db)
-        with self.assertRaisesRegex(ArchonError, message):
+        with self.assertRaisesRegex(ArchMLError, message):
             database.loads(json.dumps(db))
 
     def test_rejects_bad_stack_locations_and_register_roles(self):
@@ -183,7 +183,7 @@ class ABIFactsV2Tests(unittest.TestCase):
                 ("[rdi, rsi, rdx, rcx, r8, r9]", "[rdi, gpr7]", r"duplicate register in .*args"),
             ):
                 path.write_text(source.replace(before, after), encoding="utf-8")
-                with self.subTest(after=after), self.assertRaisesRegex(ArchonError, message):
+                with self.subTest(after=after), self.assertRaisesRegex(ArchMLError, message):
                     compile_file(path)
             path.write_text(source.replace("result = rax;", "result = gpr0;")
                             .replace("register(rsp)", "register(gpr4)")
@@ -228,7 +228,7 @@ class ABIFactsV2Tests(unittest.TestCase):
             path = Path(root) / "arm.archdb"
             database.save(self.arm, path)
             result = subprocess.run(
-                [sys.executable, "-m", "archon", "inspect", str(path)],
+                [sys.executable, "-m", "archml", "inspect", str(path)],
                 cwd=STDSPEC.parent, check=True, text=True, capture_output=True, timeout=10,
             )
         self.assertIn("Scalar ABI facts: AAPCS64 (schema 2)", result.stdout)

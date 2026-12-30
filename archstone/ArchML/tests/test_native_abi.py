@@ -11,7 +11,7 @@ import unittest
 from native_test_support import write_native_abi
 
 ROOT = Path(__file__).resolve().parents[1]
-NATIVE = ROOT / "archon" / "irgen" / "native"
+NATIVE = ROOT / "archml" / "irgen" / "native"
 
 
 class NativeABITests(unittest.TestCase):
@@ -60,7 +60,7 @@ void an_store(ANOut *o, unsigned src, unsigned base, int disp)
 }
 
 void an_write(ANOut *o, const ANFrame *f, const ANHome *h,
-    ArchonValue v, unsigned src)
+    ArchMLValue v, unsigned src)
 {
     (void)o; (void)f; (void)h;
     assert(v == step);
@@ -69,7 +69,7 @@ void an_write(ANOut *o, const ANFrame *f, const ANHome *h,
 }
 
 void an_read(ANOut *o, const ANFrame *f, const ANHome *h,
-    ArchonValue v, unsigned dst)
+    ArchMLValue v, unsigned dst)
 {
     (void)o; (void)f; (void)h;
     if (argc > 8 && step < argc - 8) {
@@ -102,11 +102,11 @@ void an_emit(ANOut *o, ANOpcode opcode, unsigned rd, unsigned rs1, unsigned rs2,
 int main(void)
 {
     ANOut out = {0};
-    ANFrame frame = {.frame_size = 4096};
+    ANFrame frame = {.frame_size = 4096, .base_save = -1};
     ANHome homes[64] = {{0}};
-    ArchonMIRFunction fn = {0};
-    ArchonValue args[64];
-    ArchonMIRInst call = {.op = ARCHON_MIR_CALL, .symbol = "target", .args = args};
+    ArchMLMIRFunction fn = {0};
+    ArchMLValue args[64];
+    ArchMLMIRInst call = {.op = ARCHML_MIR_CALL, .symbol = "target", .args = args};
     unsigned i;
 
     assert(an_abi.stack_align == 16 && an_abi.return_address == 1);
@@ -126,7 +126,7 @@ int main(void)
             assert(home[i] == incoming[i]);
 
         call.arg_count = argc;
-        call.dst = ARCHON_MIR_NONE;
+        call.dst = ARCHML_MIR_NONE;
         step = 0;
         an_call(&out, &call, &frame, homes);
         assert(step == argc);

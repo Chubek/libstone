@@ -8,9 +8,9 @@ import tempfile
 import time
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import EXPECTED_REPRESENTATIONS, generate_ir
-from archon.irgen.macros import validate_stream
+from archml.compiler import compile_file
+from archml.irgen import EXPECTED_REPRESENTATIONS, generate_ir
+from archml.irgen.macros import validate_stream
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,40 +34,40 @@ IR_FUNCTION_END();
 IR_PROGRAM_END();
 """,
     "gated": """\
-ARCHON_IR_PROGRAM_BEGIN(1, "gated")
-ARCHON_IR_BLOCK(1, 0, "entry")
-ARCHON_IR_NODE(1, 1, ARCHON_IR_OP_PARAMETER, ARCHON_IR_TYPE_UINT, 32, UINT64_C(0x0))
-ARCHON_IR_NODE(2, 1, ARCHON_IR_OP_PARAMETER, ARCHON_IR_TYPE_UINT, 32, UINT64_C(0x1))
-ARCHON_IR_NODE(3, 1, ARCHON_IR_OP_RISCV32_ADD, ARCHON_IR_TYPE_UINT, 32, UINT64_C(0x0))
-ARCHON_IR_INPUT(3, 1, 0)
-ARCHON_IR_INPUT(3, 2, 0)
-ARCHON_IR_PROGRAM_END()
+ARCHML_IR_PROGRAM_BEGIN(1, "gated")
+ARCHML_IR_BLOCK(1, 0, "entry")
+ARCHML_IR_NODE(1, 1, ARCHML_IR_OP_PARAMETER, ARCHML_IR_TYPE_UINT, 32, UINT64_C(0x0))
+ARCHML_IR_NODE(2, 1, ARCHML_IR_OP_PARAMETER, ARCHML_IR_TYPE_UINT, 32, UINT64_C(0x1))
+ARCHML_IR_NODE(3, 1, ARCHML_IR_OP_RISCV32_ADD, ARCHML_IR_TYPE_UINT, 32, UINT64_C(0x0))
+ARCHML_IR_INPUT(3, 1, 0)
+ARCHML_IR_INPUT(3, 2, 0)
+ARCHML_IR_PROGRAM_END()
 """,
     "memory-ssa": """\
-ARCHON_IR_DECLARE_BLOCK(0, "entry");
-ARCHON_IR_ENTRY(0);
-ARCHON_IR_BLOCK(0);
-ARCHON_IR_PARAMETER(0, IR_TYPE_UINT, 32, "x");
-ARCHON_IR_PARAMETER(1, IR_TYPE_UINT, 32, "y");
+ARCHML_IR_DECLARE_BLOCK(0, "entry");
+ARCHML_IR_ENTRY(0);
+ARCHML_IR_BLOCK(0);
+ARCHML_IR_PARAMETER(0, IR_TYPE_UINT, 32, "x");
+ARCHML_IR_PARAMETER(1, IR_TYPE_UINT, 32, "y");
 {
     const IR_value_id values[2] = {0, 1};
-    ARCHON_IR_TARGET(
-        2, IR_NO_VALUE, ARCHON_IR_OP_RISCV32_ADD,
+    ARCHML_IR_TARGET(
+        2, IR_NO_VALUE, ARCHML_IR_OP_RISCV32_ADD,
         IR_TYPE_BITS, 32, IR_NO_VALUE, 2, values);
 }
-ARCHON_IR_RETURN(2, IR_NO_VALUE);
+ARCHML_IR_RETURN(2, IR_NO_VALUE);
 """,
     "sea-of-nodes": """\
-ARCHON_IR_PROGRAM_BEGIN(1u, 2u, 1u)
-ARCHON_IR_NODE(
-    0u, ARCHON_IR_NODE_CONSTANT, 0u, ARCHON_IR_FLAG_PURE,
-    ARCHON_IR_NODE_NONE, UINT64_C(1), 0u)
-ARCHON_IR_NODE(
-    1u, ARCHON_IR_NODE_GENERIC, ARCHON_IR_OP_RISCV32_LUI,
-    ARCHON_IR_FLAG_PURE, ARCHON_IR_NODE_NONE, UINT64_C(0), 1u)
-ARCHON_IR_INPUT(1u, 0u, ARCHON_IR_INPUT_DATA, 0u)
-ARCHON_IR_ROOT(1u)
-ARCHON_IR_PROGRAM_END()
+ARCHML_IR_PROGRAM_BEGIN(1u, 2u, 1u)
+ARCHML_IR_NODE(
+    0u, ARCHML_IR_NODE_CONSTANT, 0u, ARCHML_IR_FLAG_PURE,
+    ARCHML_IR_NODE_NONE, UINT64_C(1), 0u)
+ARCHML_IR_NODE(
+    1u, ARCHML_IR_NODE_GENERIC, ARCHML_IR_OP_RISCV32_LUI,
+    ARCHML_IR_FLAG_PURE, ARCHML_IR_NODE_NONE, UINT64_C(0), 1u)
+ARCHML_IR_INPUT(1u, 0u, ARCHML_IR_INPUT_DATA, 0u)
+ARCHML_IR_ROOT(1u)
+ARCHML_IR_PROGRAM_END()
 """,
     "typed-tac": """\
 IR_PROGRAM_BEGIN(1, 3, 4)
@@ -90,9 +90,9 @@ PROGRAM_RETURN(2u);
 """,
     "cps": """\
 CPS_PROGRAM_BEGIN(1)
-CPS_TYPE(1, ARCHON_CPS_TYPE_BITS, 32, 0)
-CPS_TYPE(2, ARCHON_CPS_TYPE_EFFECT, 0, 0)
-CPS_TYPE(3, ARCHON_CPS_TYPE_CONTROL, 0, 0)
+CPS_TYPE(1, ARCHML_CPS_TYPE_BITS, 32, 0)
+CPS_TYPE(2, ARCHML_CPS_TYPE_EFFECT, 0, 0)
+CPS_TYPE(3, ARCHML_CPS_TYPE_CONTROL, 0, 0)
 CPS_SIGNATURE_BEGIN(1, 1, 2, 3)
 CPS_SIGNATURE_PARAMETER(1)
 CPS_SIGNATURE_PARAMETER(2)
@@ -104,7 +104,7 @@ CPS_PARAMETER(1, 1, 1)
 CPS_PARAMETER(2, 1, 2)
 CPS_PARAMETER(3, 1, 3)
 CPS_NODE_BEGIN(
-    1, 0, 1, ARCHON_CPS_OP_RETURN, 0, 0, 0, 0, 0, 2, 2, 3, 3)
+    1, 0, 1, ARCHML_CPS_OP_RETURN, 0, 0, 0, 0, 0, 2, 2, 3, 3)
 CPS_NODE_OPERAND(1)
 CPS_NODE_END()
 CPS_PROGRAM_END()
@@ -175,9 +175,9 @@ class UniversalPipelineTests(unittest.TestCase):
                 "-Wextra",
                 "-Werror",
                 "-pedantic",
-                '-DARCHON_IR_PROGRAM_FILE="Program.i"',
-                "-DARCHON_ISEL_NO_MAIN",
-                "-DARCHON_REGALLOC_NO_MAIN",
+                '-DARCHML_IR_PROGRAM_FILE="Program.i"',
+                "-DARCHML_ISEL_NO_MAIN",
+                "-DARCHML_REGALLOC_NO_MAIN",
                 "-I.",
                 *sources,
                 "-o",
@@ -215,9 +215,9 @@ static int emit(
 }
 
 int main(void) {
-    if (emit("CanonicalProgram.i", archon_pipeline_emit_program) != 0)
+    if (emit("CanonicalProgram.i", archml_pipeline_emit_program) != 0)
         return 1;
-    if (emit("API-MIR.i", archon_pipeline_emit_mir) != 0) {
+    if (emit("API-MIR.i", archml_pipeline_emit_mir) != 0) {
         (void)remove("CanonicalProgram.i");
         return 1;
     }
@@ -236,9 +236,9 @@ int main(void) {
                 "-Wextra",
                 "-Werror",
                 "-pedantic",
-                '-DARCHON_IR_PROGRAM_FILE="Program.i"',
-                "-DARCHON_ISEL_NO_MAIN",
-                "-DARCHON_REGALLOC_NO_MAIN",
+                '-DARCHML_IR_PROGRAM_FILE="Program.i"',
+                "-DARCHML_ISEL_NO_MAIN",
+                "-DARCHML_REGALLOC_NO_MAIN",
                 "-I.",
                 "IR.c",
                 "Graphs.c",
@@ -265,7 +265,7 @@ int main(void) {
         self.assertNotIn("Oracle.c", disabled)
         for name in ("Pipeline.c", "Pipeline.h", "Rewrite.c", "Scheduler.c"):
             self.assertNotIn('"Oracle.h"', disabled[name])
-            self.assertNotIn("archon_oracle_", disabled[name])
+            self.assertNotIn("archml_oracle_", disabled[name])
             self.assertNotIn("@ORACLE_", disabled[name])
 
         enabled = generate_ir("anf", [self.database])
@@ -281,11 +281,11 @@ int main(void) {
             ("RegMap.i", "REGALLOC"),
         ):
             self.assertIn(
-                f'"{artifact}", ARCHON_ORACLE_STAGE_{stage}',
+                f'"{artifact}", ARCHML_ORACLE_STAGE_{stage}',
                 pipeline_source,
             )
         self.assertIn(
-            "archon_isel_select_operation_with_annotations",
+            "archml_isel_select_operation_with_annotations",
             pipeline_source,
         )
         self.assertIn(
@@ -293,7 +293,7 @@ int main(void) {
         )
 
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-oracle-disabled-"
+            dir="/tmp/opencode", prefix="archml-oracle-disabled-"
         ) as raw:
             directory = Path(raw)
             self.write_files(directory, disabled)
@@ -320,7 +320,7 @@ int main(void) {
     def test_linked_pipeline_consumes_typed_sidecars_at_each_boundary(self):
         generated = generate_ir("anf", [self.database])
         pattern = re.search(
-            r'ARCHON_ISEL_PATTERN\("RISCV32", ([0-9]+)u, '
+            r'ARCHML_ISEL_PATTERN\("RISCV32", ([0-9]+)u, '
             r'"ADDI", "add"',
             generated["ISelPattern_RISCV32.i"],
         )
@@ -332,23 +332,23 @@ int main(void) {
 #include <string.h>
 
 int main(int argc, char **argv) {
-    ArchonPipelineOptions options;
+    ArchMLPipelineOptions options;
     memset(&options, 0, sizeof options);
-    options.rewrite = ARCHON_PIPELINE_REWRITE_CONVENTIONAL;
+    options.rewrite = ARCHML_PIPELINE_REWRITE_CONVENTIONAL;
     options.diagnostics = stderr;
     if (argc != 2)
         return 2;
     if (strcmp(argv[1], "rewrite") == 0)
-        options.stop_after = ARCHON_PIPELINE_REWRITE;
+        options.stop_after = ARCHML_PIPELINE_REWRITE;
     else if (strcmp(argv[1], "isel") == 0)
-        options.stop_after = ARCHON_PIPELINE_ISEL;
+        options.stop_after = ARCHML_PIPELINE_ISEL;
     else if (strcmp(argv[1], "isched") == 0)
-        options.stop_after = ARCHON_PIPELINE_ISCHED;
+        options.stop_after = ARCHML_PIPELINE_ISCHED;
     else if (strcmp(argv[1], "regalloc") == 0)
-        options.stop_after = ARCHON_PIPELINE_REGALLOC;
+        options.stop_after = ARCHML_PIPELINE_REGALLOC;
     else
         return 2;
-    return archon_pipeline_run(&options);
+    return archml_pipeline_run(&options);
 }
 '''
         sources = (
@@ -364,7 +364,7 @@ int main(int argc, char **argv) {
             "SidecarDriver.c",
         )
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-linked-sidecars-"
+            dir="/tmp/opencode", prefix="archml-linked-sidecars-"
         ) as raw:
             directory = Path(raw)
             self.write_files(directory, generated)
@@ -384,9 +384,9 @@ int main(int argc, char **argv) {
                         "-Wextra",
                         "-Werror",
                         "-pedantic",
-                        '-DARCHON_IR_PROGRAM_FILE="Program.i"',
-                        "-DARCHON_ISEL_NO_MAIN",
-                        "-DARCHON_REGALLOC_NO_MAIN",
+                        '-DARCHML_IR_PROGRAM_FILE="Program.i"',
+                        "-DARCHML_ISEL_NO_MAIN",
+                        "-DARCHML_REGALLOC_NO_MAIN",
                         "-I.",
                         *sources,
                         "-o",
@@ -397,11 +397,11 @@ int main(int argc, char **argv) {
                 )
 
                 rewrite_sidecar = """\
-ARCHON_ORACLE_BEGIN(1, 1)
-ARCHON_ORACLE_STRING("rewrite.engine", "egraph")
-ARCHON_ORACLE_U64("rewrite.max_iterations", UINT64_C(2))
-ARCHON_ORACLE_STRING("proof", "untrusted-and-ignored")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 1)
+ARCHML_ORACLE_STRING("rewrite.engine", "egraph")
+ARCHML_ORACLE_U64("rewrite.max_iterations", UINT64_C(2))
+ARCHML_ORACLE_STRING("proof", "untrusted-and-ignored")
+ARCHML_ORACLE_END()
 """
                 (directory / "Rewritten.oracle.i").write_text(
                     rewrite_sidecar, encoding="ascii"
@@ -421,7 +421,7 @@ ARCHON_ORACLE_END()
                 ).read_text(encoding="ascii")
                 self.assertIn('"egraph"', rewrite_output)
                 self.assertIn(
-                    "ARCHON_EQUIVALENCE_UNKNOWN", rewrite_output
+                    "ARCHML_EQUIVALENCE_UNKNOWN", rewrite_output
                 )
                 self.assertEqual(
                     (directory / "Rewritten.oracle.i").read_text(
@@ -433,9 +433,9 @@ ARCHON_ORACLE_END()
 
                 (directory / "MIR.oracle.i").write_text(
                     f"""\
-ARCHON_ORACLE_BEGIN(1, 3)
-ARCHON_ORACLE_BOOL("isel.pattern.{addi_pattern}.deny", 1)
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 3)
+ARCHML_ORACLE_BOOL("isel.pattern.{addi_pattern}.deny", 1)
+ARCHML_ORACLE_END()
 """,
                     encoding="ascii",
                 )
@@ -457,9 +457,9 @@ ARCHON_ORACLE_END()
 
                 (directory / "InstrMap.oracle.i").write_text(
                     """\
-ARCHON_ORACLE_BEGIN(1, 4)
-ARCHON_ORACLE_STRING("isched.operation.0.priority", "bad")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 4)
+ARCHML_ORACLE_STRING("isched.operation.0.priority", "bad")
+ARCHML_ORACLE_END()
 """,
                     encoding="ascii",
                 )
@@ -479,9 +479,9 @@ ARCHON_ORACLE_END()
 
                 (directory / "RegMap.oracle.i").write_text(
                     """\
-ARCHON_ORACLE_BEGIN(1, 5)
-ARCHON_ORACLE_STRING("regalloc.spill_cost.1", "bad")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 5)
+ARCHML_ORACLE_STRING("regalloc.spill_cost.1", "bad")
+ARCHML_ORACLE_END()
 """,
                     encoding="ascii",
                 )
@@ -511,19 +511,19 @@ ARCHON_ORACLE_END()
 #include <string.h>
 
 int main(int argc, char **argv) {
-    ArchonOracleOptions oracle;
-    ArchonPipelineOptions options;
+    ArchMLOracleOptions oracle;
+    ArchMLPipelineOptions options;
     if (argc != 2)
         return 2;
-    archon_oracle_options_init(&oracle);
+    archml_oracle_options_init(&oracle);
     oracle.socket_path = argv[1];
     oracle.annotation_path = "Shared.oracle.i";
     memset(&options, 0, sizeof options);
-    options.stop_after = ARCHON_PIPELINE_REGALLOC;
-    options.rewrite = ARCHON_PIPELINE_REWRITE_CONVENTIONAL;
+    options.stop_after = ARCHML_PIPELINE_REGALLOC;
+    options.rewrite = ARCHML_PIPELINE_REWRITE_CONVENTIONAL;
     options.diagnostics = stderr;
     options.oracle = &oracle;
-    return archon_pipeline_run(&options);
+    return archml_pipeline_run(&options);
 }
 '''
         worker = r'''#include "Oracle.h"
@@ -536,46 +536,46 @@ typedef struct WorkerContext {
     int transform;
 } WorkerContext;
 
-static ArchonOracleStatus advise(
-        const ArchonOracleWorkerRequest *request,
-        ArchonOracleWorkerResponse *response,
+static ArchMLOracleStatus advise(
+        const ArchMLOracleWorkerRequest *request,
+        ArchMLOracleWorkerResponse *response,
         void *opaque,
-        ArchonOracleDiagnostic *diagnostic) {
-    static const ArchonOracleStage stages[] = {
-        ARCHON_ORACLE_STAGE_REWRITE,
-        ARCHON_ORACLE_STAGE_SCHEDULE,
-        ARCHON_ORACLE_STAGE_ISEL,
-        ARCHON_ORACLE_STAGE_ISCHED,
-        ARCHON_ORACLE_STAGE_ISCHED,
-        ARCHON_ORACLE_STAGE_REGALLOC
+        ArchMLOracleDiagnostic *diagnostic) {
+    static const ArchMLOracleStage stages[] = {
+        ARCHML_ORACLE_STAGE_REWRITE,
+        ARCHML_ORACLE_STAGE_SCHEDULE,
+        ARCHML_ORACLE_STAGE_ISEL,
+        ARCHML_ORACLE_STAGE_ISCHED,
+        ARCHML_ORACLE_STAGE_ISCHED,
+        ARCHML_ORACLE_STAGE_REGALLOC
     };
     static const char *const paths[] = {
         "Rewritten.i", "MIR.i", "MIR.i", "InstrMap.i",
         "Scheduled.i", "RegMap.i"
     };
     WorkerContext *context = (WorkerContext *)opaque;
-    ArchonOracleStatus status = ARCHON_ORACLE_STATUS_OK;
+    ArchMLOracleStatus status = ARCHML_ORACLE_STATUS_OK;
     if (request == NULL || response == NULL || context == NULL ||
             context->index >= sizeof stages / sizeof stages[0] ||
             request->stage != stages[context->index] ||
             strcmp(request->artifact_path, paths[context->index]) != 0) {
-        archon_oracle_diagnostic_set(
-            diagnostic, ARCHON_ORACLE_STATUS_INVALID_ARGUMENT, 0,
+        archml_oracle_diagnostic_set(
+            diagnostic, ARCHML_ORACLE_STATUS_INVALID_ARGUMENT, 0,
             "unexpected linked-pipeline Oracle boundary");
-        return ARCHON_ORACLE_STATUS_INVALID_ARGUMENT;
+        return ARCHML_ORACLE_STATUS_INVALID_ARGUMENT;
     }
     response->artifact_size = request->artifact_size;
     response->artifact_changed = 0;
     if (context->transform) {
         if (request->artifact_size == 0u)
-            return ARCHON_ORACLE_STATUS_INVALID_ARGUMENT;
+            return ARCHML_ORACLE_STATUS_INVALID_ARGUMENT;
         request->artifact_data[0] ^= 1u;
         response->artifact_changed = 1;
-    } else if (request->stage == ARCHON_ORACLE_STAGE_REWRITE) {
-        status = archon_oracle_response_add_string(
+    } else if (request->stage == ARCHML_ORACLE_STAGE_REWRITE) {
+        status = archml_oracle_response_add_string(
             response, "rewrite.engine", "egraph");
-    } else if (request->stage == ARCHON_ORACLE_STAGE_REGALLOC) {
-        status = archon_oracle_response_add_string(
+    } else if (request->stage == ARCHML_ORACLE_STAGE_REGALLOC) {
+        status = archml_oracle_response_add_string(
             response, "regalloc.spill_cost.1", "wrong-type");
     }
     ++context->index;
@@ -583,9 +583,9 @@ static ArchonOracleStatus advise(
 }
 
 int main(int argc, char **argv) {
-    ArchonOracleServer server;
-    ArchonOracleDiagnostic diagnostic;
-    ArchonOracleStatus status;
+    ArchMLOracleServer server;
+    ArchMLOracleDiagnostic diagnostic;
+    ArchMLOracleStatus status;
     WorkerContext context;
     size_t request, request_count;
     if (argc != 2 && argc != 3)
@@ -593,32 +593,32 @@ int main(int argc, char **argv) {
     memset(&context, 0, sizeof context);
     context.transform = argc == 3;
     request_count = context.transform ? 1u : 6u;
-    archon_oracle_server_init(&server);
-    archon_oracle_diagnostic_init(&diagnostic);
-    status = archon_oracle_server_open(
+    archml_oracle_server_init(&server);
+    archml_oracle_diagnostic_init(&diagnostic);
+    status = archml_oracle_server_open(
         &server, argv[1], 1u, 0u, &diagnostic);
-    if (status != ARCHON_ORACLE_STATUS_OK)
+    if (status != ARCHML_ORACLE_STATUS_OK)
         goto failed;
     for (request = 0u; request < request_count; ++request) {
-        status = archon_oracle_server_serve_once(
+        status = archml_oracle_server_serve_once(
             &server, advise, &context, &diagnostic);
-        if (status != ARCHON_ORACLE_STATUS_OK)
+        if (status != ARCHML_ORACLE_STATUS_OK)
             goto failed;
     }
-    archon_oracle_server_dispose(&server);
+    archml_oracle_server_dispose(&server);
     return context.index == request_count ? 0 : 1;
 
 failed:
     (void)fprintf(
         stderr, "%s: %s\n",
-        archon_oracle_status_string(status), diagnostic.message);
-    archon_oracle_server_dispose(&server);
+        archml_oracle_status_string(status), diagnostic.message);
+    archml_oracle_server_dispose(&server);
     return 1;
 }
 '''
         compiler = self.compilers[0]
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-linked-worker-"
+            dir="/tmp/opencode", prefix="archml-linked-worker-"
         ) as raw:
             directory = Path(raw)
             self.write_files(directory, generated)
@@ -655,9 +655,9 @@ failed:
                 [
                     compiler,
                     *common_flags,
-                    '-DARCHON_IR_PROGRAM_FILE="Program.i"',
-                    "-DARCHON_ISEL_NO_MAIN",
-                    "-DARCHON_REGALLOC_NO_MAIN",
+                    '-DARCHML_IR_PROGRAM_FILE="Program.i"',
+                    "-DARCHML_ISEL_NO_MAIN",
+                    "-DARCHML_REGALLOC_NO_MAIN",
                     "IR.c",
                     "Graphs.c",
                     "Oracle.c",
@@ -718,16 +718,16 @@ failed:
             )
             self.assertIn('"egraph"', rewritten)
             self.assertIn(
-                "ARCHON_EQUIVALENCE_UNKNOWN", rewritten
+                "ARCHML_EQUIVALENCE_UNKNOWN", rewritten
             )
             shared_sidecar = (directory / "Shared.oracle.i").read_text(
                 encoding="ascii"
             )
-            self.assertIn("ARCHON_ORACLE_BEGIN(1, 4)", shared_sidecar)
+            self.assertIn("ARCHML_ORACLE_BEGIN(1, 4)", shared_sidecar)
             regmap_sidecar = (
                 directory / "RegMap.oracle.i"
             ).read_text(encoding="ascii")
-            self.assertIn("ARCHON_ORACLE_BEGIN(1, 5)", regmap_sidecar)
+            self.assertIn("ARCHML_ORACLE_BEGIN(1, 5)", regmap_sidecar)
 
             transformed_socket = directory / "transform.sock"
             transform_worker = subprocess.Popen(
@@ -809,7 +809,7 @@ failed:
             ("Regallocated.i", "regallocated"),
         )
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-all-pipelines-"
+            dir="/tmp/opencode", prefix="archml-all-pipelines-"
         ) as raw:
             base = Path(raw)
             for representation in EXPECTED_REPRESENTATIONS:
@@ -827,7 +827,7 @@ failed:
                     )
                     self.assertIn("Pipeline.c", generated)
                     self.assertNotIn(
-                        "ARCHON_DRIVER_ANF_PIPELINE",
+                        "ARCHML_DRIVER_ANF_PIPELINE",
                         generated["Driver.c"],
                     )
                     native_program = (directory / "Program.i").read_bytes()
@@ -948,10 +948,10 @@ int main(void) { return 0; }
                             encoding="ascii"
                         )
                         self.assertIn(
-                            "ARCHON_EQUIVALENCE_UNKNOWN", rewritten
+                            "ARCHML_EQUIVALENCE_UNKNOWN", rewritten
                         )
                         self.assertIn(
-                            "ARCHON_REWRITE_ENGINE_STATS", rewritten
+                            "ARCHML_REWRITE_ENGINE_STATS", rewritten
                         )
                         current = tuple(
                             (directory / name).read_bytes()
@@ -988,7 +988,7 @@ IR_FUNCTION_END();
 IR_PROGRAM_END();
 """
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-cfg-rejection-"
+            dir="/tmp/opencode", prefix="archml-cfg-rejection-"
         ) as raw:
             directory = Path(raw)
             self.write_files(
@@ -1041,10 +1041,10 @@ static int rejects(
 
 int main(void) {
     return !(rejects(
-                 archon_pipeline_emit_program,
+                 archml_pipeline_emit_program,
                  "canonical Program CFG lowering is unavailable") &&
              rejects(
-                 archon_pipeline_emit_mir,
+                 archml_pipeline_emit_mir,
                  "canonical MIR CFG lowering is unavailable"));
 }
 """,
@@ -1060,9 +1060,9 @@ int main(void) {
                     "-Wextra",
                     "-Werror",
                     "-pedantic",
-                    '-DARCHON_IR_PROGRAM_FILE="Program.i"',
-                    "-DARCHON_ISEL_NO_MAIN",
-                    "-DARCHON_REGALLOC_NO_MAIN",
+                    '-DARCHML_IR_PROGRAM_FILE="Program.i"',
+                    "-DARCHML_ISEL_NO_MAIN",
+                    "-DARCHML_REGALLOC_NO_MAIN",
                     "-I.",
                     "IR.c",
                     "Graphs.c",
@@ -1088,7 +1088,7 @@ IR_PROGRAM_BEGIN("abi-barrier");
 IR_FUNCTION_BEGIN(main, "main", IR_TYPE_I32);
 IR_PARAM(value, "value", IR_TYPE_I32);
 IR_BLOCK_BEGIN(entry, "entry");
-IR_CALL_BEGIN(result, IR_TYPE_I32, main, ARCHON_IR_EFFECT_CALL);
+IR_CALL_BEGIN(result, IR_TYPE_I32, main, ARCHML_IR_EFFECT_CALL);
 IR_ARG_VALUE(value);
 IR_CALL_END();
 IR_RETURN(result);
@@ -1097,7 +1097,7 @@ IR_FUNCTION_END();
 IR_PROGRAM_END();
 """
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-abi-barrier-"
+            dir="/tmp/opencode", prefix="archml-abi-barrier-"
         ) as raw:
             directory = Path(raw)
             self.write_files(
@@ -1170,7 +1170,7 @@ IR_PROGRAM_END();
         )
 
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-spill-barrier-"
+            dir="/tmp/opencode", prefix="archml-spill-barrier-"
         ) as raw:
             directory = Path(raw)
             self.write_files(
@@ -1207,19 +1207,19 @@ IR_PROGRAM_END();
 
     def test_tied_target_operands_require_explicit_lowering(self):
         program = """\
-ARCHON_IR_PROGRAM_BEGIN(1, "gated")
-ARCHON_IR_BLOCK(1, 0, "entry")
-ARCHON_IR_NODE(
-    1, 1, ARCHON_IR_OP_PARAMETER,
-    ARCHON_IR_TYPE_UINT, 16, UINT64_C(0))
-ARCHON_IR_NODE(
-    2, 1, ARCHON_IR_OP_PDP11_ADC,
-    ARCHON_IR_TYPE_UINT, 16, UINT64_C(0))
-ARCHON_IR_INPUT(2, 1, 0)
-ARCHON_IR_PROGRAM_END()
+ARCHML_IR_PROGRAM_BEGIN(1, "gated")
+ARCHML_IR_BLOCK(1, 0, "entry")
+ARCHML_IR_NODE(
+    1, 1, ARCHML_IR_OP_PARAMETER,
+    ARCHML_IR_TYPE_UINT, 16, UINT64_C(0))
+ARCHML_IR_NODE(
+    2, 1, ARCHML_IR_OP_PDP11_ADC,
+    ARCHML_IR_TYPE_UINT, 16, UINT64_C(0))
+ARCHML_IR_INPUT(2, 1, 0)
+ARCHML_IR_PROGRAM_END()
 """
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-tied-barrier-"
+            dir="/tmp/opencode", prefix="archml-tied-barrier-"
         ) as raw:
             directory = Path(raw)
             self.write_files(

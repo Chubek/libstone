@@ -9,9 +9,9 @@ import tempfile
 import time
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import (
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import (
     anf,
     emitter,
     graphs,
@@ -23,7 +23,7 @@ from archon.irgen import (
     rewrite,
     scheduler,
 )
-from archon.irgen import supercombinators
+from archml.irgen import supercombinators
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -151,7 +151,7 @@ int main(void) {
                 "test",
                 "IR.c",
                 "main.c",
-                defines=('ARCHON_IR_PROGRAM_FILE="Program.i"',),
+                defines=('ARCHML_IR_PROGRAM_FILE="Program.i"',),
             )
             subprocess.run([str(root / "test")], cwd=root, check=True)
             (root / "standalone.c").write_text(
@@ -215,13 +215,13 @@ int main(void) {
                 "Emitter.c",
                 "Driver.c",
                 defines=(
-                    'ARCHON_IR_PROGRAM_FILE="Program.i"',
-                    "ARCHON_ISEL_NO_MAIN",
-                    "ARCHON_REGALLOC_NO_MAIN",
+                    'ARCHML_IR_PROGRAM_FILE="Program.i"',
+                    "ARCHML_ISEL_NO_MAIN",
+                    "ARCHML_REGALLOC_NO_MAIN",
                 ),
             )
             self.assertNotIn(
-                "ARCHON_DRIVER_ANF_PIPELINE",
+                "ARCHML_DRIVER_ANF_PIPELINE",
                 (root / "Driver.c").read_text(encoding="ascii"),
             )
 
@@ -261,15 +261,15 @@ int main(void) {
                 check=True,
             )
             assembly = (root / "Program.s").read_text(encoding="ascii")
-            self.assertIn(".Larchon_0:", assembly)
+            self.assertIn(".Larchml_0:", assembly)
             self.assertIn("addi x2, x1, 5", assembly)
             self.assertIn("add x1, x2, x2", assembly)
             self.assertIn(
-                'ARCHON_SELECTED_OP(0, "ADDI"',
+                'ARCHML_SELECTED_OP(0, "ADDI"',
                 (root / "Selected.i").read_text(encoding="ascii"),
             )
             self.assertIn(
-                'ARCHON_SELECTED_OP(1, "ADD"',
+                'ARCHML_SELECTED_OP(1, "ADD"',
                 (root / "Selected.i").read_text(encoding="ascii"),
             )
             first_allocation = (root / "Regallocated.i").read_bytes()
@@ -328,7 +328,7 @@ int main(void) {
                 "options": {"oracle": False},
             }),
         )
-        with self.assertRaisesRegex(ArchonError, "exactly one"):
+        with self.assertRaisesRegex(ArchMLError, "exactly one"):
             emitter.emit({"databases": []})
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -439,7 +439,7 @@ int main(int argc, char **argv) {
                 """\
 /* A canonical allocator record can contain nested macro arguments.
  * The runtime emitter ignores allocation facts and consumes the section. */
-ARCHON_REGALLOCATED_BEGIN(UINT64_C(1), ARCHON_LOCATION(1, 2))
+ARCHML_REGALLOCATED_BEGIN(UINT64_C(1), ARCHML_LOCATION(1, 2))
 REGALLOC_EMISSION_BEGIN(1) // one selected instruction
 REGALLOC_LABEL(9)
 REGALLOC_INSTRUCTION_BEGIN("ADDI", 3)
@@ -457,8 +457,8 @@ REGALLOC_EMISSION_END()
                 check=True,
             )
             assembly = (root / "good.s").read_text(encoding="ascii")
-            self.assertIn(".Larchon_9:", assembly)
-            self.assertIn("addi x1, x2, .Larchon_9", assembly)
+            self.assertIn(".Larchml_9:", assembly)
+            self.assertIn("addi x1, x2, .Larchml_9", assembly)
 
             (root / "range.i").write_text(
                 """\
@@ -551,14 +551,14 @@ REGALLOC_EMISSION_END()
 #include <string.h>
 
 int main(int argc, char **argv) {
-    ArchonOracleOptions oracle;
+    ArchMLOracleOptions oracle;
     Emitter_Options options;
     Emitter_Diagnostic diagnostic;
     Emitter_Status status;
     if (argc != 5)
         return 2;
-    archon_oracle_options_init(&oracle);
-    oracle.socket_path = getenv("ARCHON_ORACLE_SOCKET");
+    archml_oracle_options_init(&oracle);
+    oracle.socket_path = getenv("ARCHML_ORACLE_SOCKET");
     memset(&options, 0, sizeof options);
     options.dialect = EMITTER_DIALECT_GAS;
     options.input_path = argv[1];
@@ -599,11 +599,11 @@ REGALLOC_EMISSION_END()
             )
             (root / "good.oracle.i").write_text(
                 """\
-ARCHON_ORACLE_BEGIN(1, 6)
-ARCHON_ORACLE_STRING("emitter.comment", "reviewed ticket 7")
-ARCHON_ORACLE_STRING("emitter.dialect", "sandstone")
-ARCHON_ORACLE_STRING("emitter.raw_assembly", ".byte 255")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 6)
+ARCHML_ORACLE_STRING("emitter.comment", "reviewed ticket 7")
+ARCHML_ORACLE_STRING("emitter.dialect", "sandstone")
+ARCHML_ORACLE_STRING("emitter.raw_assembly", ".byte 255")
+ARCHML_ORACLE_END()
 """,
                 encoding="ascii",
             )
@@ -633,10 +633,10 @@ REGALLOC_EMISSION_END()
             )
             (root / "bad.oracle.i").write_text(
                 """\
-ARCHON_ORACLE_BEGIN(1, 6)
-ARCHON_ORACLE_STRING("emitter.diagnostic", "review ticket 9")
-ARCHON_ORACLE_STRING("emitter.raw_assembly", "bypass validation")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 6)
+ARCHML_ORACLE_STRING("emitter.diagnostic", "review ticket 9")
+ARCHML_ORACLE_STRING("emitter.raw_assembly", "bypass validation")
+ARCHML_ORACLE_END()
 """,
                 encoding="ascii",
             )
@@ -655,9 +655,9 @@ ARCHON_ORACLE_END()
 
             (root / "bad.oracle.i").write_text(
                 """\
-ARCHON_ORACLE_BEGIN(1, 6)
-ARCHON_ORACLE_STRING("emitter.dialect", "raw-assembly")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 6)
+ARCHML_ORACLE_STRING("emitter.dialect", "raw-assembly")
+ARCHML_ORACLE_END()
 """,
                 encoding="ascii",
             )
@@ -675,7 +675,7 @@ ARCHON_ORACLE_END()
             self.assertFalse((root / "illegal.s").exists())
 
             (root / "bad.oracle.i").write_text(
-                "ARCHON_ORACLE_BEGIN(1, 6) trailing\n",
+                "ARCHML_ORACLE_BEGIN(1, 6) trailing\n",
                 encoding="ascii",
             )
             subprocess.run(
@@ -696,38 +696,38 @@ ARCHON_ORACLE_END()
 #include "Oracle.h"
 #include <string.h>
 
-static ArchonOracleStatus transform(
-        const ArchonOracleWorkerRequest *request,
-        ArchonOracleWorkerResponse *response,
+static ArchMLOracleStatus transform(
+        const ArchMLOracleWorkerRequest *request,
+        ArchMLOracleWorkerResponse *response,
         void *user_data,
-        ArchonOracleDiagnostic *diagnostic) {
+        ArchMLOracleDiagnostic *diagnostic) {
     static const char replacement[] = "NOT_A_REGALLOC_RECORD()\\n";
     (void)user_data;
     (void)diagnostic;
     if (request->artifact_capacity < sizeof replacement - 1u)
-        return ARCHON_ORACLE_STATUS_LIMIT_EXCEEDED;
+        return ARCHML_ORACLE_STATUS_LIMIT_EXCEEDED;
     memcpy(request->artifact_data, replacement, sizeof replacement - 1u);
     response->artifact_size = sizeof replacement - 1u;
     response->artifact_changed = 1;
-    return archon_oracle_response_add_string(
+    return archml_oracle_response_add_string(
         response, "emitter.raw_assembly", ".byte 255");
 }
 
 int main(int argc, char **argv) {
-    ArchonOracleServer server;
-    ArchonOracleDiagnostic diagnostic;
-    ArchonOracleStatus status;
+    ArchMLOracleServer server;
+    ArchMLOracleDiagnostic diagnostic;
+    ArchMLOracleStatus status;
     if (argc != 2)
         return 2;
-    archon_oracle_server_init(&server);
-    archon_oracle_diagnostic_init(&diagnostic);
-    status = archon_oracle_server_open(
+    archml_oracle_server_init(&server);
+    archml_oracle_diagnostic_init(&diagnostic);
+    status = archml_oracle_server_open(
         &server, argv[1], 1u, 5000u, &diagnostic);
-    if (status == ARCHON_ORACLE_STATUS_OK)
-        status = archon_oracle_server_serve_once(
+    if (status == ARCHML_ORACLE_STATUS_OK)
+        status = archml_oracle_server_serve_once(
             &server, transform, NULL, &diagnostic);
-    archon_oracle_server_dispose(&server);
-    return status == ARCHON_ORACLE_STATUS_OK ? 0 : 1;
+    archml_oracle_server_dispose(&server);
+    return status == ARCHML_ORACLE_STATUS_OK ? 0 : 1;
 }
 """,
                 encoding="ascii",
@@ -749,7 +749,7 @@ int main(int argc, char **argv) {
                 time.sleep(0.01)
             self.assertTrue(socket_path.exists())
             environment = os.environ.copy()
-            environment["ARCHON_ORACLE_SOCKET"] = str(socket_path)
+            environment["ARCHML_ORACLE_SOCKET"] = str(socket_path)
             subprocess.run(
                 [
                     str(root / "emit"),
@@ -788,14 +788,14 @@ int main(int argc, char **argv) {
         self.assertIn('"Regallocated.oracle.i"', driver)
         self.assertIn('"Scheduled.oracle.i"', driver)
         self.assertNotIn('"Program.oracle.i"', driver)
-        self.assertNotIn("archon_oracle_process_file", driver)
+        self.assertNotIn("archml_oracle_process_file", driver)
         self.assertIn("pipeline.oracle = &oracle;", driver)
         self.assertIn("emitter.oracle = &oracle;", driver)
-        self.assertIn('getenv("ARCHON_ORACLE_SOCKET")', driver)
+        self.assertIn('getenv("ARCHML_ORACLE_SOCKET")', driver)
         self.assertNotIn("Oracle.h", disabled["Emitter.c"])
         self.assertNotIn("Oracle.h", disabled["Driver.c"])
-        self.assertNotIn("archon_oracle_", disabled["Emitter.c"])
-        self.assertNotIn("ArchonOracle", disabled["Driver.c"])
+        self.assertNotIn("archml_oracle_", disabled["Emitter.c"])
+        self.assertNotIn("ArchMLOracle", disabled["Driver.c"])
         self.assertNotIn("pipeline.oracle", disabled["Driver.c"])
         self.assertNotIn("emitter.oracle", disabled["Driver.c"])
         self.assertNotIn(".oracle.i", disabled["Driver.c"])
@@ -813,15 +813,15 @@ int main(int argc, char **argv) {
 #include <stdlib.h>
 #include <string.h>
 
-int archon_pipeline_run(const ArchonPipelineOptions *options) {
-    const char *expected = getenv("ARCHON_TEST_ORACLE_SOCKET");
+int archml_pipeline_run(const ArchMLPipelineOptions *options) {
+    const char *expected = getenv("ARCHML_TEST_ORACLE_SOCKET");
     FILE *artifact;
     if (expected != NULL &&
             (options == NULL || options->oracle == NULL ||
              options->oracle->socket_path == NULL ||
              strcmp(options->oracle->socket_path, expected) != 0))
         return 1;
-    if (getenv("ARCHON_TEST_PIPELINE_FAIL") == NULL)
+    if (getenv("ARCHML_TEST_PIPELINE_FAIL") == NULL)
         return 0;
     artifact = fopen("MIR.i", "wb");
     if (artifact != NULL)
@@ -861,8 +861,8 @@ Emitter_Status Emitter_emit(
 
             (root / "Program.i").write_text("input", encoding="ascii")
             environment = os.environ.copy()
-            environment["ARCHON_ORACLE_SOCKET"] = str(root / "configured.sock")
-            environment["ARCHON_TEST_ORACLE_SOCKET"] = str(
+            environment["ARCHML_ORACLE_SOCKET"] = str(root / "configured.sock")
+            environment["ARCHML_TEST_ORACLE_SOCKET"] = str(
                 root / "configured.sock"
             )
             subprocess.run(
@@ -872,7 +872,7 @@ Emitter_Status Emitter_emit(
                 check=True,
             )
 
-            environment["ARCHON_TEST_PIPELINE_FAIL"] = "1"
+            environment["ARCHML_TEST_PIPELINE_FAIL"] = "1"
             failed = subprocess.run(
                 [str(root / "driver"), "--keep-artifacts"],
                 cwd=root,

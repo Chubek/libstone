@@ -7,10 +7,10 @@ import sys
 import tempfile
 import unittest
 
-from archon import database
-from archon.c99_emulator import generate_emulator, generate_emulator_header
-from archon.compiler import compile_file
-from archon.runtime import Target
+from archml import database
+from archml.c99_emulator import generate_emulator, generate_emulator_header
+from archml.compiler import compile_file
+from archml.runtime import Target
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -196,7 +196,7 @@ class C99ExtendedState(unittest.TestCase):
             database.save(compile_file(source), archdb)
 
             inspected = subprocess.run(
-                [sys.executable, "-m", "archon", "inspect", archdb],
+                [sys.executable, "-m", "archml", "inspect", archdb],
                 cwd=ROOT,
                 capture_output=True,
                 check=True,
@@ -209,7 +209,7 @@ class C99ExtendedState(unittest.TestCase):
             )
 
             help_text = subprocess.run(
-                [sys.executable, "-m", "archon", "gen", "--help"],
+                [sys.executable, "-m", "archml", "gen", "--help"],
                 cwd=ROOT,
                 capture_output=True,
                 check=True,

@@ -3,9 +3,9 @@
 from pathlib import Path
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 HERE = Path(__file__).resolve().parent
@@ -45,7 +45,7 @@ class AArch64SubsetTests(unittest.TestCase):
             0x0A320230,  # bic w16, w17, w18
             0x1B1B7359,  # madd w25, w26, w27, w28
         ):
-            with self.subTest(word=f"{word:08x}"), self.assertRaises(ArchonError):
+            with self.subTest(word=f"{word:08x}"), self.assertRaises(ArchMLError):
                 self.target.decode(word.to_bytes(4, "little"))
 
     def test_sp_is_distinct_from_xzr(self):
@@ -58,7 +58,7 @@ class AArch64SubsetTests(unittest.TestCase):
         self.assertEqual(result.registers[31], 0)
         self.assertEqual(result.scalars, {"SP": 0x1000})
         for spelling in ("sp", "SP"):
-            with self.subTest(spelling=spelling), self.assertRaises(ArchonError):
+            with self.subTest(spelling=spelling), self.assertRaises(ArchMLError):
                 self.target.assemble(f"add {spelling}, x1, x2")
 
 

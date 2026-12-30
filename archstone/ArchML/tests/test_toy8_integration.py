@@ -3,9 +3,9 @@
 from pathlib import Path
 import unittest
 
-from archon.compiler import compile_file
-from archon.database import dumps, loads
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.database import dumps, loads
+from archml.runtime import Target
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"

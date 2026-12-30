@@ -1,4 +1,4 @@
-#include <archon/Archon-IRGen.hpp>
+#include <archml/ArchML-IRGen.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -8,11 +8,11 @@
 #include <set>
 #include <utility>
 
-namespace irgen = archon::irgen;
-using archon::Bytes;
-using archon::List;
-using archon::Object;
-using archon::Value;
+namespace irgen = archml::irgen;
+using archml::Bytes;
+using archml::List;
+using archml::Object;
+using archml::Value;
 
 static void check(bool condition, const char* message) {
     if (!condition)
@@ -23,12 +23,12 @@ template <class Fn>
 static void error(const char* type, const char* message, Fn fn) {
     try {
         fn();
-    } catch (const archon::Error& e) {
+    } catch (const archml::Error& e) {
         check(e.python_type() == type, "wrong Python exception type");
         check(std::string_view(e.what()).find(message) != std::string_view::npos, e.what());
         return;
     }
-    throw std::runtime_error("expected archon::Error");
+    throw std::runtime_error("expected archml::Error");
 }
 
 static void check_standard_irgen(const std::vector<std::string>& entries) {
@@ -46,8 +46,8 @@ static void check_standard_irgen(const std::vector<std::string>& entries) {
               "classic IRGen selected the wrong stdspec in a mixed database bank");
     }
     const std::set<std::string> bundled{
-        "AArch64", "AMD64", "CIL", "JVM", "MIPS32", "PDP11",
-        "RISCV32", "RISCV64", "RISCV64IM", "Wasm32",
+        "AArch64", "AMD64", "AMDGPUGFX1030", "CIL", "JVM", "MIPS32", "MOS6502", "PDP11",
+        "RISCV32", "RISCV64", "RISCV64IM", "SPIRV", "SYCLSPIRV64OpenCL", "Wasm32", "Xtensa",
     };
     check(std::includes(targets.begin(), targets.end(), bundled.begin(), bundled.end()),
           "missing an installed physical or virtual stdspec");
@@ -55,28 +55,28 @@ static void check_standard_irgen(const std::vector<std::string>& entries) {
 
 int main(int argc, char** argv) try {
     check(argc == 3, "expected package and work directory arguments");
-    archon::Interpreter python(argv[1]);
+    archml::Interpreter python(argv[1]);
     const std::string package = argv[1], work = argv[2];
     const auto spec = package + "/stdspec/riscv/rv32i.arch";
     const Object compile_options{{"parameters", Object{{"XLEN", 32}}},
                                  {"features", List{"I"}}};
-    const auto rv = archon::compile_file(spec, compile_options);
-    archon::validate_source(spec, compile_options);
-    archon::validate_database(rv);
+    const auto rv = archml::compile_file(spec, compile_options);
+    archml::validate_source(spec, compile_options);
+    archml::validate_database(rv);
     const auto db_file = work + "/test.archdb";
-    archon::save_database(rv, db_file);
-    auto snapshot = archon::inspect_database(archon::load_database(db_file));
+    archml::save_database(rv, db_file);
+    auto snapshot = archml::inspect_database(archml::load_database(db_file));
     check(snapshot.at("architecture").as_string() == "RISCV32", "wrong target");
     check(snapshot.at("features").at(0).as_string() == "I", "wrong feature");
-    check(archon::dump_database(archon::parse_database(archon::dump_database(snapshot))) ==
-          archon::dump_database(rv), "database serialization changed");
-    check(archon::generate_codec(rv, "demo").find("demo_encode") != std::string::npos, "no codec");
-    check(archon::generate_emulator(rv, "demo").find("demo_emu_execute_state") != std::string::npos,
+    check(archml::dump_database(archml::parse_database(archml::dump_database(snapshot))) ==
+          archml::dump_database(rv), "database serialization changed");
+    check(archml::generate_codec(rv, "demo").find("demo_encode") != std::string::npos, "no codec");
+    check(archml::generate_emulator(rv, "demo").find("demo_emu_execute_state") != std::string::npos,
           "no emulator");
-    check(archon::generate_emulator_header(rv, "demo").find("demo_emu_state") != std::string::npos,
+    check(archml::generate_emulator_header(rv, "demo").find("demo_emu_state") != std::string::npos,
           "no emulator header");
 
-    auto target = archon::Target(rv);
+    auto target = archml::Target(rv);
     const auto add = target.assemble("add x1, x2, x3");
     const auto code = target.encode(add);
     check(code == Bytes{0xb3, 0x00, 0x31, 0x00}, "bad byte conversion");
@@ -96,11 +96,11 @@ int main(int argc, char** argv) try {
     check(target.execute_program_state(program, state, 64).registers().at(4).as_uint64() == 8,
           "wrong state program result");
     check(state.registers().at(1).as_uint64() == 0, "execution mutated input");
-    error("ArchonError", "test.asm:1:1",
+    error("ArchMLError", "test.asm:1:1",
           [&] { target.assemble_program("no such instruction", 0, "test.asm"); });
     check(target.disassemble(code) == "add x1, x2, x3", "Python error leaked to next call");
 
-    auto state_target = archon::Target(archon::compile_file(work + "/state.arch"));
+    auto state_target = archml::Target(archml::compile_file(work + "/state.arch"));
     auto full = state_target.new_state({
         {"scalars", Object{{"PC", 9}}}, {"stacks", Object{{"Data", List{17}}}},
         {"memories", Object{{"RAM", Value::from_bytes(Bytes{0, 11, 0xff, 0})}}},
@@ -112,12 +112,12 @@ int main(int argc, char** argv) try {
     check(full.copy().memories().at("RAM").as_bytes() == Bytes{0, 11, 0xff, 0},
           "input state was not retained");
 
-    const auto core_exports = archon::exports();
+    const auto core_exports = archml::exports();
     check(std::find(core_exports.begin(), core_exports.end(), "parse_source") != core_exports.end(),
           "core export table missing parse_source");
-    check(archon::get_export("parse_source").call({"architecture Test {}"}).at("name").as_string()
+    check(archml::get_export("parse_source").call({"architecture Test {}"}).at("name").as_string()
               == "Test", "generic function call failed");
-    error("ArchonError", "unknown Archon API export", [] { archon::get_export("__dict__"); });
+    error("ArchMLError", "unknown ArchML API export", [] { archml::get_export("__dict__"); });
     check(Value("\xce\xbb").as_string() == "\xce\xbb", "UTF-8 conversion failed");
     check(Value(std::string("ab\0cd", 5)).as_string().size() == 5, "text was truncated");
     check(Value(-1).as_int64() == -1, "negative signed value changed");
@@ -156,7 +156,7 @@ int main(int argc, char** argv) try {
           "installed sandbox stage differs from full generation");
     const auto output = irgen::write_generated_directory(out, work + "/generated", {spec}, true);
     check(std::filesystem::file_size(output + "/IR.c") == out.at("IR.c").size(), "writer lost data");
-    const auto native = archon::compile_file(package + "/stdspec/riscv/rv64im.arch");
+    const auto native = archml::compile_file(package + "/stdspec/riscv/rv64im.arch");
     check(irgen::dispatch("resolve_native_target", {native}).at("abi").as_string() == "LP64",
           "native target failed");
     const auto native_artifacts = irgen::emit_stage("backend", irgen::build_context(
@@ -166,10 +166,10 @@ int main(int argc, char** argv) try {
     const auto macro = irgen::dispatch("macros.emit_empty_artifact", {"mir"});
     const auto stream = irgen::dispatch("macros.parse_stream", {macro});
     check(stream.attribute("artifact").as_string() == "mir", "public macro dispatch failed");
-    error("ArchonError", "unknown native assembler flavor", [&] {
+    error("ArchMLError", "unknown native assembler flavor", [&] {
         irgen::assemble_object("nonexistent", "nonexistent", "invalid", "input.mir", work + "/a.o");
     });
-    error("ArchonError", "entry symbol", [&] {
+    error("ArchMLError", "entry symbol", [&] {
         irgen::link_executable("nonexistent", {}, "--help", work + "/out.elf");
     });
     return 0;

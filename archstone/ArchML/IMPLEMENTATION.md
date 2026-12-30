@@ -1,6 +1,6 @@
 # Backend implementation and boundaries
 
-Archon now has two generator paths. The legacy path continues to generate eight
+ArchML now has two generator paths. The legacy path continues to generate eight
 representations and the linked X-macro toolchain. The opt-in native path
 consumes runtime generic MachineIR and emits assembly for RV64I/RV64IM LP64,
 SysV AMD64 LP64, or AAPCS64 LP64. Its C interface does not depend on a particular

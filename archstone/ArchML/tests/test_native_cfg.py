@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 
-NATIVE = Path(__file__).resolve().parents[1] / "archon" / "irgen" / "native"
+NATIVE = Path(__file__).resolve().parents[1] / "archml" / "irgen" / "native"
 TMP_ROOT = Path("/tmp/opencode")
 
 CLIENT = r"""#include "NativeInternal.h"
@@ -20,7 +20,7 @@ static uint64_t regs[32], phi[2];
 static unsigned labels, jumps, branch_target, result_reads, returns, traps, halt;
 static uint64_t jump_values[2][2];
 
-void an_read(ANOut *o, const ANFrame *f, const ANHome *h, ArchonValue v, unsigned dst)
+void an_read(ANOut *o, const ANFrame *f, const ANHome *h, ArchMLValue v, unsigned dst)
 {
     (void)o; (void)f; (void)h;
     assert(dst == AN_T0 || dst == an_abi.result);
@@ -29,7 +29,7 @@ void an_read(ANOut *o, const ANFrame *f, const ANHome *h, ArchonValue v, unsigne
     regs[dst] = values[v];
 }
 
-void an_write(ANOut *o, const ANFrame *f, const ANHome *h, ArchonValue v, unsigned src)
+void an_write(ANOut *o, const ANFrame *f, const ANHome *h, ArchMLValue v, unsigned src)
 {
     (void)o; (void)f; (void)h;
     values[v] = regs[src];
@@ -96,24 +96,24 @@ void an_emit(ANOut *o, ANOpcode op, unsigned a, unsigned b, unsigned c, int imm)
 
 int main(void)
 {
-    const ArchonValue params[] = { 0, 1 }, swap[] = { 1, 0 };
-    const ArchonValue yes[] = { 3, 4 }, no[] = { 4, 3 };
-    const ArchonMIRBlock blocks[] = { {0}, { .params = params, .param_count = 2 } };
-    const ArchonMIRType types[5] = { ARCHON_MIR_I64, ARCHON_MIR_I64, ARCHON_MIR_I64,
-                                     ARCHON_MIR_I64, ARCHON_MIR_I64 };
-    const ArchonMIRFunction fn = { .types = types, .value_count = 5, .blocks = blocks, .block_count = 2 };
-    const ANFrame frame = { .phi_base = 2048 };
+    const ArchMLValue params[] = { 0, 1 }, swap[] = { 1, 0 };
+    const ArchMLValue yes[] = { 3, 4 }, no[] = { 4, 3 };
+    const ArchMLMIRBlock blocks[] = { {0}, { .params = params, .param_count = 2 } };
+    const ArchMLMIRType types[5] = { ARCHML_MIR_I64, ARCHML_MIR_I64, ARCHML_MIR_I64,
+                                     ARCHML_MIR_I64, ARCHML_MIR_I64 };
+    const ArchMLMIRFunction fn = { .types = types, .value_count = 5, .blocks = blocks, .block_count = 2 };
+    const ANFrame frame = { .phi_base = 2048, .base_save = -1 };
     const ANHome homes[5] = {{0}};
     ANContext ctx = { .function = 7 };
     ANOut out = {0};
     unsigned next_label = 2, i;
-    ArchonMIRTerm term = { .kind = ARCHON_MIR_BR, .value = ARCHON_MIR_NONE,
+    ArchMLMIRTerm term = { .kind = ARCHML_MIR_BR, .value = ARCHML_MIR_NONE,
         .yes = { 1, swap, 2 } };
     an_terminator(&ctx, &out, &fn, &frame, homes, &term, &next_label);
     assert(jumps == 1 && jump_values[0][0] == 42 && jump_values[0][1] == 40);
     assert(next_label == 2);
 
-    term = (ArchonMIRTerm){ ARCHON_MIR_CBR, 2, { 1, yes, 2 }, { 1, no, 2 } };
+    term = (ArchMLMIRTerm){ ARCHML_MIR_CBR, 2, { 1, yes, 2 }, { 1, no, 2 } };
     for (i = 0; i < 2; ++i) {
         jumps = 0;
         an_terminator(&ctx, &out, &fn, &frame, homes, &term, &next_label);
@@ -122,17 +122,17 @@ int main(void)
     }
     assert(labels == 2 && next_label == 4);
 
-    term = (ArchonMIRTerm){ .kind = ARCHON_MIR_RETURN, .value = 2 };
+    term = (ArchMLMIRTerm){ .kind = ARCHML_MIR_RETURN, .value = 2 };
     an_terminator(&ctx, &out, &fn, &frame, homes, &term, &next_label);
     assert(returns == 1);
-    term.value = ARCHON_MIR_NONE;
+    term.value = ARCHML_MIR_NONE;
     an_terminator(&ctx, &out, &fn, &frame, homes, &term, &next_label);
     assert(returns == 2);
 
-    term = (ArchonMIRTerm){ .kind = ARCHON_MIR_TRAP, .value = ARCHON_MIR_NONE };
+    term = (ArchMLMIRTerm){ .kind = ARCHML_MIR_TRAP, .value = ARCHML_MIR_NONE };
     an_terminator(&ctx, &out, &fn, &frame, homes, &term, &next_label);
     assert(traps == 1 && returns == 2 && halt == 4 && next_label == 5 &&
-        out.status == ARCHON_BACKEND_OK);
+        out.status == ARCHML_BACKEND_OK);
     return 0;
 }
 """
@@ -142,7 +142,7 @@ class NativeCFGTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cc"), "a host C compiler is required")
     def test_parallel_edges_and_terminators(self):
         with tempfile.TemporaryDirectory(
-            prefix="archon-cfg-", dir=TMP_ROOT if TMP_ROOT.is_dir() else None
+            prefix="archml-cfg-", dir=TMP_ROOT if TMP_ROOT.is_dir() else None
         ) as raw:
             directory = Path(raw)
             client = directory / "cfg.c"

@@ -10,18 +10,18 @@ program using the RV64IM LP64 ABI.
 
 ## Build and run
 
-From `cornerstone/Archon`, with a host C compiler, CMake, Clang with
+From `cornerstone/ArchML`, with a host C compiler, CMake, Clang with
 RISC-V support, and LLD:
 
 ```sh
-work=$(mktemp -d /tmp/opencode/archon-native-example.XXXXXX)
+work=$(mktemp -d /tmp/opencode/archml-native-example.XXXXXX)
 export work
 python - <<'PY'
 import os
 from pathlib import Path
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 db = compile_file(Path("stdspec/riscv/rv64im.arch"))
 files = generate_ir("gated", [db], options={
@@ -31,9 +31,9 @@ write_generated_directory(files, Path(os.environ["work"]) / "generated")
 PY
 
 cmake -S "$work/generated" -B "$work/build"
-cmake --build "$work/build" --target archon_backend
+cmake --build "$work/build" --target archml_backend
 cc -std=c99 -I "$work/generated" examples/native-backend/client.c \
-    "$work/build/libarchon_backend.a" -o "$work/client"
+    "$work/build/libarchml_backend.a" -o "$work/client"
 "$work/client" "$work/choice.s" "$work/scale.s"
 
 rvcc() { clang --target=riscv64-linux-gnu -march=rv64im -mabi=lp64 "$@"; }
@@ -54,8 +54,8 @@ To emit raw code without invoking a target assembler, build the generated
 driver and compile the [factorial](factorial.mir) example:
 
 ```sh
-cmake --build "$work/build" --target archon-backend
-"$work/build/archon-backend" --input examples/native-backend/factorial.mir \
+cmake --build "$work/build" --target archml-backend
+"$work/build/archml-backend" --input examples/native-backend/factorial.mir \
     --emit-code >"$work/factorial.bin"
 ```
 
@@ -66,10 +66,10 @@ return address. This file is not an ELF executable;
 
 ## Embedding contract
 
-Populate a versioned `ArchonMIRModule` and keep its backing tables, strings,
-and options valid and unchanged until `archon_backend_compile` returns.
+Populate a versioned `ArchMLMIRModule` and keep its backing tables, strings,
+and options valid and unchanged until `archml_backend_compile` returns.
 Pass a zero-initialized artifact, write exactly the returned `size` bytes,
-and release it with `archon_backend_artifact_destroy`. An unsuccessful call
+and release it with `archml_backend_artifact_destroy`. An unsuccessful call
 reports status and, when requested, a diagnostic without publishing a
 partial artifact. The output is assembly, not an object file or executable
 memory. The caller supplies the assembler, linker, and any imported symbols.
@@ -80,6 +80,6 @@ recursive calls, stack arguments, large frame offsets, memory and register
 spilling, checked arithmetic traps, malformed MIR, and repeated compilation.
 Run `python3 -m unittest discover -s tests -p test_irgen_native.py` to build
 and test them. Execution uses `qemu-riscv64` (or the executable named by
-`ARCHON_QEMU_RISCV64`), falling back to Unicorn with RISC-V support if
+`ARCHML_QEMU_RISCV64`), falling back to Unicorn with RISC-V support if
 available. Without either emulator, the test still assembles and links
 the RV64 images.

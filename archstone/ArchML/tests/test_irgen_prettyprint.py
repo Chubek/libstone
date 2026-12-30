@@ -1,4 +1,4 @@
-"""Standalone LaTeX/troff formatting of native and shared Archon .i streams."""
+"""Standalone LaTeX/troff formatting of native and shared ArchML .i streams."""
 
 from pathlib import Path
 import subprocess
@@ -6,8 +6,8 @@ import sys
 import tempfile
 import unittest
 
-from archon.irgen import EXPECTED_REPRESENTATIONS, pipeline_stages
-from archon.irgen import prettyprint_tool
+from archml.irgen import EXPECTED_REPRESENTATIONS, pipeline_stages
+from archml.irgen import prettyprint_tool
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "ir-pipeline"
@@ -16,37 +16,37 @@ ARTIFACTS = EXAMPLES / "expected" / "v1"
 
 PROGRAMS = {
     "gated": ("""\
-ARCHON_IR_PROGRAM_BEGIN(1, "gated")
-ARCHON_IR_BLOCK(1, 1, "entry")
-ARCHON_IR_NODE(1, 1, ARCHON_IR_OP_PARAMETER, ARCHON_IR_TYPE_UINT, 32, UINT64_C(0))
-ARCHON_IR_NODE(2, 1, ARCHON_IR_OP_RISCV32_ADD, ARCHON_IR_TYPE_UINT, 32, UINT64_C(0))
-ARCHON_IR_INPUT(2, 1, 0)
-ARCHON_IR_INPUT(2, 1, 0)
-ARCHON_IR_PROGRAM_END()
-""", "ARCHON_IR_INPUT", "    ARCHON_IR_INPUT(2, 1, 0)"),
+ARCHML_IR_PROGRAM_BEGIN(1, "gated")
+ARCHML_IR_BLOCK(1, 1, "entry")
+ARCHML_IR_NODE(1, 1, ARCHML_IR_OP_PARAMETER, ARCHML_IR_TYPE_UINT, 32, UINT64_C(0))
+ARCHML_IR_NODE(2, 1, ARCHML_IR_OP_RISCV32_ADD, ARCHML_IR_TYPE_UINT, 32, UINT64_C(0))
+ARCHML_IR_INPUT(2, 1, 0)
+ARCHML_IR_INPUT(2, 1, 0)
+ARCHML_IR_PROGRAM_END()
+""", "ARCHML_IR_INPUT", "    ARCHML_IR_INPUT(2, 1, 0)"),
     "memory-ssa": ("""\
 PROGRAM_DECLARE_BLOCK(0, "entry");
 PROGRAM_ENTRY(0);
 PROGRAM_BLOCK(0);
 {
     const IR_value_id values[2] = {0, 1};
-    ARCHON_IR_TARGET(2, IR_NO_VALUE, ARCHON_IR_OP_RISCV32_ADD,
+    ARCHML_IR_TARGET(2, IR_NO_VALUE, ARCHML_IR_OP_RISCV32_ADD,
                      IR_TYPE_BITS, 32, IR_NO_VALUE, 2, values);
 }
 IR_RETURN(2, IR_NO_VALUE);
-""", "ARCHON_IR_TARGET", "const IR_value_id values[2] = {0, 1};"),
+""", "ARCHML_IR_TARGET", "const IR_value_id values[2] = {0, 1};"),
     "sea-of-nodes": ((FIXTURES / "sea-of-nodes" / "Program.i").read_text(encoding="utf-8"),
-                     "ARCHON_IR_NODE", '  ARCHON_IR_ROOT(0u);'),
+                     "ARCHML_IR_NODE", '  ARCHML_IR_ROOT(0u);'),
     "anf": ((FIXTURES / "anf" / "Program.i").read_text(encoding="utf-8"),
             "IR_LET_BEGIN", "        IR_ARG_VALUE(x);"),
     "cps": ("""\
 CPS_PROGRAM_BEGIN(1)
-CPS_TYPE(1, ARCHON_CPS_TYPE_BITS, 32, 0)
+CPS_TYPE(1, ARCHML_CPS_TYPE_BITS, 32, 0)
 CPS_SIGNATURE_BEGIN(1, 1, 0, 0)
-ARCHON_CPS_SIGNATURE_PARAMETER(1)
-ARCHON_CPS_SIGNATURE_END()
+ARCHML_CPS_SIGNATURE_PARAMETER(1)
+ARCHML_CPS_SIGNATURE_END()
 CPS_PROGRAM_END()
-""", "CPS_SIGNATURE_BEGIN", "    ARCHON_CPS_SIGNATURE_PARAMETER(1)"),
+""", "CPS_SIGNATURE_BEGIN", "    ARCHML_CPS_SIGNATURE_PARAMETER(1)"),
     "typed-tac": ("""\
 IR_PROGRAM_BEGIN(1, 1, 1)
 IR_BLOCK(0, "entry")
@@ -60,17 +60,17 @@ IR_PROGRAM_END()
 SC_PROGRAM_BEGIN();
 SC_LITERAL(0, 1);
 SC_CASE_BEGIN(1, 0);
-ARCHON_IR_CASE_ARM(1, 0);
+ARCHML_IR_CASE_ARM(1, 0);
 SC_CASE_END();
 SC_ENTRY(1);
 SC_PROGRAM_END();
-""", "SC_CASE_BEGIN", "    ARCHON_IR_CASE_ARM(1, 0);"),
+""", "SC_CASE_BEGIN", "    ARCHML_IR_CASE_ARM(1, 0);"),
 }
 
 
 class PrettyPrintTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix="archon prettyprint ")
+        directory = tempfile.TemporaryDirectory(prefix="archml prettyprint ")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.script = self.root / "PrettyPrint.py"
@@ -107,14 +107,14 @@ class PrettyPrintTests(unittest.TestCase):
 
     def test_existing_shared_fragments(self):
         fragments = {
-            "pipeline/MIR.i": "    ARCHON_MIR_USE(",
+            "pipeline/MIR.i": "    ARCHML_MIR_USE(",
             "scheduler/MIR.i": "        MIR_INPUT_VALUE(",
-            "selector/InstrMap.i": "    ARCHON_INSTR_OPERAND(",
-            "selector/MIR.i": "    ARCHON_MIR_OPERAND(",
+            "selector/InstrMap.i": "    ARCHML_INSTR_OPERAND(",
+            "selector/MIR.i": "    ARCHML_MIR_OPERAND(",
             "regalloc/MIR.i": "MIR_RANGE(",
             "regalloc/RegMap.i": "REGMAP_REGISTER(",
             "regalloc/Scheduled.i": "SCHEDULED_INSTRUCTION(",
-            "regalloc/Regallocated.i": "  ARCHON_REGALLOCATED_ASSIGN(",
+            "regalloc/Regallocated.i": "  ARCHML_REGALLOCATED_ASSIGN(",
             "emitter/rv32i/Regallocated.i": "    REGALLOC_OPERAND_REGISTER(",
         }
         for path, anchor in fragments.items():

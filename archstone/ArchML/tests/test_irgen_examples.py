@@ -15,8 +15,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WRAPPER = ROOT / "tools" / "archon-irgen"
-ARCHONC = ROOT / "tools" / "archonc"
+WRAPPER = ROOT / "tools" / "archml-irgen"
+ARCHMLC = ROOT / "tools" / "archmlc"
 RV32I = ROOT / "stdspec" / "riscv" / "rv32i.arch"
 EXAMPLE = ROOT / "examples" / "ir-pipeline"
 FIXTURES = EXAMPLE / "fixtures" / "v1"
@@ -26,7 +26,7 @@ BUILD_SCRIPT = EXAMPLE / "build.py"
 
 def _has_irgen_command() -> bool:
     result = subprocess.run(
-        [sys.executable, "-m", "archon", "--help"],
+        [sys.executable, "-m", "archml", "--help"],
         cwd=ROOT,
         capture_output=True,
         check=False,
@@ -82,26 +82,26 @@ class IRGeneratorExamples(unittest.TestCase):
         "the registered irgen command and a C99 compiler are required",
     )
     def test_program_fixtures_compile_as_strict_c99(self):
-        from archon.irgen import anf, sea_of_nodes, untyped_tac
+        from archml.irgen import anf, sea_of_nodes, untyped_tac
 
         cases = (
             (
                 "anf",
                 anf,
-                ['-DARCHON_IR_PROGRAM_FILE="Program.i"'],
+                ['-DARCHML_IR_PROGRAM_FILE="Program.i"'],
                 """#include "IR.h"
 int main(void) {
-    struct archon_ir_program program;
+    struct archml_ir_program program;
     char diagnostic[256];
-    enum archon_ir_status status =
-        archon_ir_load_embedded(&program, diagnostic, sizeof diagnostic);
-    if (status != ARCHON_IR_OK)
+    enum archml_ir_status status =
+        archml_ir_load_embedded(&program, diagnostic, sizeof diagnostic);
+    if (status != ARCHML_IR_OK)
         return 1;
     if (program.function_count != 1u) {
-        archon_ir_program_dispose(&program);
+        archml_ir_program_dispose(&program);
         return 2;
     }
-    archon_ir_program_dispose(&program);
+    archml_ir_program_dispose(&program);
     return 0;
 }
 """,
@@ -109,7 +109,7 @@ int main(void) {
             (
                 "untyped-tac",
                 untyped_tac,
-                ['-DARCHON_IR_PROGRAM="Program.i"'],
+                ['-DARCHML_IR_PROGRAM="Program.i"'],
                 """#include "IR.h"
 int main(void) {
     struct IR_program program;
@@ -129,26 +129,26 @@ int main(void) {
             (
                 "sea-of-nodes",
                 sea_of_nodes,
-                ["-DARCHON_IR_INCLUDE_PROGRAM"],
+                ["-DARCHML_IR_INCLUDE_PROGRAM"],
                 """#include "IR.h"
 int main(void) {
-    ArchonIRGraph graph;
-    ArchonIRNodeId root = ARCHON_IR_NODE_NONE;
-    ArchonIRStatus status = archon_ir_graph_init(&graph, NULL);
-    if (status != ARCHON_IR_OK)
+    ArchMLIRGraph graph;
+    ArchMLIRNodeId root = ARCHML_IR_NODE_NONE;
+    ArchMLIRStatus status = archml_ir_graph_init(&graph, NULL);
+    if (status != ARCHML_IR_OK)
         return 1;
-    status = archon_ir_decode_program(&graph, &root);
-    if (status != ARCHON_IR_OK || graph.node_count != 1u || root != 0u) {
-        archon_ir_graph_destroy(&graph);
+    status = archml_ir_decode_program(&graph, &root);
+    if (status != ARCHML_IR_OK || graph.node_count != 1u || root != 0u) {
+        archml_ir_graph_destroy(&graph);
         return 2;
     }
-    archon_ir_graph_destroy(&graph);
+    archml_ir_graph_destroy(&graph);
     return 0;
 }
 """,
             ),
         )
-        with tempfile.TemporaryDirectory(prefix="archon-ir-fixtures-") as raw:
+        with tempfile.TemporaryDirectory(prefix="archml-ir-fixtures-") as raw:
             temporary = Path(raw)
             for name, module, definitions, runner in cases:
                 with self.subTest(representation=name):
@@ -188,9 +188,9 @@ int main(void) {
         "the registered irgen command and a C99 compiler are required",
     )
     def test_versioned_regallocation_is_a_strict_c99_xmacro_stream(self):
-        from archon.irgen.macros import macro_abi_header
+        from archml.irgen.macros import macro_abi_header
 
-        with tempfile.TemporaryDirectory(prefix="archon-regallocated-") as raw:
+        with tempfile.TemporaryDirectory(prefix="archml-regallocated-") as raw:
             temporary = Path(raw)
             (temporary / "MacroABI.h").write_text(
                 macro_abi_header(),
@@ -226,13 +226,13 @@ int main(void) {
             self.run_checked([executable], cwd=temporary)
 
     def test_example_manifest_cleanup_preserves_unrelated_files(self):
-        with tempfile.TemporaryDirectory(prefix="archon cleanup with spaces ") as raw:
+        with tempfile.TemporaryDirectory(prefix="archml cleanup with spaces ") as raw:
             directory = Path(raw)
             generated = directory / "made-by-example.txt"
             unrelated = directory / "keep-me.txt"
             generated.write_text("generated\n", encoding="utf-8")
             unrelated.write_text("user data\n", encoding="utf-8")
-            (directory / ".archon-ir-pipeline-manifest.json").write_text(
+            (directory / ".archml-ir-pipeline-manifest.json").write_text(
                 json.dumps({"schema": 1, "files": [generated.name]}),
                 encoding="utf-8",
             )
@@ -260,7 +260,7 @@ int main(void) {
 
             unsafe = directory / "unsafe manifest"
             unsafe.mkdir()
-            (unsafe / ".archon-ir-pipeline-manifest.json").write_text(
+            (unsafe / ".archml-ir-pipeline-manifest.json").write_text(
                 json.dumps({"schema": 1, "files": ["../keep-me.txt"]}),
                 encoding="utf-8",
             )
@@ -282,15 +282,15 @@ int main(void) {
 
     @unittest.skipUnless(
         IRGEN_AVAILABLE,
-        "archon irgen is not registered yet; failures are required once it appears",
+        "archml irgen is not registered yet; failures are required once it appears",
     )
     def test_wrapper_from_spaced_directory_is_atomic_and_deterministic(self):
-        with tempfile.TemporaryDirectory(prefix="archon irgen wrapper ") as raw:
+        with tempfile.TemporaryDirectory(prefix="archml irgen wrapper ") as raw:
             directory = Path(raw)
             database = directory / "RV32 target.archdb"
             output = directory / "generated tree"
             self.run_checked(
-                [ARCHONC, RV32I, "-o", database],
+                [ARCHMLC, RV32I, "-o", database],
                 cwd=directory,
             )
             command = [WRAPPER, "anf", database, "-o", output]
@@ -340,7 +340,7 @@ int main(void) {
         "the registered irgen command and a C99 compiler are required",
     )
     def test_rv32i_demo_and_generated_driver_cleanup(self):
-        with tempfile.TemporaryDirectory(prefix="archon test build with spaces ") as raw:
+        with tempfile.TemporaryDirectory(prefix="archml test build with spaces ") as raw:
             build = Path(raw)
             self.run_checked(
                 [sys.executable, BUILD_SCRIPT, "demo", "--build-dir", build],
@@ -370,7 +370,7 @@ int main(void) {
             self.assertIn("Program.s\n", listed)
 
             with tempfile.TemporaryDirectory(
-                prefix="archon stop-after schedule "
+                prefix="archml stop-after schedule "
             ) as stopped_raw:
                 stopped = Path(stopped_raw)
                 self.run_checked(
@@ -386,7 +386,7 @@ int main(void) {
                 self.assertFalse((stopped / "Regallocated.i").exists())
 
             with tempfile.TemporaryDirectory(
-                prefix="archon default cleanup "
+                prefix="archml default cleanup "
             ) as cleaned_raw:
                 cleaned = Path(cleaned_raw)
                 custom_output = cleaned / "custom output.s"

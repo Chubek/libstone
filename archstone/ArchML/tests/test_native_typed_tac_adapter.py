@@ -8,8 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, pipeline_stages, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, pipeline_stages, write_generated_directory
 
 from test_irgen_native import RV64IM, RV_FLAGS, TMP_ROOT, run
 
@@ -39,14 +39,14 @@ static IR_Operation *definition(IR_Program *program, IR_Temp temp)
     return &program->operations[program->temporaries[temp].defining_operation];
 }
 
-static void fail(const IR_Program *program, ArchonBackendStatus status,
+static void fail(const IR_Program *program, ArchMLBackendStatus status,
     size_t block, const char *message)
 {
-    ArchonBackendArtifact output = {0};
-    ArchonBackendDiagnostic diag;
-    assert(archon_typed_tac_backend_compile(program, "tac_bad", NULL, &output, &diag)
+    ArchMLBackendArtifact output = {0};
+    ArchMLBackendDiagnostic diag;
+    assert(archml_typed_tac_backend_compile(program, "tac_bad", NULL, &output, &diag)
         == status);
-    assert(diag.status == status && diag.stage == ARCHON_BACKEND_VERIFY);
+    assert(diag.status == status && diag.stage == ARCHML_BACKEND_VERIFY);
     assert(diag.block == block && strstr(diag.message, message));
     assert(!output.data && !output.size);
 }
@@ -80,8 +80,8 @@ static void emit_cfg(unsigned flags)
     IR_PhiInput parity_inputs[] = { {entry, false_value}, {rev, true_value}, {body, NONE} };
     IR_Temp index, a, b, parity, go, next, toggle, mask, extra, seven, diff, masked,
         merged, result, choose, xor_mask, other;
-    ArchonBackendArtifact artifact = {0}, again = {0};
-    ArchonBackendDiagnostic diag;
+    ArchMLBackendArtifact artifact = {0}, again = {0};
+    ArchMLBackendDiagnostic diag;
     char *data;
 
     assert(rev_term && rev_init == 0 && limit == 1);
@@ -114,20 +114,20 @@ static void emit_cfg(unsigned flags)
     assert(ir_build_return(&program, no, other, NONE));
 
     assert(ir_verify(&program, NULL));
-    assert(archon_typed_tac_backend_compile_ex(&program, "tac_loop", NULL, flags, &artifact, &diag)
-        == ARCHON_BACKEND_OK);
-    assert(diag.status == ARCHON_BACKEND_OK);
-    assert(archon_typed_tac_backend_compile_ex(&program, "tac_loop", NULL, flags, &again, NULL)
-        == ARCHON_BACKEND_OK);
+    assert(archml_typed_tac_backend_compile_ex(&program, "tac_loop", NULL, flags, &artifact, &diag)
+        == ARCHML_BACKEND_OK);
+    assert(diag.status == ARCHML_BACKEND_OK);
+    assert(archml_typed_tac_backend_compile_ex(&program, "tac_loop", NULL, flags, &again, NULL)
+        == ARCHML_BACKEND_OK);
     assert(again.size == artifact.size && !memcmp(again.data, artifact.data, artifact.size + 1));
     assert(program.inputs[definition(&program, a)->first_input + 1].temp == b);
     data = artifact.data;
-    assert(archon_typed_tac_backend_compile(&program, "tac_loop", NULL, &artifact, &diag)
-        == ARCHON_BACKEND_INVALID);
-    assert(diag.stage == ARCHON_BACKEND_INPUT && artifact.data == data);
+    assert(archml_typed_tac_backend_compile(&program, "tac_loop", NULL, &artifact, &diag)
+        == ARCHML_BACKEND_INVALID);
+    assert(diag.stage == ARCHML_BACKEND_INPUT && artifact.data == data);
     assert(fwrite(artifact.data, 1, artifact.size, stdout) == artifact.size);
-    archon_backend_artifact_destroy(&again);
-    archon_backend_artifact_destroy(&artifact);
+    archml_backend_artifact_destroy(&again);
+    archml_backend_artifact_destroy(&artifact);
     ir_program_destroy(&program);
 }
 
@@ -155,7 +155,7 @@ static void reject_edge_errors(void)
     assert(ir_verify(&program, NULL));
 
     program.inputs[first + 1].predecessor = left;
-    fail(&program, ARCHON_BACKEND_INVALID, join, "duplicate phi predecessor");
+    fail(&program, ARCHML_BACKEND_INVALID, join, "duplicate phi predecessor");
     program.inputs[first + 1].predecessor = right;
 
     return_value = program.inputs[term];
@@ -163,7 +163,7 @@ static void reject_edge_errors(void)
     --program.operations[term_index].first_input;
     --definition(&program, phi)->input_count;
     --program.input_count;
-    fail(&program, ARCHON_BACKEND_INVALID, join, "phi omits a control-flow predecessor");
+    fail(&program, ARCHML_BACKEND_INVALID, join, "phi omits a control-flow predecessor");
     ++program.input_count;
     ++definition(&program, phi)->input_count;
     ++program.operations[term_index].first_input;
@@ -171,17 +171,17 @@ static void reject_edge_errors(void)
 
     program.inputs[first + 1].temp = a;
     assert(ir_verify(&program, NULL));  /* This value is not available on right -> join. */
-    fail(&program, ARCHON_BACKEND_INVALID, right, "does not dominate");
+    fail(&program, ARCHML_BACKEND_INVALID, right, "does not dominate");
     program.inputs[first + 1].temp = b;
     program.inputs[term].temp = a;
     assert(ir_verify(&program, NULL));  /* A direct non-dominating use must also fail. */
-    fail(&program, ARCHON_BACKEND_INVALID, join, "does not dominate");
+    fail(&program, ARCHML_BACKEND_INVALID, join, "does not dominate");
     ir_program_destroy(&program);
 
     entry = start(&program);
     assert(ir_build_branch(&program, entry, entry, NONE));
     assert(ir_verify(&program, NULL));
-    fail(&program, ARCHON_BACKEND_INVALID, entry, "edge to entry");
+    fail(&program, ARCHML_BACKEND_INVALID, entry, "edge to entry");
     ir_program_destroy(&program);
 
     entry = start(&program);
@@ -189,7 +189,7 @@ static void reject_edge_errors(void)
     assert(ir_build_return(&program, entry, NONE, NONE));
     assert(ir_build_return(&program, left, NONE, NONE));
     assert(ir_verify(&program, NULL));
-    fail(&program, ARCHON_BACKEND_INVALID, left, "unreachable");
+    fail(&program, ARCHML_BACKEND_INVALID, left, "unreachable");
     ir_program_destroy(&program);
 }
 
@@ -208,7 +208,7 @@ static void reject_types_and_operations(void)
         assert(ir_build_binary(&program, entry, shifts[i], WORD, a, b) != NONE);
         assert(ir_build_return(&program, entry, a, NONE));
         assert(ir_verify(&program, NULL));
-        fail(&program, ARCHON_BACKEND_UNSUPPORTED, entry, "exact native primitive");
+        fail(&program, ARCHML_BACKEND_UNSUPPORTED, entry, "exact native primitive");
         ir_program_destroy(&program);
     }
 
@@ -216,25 +216,25 @@ static void reject_types_and_operations(void)
     a = ir_add_parameter(&program, WORD, "untyped signedness");
     assert(ir_build_binary(&program, entry, IR_OP_LT, BOOL, a, a) != NONE);
     assert(ir_build_return(&program, entry, a, NONE));
-    fail(&program, ARCHON_BACKEND_UNSUPPORTED, entry, "exact native primitive");
+    fail(&program, ARCHML_BACKEND_UNSUPPORTED, entry, "exact native primitive");
     ir_program_destroy(&program);
 
     entry = start(&program);
     a = ir_build_constant(&program, entry, ir_type(IR_TYPE_UINT, 32, 0), 0);
     assert(ir_build_return(&program, entry, a, NONE));
-    fail(&program, ARCHON_BACKEND_UNSUPPORTED, entry, "64-bit scalar");
+    fail(&program, ARCHML_BACKEND_UNSUPPORTED, entry, "64-bit scalar");
     ir_program_destroy(&program);
 
     entry = start(&program);
     a = ir_add_parameter(&program, BOOL, "ABI bool is not admitted");
     assert(a != NONE && ir_build_return(&program, entry, NONE, NONE));
-    fail(&program, ARCHON_BACKEND_UNSUPPORTED, entry, "ABI parameters");
+    fail(&program, ARCHML_BACKEND_UNSUPPORTED, entry, "ABI parameters");
     ir_program_destroy(&program);
 
     entry = start(&program);
     a = ir_build_constant(&program, entry, BOOL, 2);
     assert(a != NONE && ir_build_return(&program, entry, NONE, NONE));
-    fail(&program, ARCHON_BACKEND_INVALID, entry, "constant does not fit");
+    fail(&program, ARCHML_BACKEND_INVALID, entry, "constant does not fit");
     ir_program_destroy(&program);
 
     entry = start(&program);
@@ -242,7 +242,7 @@ static void reject_types_and_operations(void)
     b = ir_build_call(&program, entry, "callee", WORD, NULL, 0, a, 0, &effect);
     assert(ir_build_return(&program, entry, b, effect));
     assert(ir_verify(&program, NULL));
-    fail(&program, ARCHON_BACKEND_UNSUPPORTED, entry, "effects, calls or memory");
+    fail(&program, ARCHML_BACKEND_UNSUPPORTED, entry, "effects, calls or memory");
     ir_program_destroy(&program);
 
     entry = start(&program);
@@ -255,12 +255,12 @@ static void reject_types_and_operations(void)
     assert(ir_build_return(&program, yes, a, NONE));
     assert(ir_build_return(&program, no, b, NONE));
     assert(ir_verify(&program, NULL));
-    fail(&program, ARCHON_BACKEND_INVALID, no, "return types differ");
+    fail(&program, ARCHML_BACKEND_INVALID, no, "return types differ");
     /* A void return cannot join a value return either. */
     --program.operations[program.operation_count - 1].input_count;
     --program.input_count;
     assert(ir_verify(&program, NULL));
-    fail(&program, ARCHON_BACKEND_INVALID, no, "return types differ");
+    fail(&program, ARCHML_BACKEND_INVALID, no, "return types differ");
     ir_program_destroy(&program);
 }
 
@@ -279,27 +279,27 @@ static void reject_malformed_and_limit_work(void)
     assert(ir_build_return(&program, entry, b, NONE));
     program.inputs[operand].temp = c;
     assert(ir_verify(&program, NULL));
-    fail(&program, ARCHON_BACKEND_INVALID, entry, "does not dominate");
+    fail(&program, ARCHML_BACKEND_INVALID, entry, "does not dominate");
     program.inputs[operand].temp = (IR_Temp)program.temporary_count;
-    fail(&program, ARCHON_BACKEND_INVALID, entry, "invalid temporary");
+    fail(&program, ARCHML_BACKEND_INVALID, entry, "invalid temporary");
     program.inputs[operand].temp = a;
 
     bad = program;
     bad.inputs = NULL;
-    fail(&bad, ARCHON_BACKEND_INVALID, SIZE_MAX, "table storage");
+    fail(&bad, ARCHML_BACKEND_INVALID, SIZE_MAX, "table storage");
     bad = program;
     bad.operation_capacity = 0;
-    fail(&bad, ARCHON_BACKEND_INVALID, SIZE_MAX, "table storage");
+    fail(&bad, ARCHML_BACKEND_INVALID, SIZE_MAX, "table storage");
     bad = program;
     bad.failed = 1;
-    fail(&bad, ARCHON_BACKEND_INVALID, SIZE_MAX, "table storage");
+    fail(&bad, ARCHML_BACKEND_INVALID, SIZE_MAX, "table storage");
     ir_program_destroy(&program);
 
     entry = start(&program);
     for (i = 0; i < 4097; ++i)
         assert(ir_build_constant(&program, entry, WORD, i) != NONE);
     assert(ir_build_return(&program, entry, NONE, NONE));
-    fail(&program, ARCHON_BACKEND_LIMIT, SIZE_MAX, "table limit");
+    fail(&program, ARCHML_BACKEND_LIMIT, SIZE_MAX, "table limit");
     ir_program_destroy(&program);
 
     entry = start(&program);
@@ -309,7 +309,7 @@ static void reject_malformed_and_limit_work(void)
         assert(ir_build_constant(&program, entry, WORD, i) != NONE);
     assert(ir_build_return(&program, entry, NONE, NONE));
     memset(program.strings, 'x', program.string_size);
-    fail(&program, ARCHON_BACKEND_LIMIT, SIZE_MAX, "verification work limit");
+    fail(&program, ARCHML_BACKEND_LIMIT, SIZE_MAX, "verification work limit");
     ir_program_destroy(&program);
 
     /* These are borrowed arrays, not owned IR builder allocations. The work
@@ -320,7 +320,7 @@ static void reject_malformed_and_limit_work(void)
     }
     bad = (IR_Program){ .blocks = many_blocks, .block_count = 256, .block_capacity = 256,
         .operations = many_phis, .operation_count = 512, .operation_capacity = 512 };
-    fail(&bad, ARCHON_BACKEND_LIMIT, SIZE_MAX, "verification work limit (phi predecessors)");
+    fail(&bad, ARCHML_BACKEND_LIMIT, SIZE_MAX, "verification work limit (phi predecessors)");
 }
 
 static int cancelled(void *user)
@@ -333,31 +333,31 @@ static void backend_options(void)
     IR_Program program;
     IR_Block entry = start(&program);
     int cancel = 1;
-    ArchonBackendOptions options = { .cancelled = cancelled, .user = &cancel };
-    ArchonBackendArtifact artifact = {0};
-    ArchonBackendDiagnostic diag;
+    ArchMLBackendOptions options = { .cancelled = cancelled, .user = &cancel };
+    ArchMLBackendArtifact artifact = {0};
+    ArchMLBackendDiagnostic diag;
     assert(ir_build_return(&program, entry, NONE, NONE));
-    assert(archon_typed_tac_backend_compile(&program, "tac_void", &options, &artifact, &diag)
-        == ARCHON_BACKEND_CANCELLED);
-    assert(diag.status == ARCHON_BACKEND_CANCELLED && !artifact.data && !artifact.size);
+    assert(archml_typed_tac_backend_compile(&program, "tac_void", &options, &artifact, &diag)
+        == ARCHML_BACKEND_CANCELLED);
+    assert(diag.status == ARCHML_BACKEND_CANCELLED && !artifact.data && !artifact.size);
     cancel = 0;
     options.max_output_bytes = 1;
-    assert(archon_typed_tac_backend_compile(&program, "tac_void", &options, &artifact, &diag)
-        == ARCHON_BACKEND_LIMIT);
-    assert(diag.stage == ARCHON_BACKEND_EMIT && !artifact.data && !artifact.size);
-    assert(archon_typed_tac_backend_compile(&program, "not a symbol", NULL, &artifact, &diag)
-        == ARCHON_BACKEND_INVALID);
-    assert(diag.stage == ARCHON_BACKEND_VERIFY && !artifact.data && !artifact.size);
-    assert(archon_typed_tac_backend_compile(&program, "tac_void", NULL, &artifact, NULL)
-        == ARCHON_BACKEND_OK);
+    assert(archml_typed_tac_backend_compile(&program, "tac_void", &options, &artifact, &diag)
+        == ARCHML_BACKEND_LIMIT);
+    assert(diag.stage == ARCHML_BACKEND_EMIT && !artifact.data && !artifact.size);
+    assert(archml_typed_tac_backend_compile(&program, "not a symbol", NULL, &artifact, &diag)
+        == ARCHML_BACKEND_INVALID);
+    assert(diag.stage == ARCHML_BACKEND_VERIFY && !artifact.data && !artifact.size);
+    assert(archml_typed_tac_backend_compile(&program, "tac_void", NULL, &artifact, NULL)
+        == ARCHML_BACKEND_OK);
     assert(strstr(artifact.data, "tac_void:"));
-    archon_backend_artifact_destroy(&artifact);
+    archml_backend_artifact_destroy(&artifact);
     ir_program_destroy(&program);
 }
 
 int main(int argc, char **argv)
 {
-    unsigned flags = argc == 2 && !strcmp(argv[1], "--raw") ? ARCHON_BACKEND_MACHINE_CODE : 0;
+    unsigned flags = argc == 2 && !strcmp(argv[1], "--raw") ? ARCHML_BACKEND_MACHINE_CODE : 0;
     reject_edge_errors();
     reject_types_and_operations();
     reject_malformed_and_limit_work();
@@ -373,12 +373,12 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED YES)
 set(CMAKE_C_EXTENSIONS NO)
 if(USE_INSTALLED)
-    find_package(ArchonBackend CONFIG REQUIRED)
+    find_package(ArchMLBackend CONFIG REQUIRED)
 else()
     add_subdirectory(generated)
 endif()
 add_executable(client client.c)
-target_link_libraries(client PRIVATE Archon::TypedTACBackend)
+target_link_libraries(client PRIVATE ArchML::TypedTACBackend)
 """
 
 
@@ -390,7 +390,7 @@ class NativeTypedTACAdapterTests(unittest.TestCase):
         if not cls.cc or not cls.cmake:
             raise unittest.SkipTest("a host C compiler and CMake are required")
         TMP_ROOT.mkdir(parents=True, exist_ok=True)
-        work = tempfile.TemporaryDirectory(prefix="archon-typed-tac-native-", dir=TMP_ROOT)
+        work = tempfile.TemporaryDirectory(prefix="archml-typed-tac-native-", dir=TMP_ROOT)
         cls.addClassCleanup(work.cleanup)
         cls.work = Path(work.name)
         cls.build = cls.work / "build"

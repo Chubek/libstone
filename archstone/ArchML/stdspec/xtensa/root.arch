@@ -1,7 +1,10 @@
 architecture Xtensa {
-    description = "Xtensa little-endian selected 24-bit base instructions";
+    description = "Xtensa little-endian selected base and Code Density instructions";
     endian = little;
     address_width = 32;
+    feature Density = enabled;
+    feature Addx = enabled;
+    feature Abs = enabled;
 
     register_file Registers {
         count = 16;
@@ -17,6 +20,12 @@ architecture Xtensa {
     format RRR: bits<24> {
         field op2: bits<4> @ [23:20];
         field op1: bits<4> @ [19:16];
+        field r: bits<4> @ [15:12];
+        field s: bits<4> @ [11:8];
+        field t: bits<4> @ [7:4];
+        field op0: bits<4> @ [3:0];
+    }
+    format RRRN: bits<16> {
         field r: bits<4> @ [15:12];
         field s: bits<4> @ [11:8];
         field t: bits<4> @ [7:4];
@@ -89,36 +98,42 @@ architecture Xtensa {
     }
 
     instruction ADDX2 {
+        requires feature(Addx);
         operands { out dst: AR; in lhs: AR; in rhs: AR; }
         encoding RRR { op2 = 9; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
         assembly "addx2 {dst}, {lhs}, {rhs}";
         semantics { dst := (read(lhs) << 1) +% read(rhs); }
     }
     instruction ADDX4 {
+        requires feature(Addx);
         operands { out dst: AR; in lhs: AR; in rhs: AR; }
         encoding RRR { op2 = 10; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
         assembly "addx4 {dst}, {lhs}, {rhs}";
         semantics { dst := (read(lhs) << 2) +% read(rhs); }
     }
     instruction ADDX8 {
+        requires feature(Addx);
         operands { out dst: AR; in lhs: AR; in rhs: AR; }
         encoding RRR { op2 = 11; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
         assembly "addx8 {dst}, {lhs}, {rhs}";
         semantics { dst := (read(lhs) << 3) +% read(rhs); }
     }
     instruction SUBX2 {
+        requires feature(Addx);
         operands { out dst: AR; in lhs: AR; in rhs: AR; }
         encoding RRR { op2 = 13; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
         assembly "subx2 {dst}, {lhs}, {rhs}";
         semantics { dst := (read(lhs) << 1) -% read(rhs); }
     }
     instruction SUBX4 {
+        requires feature(Addx);
         operands { out dst: AR; in lhs: AR; in rhs: AR; }
         encoding RRR { op2 = 14; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
         assembly "subx4 {dst}, {lhs}, {rhs}";
         semantics { dst := (read(lhs) << 2) -% read(rhs); }
     }
     instruction SUBX8 {
+        requires feature(Addx);
         operands { out dst: AR; in lhs: AR; in rhs: AR; }
         encoding RRR { op2 = 15; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
         assembly "subx8 {dst}, {lhs}, {rhs}";
@@ -132,6 +147,7 @@ architecture Xtensa {
         semantics { dst := 0 -% read(src); }
     }
     instruction ABS {
+        requires feature(Abs);
         operands { out dst: AR; in src: AR; }
         encoding RRR { op2 = 6; op1 = 0; r = dst; s = 1; t = src; op0 = 0; }
         assembly "abs {dst}, {src}";
@@ -210,5 +226,32 @@ architecture Xtensa {
     instruction RET {
         encoding RRR { op2 = 0; op1 = 0; r = 0; s = 0; t = 8; op0 = 0; }
         assembly "ret";
+    }
+
+    // Code Density primary opcodes 0xa and 0xd do not prefix any base form above.
+    instruction ADD_N {
+        requires feature(Density);
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRRN { r = dst; s = lhs; t = rhs; op0 = 10; }
+        assembly "add.n {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) +% read(rhs); }
+    }
+    instruction MOV_N {
+        requires feature(Density);
+        operands { out dst: AR; in src: AR; }
+        encoding RRRN { r = 0; s = src; t = dst; op0 = 13; }
+        assembly "mov.n {dst}, {src}";
+        semantics { dst := read(src); }
+    }
+    instruction NOP_N {
+        requires feature(Density);
+        encoding RRRN { r = 15; s = 0; t = 3; op0 = 13; }
+        assembly "nop.n";
+        semantics {}
+    }
+    instruction RET_N {
+        requires feature(Density);
+        encoding RRRN { r = 15; s = 0; t = 0; op0 = 13; }
+        assembly "ret.n";
     }
 }

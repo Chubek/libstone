@@ -3,8 +3,8 @@
 from copy import deepcopy
 import unittest
 
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 def database(endian="big"):
@@ -83,7 +83,7 @@ class TargetTests(unittest.TestCase):
                 self.assertEqual(target.encode(*inst), bytes([0xA6, byte]))
                 self.assertEqual(target.decode(bytes([0xA6, byte])), inst)
         for number in (-129, 128):
-            with self.subTest(number=number), self.assertRaises(ArchonError):
+            with self.subTest(number=number), self.assertRaises(ArchMLError):
                 target.assemble(f"bump $1,{number}($2)")
 
     def test_execute_register_state(self):
@@ -102,7 +102,7 @@ class TargetTests(unittest.TestCase):
                 self.assertEqual(initial, [45, 0, 255])
         name, operands = target.assemble("bump a, 1(b)")
         for registers in ([0, 0], [0, 0, 256], [0, 0, True]):
-            with self.subTest(registers=registers), self.assertRaises(ArchonError):
+            with self.subTest(registers=registers), self.assertRaises(ArchMLError):
                 target.execute(name, operands, registers)
 
     def test_instruction_without_semantics(self):
@@ -110,7 +110,7 @@ class TargetTests(unittest.TestCase):
         self.assertEqual(target.assemble("idle"), ("IDLE", {}))
         self.assertEqual(target.encode("IDLE", {}), b"\xb0\x00")
         self.assertEqual(target.disassemble(b"\xb0\x00"), "idle")
-        with self.assertRaisesRegex(ArchonError, "no executable semantics"):
+        with self.assertRaisesRegex(ArchMLError, "no executable semantics"):
             target.execute("IDLE", {}, [0, 0, 0])
 
     def test_strict_assembly(self):
@@ -120,13 +120,13 @@ class TargetTests(unittest.TestCase):
             "bump a, 1(b), c", "bump a, 1(b) # comment", "bump a,\n1(b)", "bump a, 0x(b)",
             "bump a, 1(2)", "bump $3, 1(b)", "bump a, 1_0(b)",
         ):
-            with self.subTest(text=text), self.assertRaises(ArchonError):
+            with self.subTest(text=text), self.assertRaises(ArchMLError):
                 target.assemble(text)
 
     def test_bad_encodings_and_operands(self):
         target = Target(database())
         for data in (b"", b"\xa6", b"\xa6\x00\x00", b"\xc0\x00", b"\xa7\xff", "a6ff"):
-            with self.subTest(data=data), self.assertRaises(ArchonError):
+            with self.subTest(data=data), self.assertRaises(ArchMLError):
                 target.decode(data)
         values = {"rd": 1, "base": 2, "offset": 0}
         for name, operands in (
@@ -134,14 +134,14 @@ class TargetTests(unittest.TestCase):
             ("BUMP", {**values, "rd": 3}), ("BUMP", {**values, "rd": True}),
             ("BUMP", {**values, "offset": 128}), ("BUMP", {**values, "offset": "1"}),
         ):
-            with self.subTest(name=name, operands=operands), self.assertRaises(ArchonError):
+            with self.subTest(name=name, operands=operands), self.assertRaises(ArchMLError):
                 target.encode(name, operands)
 
     def test_empty_target(self):
         target = Target({**database(), "instructions": []})
-        with self.assertRaisesRegex(ArchonError, "no enabled instructions"):
+        with self.assertRaisesRegex(ArchMLError, "no enabled instructions"):
             target.assemble("idle")
-        with self.assertRaisesRegex(ArchonError, "no enabled instructions"):
+        with self.assertRaisesRegex(ArchMLError, "no enabled instructions"):
             target.decode(b"\xb0\x00")
 
     def test_invalid_database_tables(self):
@@ -158,30 +158,30 @@ class TargetTests(unittest.TestCase):
             with self.subTest(change=change):
                 db = database()
                 db["instructions"][0].update(change)
-                with self.assertRaisesRegex(ArchonError, error):
+                with self.assertRaisesRegex(ArchMLError, error):
                     Target(db)
         db = database()
         db["instructions"][0]["fields"][2]["lsb"] = 11
-        with self.assertRaisesRegex(ArchonError, "overlaps"):
+        with self.assertRaisesRegex(ArchMLError, "overlaps"):
             Target(db)
         db = database()
         db["instructions"][0]["fields"][2]["width"] = 1
-        with self.assertRaisesRegex(ArchonError, "width differs from its operand"):
+        with self.assertRaisesRegex(ArchMLError, "width differs from its operand"):
             Target(db)
         db = database()
         db["instructions"].append({**deepcopy(db["instructions"][0]), "name": "BUMP2"})
-        with self.assertRaisesRegex(ArchonError, "overlapping encodings"):
+        with self.assertRaisesRegex(ArchMLError, "overlapping encodings"):
             Target(db)
         db = database()
         db["registers"]["count"] = 65537
-        with self.assertRaisesRegex(ArchonError, "register count"):
+        with self.assertRaisesRegex(ArchMLError, "register count"):
             Target(db)
 
     def test_invalid_semantic_payload(self):
         db = database()
         db["instructions"][1]["semantics"] = {"word_width": 8, "statements": [None]}
         target = Target(db)
-        with self.assertRaisesRegex(ArchonError, "malformed executable semantics"):
+        with self.assertRaisesRegex(ArchMLError, "malformed executable semantics"):
             target.execute("IDLE", {}, [0, 0, 0])
 
 

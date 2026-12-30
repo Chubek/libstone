@@ -4,10 +4,10 @@ import hashlib
 from pathlib import Path
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml import database
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 HERE = Path(__file__).resolve().parent
@@ -44,17 +44,17 @@ class JVMSubsetTests(unittest.TestCase):
         covered = {int(golden, 16) for golden, _ in self.vectors}
         for opcode in sorted(set(range(256)) - covered):
             with self.subTest(opcode=f"{opcode:02x}"):
-                with self.assertRaisesRegex(ArchonError, "unknown instruction encoding"):
+                with self.assertRaisesRegex(ArchMLError, "unknown instruction encoding"):
                     self.target.decode(bytes([opcode]))
 
     def test_rejects_unsupported_assembly_and_extra_bytes(self):
         for assembly in ("iconst -1", "iconst_m1 -1", "iadd unused0", "bipush 0",
                          "iload_0", "iinc 1 2", "wide iinc 1 2", "return", "IADD"):
-            with self.subTest(assembly=assembly), self.assertRaises(ArchonError):
+            with self.subTest(assembly=assembly), self.assertRaises(ArchMLError):
                 self.target.assemble(assembly)
         for data in (b"", b"\x03\x57", b"\x10\x00", b"\xca\xfe\xba\xbe"):
             with self.subTest(data=data):
-                with self.assertRaisesRegex(ArchonError, "expected 1 instruction bytes"):
+                with self.assertRaisesRegex(ArchMLError, "expected 1 instruction bytes"):
                     self.target.decode(data)
 
     def test_raw_program(self):
@@ -62,7 +62,7 @@ class JVMSubsetTests(unittest.TestCase):
         data = bytes.fromhex("05 06 60 57")
         self.assertEqual(self.target.assemble_program(assembly), data)
         self.assertEqual(self.target.disassemble_program(data), assembly)
-        with self.assertRaisesRegex(ArchonError, "at byte address 0x1: unknown"):
+        with self.assertRaisesRegex(ArchMLError, "at byte address 0x1: unknown"):
             self.target.disassemble_program(b"\x00\x10\x00")  # nop, then bipush 0
 
     def test_integer_constants_categories_and_rollback(self):
@@ -96,7 +96,7 @@ class JVMSubsetTests(unittest.TestCase):
         })
         snapshot = partial.copy()
         name, operands = self.target.assemble("iconst_0")
-        with self.assertRaisesRegex(ArchonError, "OperandKinds.*overflow"):
+        with self.assertRaisesRegex(ArchMLError, "OperandKinds.*overflow"):
             self.target.execute_state(name, operands, partial)
         self.assertEqual(partial, snapshot)
 
@@ -114,7 +114,7 @@ class JVMSubsetTests(unittest.TestCase):
                 continue
             with self.subTest(assembly=assembly):
                 name, operands = self.target.assemble(assembly)
-                with self.assertRaisesRegex(ArchonError, "no executable semantics"):
+                with self.assertRaisesRegex(ArchMLError, "no executable semantics"):
                     self.target.execute_state(name, operands, self.target.new_state())
 
 

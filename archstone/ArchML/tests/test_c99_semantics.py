@@ -10,9 +10,9 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.c99_semantics import lower_instruction
-from archon.diagnostics import ArchonError, Location
-from archon.semantics import compile_semantics, execute_semantics
+from archml.c99_semantics import lower_instruction
+from archml.diagnostics import ArchMLError, Location
+from archml.semantics import compile_semantics, execute_semantics
 
 
 _FULL_MASK = (1 << 64) - 1
@@ -52,7 +52,7 @@ class C99Semantics(unittest.TestCase):
                 args = dict(zip(names, values))
                 try:
                     expected = execute_semantics(inst["semantics"], args, registers, width, zero)
-                except ArchonError as exc:
+                except ArchMLError as exc:
                     self.assertIn("conflicting parallel writes", str(exc))
                     expected = None
                 scratch = list(registers)
@@ -182,7 +182,7 @@ int main(void) {
             ("let v = trunc<64>(zext<65>(1));", 64, "SemIR 'zext' width 65 exceeds 64 bits"),
             ("let v = concat(1, 1);", 64, "SemIR 'concat' width 128 exceeds 64 bits"),
         ):
-            with self.subTest(source=source, width=width), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(source=source, width=width), self.assertRaisesRegex(ArchMLError, message):
                 lower_instruction(_instruction(source, [], width), "test", 0, width, None)
 
 

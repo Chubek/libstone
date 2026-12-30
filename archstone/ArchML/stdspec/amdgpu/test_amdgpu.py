@@ -3,9 +3,9 @@
 from pathlib import Path
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 HERE = Path(__file__).resolve().parent
@@ -61,14 +61,14 @@ class AMDGPUScalarTests(unittest.TestCase):
             ("s_endpgm 1", "010081bf"),
         ):
             with self.subTest(assembly=assembly):
-                with self.assertRaises(ArchonError):
+                with self.assertRaises(ArchMLError):
                     self.target.assemble(assembly)
-                with self.assertRaises(ArchonError):
+                with self.assertRaises(ArchMLError):
                     self.target.decode(bytes.fromhex(hex_bytes))
 
     def test_control_and_unmodeled_scc_effects_are_encoding_only(self):
         for assembly in ("s_not_b32 s7, s3", "s_nop 0", "s_endpgm"):
-            with self.subTest(assembly=assembly), self.assertRaises(ArchonError):
+            with self.subTest(assembly=assembly), self.assertRaises(ArchMLError):
                 self.target.execute_state(*self.target.assemble(assembly), self.target.new_state())
 
 

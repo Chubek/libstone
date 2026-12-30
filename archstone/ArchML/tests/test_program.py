@@ -7,8 +7,8 @@ import sys
 import tempfile
 import unittest
 
-from archon.diagnostics import ArchonError, Location
-from archon.runtime import Target
+from archml.diagnostics import ArchMLError, Location
+from archml.runtime import Target
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,11 +64,11 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(machine.assemble_program("a: bump a, #@a(b)"), b"\xa6\x00")
         self.assertEqual(machine.assemble("bump a, #1(b)"), ("BUMP", {"dst": 1, "src": 2, "offset": 1}))
         for text in ("a: bump a, #a(b)", "bump a, #a(b)", "bump a, #1(b) # comment", "bump a, #@a(b)"):
-            with self.subTest(text=text), self.assertRaises(ArchonError):
+            with self.subTest(text=text), self.assertRaises(ArchMLError):
                 machine.assemble(text)
         for instruction in ("bump @a, #1(b)", "bump a, #1(@a)", "bump a, #a+-2(b)", "bump a, #a + b(b)"):
             with self.subTest(instruction=instruction):
-                with self.assertRaisesRegex(ArchonError, "does not match"):
+                with self.assertRaisesRegex(ArchMLError, "does not match"):
                     machine.assemble_program(f"a: {instruction}")
 
     def test_diagnostics_include_source_coordinates(self):
@@ -81,11 +81,11 @@ class ProgramTests(unittest.TestCase):
             ("a:\n  other", 2, 3, "does not match"),
         ):
             with self.subTest(source=source):
-                with self.assertRaisesRegex(ArchonError, message) as caught:
+                with self.assertRaisesRegex(ArchMLError, message) as caught:
                     machine.assemble_program(source, filename="sample.s")
                 self.assertEqual(caught.exception.location, Location("sample.s", line, column))
         machine.assemble_program("local:")
-        with self.assertRaisesRegex(ArchonError, "unknown label 'local'"):
+        with self.assertRaisesRegex(ArchMLError, "unknown label 'local'"):
             machine.assemble_program("bump a, #local(b)")
 
     def test_fixups_use_existing_immediate_bounds(self):
@@ -104,22 +104,22 @@ class ProgramTests(unittest.TestCase):
                 ("same: bump a, #same(b)", high + 1),
             ):
                 with self.subTest(signed=signed, source=source):
-                    with self.assertRaisesRegex(ArchonError, r"<assembly>:1:.*does not fit"):
+                    with self.assertRaisesRegex(ArchMLError, r"<assembly>:1:.*does not fit"):
                         machine.assemble_program(source, base_address=base)
 
     def test_binary_diagnostics_and_empty_programs(self):
         machine = target()
-        with self.assertRaisesRegex(ArchonError, r"0x22.*truncated instruction.*got 1"):
+        with self.assertRaisesRegex(ArchMLError, r"0x22.*truncated instruction.*got 1"):
             machine.disassemble_program(b"\xa6\x00\xa6", base_address=0x20)
-        with self.assertRaisesRegex(ArchonError, r"0x22.*unknown instruction encoding"):
+        with self.assertRaisesRegex(ArchMLError, r"0x22.*unknown instruction encoding"):
             machine.disassemble_program(b"\xa6\x00\x00\x00", base_address=0x20)
-        with self.assertRaisesRegex(ArchonError, r"0x20.*no executable semantics"):
+        with self.assertRaisesRegex(ArchMLError, r"0x20.*no executable semantics"):
             machine.execute_program(b"\xa6\x00", [0, 0, 0], base_address=0x20)
-        with self.assertRaisesRegex(ArchonError, "encoded program must be bytes"):
+        with self.assertRaisesRegex(ArchMLError, "encoded program must be bytes"):
             machine.disassemble_program("a600")
-        with self.assertRaisesRegex(ArchonError, "base address must be a nonnegative integer"):
+        with self.assertRaisesRegex(ArchMLError, "base address must be a nonnegative integer"):
             machine.assemble_program("", base_address=True)
-        with self.assertRaisesRegex(ArchonError, "base address must be a nonnegative integer"):
+        with self.assertRaisesRegex(ArchMLError, "base address must be a nonnegative integer"):
             machine.disassemble_program(b"", base_address=-1)
         for machine in (machine, target(empty=True)):
             self.assertEqual(machine.assemble_program("# empty\nend:\n"), b"")
@@ -128,7 +128,7 @@ class ProgramTests(unittest.TestCase):
             final = machine.execute_program(b"", initial)
             self.assertEqual(final, initial)
             self.assertIsNot(final, initial)
-        with self.assertRaisesRegex(ArchonError, r"<assembly>:2:.*no enabled instructions"):
+        with self.assertRaisesRegex(ArchMLError, r"<assembly>:2:.*no enabled instructions"):
             target(empty=True).assemble_program("\nbump a, #1(b)")
 
 
@@ -142,7 +142,7 @@ class ProgramCLI(unittest.TestCase):
 
     def cli(self, *args, stdin=None, ok=True):
         result = subprocess.run(
-            [sys.executable, "-m", "archon", *map(str, args)], cwd=ROOT,
+            [sys.executable, "-m", "archml", *map(str, args)], cwd=ROOT,
             input=stdin, capture_output=True, check=False,
         )
         if ok:

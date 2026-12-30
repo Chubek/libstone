@@ -3,9 +3,9 @@
 ## Native backend
 
 The native backend defaults to verified MachineIR source order. To opt in to
-list scheduling, pass `ARCHON_BACKEND_SCHEDULE_PURE` to
-`archon_backend_compile_ex` or `archon_backend_compile_text_ex`, or run
-`archon-backend --input PATH --schedule-pure`. Register allocation and emission
+list scheduling, pass `ARCHML_BACKEND_SCHEDULE_PURE` to
+`archml_backend_compile_ex` or `archml_backend_compile_text_ex`, or run
+`archml-backend --input PATH --schedule-pure`. Register allocation and emission
 both consume the resulting order.
 
 Scheduling is local to each block and can move only explicit pure, total
@@ -19,7 +19,7 @@ unchanged.
 
 Within each contiguous region of movable instructions, higher priority goes
 to longer local def-use chains. With
-`archon_backend_compile_text_with_schedule_hints`, the native RV64 scheduler
+`archml_backend_compile_text_with_schedule_hints`, the native RV64 scheduler
 can prefer a caller-marked SSA destination at equal depth. Remaining ties
 are broken by original index. Hints are local to the exact input and cannot
 alter barriers or def-use constraints. Each

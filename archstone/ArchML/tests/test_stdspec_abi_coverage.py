@@ -3,9 +3,9 @@
 from pathlib import Path
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.runtime import Target
+from archml import database
+from archml.compiler import compile_file
+from archml.runtime import Target
 
 
 STDSPEC = Path(__file__).resolve().parents[1] / "stdspec"
@@ -20,6 +20,11 @@ TARGETS = (
     ("jvm/root.arch", None, None, "iconst_m1", "02"),
     ("clr/root.arch", None, None, "ldc.i4.m1", "15"),
     ("pdp11/root.arch", 2, "UnixV7Scalar", "mov r1, r2", "4210"),
+    ("6502/root.arch", None, None, "nop", "ea"),
+    ("xtensa/root.arch", None, None, "add a2, a1, a3", "302180"),
+    ("amdgpu/root.arch", None, None, "s_mov_b32 s105, s104", "6803e9be"),
+    ("spir-v/root.arch", None, None, "OpNop", "00000100"),
+    ("sycl/root.arch", None, None, "OpCapability.Kernel", "1100020006000000"),
 )
 
 

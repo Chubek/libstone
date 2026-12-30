@@ -4,10 +4,10 @@ from pathlib import Path
 import json
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen.native_target import resolve_native_target
+from archml import database
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen.native_target import resolve_native_target
 
 
 ROOT = Path(__file__).resolve().parents[1] / "stdspec" / "mips32" / "root.arch"
@@ -37,7 +37,7 @@ class MipsO32FactsTests(unittest.TestCase):
             "callee_saved": [*range(16, 24), 28, 29, 30],
             "unallocatable": [0, 1, 26, 27, 28, 29],
         })
-        with self.assertRaisesRegex(ArchonError, "architecture is 'MIPS32'"):
+        with self.assertRaisesRegex(ArchMLError, "architecture is 'MIPS32'"):
             resolve_native_target(loaded)
 
     def test_fixed_and_call_clobbered_gp_cannot_be_serialized(self):
@@ -47,9 +47,9 @@ class MipsO32FactsTests(unittest.TestCase):
         # non-PIC gp that is fixed-purpose and preserved.
         abi["callee_saved"].remove(28)
         abi["caller_saved"].insert(-1, 28)
-        with self.assertRaisesRegex(ArchonError, "caller_saved overlaps"):
+        with self.assertRaisesRegex(ArchMLError, "caller_saved overlaps"):
             database.dumps(db)
-        with self.assertRaisesRegex(ArchonError, "caller_saved overlaps"):
+        with self.assertRaisesRegex(ArchMLError, "caller_saved overlaps"):
             database.loads(json.dumps(db))
 
 

@@ -3,8 +3,8 @@
 from pathlib import Path
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
+from archml import database
+from archml.compiler import compile_file
 
 
 RISCV = Path(__file__).resolve().parents[1] / "stdspec" / "riscv"

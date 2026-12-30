@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 from textwrap import dedent
 import unittest
 
-from archon.compiler import compile_file
-from archon.database import dumps, loads
-from archon.diagnostics import ArchonError
-from archon.frontend import parse
-from archon.runtime import MachineState, Target
+from archml.compiler import compile_file
+from archml.database import dumps, loads
+from archml.diagnostics import ArchMLError
+from archml.frontend import parse
+from archml.runtime import MachineState, Target
 
 
 SOURCE = """
@@ -113,7 +113,7 @@ class MachineStateTests(unittest.TestCase):
             ("memory M { capacity=1; }", "unsupported memory member"),
         ):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
-                ArchonError, message,
+                ArchMLError, message,
             ):
                 parse(f"module Bad {{ {declaration} }}", "bad.arch")
 
@@ -157,7 +157,7 @@ class MachineStateTests(unittest.TestCase):
             ("parallel {\n                PC :=", "parallel {\n                push(Values, 0);\n                PC :=",
              "push is not permitted"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(SOURCE.replace(original, replacement))
 
     def test_archdb_rejects_malformed_state_semir(self):
@@ -190,7 +190,7 @@ class MachineStateTests(unittest.TestCase):
         for malformed, message in invalid:
             with self.subTest(message=message):
                 for operation in (dumps, lambda value: loads(json.dumps(value))):
-                    with self.assertRaisesRegex(ArchonError, message):
+                    with self.assertRaisesRegex(ArchMLError, message):
                         operation(malformed)
 
     def test_runtime_machine_state_endianness_and_transactionality(self):
@@ -230,7 +230,7 @@ class MachineStateTests(unittest.TestCase):
                     ("CONFLICT", "conflicting parallel stores"),
                 ):
                     with self.subTest(instruction=instruction), self.assertRaisesRegex(
-                        ArchonError, error,
+                        ArchMLError, error,
                     ):
                         target.execute_state(instruction, {}, before)
                     self.assertEqual(before.scalars["PC"], 1)
@@ -256,12 +256,12 @@ class MachineStateTests(unittest.TestCase):
             ({"stacks": {"Values": [0, 1, 2, 3]}}, "invalid depth"),
             ({"memories": {"RAM": b"\0"}}, "exactly 8 bytes"),
         ):
-            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ArchMLError, message):
                 target.new_state(**kwargs)
 
         state = target.new_state()
         state.memories["RAM"] = b"\0"
-        with self.assertRaisesRegex(ArchonError, "exactly 8 bytes"):
+        with self.assertRaisesRegex(ArchMLError, "exactly 8 bytes"):
             target.execute_state("MIX", {}, state)
 
 

@@ -29,10 +29,10 @@ external data symbol.
   follow the definition. A cross-block use requires the defining block to
   dominate the use block. Edge arguments are uses at the end of the source
   block and match the target parameters in number and type.
-- `RETURN` matches the function result (using `ARCHON_MIR_NONE` for void).
+- `RETURN` matches the function result (using `ARCHML_MIR_NONE` for void).
   `BR` uses only its `yes` edge; `CBR` uses an `i64` condition and both edges;
   `TRAP` has no operands or edges. An unused terminator value must be
-  `ARCHON_MIR_NONE`; inactive edges must have a null argument pointer and zero
+  `ARCHML_MIR_NONE`; inactive edges must have a null argument pointer and zero
   count, and their target indices are ignored.
 - Instructions must follow the [native legality rules](Legalization.md).
   Verification does not establish runtime pointer validity, memory safety,

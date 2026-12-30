@@ -4,9 +4,9 @@ from pathlib import Path
 from random import Random
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen.core import standard_spec_entry_points
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.irgen.core import standard_spec_entry_points
+from archml.runtime import Target
 
 
 STDSPEC = Path(__file__).resolve().parents[1] / "stdspec"

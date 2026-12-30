@@ -28,7 +28,7 @@ checks value IDs, SSA, symbol declarations, and exact call signatures.
 | `CALL` | Typed argument list | As declared: `i64`, `ptr`, `func_ptr`, or no result (`void`) | `symbol` names the callee |
 | `CALL_INDIRECT` | `func_ptr` callee in `a`, typed argument list | As declared: `i64`, `ptr`, `func_ptr`, or no result (`void`) | `symbol` names the declaration whose signature is used |
 
-Unused fixed value operands must be `ARCHON_MIR_NONE`. Unused immediate fields
+Unused fixed value operands must be `ARCHML_MIR_NONE`. Unused immediate fields
 must be zero; unused symbol and argument fields must be null, with an argument
 count of zero. Integers, data pointers and function pointers are distinct
 types even though all occupy 64 bits; `EQ` remains an integer comparison. Each
@@ -81,7 +81,7 @@ traps on signed division overflow or a zero divisor. Checked signed addition
 RV64IM implements all of these operations. RV64I lowers modular `MUL` to a
 bounded shift-and-add sequence, but rejects `DIV_S`, `DIV_U`, `REM_S`, `REM_U`,
 `DIV_CHECKED_S`, and `MUL_CHECKED_S` at verification with
-`ARCHON_BACKEND_UNSUPPORTED`. No helper runtime is linked implicitly.
+`ARCHML_BACKEND_UNSUPPORTED`. No helper runtime is linked implicitly.
 
 Wrong types, unexpected fields, invalid widths or frame indices, and unaligned
 displacements are invalid MIR. Unknown opcodes and aligned memory displacements

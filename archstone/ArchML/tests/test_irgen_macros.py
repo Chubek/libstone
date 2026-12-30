@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.irgen import macros
+from archml.irgen import macros
 
 
 class MacroABITestCase(unittest.TestCase):
@@ -160,7 +160,7 @@ class StreamValidation(MacroABITestCase):
                 operation0,
                 0,
                 block1,
-                "ARCHON_EDGE_NORMAL",
+                "ARCHML_EDGE_NORMAL",
             ),
             macros.Record("OPERAND", operation0, 0, value1, 0),
             macros.Record(
@@ -170,7 +170,7 @@ class StreamValidation(MacroABITestCase):
                 0,
                 "constant",
                 value1,
-                "ARCHON_TYPE_BITS",
+                "ARCHML_TYPE_BITS",
                 32,
                 0,
                 0,
@@ -185,7 +185,7 @@ class StreamValidation(MacroABITestCase):
                 0,
                 "consume",
                 value0,
-                "ARCHON_TYPE_BITS",
+                "ARCHML_TYPE_BITS",
                 32,
                 1,
                 0,
@@ -218,7 +218,7 @@ class StreamValidation(MacroABITestCase):
                 0,
                 "call_with_metadata",
                 0,
-                "ARCHON_TYPE_VOID",
+                "ARCHML_TYPE_VOID",
                 0,
                 3,
                 2,
@@ -229,7 +229,7 @@ class StreamValidation(MacroABITestCase):
                 "LITERAL",
                 operation,
                 0,
-                "ARCHON_TYPE_UINT",
+                "ARCHML_TYPE_UINT",
                 129,
                 "0x100000000000000000000000000000001",
                 0,
@@ -238,7 +238,7 @@ class StreamValidation(MacroABITestCase):
                 "SYMBOL",
                 operation,
                 1,
-                "ARCHON_SYMBOL_FUNCTION",
+                "ARCHML_SYMBOL_FUNCTION",
                 'callee")\n#error NOT_A_DIRECTIVE',
                 -8,
                 0,
@@ -247,7 +247,7 @@ class StreamValidation(MacroABITestCase):
                 "TEXT",
                 operation,
                 2,
-                "ARCHON_TEXT_ASSEMBLY",
+                "ARCHML_TEXT_ASSEMBLY",
                 "call {callee}; ??/ remains text",
                 0,
             ),
@@ -256,9 +256,9 @@ class StreamValidation(MacroABITestCase):
                 operation,
                 0,
                 "alignment",
-                "ARCHON_TYPE_UINT",
+                "ARCHML_TYPE_UINT",
                 32,
-                "ARCHON_ATTRIBUTE_UNSIGNED_INTEGER",
+                "ARCHML_ATTRIBUTE_UNSIGNED_INTEGER",
                 "16",
                 0,
             ),
@@ -267,9 +267,9 @@ class StreamValidation(MacroABITestCase):
                 operation,
                 1,
                 "known_bits",
-                "ARCHON_TYPE_BITS",
+                "ARCHML_TYPE_BITS",
                 8,
-                "ARCHON_ATTRIBUTE_BITS",
+                "ARCHML_ATTRIBUTE_BITS",
                 "A5",
                 0,
             ),
@@ -277,10 +277,10 @@ class StreamValidation(MacroABITestCase):
         text = macros.emit_program(list(reversed(rows)), stream_id="rich-program")
         parsed = macros.parse_stream(text)
         self.assertEqual(macros.emit_stream(parsed), text)
-        by_macro = {row.macro: row for row in parsed.records if row.macro != "ARCHON_PROGRAM_ATTRIBUTE"}
-        self.assertEqual(by_macro["ARCHON_PROGRAM_LITERAL"].args[4], "1" + "0" * 31 + "1")
+        by_macro = {row.macro: row for row in parsed.records if row.macro != "ARCHML_PROGRAM_ATTRIBUTE"}
+        self.assertEqual(by_macro["ARCHML_PROGRAM_LITERAL"].args[4], "1" + "0" * 31 + "1")
         self.assertEqual(
-            by_macro["ARCHON_PROGRAM_SYMBOL"].args[3],
+            by_macro["ARCHML_PROGRAM_SYMBOL"].args[3],
             'callee")\n#error NOT_A_DIRECTIVE',
         )
         self.assertNotIn("\n#error NOT_A_DIRECTIVE", text)
@@ -290,7 +290,7 @@ class StreamValidation(MacroABITestCase):
                 "TEXT",
                 operation,
                 0,
-                "ARCHON_TEXT_PLAIN",
+                "ARCHML_TEXT_PLAIN",
                 "duplicate operand zero",
                 0,
             )
@@ -315,7 +315,7 @@ class StreamValidation(MacroABITestCase):
                     "ordinal": 0,
                     "opcode": "return",
                     "result_id": 0,
-                    "type": "ARCHON_TYPE_VOID",
+                    "type": "ARCHML_TYPE_VOID",
                     "width": 0,
                     "operand_count": 0,
                     "attribute_count": 0,
@@ -431,7 +431,7 @@ class StreamValidation(MacroABITestCase):
                         0,
                         "bad",
                         0,
-                        "ARCHON_TYPE_VOID",
+                        "ARCHML_TYPE_VOID",
                         0,
                         1,
                         0,
@@ -478,7 +478,7 @@ class StreamValidation(MacroABITestCase):
                     0,
                     "return",
                     0,
-                    "ARCHON_TYPE_VOID",
+                    "ARCHML_TYPE_VOID",
                     0,
                     0,
                     0,
@@ -538,8 +538,8 @@ class StreamValidation(MacroABITestCase):
                 second,
                 0,
                 first,
-                "ARCHON_DEP_DATA",
-                "ARCHON_LATENCY_KNOWN",
+                "ARCHML_DEP_DATA",
+                "ARCHML_LATENCY_KNOWN",
                 3,
                 0,
             ),
@@ -549,8 +549,8 @@ class StreamValidation(MacroABITestCase):
                 first,
                 0,
                 second,
-                "ARCHON_DEP_DATA",
-                "ARCHON_LATENCY_KNOWN",
+                "ARCHML_DEP_DATA",
+                "ARCHML_LATENCY_KNOWN",
                 5,
                 1,
             ),
@@ -560,8 +560,8 @@ class StreamValidation(MacroABITestCase):
                 first,
                 1,
                 first,
-                "ARCHON_DEP_ORDER",
-                "ARCHON_LATENCY_UNKNOWN",
+                "ARCHML_DEP_ORDER",
+                "ARCHML_LATENCY_UNKNOWN",
                 0,
                 2,
             ),
@@ -571,14 +571,14 @@ class StreamValidation(MacroABITestCase):
         self.assertEqual(macros.emit_stream(parsed), text)
         dependencies = [
             row for row in parsed.records
-            if row.macro == "ARCHON_MIR_DEPENDENCY"
+            if row.macro == "ARCHML_MIR_DEPENDENCY"
         ]
         self.assertEqual({row.args[6] for row in dependencies}, {0, 1, 2})
-        self.assertIn("ARCHON_LATENCY_UNKNOWN", text)
+        self.assertIn("ARCHML_LATENCY_UNKNOWN", text)
 
         invalid_zero_distance = [
             row for row in valid
-            if row.macro != "ARCHON_MIR_DEPENDENCY"
+            if row.macro != "ARCHML_MIR_DEPENDENCY"
         ]
         invalid_zero_distance[2] = macros.Record(
             "INSTRUCTION", first, block, 0, "def", 1, 0, 0, 0, 1, 0
@@ -592,8 +592,8 @@ class StreamValidation(MacroABITestCase):
                 first,
                 0,
                 second,
-                "ARCHON_DEP_DATA",
-                "ARCHON_LATENCY_KNOWN",
+                "ARCHML_DEP_DATA",
+                "ARCHML_LATENCY_KNOWN",
                 1,
                 0,
             )
@@ -607,8 +607,8 @@ class StreamValidation(MacroABITestCase):
             first,
             1,
             first,
-            "ARCHON_DEP_ORDER",
-            "ARCHON_LATENCY_UNKNOWN",
+            "ARCHML_DEP_ORDER",
+            "ARCHML_LATENCY_UNKNOWN",
             1,
             2,
         )
@@ -631,7 +631,7 @@ class StreamValidation(MacroABITestCase):
                 0,
                 block0,
                 2,
-                "ARCHON_SCHEDULE_SAT",
+                "ARCHML_SCHEDULE_SAT",
                 0,
             ),
             macros.Record(
@@ -640,7 +640,7 @@ class StreamValidation(MacroABITestCase):
                 1,
                 block1,
                 5,
-                "ARCHON_SCHEDULE_FALLBACK",
+                "ARCHML_SCHEDULE_FALLBACK",
                 0,
             ),
             macros.Record(
@@ -671,13 +671,13 @@ class StreamValidation(MacroABITestCase):
         self.assertEqual(parsed.declared_counts["region_count"], 2)
         regions = [
             row for row in parsed.records
-            if row.macro == "ARCHON_SCHEDULED_REGION"
+            if row.macro == "ARCHML_SCHEDULED_REGION"
         ]
         self.assertEqual(
             {(row.args[3], row.args[4]) for row in regions},
             {
-                (2, "ARCHON_SCHEDULE_SAT"),
-                (5, "ARCHON_SCHEDULE_FALLBACK"),
+                (2, "ARCHML_SCHEDULE_SAT"),
+                (5, "ARCHML_SCHEDULE_FALLBACK"),
             },
         )
         self.assertEqual(macros.emit_stream(parsed), text)
@@ -733,7 +733,7 @@ class StreamValidation(MacroABITestCase):
                     physical["S"],
                     0,
                     64,
-                    "ARCHON_WRITE_REPLACE",
+                    "ARCHML_WRITE_REPLACE",
                 ),
                 macros.Record(
                     "RESERVED",
@@ -765,7 +765,7 @@ class StreamValidation(MacroABITestCase):
                     ordinal,
                     tuple(scheduled.values())[ordinal % 3],
                     ordinal,
-                    "ARCHON_REG_EVENT_DEF" if ordinal == 0 else "ARCHON_REG_EVENT_USE",
+                    "ARCHML_REG_EVENT_DEF" if ordinal == 0 else "ARCHML_REG_EVENT_USE",
                     vreg,
                     0,
                 )
@@ -892,8 +892,8 @@ int main(void) { return 0; }
     def test_multi_pass_partial_callbacks_and_malicious_tokens(self):
         block = macros.stable_id("program.block", "entry")
         operation = macros.stable_id("program.op", "return")
-        hostile_name = 'entry")\\\n#error ARCHON_INJECTION\n/* ??/ λ'
-        hostile_opcode = 'ret) \n#error ARCHON_OPCODE'
+        hostile_name = 'entry")\\\n#error ARCHML_INJECTION\n/* ??/ λ'
+        hostile_opcode = 'ret) \n#error ARCHML_OPCODE'
         program = macros.emit_program(
             [
                 macros.Record("BLOCK", block, 0, hostile_name, 0),
@@ -904,7 +904,7 @@ int main(void) { return 0; }
                     0,
                     hostile_opcode,
                     0,
-                    "ARCHON_TYPE_VOID",
+                    "ARCHML_TYPE_VOID",
                     0,
                     0,
                     0,
@@ -913,8 +913,8 @@ int main(void) { return 0; }
                 ),
             ]
         )
-        self.assertNotIn("\n#error ARCHON_INJECTION", program)
-        self.assertNotIn("#error ARCHON_OPCODE", program)
+        self.assertNotIn("\n#error ARCHML_INJECTION", program)
+        self.assertNotIn("#error ARCHML_OPCODE", program)
         files = {
             "MacroABI.h": macros.macro_abi_header(),
             "Program.i": program,
@@ -923,30 +923,30 @@ int main(void) { return 0; }
 #include <stddef.h>
 #include <string.h>
 
-#define ARCHON_PROGRAM_BLOCK(ID_, ORDINAL_, NAME_, FLAGS_) NAME_,
+#define ARCHML_PROGRAM_BLOCK(ID_, ORDINAL_, NAME_, FLAGS_) NAME_,
 static const char *const block_names[] = {
 #include "Program.i"
 };
-#undef ARCHON_PROGRAM_BLOCK
+#undef ARCHML_PROGRAM_BLOCK
 
-#define ARCHON_PROGRAM_OP(...) + 1
+#define ARCHML_PROGRAM_OP(...) + 1
 static const int operation_count = 0
 #include "Program.i"
 ;
-#undef ARCHON_PROGRAM_OP
+#undef ARCHML_PROGRAM_OP
 
-#define ARCHON_PROGRAM_OP(ID_, BLOCK_, ORDINAL_, OPCODE_, RESULT_, TYPE_, \\
+#define ARCHML_PROGRAM_OP(ID_, BLOCK_, ORDINAL_, OPCODE_, RESULT_, TYPE_, \\
                           WIDTH_, OPERANDS_, ATTRIBUTES_, SUCCESSORS_, FLAGS_) \\
     #OPCODE_,
 static const char *const opcode_tokens[] = {
 #include "Program.i"
 };
-#undef ARCHON_PROGRAM_OP
+#undef ARCHML_PROGRAM_OP
 
 int main(void) {
     return operation_count != 1 ||
            block_names[0] == NULL ||
-           strstr(block_names[0], "#error ARCHON_INJECTION") == NULL ||
+           strstr(block_names[0], "#error ARCHML_INJECTION") == NULL ||
            opcode_tokens[0] == NULL ||
            strchr(opcode_tokens[0], '#') != NULL;
 }
@@ -959,7 +959,7 @@ int main(void) {
         files = macros.emit({})
         header_result = self.compile(
             files,
-            """#define ARCHON_MACRO_ABI_VERSION 0x00020000UL
+            """#define ARCHML_MACRO_ABI_VERSION 0x00020000UL
 #include "MacroABI.h"
 int main(void) { return 0; }
 """,
@@ -970,8 +970,8 @@ int main(void) { return 0; }
         stream_result = self.compile(
             files,
             """#include "MacroABI.h"
-#undef ARCHON_PROGRAM_SCHEMA_VERSION
-#define ARCHON_PROGRAM_SCHEMA_VERSION 99UL
+#undef ARCHML_PROGRAM_SCHEMA_VERSION
+#define ARCHML_PROGRAM_SCHEMA_VERSION 99UL
 #include "Program.i"
 int main(void) { return 0; }
 """,

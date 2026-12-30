@@ -1,15 +1,15 @@
 # Generating a standalone C99 emulator
 
-Archon can turn validated encodings and SemIR into a standalone C99 translation
+ArchML can turn validated encodings and SemIR into a standalone C99 translation
 unit. `gen` still emits only the codec by default; add `--emulator` for
 instruction execution and `--header` for a separately includable API.
 
-From `cornerstone/Archon`:
+From `cornerstone/ArchML`:
 
 ```sh
-python3 -m archon compile examples/toy8.arch -o toy8.archdb
-python3 -m archon asm-program toy8.archdb examples/toy8.s -o toy8.bin
-python3 -m archon gen toy8.archdb --emulator --prefix toy8 \
+python3 -m archml compile examples/toy8.arch -o toy8.archdb
+python3 -m archml asm-program toy8.archdb examples/toy8.s -o toy8.bin
+python3 -m archml gen toy8.archdb --emulator --prefix toy8 \
     -o toy8_emu.c --header toy8_emu.h
 cc -std=c99 -Wall -Wextra -Werror -pedantic -I. \
     toy8_emu.c examples/toy8_runner.c -o toy8-runner
@@ -25,7 +25,7 @@ see the separate [Linux runner](IRTools.md#running-a-linked-program).
 ## APIs
 
 `--prefix toy8` makes functions and types start with `toy8_` and status
-constants start with `TOY8_`. The default prefix is `archon`.
+constants start with `TOY8_`. The default prefix is `archml`.
 
 The codec API is unchanged:
 
@@ -66,7 +66,7 @@ represents `-1`.
 
 The header contains an architecture-specific `struct <prefix>_emu_state`, a
 common `struct <prefix>_emu_stack`, and enum constants describing all fixed
-bounds. For a hypothetical `vm` target, Archon names are preserved after a
+bounds. For a hypothetical `vm` target, ArchML names are preserved after a
 category prefix:
 
 ```c

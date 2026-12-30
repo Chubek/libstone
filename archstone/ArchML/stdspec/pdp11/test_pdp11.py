@@ -3,10 +3,10 @@
 from pathlib import Path
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml import database
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 HERE = Path(__file__).resolve().parent
@@ -259,7 +259,7 @@ class PDP11SubsetTests(unittest.TestCase):
                 self.assertEqual(self.target.encode(*inst), data, f"{word:06o}")
             else:
                 with self.assertRaisesRegex(
-                    ArchonError, "unknown instruction encoding", msg=f"{word:06o}"
+                    ArchMLError, "unknown instruction encoding", msg=f"{word:06o}"
                 ):
                     self.target.decode(data)
 
@@ -276,11 +276,11 @@ class PDP11SubsetTests(unittest.TestCase):
             "jmp r0", "jsr r5, r0", "br 2", "xor r0, r1", "rtt",
             "nop r0", "clc clv", "MOV r0, r1",
         ):
-            with self.subTest(assembly=assembly), self.assertRaises(ArchonError):
+            with self.subTest(assembly=assembly), self.assertRaises(ArchMLError):
                 self.target.assemble(assembly)
         for data in (b"", b"\xa0", b"\xa0\x00\xa0\x00"):
             with self.subTest(data=data), self.assertRaisesRegex(
-                ArchonError, "expected 2 instruction bytes"
+                ArchMLError, "expected 2 instruction bytes"
             ):
                 self.target.decode(data)
 
@@ -430,7 +430,7 @@ class PDP11SubsetTests(unittest.TestCase):
         snapshot = initial.copy()
         for name in sorted(ENCODING_ONLY):
             with self.subTest(name=name), self.assertRaisesRegex(
-                ArchonError, rf"^{name} has no executable semantics$"
+                ArchMLError, rf"^{name} has no executable semantics$"
             ):
                 self.target.execute_state(name, {}, initial)
             self.assertEqual(initial, snapshot)
@@ -440,7 +440,7 @@ class PDP11SubsetTests(unittest.TestCase):
             + self.target.encode("HALT", {})
         )
         with self.assertRaisesRegex(
-            ArchonError,
+            ArchMLError,
             r"at byte address 0x102: HALT has no executable semantics",
         ):
             self.target.execute_program_state(program, initial, base_address=0x100)

@@ -1,4 +1,4 @@
-# NMOS MOS 6502. Canonical Archon assembly; bytes are in memory order.
+# NMOS MOS 6502. Canonical ArchML assembly; bytes are in memory order.
 ea	nop
 18	clc
 38	sec

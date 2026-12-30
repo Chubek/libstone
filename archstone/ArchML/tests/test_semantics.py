@@ -3,8 +3,8 @@
 import json
 import unittest
 
-from archon.diagnostics import ArchonError, Location
-from archon.semantics import compile_semantics, execute_semantics
+from archml.diagnostics import ArchMLError, Location
+from archml.semantics import compile_semantics, execute_semantics
 
 
 def reg(name, direction):
@@ -131,7 +131,7 @@ class Semantics(unittest.TestCase):
         self.assertEqual(self.execute(equal, aliases, state), [99, 1, 0])
         for writes in ("rw := 1; other := 2;", "other := 2; rw := 1;", "rw := 1; rw := 2;"):
             with self.subTest(writes=writes):
-                with self.assertRaisesRegex(ArchonError, "conflicting parallel writes to register 1"):
+                with self.assertRaisesRegex(ArchMLError, "conflicting parallel writes to register 1"):
                     self.execute("parallel { " + writes + " }", aliases, state)
         self.assertEqual(state, [99, 22, 0])
         self.assertEqual(self.execute("sequence { rw := 1; other := 2; }", aliases, state), [99, 2, 0])
@@ -159,9 +159,9 @@ class Semantics(unittest.TestCase):
             ("parallel {};", "expected a semantic statement"),
             ("parallel { rs1 := 1; }", "cannot write in operand"),
         ):
-            with self.subTest(source=bad_source), self.assertRaisesRegex(ArchonError, error):
+            with self.subTest(source=bad_source), self.assertRaisesRegex(ArchMLError, error):
                 self.compile(bad_source)
-        with self.assertRaises(ArchonError) as caught:
+        with self.assertRaises(ArchMLError) as caught:
             self.compile("sequence {\n    parallel {\n        rs1 := 1;\n    }\n}")
         self.assertEqual(caught.exception.location, Location("toy.arch", 19, 9))
 
@@ -187,7 +187,7 @@ class Semantics(unittest.TestCase):
             ("let x = concat(zext<4096>(offset), count);", "invalid semantic type"),
             ("rd := concat(read(rs1), count);", "write expects a 8-bit value"),
         ):
-            with self.subTest(source=source), self.assertRaisesRegex(ArchonError, error):
+            with self.subTest(source=source), self.assertRaisesRegex(ArchMLError, error):
                 self.compile(source)
 
     def test_compile_rejects_invalid_forms_at_statement_location(self):
@@ -218,36 +218,36 @@ class Semantics(unittest.TestCase):
         }
         for source, error in cases.items():
             with self.subTest(source=source):
-                with self.assertRaisesRegex(ArchonError, error) as caught:
+                with self.assertRaisesRegex(ArchMLError, error) as caught:
                     self.compile("let ok = 0;\r\n  /* comment */\r    " + source)
                 self.assertEqual(caught.exception.location, Location("toy.arch", 19, 5))
 
     def test_same_line_diagnostic_uses_origin_column(self):
-        with self.assertRaises(ArchonError) as caught:
+        with self.assertRaises(ArchMLError) as caught:
             self.compile("  write(rd, unknown);")
         self.assertEqual(caught.exception.location, Location("toy.arch", 17, 22))
 
     def test_expression_depth_is_bounded_for_serialization(self):
-        with self.assertRaisesRegex(ArchonError, "nested too deeply"):
+        with self.assertRaisesRegex(ArchMLError, "nested too deeply"):
             self.compile("write(rd, " + " +% ".join(["0"] * 200) + ");")
-        with self.assertRaisesRegex(ArchonError, "nested too deeply"):
+        with self.assertRaisesRegex(ArchMLError, "nested too deeply"):
             self.compile("rd := " + "(" * 128 + "1" + ")" * 128 + ";")
 
     def test_block_and_node_limits(self):
         source = "sequence {" * 64 + "rd := 1;" + "}" * 64
         self.assertEqual(self.execute(source, {"rd": 0}, [0]), [1])
-        with self.assertRaisesRegex(ArchonError, "blocks are nested too deeply"):
+        with self.assertRaisesRegex(ArchMLError, "blocks are nested too deeply"):
             self.compile("sequence {" + source + "}")
-        with self.assertRaisesRegex(ArchonError, "exceeds 65536 nodes"):
+        with self.assertRaisesRegex(ArchMLError, "exceeds 65536 nodes"):
             self.compile("sequence {}" * 65537)
 
     def test_invalid_direct_execution_wire_forms(self):
         program = self.compile("parallel { rw := extract(read(other), 7, 0); }")
         program["statements"][0]["statements"][0]["value"]["high"] = 8
-        with self.assertRaisesRegex(ArchonError, "invalid semantic extract"):
+        with self.assertRaisesRegex(ArchMLError, "invalid semantic extract"):
             execute_semantics(program, {"rw": 0, "other": 1}, [0, 0], 8, None)
         program["statements"][0]["statements"] = [None]
-        with self.assertRaisesRegex(ArchonError, "malformed executable semantics"):
+        with self.assertRaisesRegex(ArchMLError, "malformed executable semantics"):
             execute_semantics(program, {}, [0, 0], 8, None)
 
     def test_runtime_reports_invalid_register_references(self):
@@ -259,7 +259,7 @@ class Semantics(unittest.TestCase):
             ({"rd": 1}, "missing semantic operand"),
         ):
             with self.subTest(operands=operands):
-                with self.assertRaisesRegex(ArchonError, error):
+                with self.assertRaisesRegex(ArchMLError, error):
                     execute_semantics(program, operands, [0, 0], 8, None)
 
 

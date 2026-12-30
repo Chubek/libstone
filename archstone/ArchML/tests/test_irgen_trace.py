@@ -1,6 +1,6 @@
 """Compile-test the generated, opt-in C99 tracing/profiling layer.
 
-Integration is intentionally tested without changes to Archon's driver: the
+Integration is intentionally tested without changes to ArchML's driver: the
 generator stage emits Trace.c/Trace.h, and pipeline implementations opt in by
 including the header and using its macros.  Both GCC and Clang are exercised
 when installed.  Disabled tests deliberately do not link Trace.c, proving that
@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.irgen.trace import emit
+from archml.irgen.trace import emit
 
 
 _ENABLED_PROGRAM = r'''
@@ -79,7 +79,7 @@ static int read_clock(void *context, uint64_t *tick) {
     return 0;
 }
 
-static void run_records(struct Buffer *output, ArchonTraceFormat format) {
+static void run_records(struct Buffer *output, ArchMLTraceFormat format) {
     static const uint64_t ticks[] = {
         UINT64_C(10), UINT64_C(11), UINT64_C(12), UINT64_C(13),
         UINT64_C(14), UINT64_C(15), UINT64_C(20), UINT64_C(25)
@@ -89,40 +89,40 @@ static void run_records(struct Buffer *output, ArchonTraceFormat format) {
     struct TestClock clock = {
         ticks, sizeof ticks / sizeof ticks[0], 0u, -1, 0
     };
-    ArchonTrace trace;
-    ArchonTraceStage outer;
-    ArchonTraceStage inner;
-    ArchonTraceMemoryCounters memory = {
+    ArchMLTrace trace;
+    ArchMLTraceStage outer;
+    ArchMLTraceStage inner;
+    ArchMLTraceMemoryCounters memory = {
         UINT64_C(12), UINT64_C(64), UINT64_C(80),
         UINT64_C(68), UINT64_C(5), UINT64_C(3)
     };
 
     buffer_init(output);
-    ARCHON_TRACE_INIT(
+    ARCHML_TRACE_INIT(
         &trace, format, write_buffer, output, read_clock, &clock);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_STAGE_BEGIN(&trace, outer_name, &outer);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_COUNTER(&trace, "nodes\nvisited", UINT64_C(17));
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_STAGE_BEGIN(&trace, "inner\\stage", &inner);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_SOLVER_ITERATION(
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_STAGE_BEGIN(&trace, outer_name, &outer);
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_COUNTER(&trace, "nodes\nvisited", UINT64_C(17));
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_STAGE_BEGIN(&trace, "inner\\stage", &inner);
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_SOLVER_ITERATION(
         &trace, "smt\"solver", UINT64_C(2), UINT64_C(9), UINT64_C(4));
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_REWRITE_ITERATION(
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_REWRITE_ITERATION(
         &trace, "canonical", UINT64_C(3), UINT64_C(7), UINT64_C(6));
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_MEMORY(&trace, "arena\tzero", &memory);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_STAGE_END(&trace, &inner, -7);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_STAGE_END(&trace, &outer, 0);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    ARCHON_TRACE_FINISH(&trace);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_OK);
-    assert(archon_trace_event_count(&trace) == UINT64_C(8));
-    assert(archon_trace_depth(&trace) == UINT64_C(0));
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_MEMORY(&trace, "arena\tzero", &memory);
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_STAGE_END(&trace, &inner, -7);
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_STAGE_END(&trace, &outer, 0);
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    ARCHML_TRACE_FINISH(&trace);
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_OK);
+    assert(archml_trace_event_count(&trace) == UINT64_C(8));
+    assert(archml_trace_depth(&trace) == UINT64_C(0));
     assert(clock.index == clock.count);
 }
 
@@ -130,40 +130,40 @@ static void test_error_propagation(void) {
     static const uint64_t ticks[] = {UINT64_C(1), UINT64_C(2)};
     struct TestClock clock = {ticks, 2u, 0u, -1, 0};
     struct Buffer output;
-    ArchonTrace trace;
+    ArchMLTrace trace;
     size_t calls;
 
     buffer_init(&output);
     output.fail_call = 0;
     output.failure = 73;
-    assert(archon_trace_init(
-        &trace, ARCHON_TRACE_JSON_LINES, write_buffer, &output,
+    assert(archml_trace_init(
+        &trace, ARCHML_TRACE_JSON_LINES, write_buffer, &output,
         read_clock, &clock
-    ) == ARCHON_TRACE_OK);
-    assert(archon_trace_counter(
+    ) == ARCHML_TRACE_OK);
+    assert(archml_trace_counter(
         &trace, "fails", UINT64_C(1)
-    ) == ARCHON_TRACE_WRITE_ERROR);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_WRITE_ERROR);
-    assert(archon_trace_callback_error(&trace) == 73);
-    assert(archon_trace_event_count(&trace) == UINT64_C(0));
+    ) == ARCHML_TRACE_WRITE_ERROR);
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_WRITE_ERROR);
+    assert(archml_trace_callback_error(&trace) == 73);
+    assert(archml_trace_event_count(&trace) == UINT64_C(0));
     calls = clock.index;
-    assert(archon_trace_counter(
+    assert(archml_trace_counter(
         &trace, "not-called", UINT64_C(2)
-    ) == ARCHON_TRACE_WRITE_ERROR);
+    ) == ARCHML_TRACE_WRITE_ERROR);
     assert(clock.index == calls);
 
     buffer_init(&output);
     clock.index = 0u;
     clock.fail_index = 0;
     clock.failure = 81;
-    assert(archon_trace_init(
-        &trace, ARCHON_TRACE_TEXT, write_buffer, &output,
+    assert(archml_trace_init(
+        &trace, ARCHML_TRACE_TEXT, write_buffer, &output,
         read_clock, &clock
-    ) == ARCHON_TRACE_OK);
-    assert(archon_trace_counter(
+    ) == ARCHML_TRACE_OK);
+    assert(archml_trace_counter(
         &trace, "clock-fails", UINT64_C(1)
-    ) == ARCHON_TRACE_CLOCK_ERROR);
-    assert(archon_trace_callback_error(&trace) == 81);
+    ) == ARCHML_TRACE_CLOCK_ERROR);
+    assert(archml_trace_callback_error(&trace) == 81);
     assert(output.length == 0u);
 }
 
@@ -171,25 +171,25 @@ static void test_nesting_errors(void) {
     static const uint64_t ticks[] = {UINT64_C(1), UINT64_C(2)};
     struct TestClock clock = {ticks, 2u, 0u, -1, 0};
     struct Buffer output;
-    ArchonTrace trace;
-    ArchonTraceStage outer;
-    ArchonTraceStage inner;
+    ArchMLTrace trace;
+    ArchMLTraceStage outer;
+    ArchMLTraceStage inner;
 
     buffer_init(&output);
-    assert(archon_trace_init(
-        &trace, ARCHON_TRACE_TEXT, write_buffer, &output,
+    assert(archml_trace_init(
+        &trace, ARCHML_TRACE_TEXT, write_buffer, &output,
         read_clock, &clock
-    ) == ARCHON_TRACE_OK);
-    assert(archon_trace_stage_begin(
+    ) == ARCHML_TRACE_OK);
+    assert(archml_trace_stage_begin(
         &trace, "outer", &outer
-    ) == ARCHON_TRACE_OK);
-    assert(archon_trace_stage_begin(
+    ) == ARCHML_TRACE_OK);
+    assert(archml_trace_stage_begin(
         &trace, "inner", &inner
-    ) == ARCHON_TRACE_OK);
-    assert(archon_trace_stage_end(
+    ) == ARCHML_TRACE_OK);
+    assert(archml_trace_stage_end(
         &trace, &outer, 0
-    ) == ARCHON_TRACE_STAGE_MISMATCH);
-    assert(archon_trace_status(&trace) == ARCHON_TRACE_STAGE_MISMATCH);
+    ) == ARCHML_TRACE_STAGE_MISMATCH);
+    assert(archml_trace_status(&trace) == ARCHML_TRACE_STAGE_MISMATCH);
 }
 
 int main(void) {
@@ -197,12 +197,12 @@ int main(void) {
     struct Buffer second;
     struct Buffer text;
 
-    run_records(&first, ARCHON_TRACE_JSON_LINES);
-    run_records(&second, ARCHON_TRACE_JSON_LINES);
+    run_records(&first, ARCHML_TRACE_JSON_LINES);
+    run_records(&second, ARCHML_TRACE_JSON_LINES);
     assert(first.length == second.length);
     assert(memcmp(first.bytes, second.bytes, first.length) == 0);
 
-    run_records(&text, ARCHON_TRACE_TEXT);
+    run_records(&text, ARCHML_TRACE_TEXT);
     assert(strstr(text.bytes, "event=\"stage_begin\"") != NULL);
     assert(strstr(text.bytes, "\\\"") != NULL);
     assert(strstr(text.bytes, "\\\\") != NULL);
@@ -226,17 +226,17 @@ _DISABLED_PROGRAM = r'''
 int main(void) {
     int effects = 0;
 
-    ARCHON_TRACE_INIT(
+    ARCHML_TRACE_INIT(
         ++effects, ++effects, ++effects, ++effects, ++effects, ++effects);
-    ARCHON_TRACE_STAGE_BEGIN(++effects, ++effects, ++effects);
-    ARCHON_TRACE_COUNTER(++effects, ++effects, ++effects);
-    ARCHON_TRACE_SOLVER_ITERATION(
+    ARCHML_TRACE_STAGE_BEGIN(++effects, ++effects, ++effects);
+    ARCHML_TRACE_COUNTER(++effects, ++effects, ++effects);
+    ARCHML_TRACE_SOLVER_ITERATION(
         ++effects, ++effects, ++effects, ++effects, ++effects);
-    ARCHON_TRACE_REWRITE_ITERATION(
+    ARCHML_TRACE_REWRITE_ITERATION(
         ++effects, ++effects, ++effects, ++effects, ++effects);
-    ARCHON_TRACE_MEMORY(++effects, ++effects, ++effects);
-    ARCHON_TRACE_STAGE_END(++effects, ++effects, ++effects);
-    ARCHON_TRACE_FINISH(++effects);
+    ARCHML_TRACE_MEMORY(++effects, ++effects, ++effects);
+    ARCHML_TRACE_STAGE_END(++effects, ++effects, ++effects);
+    ARCHML_TRACE_FINISH(++effects);
     assert(effects == 0);
     return 0;
 }
@@ -249,7 +249,7 @@ class TraceGeneratorTests(unittest.TestCase):
         second = emit({"architectures": [{"architecture": "ignored"}]})
         self.assertEqual(set(first), {"Trace.c", "Trace.h"})
         self.assertEqual(first, second)
-        self.assertIn("ARCHON_TRACE_EVENT_STAGE_BEGIN = 1", first["Trace.h"])
+        self.assertIn("ARCHML_TRACE_EVENT_STAGE_BEGIN = 1", first["Trace.h"])
         self.assertNotIn("#include <time.h>", first["Trace.c"])
         self.assertNotIn("#include <pthread.h>", first["Trace.c"])
 
@@ -275,7 +275,7 @@ class TraceGeneratorTests(unittest.TestCase):
                 "-Wall",
                 "-Wextra",
                 "-Werror",
-                f"-DARCHON_TRACE_ENABLED={int(enabled)}",
+                f"-DARCHML_TRACE_ENABLED={int(enabled)}",
                 "test.c",
             ]
             if enabled:

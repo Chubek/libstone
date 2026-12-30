@@ -10,9 +10,9 @@ import sys
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import (
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import (
     EXPECTED_REPRESENTATIONS,
     available_representations,
     build_context,
@@ -46,7 +46,7 @@ class IRGenerationCore(unittest.TestCase):
         self.assertEqual(get_representation("gssa").NAME, "gated")
         self.assertEqual(get_representation("tac").NAME, "typed-tac")
         self.assertEqual(get_representation("utac").NAME, "untyped-tac")
-        with self.assertRaisesRegex(ArchonError, "unknown IR"):
+        with self.assertRaisesRegex(ArchMLError, "unknown IR"):
             get_representation("not-an-ir")
 
         source = json.loads(json.dumps(self.rv32))
@@ -78,9 +78,9 @@ class IRGenerationCore(unittest.TestCase):
         second = generate_ir("gated", [self.rv32], run_stages=False)
         self.assertEqual(first, second)
         self.assertEqual(set(first), {"IR.c", "IR.h"})
-        self.assertIn("ARCHON_IR_OP_RISCV32_ADD", first["IR.h"])
-        self.assertIn("archon_ir_build_phi", first["IR.h"])
-        self.assertIn("ARCHON_IR_PROGRAM_BEGIN", first["IR.c"])
+        self.assertIn("ARCHML_IR_OP_RISCV32_ADD", first["IR.h"])
+        self.assertIn("archml_ir_build_phi", first["IR.h"])
+        self.assertIn("ARCHML_IR_PROGRAM_BEGIN", first["IR.c"])
 
         complete = generate_ir("gated", [self.rv32])
         self.assertEqual(complete, generate_ir("gated", [self.rv32]))
@@ -127,7 +127,7 @@ class IRGenerationCore(unittest.TestCase):
 
         for value in (None, 0, 1, "false", [], {}):
             with self.subTest(value=value), self.assertRaisesRegex(
-                ArchonError, "option 'oracle' must be a boolean"
+                ArchMLError, "option 'oracle' must be a boolean"
             ):
                 build_context("gated", [self.rv32], options={"oracle": value})
 
@@ -150,7 +150,7 @@ class IRGenerationCore(unittest.TestCase):
         # Shared databases still contain every explicitly selected target.
         self.assertIn('"RISCV32"', selected["TargetFacts.c"])
         self.assertIn('"RISCV64"', selected["TargetFacts.c"])
-        with self.assertRaisesRegex(ArchonError, "unknown architecture"):
+        with self.assertRaisesRegex(ArchMLError, "unknown architecture"):
             generate_ir(
                 "anf", [self.rv32, self.rv64],
                 options={"target": "missing"},
@@ -178,12 +178,12 @@ class IRGenerationCore(unittest.TestCase):
             self.assertEqual((output / "IR.c").stat().st_ino, before)
             if os.name == "posix":
                 (output / "Assembler.sh").chmod(0o644)
-                with self.assertRaisesRegex(ArchonError, "nonempty"):
+                with self.assertRaisesRegex(ArchMLError, "nonempty"):
                     write_generated_directory(files, output)
                 write_generated_directory(files, output, force=True)
                 self.assertEqual((output / "Assembler.sh").stat().st_mode & 0o111, 0o111)
 
-            with self.assertRaisesRegex(ArchonError, "nonempty"):
+            with self.assertRaisesRegex(ArchMLError, "nonempty"):
                 write_generated_directory({"IR.c": "changed\n"}, output)
             self.assertEqual((output / "IR.c").read_text(), "c\n")
             write_generated_directory({"IR.c": "changed\n"}, output, force=True)
@@ -191,14 +191,14 @@ class IRGenerationCore(unittest.TestCase):
 
             protected = output / "input.archdb"
             protected.write_text("input", encoding="utf-8")
-            with self.assertRaisesRegex(ArchonError, "overwrite input"):
+            with self.assertRaisesRegex(ArchMLError, "overwrite input"):
                 write_generated_directory(
                     {"IR.c": "unsafe\n"}, output, input_paths=[protected], force=True
                 )
             self.assertEqual(protected.read_text(), "input")
 
             for unsafe in ("../escape", "/absolute", "a/../../escape", "a\\b"):
-                with self.subTest(unsafe=unsafe), self.assertRaises(ArchonError):
+                with self.subTest(unsafe=unsafe), self.assertRaises(ArchMLError):
                     write_generated_directory({unsafe: "x"}, root / "other")
 
     def test_gated_strict_c99_builders_and_program_i_roundtrip(self):
@@ -227,11 +227,11 @@ class IRGenerationCore(unittest.TestCase):
             )
             subprocess.run([str(root / "producer")], cwd=root, check=True)
             program_i = (root / "Program.i").read_text(encoding="ascii")
-            self.assertIn("ARCHON_IR_BLOCK", program_i)
-            self.assertIn("ARCHON_IR_OP_RISCV32_ADD", program_i)
-            self.assertIn("ARCHON_IR_OP_PHI", program_i)
-            self.assertIn("ARCHON_IR_OP_GATE", program_i)
-            self.assertIn("ARCHON_IR_TYPE_EFFECT", program_i)
+            self.assertIn("ARCHML_IR_BLOCK", program_i)
+            self.assertIn("ARCHML_IR_OP_RISCV32_ADD", program_i)
+            self.assertIn("ARCHML_IR_OP_PHI", program_i)
+            self.assertIn("ARCHML_IR_OP_GATE", program_i)
+            self.assertIn("ARCHML_IR_TYPE_EFFECT", program_i)
 
             (root / "consumer.c").write_text(_CONSUMER, encoding="ascii")
             subprocess.run(
@@ -242,7 +242,7 @@ class IRGenerationCore(unittest.TestCase):
                     "-Wextra",
                     "-Werror",
                     "-pedantic",
-                    '-DARCHON_IR_PROGRAM_FILE="Program.i"',
+                    '-DARCHML_IR_PROGRAM_FILE="Program.i"',
                     "IR.c",
                     "consumer.c",
                     "-o",
@@ -257,7 +257,7 @@ class IRGenerationCore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             archdb = root / "rv32.archdb"
-            from archon import database
+            from archml import database
 
             database.save(self.rv32, archdb)
             output = root / "generated"
@@ -265,7 +265,7 @@ class IRGenerationCore(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "archon",
+                    "archml",
                     "irgen",
                     "gated",
                     archdb,
@@ -289,7 +289,7 @@ class IRGenerationCore(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "archon",
+                    "archml",
                     "irgen",
                     "gated",
                     nested,
@@ -309,7 +309,7 @@ class IRGenerationCore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             archdb = root / "rv32.archdb"
-            from archon import database
+            from archml import database
 
             database.save(self.rv32, archdb)
             without_oracle = root / "without-oracle"
@@ -317,7 +317,7 @@ class IRGenerationCore(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "archon",
+                    "archml",
                     "irgen",
                     "gated",
                     archdb,
@@ -339,7 +339,7 @@ class IRGenerationCore(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "archon",
+                    "archml",
                     "irgen",
                     "gated",
                     archdb,
@@ -368,7 +368,7 @@ class IRGenerationCore(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "archon",
+                    "archml",
                     "irgen",
                     "gated",
                     archdb,
@@ -388,7 +388,7 @@ class IRGenerationCore(unittest.TestCase):
             self.assertEqual(set(invalid_output.iterdir()), {marker})
 
     def test_cli_selects_one_pipeline_target_from_many_databases(self):
-        from archon import database
+        from archml import database
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -401,7 +401,7 @@ class IRGenerationCore(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "archon",
+                    "archml",
                     "irgen",
                     "anf",
                     rv32,
@@ -429,7 +429,7 @@ class IRGenerationCore(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "archon",
+                    "archml",
                     "irgen",
                     "anf",
                     rv32,
@@ -453,57 +453,57 @@ _PRODUCER = r"""#include "IR.h"
 #include <stdio.h>
 
 int main(void) {
-    struct archon_ir_program program;
-    struct archon_ir_builder builder;
-    archon_ir_block_id entry, left, right, merge, incoming[2];
-    struct archon_ir_value condition, value, zero, sum, phi, gate;
-    struct archon_ir_value incoming_values[2], add_inputs[2];
-    struct archon_ir_effect start, next;
+    struct archml_ir_program program;
+    struct archml_ir_builder builder;
+    archml_ir_block_id entry, left, right, merge, incoming[2];
+    struct archml_ir_value condition, value, zero, sum, phi, gate;
+    struct archml_ir_value incoming_values[2], add_inputs[2];
+    struct archml_ir_effect start, next;
     char message[192];
     FILE *output;
 
-    archon_ir_program_init(&program);
-    archon_ir_builder_init(&builder, &program);
-    entry = archon_ir_create_block(&program, "entry\077\077/trigraph");
-    left = archon_ir_create_block(&program, "left");
-    right = archon_ir_create_block(&program, "right");
-    merge = archon_ir_create_block(&program, "merge");
+    archml_ir_program_init(&program);
+    archml_ir_builder_init(&builder, &program);
+    entry = archml_ir_create_block(&program, "entry\077\077/trigraph");
+    left = archml_ir_create_block(&program, "left");
+    right = archml_ir_create_block(&program, "right");
+    merge = archml_ir_create_block(&program, "merge");
     assert(entry && left && right && merge);
-    assert(archon_ir_position_at_end(&builder, entry) == ARCHON_IR_OK);
-    condition = archon_ir_build_parameter(&builder, archon_ir_uint(1), 0);
-    value = archon_ir_build_parameter(&builder, archon_ir_uint(32), 1);
-    zero = archon_ir_build_constant(&builder, archon_ir_uint(32), 0);
+    assert(archml_ir_position_at_end(&builder, entry) == ARCHML_IR_OK);
+    condition = archml_ir_build_parameter(&builder, archml_ir_uint(1), 0);
+    value = archml_ir_build_parameter(&builder, archml_ir_uint(32), 1);
+    zero = archml_ir_build_constant(&builder, archml_ir_uint(32), 0);
     add_inputs[0] = value;
     add_inputs[1] = zero;
-    sum = archon_ir_build_node(
-        &builder, ARCHON_IR_OP_RISCV32_ADD, archon_ir_uint(32), add_inputs, 2);
+    sum = archml_ir_build_node(
+        &builder, ARCHML_IR_OP_RISCV32_ADD, archml_ir_uint(32), add_inputs, 2);
 
-    assert(archon_ir_position_at_end(&builder, merge) == ARCHON_IR_OK);
+    assert(archml_ir_position_at_end(&builder, merge) == ARCHML_IR_OK);
     incoming[0] = left;
     incoming[1] = right;
     incoming_values[0] = sum;
     incoming_values[1] = zero;
-    phi = archon_ir_build_phi(
-        &builder, archon_ir_uint(32), incoming, incoming_values, 2);
-    gate = archon_ir_build_gate(&builder, condition, phi, zero);
-    start = archon_ir_build_effect_start(&builder);
-    next = archon_ir_build_effect(
-        &builder, ARCHON_IR_OP_EFFECT, start, &gate, 1);
+    phi = archml_ir_build_phi(
+        &builder, archml_ir_uint(32), incoming, incoming_values, 2);
+    gate = archml_ir_build_gate(&builder, condition, phi, zero);
+    start = archml_ir_build_effect_start(&builder);
+    next = archml_ir_build_effect(
+        &builder, ARCHML_IR_OP_EFFECT, start, &gate, 1);
     assert(gate.id && next.id);
-    assert(archon_ir_seal_block(&program, merge) == ARCHON_IR_OK);
-    assert(archon_ir_verify(&program, message, sizeof message) == ARCHON_IR_OK);
-    assert(archon_ir_architecture_count() == 1);
-    assert(archon_ir_architecture_name(0) != NULL);
+    assert(archml_ir_seal_block(&program, merge) == ARCHML_IR_OK);
+    assert(archml_ir_verify(&program, message, sizeof message) == ARCHML_IR_OK);
+    assert(archml_ir_architecture_count() == 1);
+    assert(archml_ir_architecture_name(0) != NULL);
 
     output = fopen("Program.i", "w");
     assert(output != NULL);
-    assert(archon_ir_emit_program_i(output, &program) == ARCHON_IR_OK);
+    assert(archml_ir_emit_program_i(output, &program) == ARCHML_IR_OK);
     assert(fclose(output) == 0);
     output = fopen("Program.txt", "w");
     assert(output != NULL);
-    assert(archon_ir_print(output, &program) == ARCHON_IR_OK);
+    assert(archml_ir_print(output, &program) == ARCHML_IR_OK);
     assert(fclose(output) == 0);
-    archon_ir_program_dispose(&program);
+    archml_ir_program_dispose(&program);
     return 0;
 }
 """
@@ -514,19 +514,19 @@ _CONSUMER = r"""#include "IR.h"
 #include <string.h>
 
 int main(void) {
-    struct archon_ir_program program;
+    struct archml_ir_program program;
     char message[192];
-    archon_ir_program_init(&program);
-    assert(archon_ir_load_program_i(&program) == ARCHON_IR_OK);
+    archml_ir_program_init(&program);
+    assert(archml_ir_load_program_i(&program) == ARCHML_IR_OK);
     assert(program.block_count == 4);
     assert(program.node_count == 8);
-    assert(strcmp(archon_ir_block(&program, 1)->name, "entry\077\077/trigraph") == 0);
-    assert(archon_ir_verify(&program, message, sizeof message) == ARCHON_IR_OK);
-    assert(archon_ir_node(&program, 4)->opcode == ARCHON_IR_OP_RISCV32_ADD);
-    assert(archon_ir_node(&program, 5)->opcode == ARCHON_IR_OP_PHI);
-    assert(archon_ir_node(&program, 6)->opcode == ARCHON_IR_OP_GATE);
-    assert(archon_ir_node(&program, 8)->type.kind == ARCHON_IR_TYPE_EFFECT);
-    archon_ir_program_dispose(&program);
+    assert(strcmp(archml_ir_block(&program, 1)->name, "entry\077\077/trigraph") == 0);
+    assert(archml_ir_verify(&program, message, sizeof message) == ARCHML_IR_OK);
+    assert(archml_ir_node(&program, 4)->opcode == ARCHML_IR_OP_RISCV32_ADD);
+    assert(archml_ir_node(&program, 5)->opcode == ARCHML_IR_OP_PHI);
+    assert(archml_ir_node(&program, 6)->opcode == ARCHML_IR_OP_GATE);
+    assert(archml_ir_node(&program, 8)->type.kind == ARCHML_IR_TYPE_EFFECT);
+    archml_ir_program_dispose(&program);
     return 0;
 }
 """

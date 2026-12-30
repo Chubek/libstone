@@ -9,10 +9,10 @@ import sys
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import generate_ir, pipeline_stages
-from archon.irgen import linker_script
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import generate_ir, pipeline_stages
+from archml.irgen import linker_script
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,11 +21,11 @@ LINUX_X86_64 = sys.platform == "linux" and platform.machine() == "x86_64"
 PROGRAMS = {"gnu": "ld.bfd", "gold": "ld.gold", "mold": "mold", "lld": "ld.lld"}
 
 _STUB = r"""#!/bin/sh
-printf '%s\000' "$@" > "$ARCHON_TEST_ARGV"
+printf '%s\000' "$@" > "$ARCHML_TEST_ARGV"
 while [ "$#" -gt 1 ]; do
     if [ "$1" = -o ]; then
         printf '%s\n' 'stub image' > "$2" || exit 99
-        exit "${ARCHON_TEST_STATUS:-0}"
+        exit "${ARCHML_TEST_STATUS:-0}"
     fi
     shift
 done
@@ -56,14 +56,14 @@ _LTO_HELPER = '__attribute__((visibility("hidden"))) int answer(void) { return 4
 class IRGenLinkerScript(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(
-            prefix="archon-linker-", dir=TMP_ROOT if TMP_ROOT.is_dir() else None,
+            prefix="archml-linker-", dir=TMP_ROOT if TMP_ROOT.is_dir() else None,
         )
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.generated = self.root / "generated dir"
         self.generated.mkdir()
         self.log = self.root / "arguments"
-        self.env = dict(os.environ, ARCHON_TEST_ARGV=str(self.log))
+        self.env = dict(os.environ, ARCHML_TEST_ARGV=str(self.log))
 
     def emit(self, **options):
         for name, source in linker_script.emit({"options": options}).items():
@@ -130,12 +130,12 @@ class IRGenLinkerScript(unittest.TestCase):
             ({"linker": "objchain", "lto": True}, "does not support"),
             ({"linker": "objchain", "linker_script": "layout.ld"}, "does not support"),
         ):
-            with self.subTest(options=options), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(options=options), self.assertRaisesRegex(ArchMLError, message):
                 linker_script.emit({"options": options})
 
     def test_objchain_arguments_and_script_override(self):
         tool = self.root / "objchain stub"
-        tool.write_text('#!/bin/sh\nprintf "%s\\000" "$@" > "$ARCHON_TEST_ARGV"\n'
+        tool.write_text('#!/bin/sh\nprintf "%s\\000" "$@" > "$ARCHML_TEST_ARGV"\n'
                         'printf "stub image\\n" > "$3"\n')
         tool.chmod(0o755)
         (self.root / "input.o").touch()
@@ -155,9 +155,9 @@ class IRGenLinkerScript(unittest.TestCase):
     @unittest.skipUnless(LINUX_X86_64, "requires a Linux x86-64 host")
     def test_objchain_native_link(self):
         self.require_tools("cc", "readelf")
-        tool = os.environ.get("ARCHON_OBJCHAIN") or shutil.which("objchain")
+        tool = os.environ.get("ARCHML_OBJCHAIN") or shutil.which("objchain")
         if not tool:
-            self.skipTest("set ARCHON_OBJCHAIN to a built objchain executable")
+            self.skipTest("set ARCHML_OBJCHAIN to a built objchain executable")
         (self.root / "start.s").write_text(_ENTRY)
         self.run_tool("cc", "-c", "start.s", "-o", "start.o")
         self.emit(linker="objchain", linker_program=tool)
@@ -223,7 +223,7 @@ class IRGenLinkerScript(unittest.TestCase):
         self.assertEqual(args[5:], ["./" + inputs[0], "./" + inputs[1], inputs[2]])
         self.assertEqual((self.root / "-output image").read_text(), "stub image\n")
         self.assertFalse((self.root / "UNEXPECTED").exists())
-        self.assertFalse(list(self.root.glob(".archon-link.*")))
+        self.assertFalse(list(self.root.glob(".archml-link.*")))
 
     def test_runtime_rejects_malformed_arguments_without_running_tool(self):
         tool = self.stub("test-linker")
@@ -279,10 +279,10 @@ class IRGenLinkerScript(unittest.TestCase):
         (self.root / "input.o").touch()
         output = self.root / "final image"
         output.write_bytes(b"previous binary")
-        result = self.link("-o", output, "input.o", ARCHON_TEST_STATUS="19")
+        result = self.link("-o", output, "input.o", ARCHML_TEST_STATUS="19")
         self.assertEqual(result.returncode, 19, result.stderr)
         self.assertEqual(output.read_bytes(), b"previous binary")
-        self.assertFalse(list(self.root.glob(".archon-link.*")))
+        self.assertFalse(list(self.root.glob(".archml-link.*")))
 
     @unittest.skipUnless(LINUX_X86_64, "requires a Linux x86-64 host")
     def test_gcc_lto_driver_arguments(self):
@@ -297,8 +297,8 @@ class IRGenLinkerScript(unittest.TestCase):
         plugin.touch()
         tool.write_text(
             '#!/bin/sh\ncase $1 in\n'
-            '    -print-file-name=liblto_plugin.so) printf "%s\\n" "$ARCHON_TEST_PLUGIN"; exit 0 ;;\n'
-            '    -print-prog-name=lto-wrapper) printf "%s\\n" "$ARCHON_TEST_WRAPPER"; exit 0 ;;\n'
+            '    -print-file-name=liblto_plugin.so) printf "%s\\n" "$ARCHML_TEST_PLUGIN"; exit 0 ;;\n'
+            '    -print-prog-name=lto-wrapper) printf "%s\\n" "$ARCHML_TEST_WRAPPER"; exit 0 ;;\n'
             '    -fuse-ld=*) if [ "$2" = -print-prog-name=ld ]; then exit 1; fi ;;\n'
             'esac\n' + _STUB.split("\n", 1)[1]
         )
@@ -307,7 +307,7 @@ class IRGenLinkerScript(unittest.TestCase):
                 self.emit(linker=provider, lto=True, lto_driver="./custom gcc")
                 result = self.link(
                     "-o", "out", "--script", "layout,2.ld", "--entry", "_start", ir, "native.o",
-                    ARCHON_TEST_PLUGIN=str(plugin), ARCHON_TEST_WRAPPER=str(tool),
+                    ARCHML_TEST_PLUGIN=str(plugin), ARCHML_TEST_WRAPPER=str(tool),
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = self.argv()
@@ -319,7 +319,7 @@ class IRGenLinkerScript(unittest.TestCase):
                 )
                 self.assertEqual(args[-4:], ["-Xlinker", ir, "-Xlinker", "native.o"])
         self.log.unlink()
-        result = self.link("-o", "out", ir, ARCHON_TEST_PLUGIN="liblto_plugin.so")
+        result = self.link("-o", "out", ir, ARCHML_TEST_PLUGIN="liblto_plugin.so")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("must provide a readable liblto_plugin.so", result.stderr)
         self.assertFalse(self.log.exists())

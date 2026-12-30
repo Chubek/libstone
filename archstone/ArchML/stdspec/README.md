@@ -1,4 +1,4 @@
-# Archon standard specifications
+# ArchML standard specifications
 
 These descriptions cover selected encodings, not complete implementations of
 the ISAs.
@@ -15,6 +15,11 @@ the ISAs.
 | JVM (selected bytecodes) | [`jvm/root.arch`](jvm/root.arch) | Absent: [method locals and operand stacks](jvm/README.md#abi-coverage), not a register ABI. |
 | CLR (selected ECMA-335 CIL opcodes) | [`clr/root.arch`](clr/root.arch) | Absent: [managed argument slots and evaluation stack](clr/README.md#abi-coverage), not a register ABI. |
 | PDP-11 (selected 16-bit encodings) | [`pdp11/root.arch`](pdp11/root.arch) | v2: [Research Unix V7 C word-scalar profile](pdp11/README.md#abi-coverage), not an ISA-wide convention. |
+| NMOS MOS 6502 | [`6502/root.arch`](6502/root.arch) | Absent |
+| Little-endian Xtensa with Code Density | [`xtensa/root.arch`](xtensa/root.arch) | Absent |
+| AMDGPU gfx1030 scalar instructions | [`amdgpu/root.arch`](amdgpu/root.arch) | Absent |
+| SPIR-V 1.0 core instruction records | [`spir-v/root.arch`](spir-v/root.arch) | Absent |
+| SYCL Physical64/OpenCL SPIR-V instruction records | [`sycl/root.arch`](sycl/root.arch) | Absent |
 
 [Scalar ABI facts](../Language.md#scalar-abi-facts) are optional metadata, not a
 complete ABI or a guarantee of native code generation. Version 2 still describes
@@ -25,10 +30,26 @@ frames. The native providers independently qualify the reviewed
 [SysV AMD64 and AAPCS64 scalar GAS profiles](../NativeScalarGAS.md).
 
 Instruction encodings and architectural effects are described in the `.arch`
-sources, not hard-coded in the Archon runtime. See each directory for its
+sources, not hard-coded in the ArchML runtime. See each directory for its
 instruction coverage, assembly conventions, execution boundary, and golden
 examples. WebAssembly, JVM, and CLR provide limited transactional stack
 execution but are not module, class-file, or PE/CLI readers and do not attempt
 to implement complete virtual machines. Where an instruction has no executable
 semantics, neither the Python runtime nor the generated C99 emulator executes
 it.
+
+## External source targets
+
+`python -m archml target-compile TARGET SOURCE -o OUTPUT` uses the target
+toolchain to produce a real artifact:
+
+| Target | Input | Output | Required tools |
+| --- | --- | --- | --- |
+| [`nvptx`](nvptx/) | LLVM IR or bitcode | 64-bit PTX 6.3 text for `sm_75` | LLVM `llc` with NVPTX |
+| [`directx`](directx/) | HLSL compute shader with entry `main` | Shader Model 6.0 DXIL container | `dxc` |
+| [`sycl`](sycl/) | SYCL C++ device source | Validated SPIR-V 1.2 OpenCL kernel module | SYCL-capable `clang++`, SPIR-V-capable `llc`, and `spirv-val` |
+
+These are source-compilation profiles. NVPTX and DirectX use the toolchain
+artifacts directly; there is no ArchDB instruction codec for PTX text or DXIL
+bitcode. The SYCL ArchDB covers selected raw instruction records; the external
+toolchain produces and validates the complete device module.

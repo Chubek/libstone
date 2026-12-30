@@ -38,8 +38,8 @@ See also the machine-readable [golden vectors](encoding-golden.tsv).
 The bytes can be checked with `llvm-mc -triple=aarch64 -show-encoding`.
 External tools may print `sub x3, xzr, x4` as `neg x3, x4`,
 `orr x5, xzr, x6` as `mov x5, x6`, or a `madd` with `Ra=xzr` as `mul`.
-These aliases are not accepted by Archon. Run the local tests from
-`cornerstone/Archon/` with `python3 -m unittest discover -s stdspec/aarch64`.
+These aliases are not accepted by ArchML. Run the local tests from
+`cornerstone/ArchML/` with `python3 -m unittest discover -s stdspec/aarch64`.
 
 ## Limits
 

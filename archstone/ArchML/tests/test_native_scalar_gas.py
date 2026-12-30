@@ -13,11 +13,11 @@ import subprocess
 import tempfile
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import generate_ir, write_generated_directory
-from archon.irgen.native_target import resolve_native_target
+from archml import database
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import generate_ir, write_generated_directory
+from archml.irgen.native_target import resolve_native_target
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +32,7 @@ BINARY = ("add sub mul and or xor shl lshr ashr eq slt ult div_s rem_s div_u rem
 
 
 def module(*functions, imports=(), globals_=()):
-    return (f"archon-mir 1\nmodule {len(functions)} {len(imports)} {len(globals_)}\n" +
+    return (f"archml-mir 1\nmodule {len(functions)} {len(imports)} {len(globals_)}\n" +
             "\n".join((*functions, *imports, *globals_, "end\n"))).encode("ascii")
 
 
@@ -98,7 +98,7 @@ params
 frame_addr 3 1
 ptr_add 4 3 2
 global_addr 5 external_word
-global_addr 6 archon_zero
+global_addr 6 archml_zero
 const 7 0xfedcba9887658381
 store8 4 7 0xfffffffffffffff8
 store16 4 7 26
@@ -395,9 +395,9 @@ class ReviewedScalarTargetsTests(unittest.TestCase):
                 ):
                     changed = deepcopy(db)
                     mutate(changed)
-                    with self.assertRaisesRegex(ArchonError, message):
+                    with self.assertRaisesRegex(ArchMLError, message):
                         resolve_native_target(changed)
-                with self.assertRaisesRegex(ArchonError, "requested native ABI"):
+                with self.assertRaisesRegex(ArchMLError, "requested native ABI"):
                     generate_ir("gated", [db], options={"profile": "native", "abi": "ILP32"})
                 classic = generate_ir("gated", [db], options={"oracle": False})
                 self.assertNotIn("BackendManifest.json", classic)
@@ -408,7 +408,7 @@ class _ScalarGasTests:
     def setUpClass(cls):
         if not shutil.which("cmake") or not shutil.which("cc"):
             raise unittest.SkipTest("requires CMake and a host C compiler")
-        work = tempfile.TemporaryDirectory(prefix=f"archon-{cls.arch}-")
+        work = tempfile.TemporaryDirectory(prefix=f"archml-{cls.arch}-")
         cls.addClassCleanup(work.cleanup)
         cls.root = Path(work.name)
         cls.db = compile_file(ROOT / "stdspec" / cls.arch / "root.arch")
@@ -418,7 +418,7 @@ class _ScalarGasTests:
         cls.run_ok("cmake", "-S", cls.generated, "-B", cls.build,
                    "-DCMAKE_C_FLAGS=-Wall -Wextra -Werror -pedantic-errors")
         cls.run_ok("cmake", "--build", cls.build, "--parallel", "2")
-        cls.driver = cls.build / "archon-backend"
+        cls.driver = cls.build / "archml-backend"
 
     @staticmethod
     def invoke(*argv, data=None):
@@ -450,7 +450,7 @@ class _ScalarGasTests:
     def executor(self):
         if self.arch == "amd64" or (platform.system() == "Linux" and platform.machine() == "aarch64"):
             return []
-        qemu = (os.environ.get("ARCHON_QEMU_AARCH64") or shutil.which("qemu-aarch64")
+        qemu = (os.environ.get("ARCHML_QEMU_AARCH64") or shutil.which("qemu-aarch64")
                 or self.tool("qemu-aarch64-static"))
         return [qemu]
 
@@ -614,54 +614,54 @@ int test_main(void) {
 static int cancelled(void *unused) { (void)unused; return 1; }
 int main(void)
 {
-    static const ArchonMIRType ts[] = { ARCHON_MIR_I64 };
-    static const ArchonMIRInst cs[] = {
-        {ARCHON_MIR_CONST, 0, ARCHON_MIR_NONE, ARCHON_MIR_NONE, UINT64_MAX, 0, 0, 0}
+    static const ArchMLMIRType ts[] = { ARCHML_MIR_I64 };
+    static const ArchMLMIRInst cs[] = {
+        {ARCHML_MIR_CONST, 0, ARCHML_MIR_NONE, ARCHML_MIR_NONE, UINT64_MAX, 0, 0, 0}
     };
-    static const ArchonMIRBlock bs[] = {
-        {0, 0, cs, 1, {ARCHON_MIR_RETURN, 0, {0, 0, 0}, {0, 0, 0}}}
+    static const ArchMLMIRBlock bs[] = {
+        {0, 0, cs, 1, {ARCHML_MIR_RETURN, 0, {0, 0, 0}, {0, 0, 0}}}
     };
-    static const ArchonMIRFunction fs[] = {
-        {"probe", ARCHON_MIR_I64, ts, 1, 0, bs, 1, 0, 0}
+    static const ArchMLMIRFunction fs[] = {
+        {"probe", ARCHML_MIR_I64, ts, 1, 0, bs, 1, 0, 0}
     };
-    static const ArchonMIRType fp_types[] = { ARCHON_MIR_F32, ARCHON_MIR_F32 };
-    static const ArchonMIRInst fp_code[] = {
-        {ARCHON_MIR_FNEG, 1, 0, ARCHON_MIR_NONE, 0, 0, 0, 0}
+    static const ArchMLMIRType fp_types[] = { ARCHML_MIR_F32, ARCHML_MIR_F32 };
+    static const ArchMLMIRInst fp_code[] = {
+        {ARCHML_MIR_FNEG, 1, 0, ARCHML_MIR_NONE, 0, 0, 0, 0}
     };
-    static const ArchonMIRBlock fp_block[] = {
-        {0, 0, fp_code, 1, {ARCHON_MIR_RETURN, 1, {0, 0, 0}, {0, 0, 0}}}
+    static const ArchMLMIRBlock fp_block[] = {
+        {0, 0, fp_code, 1, {ARCHML_MIR_RETURN, 1, {0, 0, 0}, {0, 0, 0}}}
     };
-    static const ArchonMIRFunction fp_function[] = {
-        {"negate", ARCHON_MIR_F32, fp_types, 2, 1, fp_block, 1, 0, 0}
+    static const ArchMLMIRFunction fp_function[] = {
+        {"negate", ARCHML_MIR_F32, fp_types, 2, 1, fp_block, 1, 0, 0}
     };
-    static const ArchonMIRModule fp_module = { ARCHON_MIR_SCHEMA_VERSION, fp_function, 1, 0, 0, 0, 0 };
+    static const ArchMLMIRModule fp_module = { ARCHML_MIR_SCHEMA_VERSION, fp_function, 1, 0, 0, 0, 0 };
     static const char fp_text[] =
-        "archon-mir 1 module 1 0 0 function negate f32 1 2 1 0 "
+        "archml-mir 1 module 1 0 0 function negate f32 1 2 1 0 "
         "types f32 f32 block 0 1 params fneg 1 0 ret 1 end";
-    static const ArchonMIRModule m = { ARCHON_MIR_SCHEMA_VERSION, fs, 1, 0, 0, 0, 0 };
-    ArchonBackendArtifact a = {0}, t = {0};
-    ArchonBackendDiagnostic d;
-    ArchonBackendOptions o = {1, 0, 0};
-    assert(ARCHON_BACKEND_ABI_VERSION == 1u);
-    assert(archon_backend_compile(&m, 0, &a, &d) == ARCHON_BACKEND_OK);
+    static const ArchMLMIRModule m = { ARCHML_MIR_SCHEMA_VERSION, fs, 1, 0, 0, 0, 0 };
+    ArchMLBackendArtifact a = {0}, t = {0};
+    ArchMLBackendDiagnostic d;
+    ArchMLBackendOptions o = {1, 0, 0};
+    assert(ARCHML_BACKEND_ABI_VERSION == 1u);
+    assert(archml_backend_compile(&m, 0, &a, &d) == ARCHML_BACKEND_OK);
     assert(a.data && a.size == strlen(a.data) && strstr(a.data, "probe"));
-    archon_backend_artifact_destroy(&a);
-    assert(archon_backend_compile(&m, &o, &a, &d) == ARCHON_BACKEND_LIMIT);
-    assert(d.stage == ARCHON_BACKEND_EMIT && !a.data && !a.size);
-    assert(archon_backend_compile_physical(&m, 0, &a, &d) == ARCHON_BACKEND_UNSUPPORTED);
+    archml_backend_artifact_destroy(&a);
+    assert(archml_backend_compile(&m, &o, &a, &d) == ARCHML_BACKEND_LIMIT);
+    assert(d.stage == ARCHML_BACKEND_EMIT && !a.data && !a.size);
+    assert(archml_backend_compile_physical(&m, 0, &a, &d) == ARCHML_BACKEND_UNSUPPORTED);
     assert(!a.data && !a.size);
     o.cancelled = cancelled;
-    assert(archon_backend_compile(&m, &o, &a, &d) == ARCHON_BACKEND_CANCELLED);
+    assert(archml_backend_compile(&m, &o, &a, &d) == ARCHML_BACKEND_CANCELLED);
     assert(!a.data && !a.size);
-    assert(archon_backend_compile(&fp_module, 0, &a, &d) == ARCHON_BACKEND_OK);
-    assert(archon_backend_compile_text(fp_text, sizeof fp_text - 1u, 0, &t, &d) == ARCHON_BACKEND_OK);
+    assert(archml_backend_compile(&fp_module, 0, &a, &d) == ARCHML_BACKEND_OK);
+    assert(archml_backend_compile_text(fp_text, sizeof fp_text - 1u, 0, &t, &d) == ARCHML_BACKEND_OK);
     assert(a.size == t.size && memcmp(a.data, t.data, a.size) == 0);
-    archon_backend_artifact_destroy(&a);
-    archon_backend_artifact_destroy(&t);
+    archml_backend_artifact_destroy(&a);
+    archml_backend_artifact_destroy(&t);
 }
 """, encoding="ascii")
         self.run_ok("cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
-                    "-I", self.generated, source, self.build / "libarchon_backend.a", "-o", out)
+                    "-I", self.generated, source, self.build / "libarchml_backend.a", "-o", out)
         self.run_ok(out)
 
     def forwarding_case(self):
@@ -695,13 +695,13 @@ ret 3""",
 #include <stdio.h>
 #include <string.h>
 
-static int contains(const void *user, ArchonBackendFactKind kind,
+static int contains(const void *user, ArchMLBackendFactKind kind,
                     size_t function, size_t block, uint32_t dst)
 {
     /* Missing and wrong-ID hints must have no effect. Deliberately match
      * all definitions in the last five functions to challenge the guards. */
     (void)block;
-    if (kind != ARCHON_BACKEND_FACT_OBSERVABLE_INPUT) return 0;
+    if (kind != ARCHML_BACKEND_FACT_OBSERVABLE_INPUT) return 0;
     if (strcmp(user, "missing") == 0) return 0;
     if (strcmp(user, "wrong") == 0) return dst == 4095;
     if (strcmp(user, "partial") == 0) return function == 0 && dst == 3;
@@ -712,23 +712,23 @@ int main(int argc, char **argv)
 {
     char text[16384];
     size_t size = fread(text, 1, sizeof(text), stdin);
-    ArchonBackendArtifact artifact = {0};
-    ArchonBackendDiagnostic diagnostic;
+    ArchMLBackendArtifact artifact = {0};
+    ArchMLBackendDiagnostic diagnostic;
     if (argc != 3 || !size || size == sizeof(text)) return 1;
-    const ArchonBackendFactHints facts = {contains, NULL, argv[1]};
-    unsigned flags = strcmp(argv[2], "pic") == 0 ? ARCHON_BACKEND_PIC : 0;
-    if (archon_backend_compile_text_with_facts(text, size, 0, flags,
-            &facts, &artifact, &diagnostic) != ARCHON_BACKEND_OK) {
+    const ArchMLBackendFactHints facts = {contains, NULL, argv[1]};
+    unsigned flags = strcmp(argv[2], "pic") == 0 ? ARCHML_BACKEND_PIC : 0;
+    if (archml_backend_compile_text_with_facts(text, size, 0, flags,
+            &facts, &artifact, &diagnostic) != ARCHML_BACKEND_OK) {
         fprintf(stderr, "%s\n", diagnostic.message);
         return 2;
     }
     fwrite(artifact.data, 1, artifact.size, stdout);
-    archon_backend_artifact_destroy(&artifact);
+    archml_backend_artifact_destroy(&artifact);
     return 0;
 }
 """, encoding="ascii")
         self.run_ok("cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
-                    "-I", self.generated, source, self.build / "libarchon_backend.a", "-o", out)
+                    "-I", self.generated, source, self.build / "libarchml_backend.a", "-o", out)
         return data, out
 
     def test_observable_forwarding_removes_only_proved_stack_reloads(self):
@@ -805,9 +805,9 @@ int test_main(void)
         directory.mkdir()
         out = self.link(directory, (
             module(*map(binary, BINARY), CFG, *conversion_functions()),
-            module(MEMORY, globals_=("global external_word 0 zero", "global archon_zero 1 zero")),
+            module(MEMORY, globals_=("global external_word 0 zero", "global archml_zero 1 zero")),
             call_module(),
-            module(globals_=("global archon_initialized 1 init 0xabcdef9876543210",)),
+            module(globals_=("global archml_initialized 1 init 0xabcdef9876543210",)),
         ), "\n".join((
             "typedef unsigned long U;",
             *(f"extern U mir_{op}(U,U);" for op in BINARY),
@@ -821,7 +821,7 @@ int test_main(void)
 extern U mir_swap_loop(U,U,U);
 extern U mir_memory(U *, U (*)(U,U), U);
 extern U mir_outgoing(U,U,U,U,U,U,U,U,U,U,U,U *);
-extern U archon_zero, archon_initialized;
+extern U archml_zero, archml_initialized;
 U external_word = 1UL << 32;
 static U last, calls;
 void native_void(U *p) { *p += 7; }
@@ -849,8 +849,8 @@ int test_main(void)
     for (U i=0; i<10; ++i)
         if (mir_swap_loop(0xdeadbeef,0x12345678,i) != (i&1 ? 0x12345678 : 0xdeadbeef))
             return 3;
-    if (archon_initialized != 0xabcdef9876543210UL || archon_zero != 0) return 4;
-    if (mir_memory(data, mir_add, 8) != memory_expected || archon_zero != memory_expected
+    if (archml_initialized != 0xabcdef9876543210UL || archml_zero != 0) return 4;
+    if (mir_memory(data, mir_add, 8) != memory_expected || archml_zero != memory_expected
         || external_word != 5 || data[1] != 1 || data[2] != 1) return 5;
     U ret = mir_outgoing(1,2,3,4,5,6,7,8,9,10,11,data);
     if (last == 0 || ret != last + STACK_REMAINDER || data[0] != 12 || calls != 2)

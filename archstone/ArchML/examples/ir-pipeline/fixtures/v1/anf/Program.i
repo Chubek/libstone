@@ -1,4 +1,4 @@
-/* Archon Program.i fixture: ANF schema v1.
+/* ArchML Program.i fixture: ANF schema v1.
  *
  * This is an include fragment, not a translation unit.  IR.c defines the
  * statement-like IR_* macros before including it.

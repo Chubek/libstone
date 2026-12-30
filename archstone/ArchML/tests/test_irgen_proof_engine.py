@@ -3,7 +3,7 @@
 from itertools import product
 import unittest
 
-from archon.irgen.tool_templates import proof_engine
+from archml.irgen.tool_templates import proof_engine
 
 
 def _bv(value, width):

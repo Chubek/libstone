@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -106,7 +106,7 @@ class NativeBackendEndToEndTests(unittest.TestCase):
         if not cc or not cmake:
             raise unittest.SkipTest("a host C compiler and CMake are required")
         TMP_ROOT.mkdir(parents=True, exist_ok=True)
-        work = tempfile.TemporaryDirectory(prefix="archon-native-e2e-", dir=TMP_ROOT)
+        work = tempfile.TemporaryDirectory(prefix="archml-native-e2e-", dir=TMP_ROOT)
         cls.addClassCleanup(work.cleanup)
         cls.work = Path(work.name)
         generated = write_generated_directory(
@@ -119,14 +119,14 @@ class NativeBackendEndToEndTests(unittest.TestCase):
         build = cls.work / "build"
         run(cmake, "-S", generated, "-B", build, f"-DCMAKE_C_COMPILER={cc}",
             "-DCMAKE_C_FLAGS=-Wall -Wextra -Werror -pedantic", cwd=cls.work)
-        run(cmake, "--build", build, "--target", "archon_backend", cwd=cls.work)
+        run(cmake, "--build", build, "--target", "archml_backend", cwd=cls.work)
         for source, args in (
             ("client.c", ("choice.s", "scale.s")),
             ("test_client.c", ("coverage.s",)),
         ):
             exe = cls.work / Path(source).stem
             run(cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-I", generated,
-                EXAMPLE / source, build / "libarchon_backend.a", "-o", exe, cwd=cls.work)
+                EXAMPLE / source, build / "libarchml_backend.a", "-o", exe, cwd=cls.work)
             run(exe, *args, cwd=cls.work)
         cls.programs = None
 
@@ -192,7 +192,7 @@ class NativeBackendEndToEndTests(unittest.TestCase):
     def test_execute_rv64(self):
         # Always assemble and link first, even on systems without an emulator.
         programs = self.link_programs()
-        qemu = (os.environ.get("ARCHON_QEMU_RISCV64") or shutil.which("qemu-riscv64")
+        qemu = (os.environ.get("ARCHML_QEMU_RISCV64") or shutil.which("qemu-riscv64")
                 or shutil.which("qemu-riscv64-static"))
         if not qemu:
             try:
@@ -200,7 +200,7 @@ class NativeBackendEndToEndTests(unittest.TestCase):
                 from unicorn import riscv_const
             except ImportError:
                 self.skipTest("linked RV64IM ELFs; execution requires qemu-riscv64, "
-                              "ARCHON_QEMU_RISCV64, or Unicorn with RISC-V support")
+                              "ARCHML_QEMU_RISCV64, or Unicorn with RISC-V support")
             if not unicorn.uc_arch_supported(unicorn.UC_ARCH_RISCV):
                 self.skipTest("linked RV64IM ELFs; installed Unicorn lacks RISC-V support")
 

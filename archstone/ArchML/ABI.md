@@ -30,13 +30,13 @@ its own stack homes before executing the first block.
 
 A scalar return value is in `a0` (`x10`); a void call does not read a result.
 GAS emits a direct call as `call symbol`, a relocatable PC-relative
-`auipc`/`jalr` pair. `ARCHON_MIR_FUNC_ADDR` produces a `FUNC_PTR` to a named
+`auipc`/`jalr` pair. `ARCHML_MIR_FUNC_ADDR` produces a `FUNC_PTR` to a named
 function or import. The static linker resolves both PC-relative references;
 in [raw output](BinaryEmission.md#raw-instruction-bytes) both refer to the
 current function and are resolved during emission. Unlike a data `PTR`, a
 `FUNC_PTR` is not an address for memory operations or pointer arithmetic.
 
-`ARCHON_MIR_CALL_INDIRECT` uses its symbol only to identify a declared function
+`ARCHML_MIR_CALL_INDIRECT` uses its symbol only to identify a declared function
 or import signature. The verifier rejects known signature mismatches; for
 runtime targets, the caller must supply a `FUNC_PTR` whose target matches the
 signature. After marshaling arguments, the backend reads the target into `t2`

@@ -3,9 +3,9 @@
 from pathlib import Path
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 HERE = Path(__file__).resolve().parent
@@ -51,14 +51,14 @@ class Mips32SubsetTests(unittest.TestCase):
     def test_rejects_outside_subset(self):
         for assembly in ("andi r1, r2, -1", "lui r1, 65536", "sll r1, r2, 32",
                          "srl r1, r2, -1", "addi r1, r2, 1"):
-            with self.subTest(assembly=assembly), self.assertRaises(ArchonError):
+            with self.subTest(assembly=assembly), self.assertRaises(ArchMLError):
                 self.target.assemble(assembly)
         for word in (
             0x3C2DFFFF,  # Nonzero rs in the LUI form.
             0x00318002,  # ROTR, not SRL.
             0x00430820,  # Trapping ADD, not ADDU.
         ):
-            with self.subTest(word=f"{word:08x}"), self.assertRaises(ArchonError):
+            with self.subTest(word=f"{word:08x}"), self.assertRaises(ArchMLError):
                 self.target.decode(word.to_bytes(4, "little"))
 
 

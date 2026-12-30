@@ -10,17 +10,17 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import generate_ir, write_generated_directory
-from archon.irgen.objectwriter import assemble_object
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import generate_ir, write_generated_directory
+from archml.irgen.objectwriter import assemble_object
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RV64I = ROOT / "stdspec/riscv/rv64i.arch"
 FLAGS = ("--target=riscv64-linux-gnu", "-march=rv64i", "-mabi=lp64")
 MIR = b"""\
-archon-mir 1
+archml-mir 1
 module 1 0 0
 function product i64 2 3 1 0
 types i64 i64 i64
@@ -31,7 +31,7 @@ ret 2
 end
 """
 ABI = b"""\
-archon-mir 1
+archml-mir 1
 module 1 1 1
 function abi_probe i64 1 19 1 1
 types i64 ptr i64 func_ptr ptr func_ptr i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -79,7 +79,7 @@ class NativeRV64ITests(unittest.TestCase):
         cmake = shutil.which("cmake")
         if not cmake or not shutil.which("cc"):
             raise unittest.SkipTest("C99 compiler and CMake required")
-        work = tempfile.TemporaryDirectory(prefix="archon-rv64i-")
+        work = tempfile.TemporaryDirectory(prefix="archml-rv64i-")
         cls.addClassCleanup(work.cleanup)
         cls.root = Path(work.name)
         cls.db = compile_file(RV64I)
@@ -89,7 +89,7 @@ class NativeRV64ITests(unittest.TestCase):
         cls.run_ok(cmake, "-S", generated, "-B", build,
                    "-DCMAKE_C_FLAGS=-Wall -Wextra -Werror -pedantic-errors")
         cls.run_ok(cmake, "--build", build)
-        cls.driver = build / "archon-backend"
+        cls.driver = build / "archml-backend"
 
     @staticmethod
     def run_ok(*argv, data=None):
@@ -112,7 +112,7 @@ class NativeRV64ITests(unittest.TestCase):
 
     def test_factir_fallthrough_preserves_phi_copies_and_other_modes(self):
         mir = b"""\
-archon-mir 1
+archml-mir 1
 module 1 0 0
 function choose i64 3 4 3 0
 types i64 i64 i64 i64
@@ -133,10 +133,10 @@ end
 #include <stdio.h>
 #include <stdlib.h>
 
-static int contains(const void *user, ArchonBackendFactKind kind,
+static int contains(const void *user, ArchMLBackendFactKind kind,
                     size_t function, size_t block, uint32_t target)
 {
-    return kind == ARCHON_BACKEND_FACT_CONTROL_EDGE && function == 0 && block == 0 &&
+    return kind == ARCHML_BACKEND_FACT_CONTROL_EDGE && function == 0 && block == 0 &&
         target == *(const unsigned *)user;
 }
 
@@ -144,29 +144,29 @@ int main(int argc, char **argv)
 {
     char text[4096];
     size_t size = fread(text, 1, sizeof(text), stdin);
-    ArchonBackendArtifact artifact = {0};
+    ArchMLBackendArtifact artifact = {0};
     unsigned target, flags;
     if (argc != 3 || !size || size == sizeof(text)) return 1;
     target = (unsigned)strtoul(argv[1], NULL, 10);
     flags = (unsigned)strtoul(argv[2], NULL, 10);
-    const ArchonBackendFactHints facts = {contains, NULL, &target};
-    ArchonBackendStatus status = archon_backend_compile_text_with_facts(
+    const ArchMLBackendFactHints facts = {contains, NULL, &target};
+    ArchMLBackendStatus status = archml_backend_compile_text_with_facts(
         text, size, NULL, flags, target < 4 ? &facts : NULL, &artifact, NULL);
-    if (status != ARCHON_BACKEND_OK)
+    if (status != ARCHML_BACKEND_OK)
         return artifact.data || artifact.size ? 99 : (int)status;
     fwrite(artifact.data, 1, artifact.size, stdout);
-    archon_backend_artifact_destroy(&artifact);
+    archml_backend_artifact_destroy(&artifact);
     return 0;
 }
 """, encoding="ascii")
         self.run_ok("cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
                     "-I", self.root / "generated", source,
-                    self.driver.parent / "libarchon_backend.a", "-o", driver)
+                    self.driver.parent / "libarchml_backend.a", "-o", driver)
         baseline = self.run_ok(self.driver, "--input", "-", data=mir)
         for target in ("2", "3", "4"):
             self.assertEqual(baseline, self.run_ok(driver, target, "0", data=mir))
         optimized = self.run_ok(driver, "1", "0", data=mir)
-        jump = (b"2:\n\tauipc x28, %pcrel_hi(.Larchon0_1)\n"
+        jump = (b"2:\n\tauipc x28, %pcrel_hi(.Larchml0_1)\n"
                 b"\tjalr x0, %pcrel_lo(2b)(x28)\n")
         self.assertEqual(baseline.count(jump), 1)
         self.assertEqual(optimized, baseline.replace(jump, b""))
@@ -177,7 +177,7 @@ int main(int argc, char **argv)
                                 input=mir.replace(b"cbr 0 1 1 1", b"cbr 0 1 0"),
                                 capture_output=True, timeout=10)
         self.assertEqual((result.returncode, result.stdout), (1, b""))
-        qemu = (os.environ.get("ARCHON_QEMU_RISCV64") or shutil.which("qemu-riscv64")
+        qemu = (os.environ.get("ARCHML_QEMU_RISCV64") or shutil.which("qemu-riscv64")
                 or shutil.which("qemu-riscv64-static"))
         if qemu and shutil.which("clang") and (lld := shutil.which("ld.lld")):
             asm, harness, output = (self.root / name for name in
@@ -208,10 +208,10 @@ int test_main(void) {
             self.assertNotIn(stem, manifest["instruction_evidence"])
             self.assertNotIn(f"[AN_{stem}]", self.files["NativeEncodingData.c"])
         records = self.run_ok(self.driver, "--input", "-", "--emit-physical", data=MIR)
-        self.assertEqual(records.splitlines()[:2], [b"archon-physical 1", b"target RISCV64/LP64"])
+        self.assertEqual(records.splitlines()[:2], [b"archml-physical 1", b"target RISCV64/LP64"])
         self.assertIn(b"inst slli", records)
         self.assertNotIn(b"inst mul", records)
-        with self.assertRaisesRegex(ArchonError, "does not support the requested native ABI"):
+        with self.assertRaisesRegex(ArchMLError, "does not support the requested native ABI"):
             generate_ir("gated", [self.db],
                         options={"profile": "native", "abi": "ILP32", "oracle": False})
 
@@ -235,7 +235,7 @@ int test_main(void) {
 #include <stdio.h>
 #include <string.h>
 
-static int known(const void *user, size_t function, ArchonValue value,
+static int known(const void *user, size_t function, ArchMLValue value,
                  uint64_t *zero, uint64_t *one)
 {
     const char *mode = user;
@@ -251,25 +251,25 @@ int main(int argc, char **argv)
 {
     char text[1024];
     size_t size = fread(text, 1, sizeof(text), stdin);
-    ArchonBackendArtifact artifact = {0};
-    ArchonBackendDiagnostic diagnostic;
+    ArchMLBackendArtifact artifact = {0};
+    ArchMLBackendDiagnostic diagnostic;
     if (argc != 3 || !size || size == sizeof(text)) return 1;
-    const ArchonBackendFactHints facts = {.known_bits = known, .user = argv[1]};
-    unsigned flags = strcmp(argv[2], "code") == 0 ? ARCHON_BACKEND_MACHINE_CODE :
-                     ARCHON_BACKEND_PHYSICAL_RECORDS;
-    if (archon_backend_compile_text_with_facts(text, size, NULL, flags,
-            &facts, &artifact, &diagnostic) != ARCHON_BACKEND_OK) {
+    const ArchMLBackendFactHints facts = {.known_bits = known, .user = argv[1]};
+    unsigned flags = strcmp(argv[2], "code") == 0 ? ARCHML_BACKEND_MACHINE_CODE :
+                     ARCHML_BACKEND_PHYSICAL_RECORDS;
+    if (archml_backend_compile_text_with_facts(text, size, NULL, flags,
+            &facts, &artifact, &diagnostic) != ARCHML_BACKEND_OK) {
         fprintf(stderr, "%s\n", diagnostic.message);
         return 2;
     }
     fwrite(artifact.data, 1, artifact.size, stdout);
-    archon_backend_artifact_destroy(&artifact);
+    archml_backend_artifact_destroy(&artifact);
     return 0;
 }
 """, encoding="ascii")
         self.run_ok(self.tool("cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
                     "-I", self.root / "generated", source,
-                    self.root / "build/libarchon_backend.a", "-o", driver)
+                    self.root / "build/libarchml_backend.a", "-o", driver)
         mir = MIR.replace(b"i64 2 3 1 0", b"i64 1 3 1 0").replace(
             b"block 0 1\nparams", b"block 0 2\nparams\nconst 1 8")
         for mode in ("records", "code"):
@@ -296,7 +296,7 @@ int main(int argc, char **argv)
             self.assertIn(b"mul_checked_s is unsupported without M", rejected.stderr)
 
     def test_soft_float_abi_does_not_accept_fp_parameters(self):
-        floating = b"""archon-mir 1
+        floating = b"""archml-mir 1
 module 1 0 0
 function fp_argument void 1 1 1 0
 types f32
@@ -311,7 +311,7 @@ end
         self.assertIn(b"RV64 LP64 is soft-float", result.stderr)
 
     def test_variadic_prologue_requires_rv64im(self):
-        variadic = b"""archon-mir 1
+        variadic = b"""archml-mir 1
 module 1 0 0
 function cursor void 1 1 1 0
 types ptr
@@ -345,7 +345,7 @@ end
 
     def test_assembly_and_raw_code_execute_with_m_disabled(self):
         clang, lld = self.clang(), self.tool("ld.lld")
-        qemu = (os.environ.get("ARCHON_QEMU_RISCV64") or shutil.which("qemu-riscv64")
+        qemu = (os.environ.get("ARCHML_QEMU_RISCV64") or shutil.which("qemu-riscv64")
                 or self.tool("qemu-riscv64-static"))
         raw, asm, pic, harness, output = (
             self.root / name for name in ("run.bin", "run.s", "pic.s", "run.c", "run.elf")

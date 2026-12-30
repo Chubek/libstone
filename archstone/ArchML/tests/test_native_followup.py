@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 from test_irgen_native import EXAMPLE, RV_FLAGS, unicorn_exit_status
 
 
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Dynamic stack and pointer features are intentionally avoided here: this
 # checks the same scalar results with and without the new optional scheduling.
-PROGRAM = """archon-mir 1
+PROGRAM = """archml-mir 1
 module 2 1 0
 function followup i64 1 11 1 0
 types i64 i64 i64 i64 i64 i64 i64 i64 i64 func_ptr i64
@@ -73,7 +73,7 @@ class NativeFollowup(unittest.TestCase):
                 generated,
             )
             self.run_cmd(paths["cmake"], "-S", generated, "-B", build)
-            self.run_cmd(paths["cmake"], "--build", build, "--target", "archon-backend")
+            self.run_cmd(paths["cmake"], "--build", build, "--target", "archml-backend")
             mir, target = work / "test.mir", work / "test.c"
             mir.write_text(PROGRAM, encoding="ascii")
             target.write_text(TARGET, encoding="ascii")
@@ -81,7 +81,7 @@ class NativeFollowup(unittest.TestCase):
             self.run_cmd(paths["clang"], *RV_FLAGS, "-c", EXAMPLE / "start.S", "-o", start_obj)
             self.run_cmd(paths["clang"], *RV_FLAGS, "-ffreestanding", "-fno-pic", "-fno-pie",
                          "-c", target, "-o", target_obj)
-            driver = build / "archon-backend"
+            driver = build / "archml-backend"
             for i, flags in enumerate(((), ("--schedule-pure",))):
                 with self.subTest(flags=flags):
                     asm, obj, result = (work / f"program-{i}.{ext}" for ext in ("s", "o", "elf"))
@@ -92,7 +92,7 @@ class NativeFollowup(unittest.TestCase):
                     if unicorn is not None and unicorn.uc_arch_supported(unicorn.UC_ARCH_RISCV):
                         self.assertEqual(unicorn_exit_status(result, unicorn, riscv_const), 0)
             records = self.run_cmd(driver, "--input", mir, "--schedule-pure", "--emit-physical")
-            self.assertTrue(records.startswith(b"archon-physical 1"), records[:120])
+            self.assertTrue(records.startswith(b"archml-physical 1"), records[:120])
             self.assertNotIn(b".option", records)
             self.assertIn(b"followup", records)
 

@@ -1,4 +1,4 @@
-/* Archon Program.i fixture: untyped TAC schema v1.
+/* ArchML Program.i fixture: untyped TAC schema v1.
  *
  * Every macro is consumed inside IR_load_program(); keep the semicolons.
  */

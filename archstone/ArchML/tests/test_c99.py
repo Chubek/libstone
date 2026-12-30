@@ -8,10 +8,10 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.c99 import generate_codec
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml.c99 import generate_codec
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 STDSPEC = Path(__file__).resolve().parents[1] / "stdspec"
@@ -35,7 +35,7 @@ class C99Codec(unittest.TestCase):
     def test_invalid_prefix(self):
         db = compile_file(STDSPEC / "riscv" / "rv32i.arch")
         for prefix in ("", "not-valid", "_private", "a\n#error"):
-            with self.subTest(prefix=prefix), self.assertRaises(ArchonError):
+            with self.subTest(prefix=prefix), self.assertRaises(ArchMLError):
                 generate_codec(db, prefix)
 
     def test_standalone_codec(self):
@@ -121,9 +121,9 @@ int main(void) {{
     uint8_t encoded[sizeof data] = {{0}};
     const char *name = NULL;
     size_t count = 0, size = 0;
-    assert(archon_encode("{name}", args, {len(args)}, encoded, sizeof encoded, &size) == ARCHON_OK);
+    assert(archml_encode("{name}", args, {len(args)}, encoded, sizeof encoded, &size) == ARCHML_OK);
     assert(size == sizeof data && memcmp(encoded, data, size) == 0);
-    assert(archon_decode(data, sizeof data, &name, decoded, {len(args)}, &count) == ARCHON_OK);
+    assert(archml_decode(data, sizeof data, &name, decoded, {len(args)}, &count) == ARCHML_OK);
     assert(count == {len(args)} && strcmp(name, "{name}") == 0);
     assert(memcmp(decoded, args, count * sizeof *args) == 0);
     return 0;

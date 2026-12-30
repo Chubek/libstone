@@ -46,13 +46,13 @@ floating-point semantics, or raise division and overflow traps. Even the
 unchecked integer cases therefore remain encoding-only rather than exposing
 an inaccurate fixed-type projection.
 
-From `cornerstone/Archon`:
+From `cornerstone/ArchML`:
 
 ```sh
-python3 -m archon check stdspec/clr/root.arch
-python3 -m archon compile stdspec/clr/root.arch -o cil.archdb
-python3 -m archon asm cil.archdb ldc.i4.m1  # 15
-python3 -m archon dis cil.archdb d6         # add.ovf
+python3 -m archml check stdspec/clr/root.arch
+python3 -m archml compile stdspec/clr/root.arch -o cil.archdb
+python3 -m archml asm cil.archdb ldc.i4.m1  # 15
+python3 -m archml dis cil.archdb d6         # add.ovf
 python3 -m unittest discover -s stdspec/clr -v
 ```
 
@@ -86,7 +86,7 @@ All 68 also decoded with dncil 1.0.2, consuming exactly one byte and
 reporting no explicit operands.
 
 This is a raw opcode codec with limited stack execution, not an ILAsm
-implementation, CLR interpreter, or verifier. The Archon address width is
+implementation, CLR interpreter, or verifier. The ArchML address width is
 metadata only; it does not fix the width of CIL native integers.
 
 Multi-byte instructions are unsupported, including `ldc.i4.s`,

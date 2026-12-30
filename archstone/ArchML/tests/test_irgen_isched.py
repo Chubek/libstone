@@ -9,9 +9,9 @@ import tempfile
 import time
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import generate_ir, isched, oracle, typed_tac
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import generate_ir, isched, oracle, typed_tac
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +77,7 @@ class IRGenISched(unittest.TestCase):
         )
         collision = dict(self.rv32)
         collision["architecture"] = "9___odd cpu"
-        with self.assertRaises(ArchonError):
+        with self.assertRaises(ArchMLError):
             isched.emit({
                 "databases": [odd, collision],
                 "options": {"oracle": False},
@@ -86,7 +86,7 @@ class IRGenISched(unittest.TestCase):
     def test_oracle_option_and_linked_known_fact_influence_api(self):
         for value in (0, 1, "false", None):
             with self.subTest(invalid_oracle_option=value):
-                with self.assertRaises(ArchonError):
+                with self.assertRaises(ArchMLError):
                     isched.emit({
                         "databases": [self.rv32],
                         "options": {"oracle": value},
@@ -99,7 +99,7 @@ class IRGenISched(unittest.TestCase):
         self.assertIn('#include "Oracle.h"', enabled["ISched.c"])
         self.assertIn("isched_schedule_with_annotations", enabled["ISched.h"])
         self.assertNotIn("Oracle.h", disabled["ISched.c"])
-        self.assertNotIn("archon_oracle_", disabled["ISched.c"])
+        self.assertNotIn("archml_oracle_", disabled["ISched.c"])
 
         compilers = _compilers()
         if not compilers:
@@ -137,10 +137,10 @@ class IRGenISched(unittest.TestCase):
             _write(root, isched.emit({"databases": [self.rv32]}))
             (root / "facts.oracle.i").write_text(
                 """\
-ARCHON_ORACLE_BEGIN(1, 4)
-ARCHON_ORACLE_U64("isched.resource.0.capacity", 2)
-ARCHON_ORACLE_I64("isched.operation.1.priority", 10)
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 4)
+ARCHML_ORACLE_U64("isched.resource.0.capacity", 2)
+ARCHML_ORACLE_I64("isched.operation.1.priority", 10)
+ARCHML_ORACLE_END()
 """,
                 encoding="ascii",
             )
@@ -202,13 +202,13 @@ ARCHON_ORACLE_END()
                 )
 
             empty = (
-                "ARCHON_ORACLE_BEGIN(1, 4)\n"
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 4)\n"
+                "ARCHML_ORACLE_END()\n"
             )
             capacity = (
-                "ARCHON_ORACLE_BEGIN(1, 4)\n"
-                'ARCHON_ORACLE_U64("isched.resource.0.capacity", 2)\n'
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 4)\n"
+                'ARCHML_ORACLE_U64("isched.resource.0.capacity", 2)\n'
+                "ARCHML_ORACLE_END()\n"
             )
             result = run_case(_KNOWN_INSTR_MAP, _KNOWN_MIR, capacity, empty)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -216,9 +216,9 @@ ARCHON_ORACLE_END()
             self.assertIn("ISCHED_SCHEDULE_BEGIN(1, 2", scheduled)
 
             priority = (
-                "ARCHON_ORACLE_BEGIN(1, 4)\n"
-                'ARCHON_ORACLE_I64("isched.operation.2.priority", 10)\n'
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 4)\n"
+                'ARCHML_ORACLE_I64("isched.operation.2.priority", 10)\n'
+                "ARCHML_ORACLE_END()\n"
             )
             result = run_case(_KNOWN_INSTR_MAP, _KNOWN_MIR, empty, priority)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -230,13 +230,13 @@ ARCHON_ORACLE_END()
             )
 
             latency = (
-                "ARCHON_ORACLE_BEGIN(1, 4)\n"
-                'ARCHON_ORACLE_U64("isched.resource.0.capacity", 2)\n'
-                'ARCHON_ORACLE_U64("isched.operation.1.latency", 3)\n'
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 4)\n"
+                'ARCHML_ORACLE_U64("isched.resource.0.capacity", 2)\n'
+                'ARCHML_ORACLE_U64("isched.operation.1.latency", 3)\n'
+                "ARCHML_ORACLE_END()\n"
             )
             result = run_case(
-                _KNOWN_INSTR_MAP + "ARCHON_INSTR_OPERAND(2, 7, 1)\n",
+                _KNOWN_INSTR_MAP + "ARCHML_INSTR_OPERAND(2, 7, 1)\n",
                 _KNOWN_MIR,
                 latency,
                 empty,
@@ -246,15 +246,15 @@ ARCHON_ORACLE_END()
             self.assertIn('ISCHED_SCHEDULE_OP(2, 3, 0, 3, "B")', scheduled)
 
             ignored = (
-                "ARCHON_ORACLE_BEGIN(1, 4)\n"
-                'ARCHON_ORACLE_U64("isched.resource.0.capacity", 2)\n'
-                'ARCHON_ORACLE_U64("isched.operation.0.latency", 7)\n'
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 4)\n"
+                'ARCHML_ORACLE_U64("isched.resource.0.capacity", 2)\n'
+                'ARCHML_ORACLE_U64("isched.operation.0.latency", 7)\n'
+                "ARCHML_ORACLE_END()\n"
             )
             unknown_priority = (
-                "ARCHON_ORACLE_BEGIN(1, 4)\n"
-                'ARCHON_ORACLE_I64("isched.operation.1.priority", 10)\n'
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 4)\n"
+                'ARCHML_ORACLE_I64("isched.operation.1.priority", 10)\n'
+                "ARCHML_ORACLE_END()\n"
             )
             result = run_case(
                 _CONSERVATIVE_INSTR_MAP,
@@ -271,9 +271,9 @@ ARCHON_ORACLE_END()
             )
 
             wrong_type = (
-                "ARCHON_ORACLE_BEGIN(1, 4)\n"
-                'ARCHON_ORACLE_BOOL("isched.resource.0.capacity", 1)\n'
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 4)\n"
+                'ARCHML_ORACLE_BOOL("isched.resource.0.capacity", 1)\n'
+                "ARCHML_ORACLE_END()\n"
             )
             result = run_case(
                 _KNOWN_INSTR_MAP, _KNOWN_MIR, wrong_type, empty
@@ -284,8 +284,8 @@ ARCHON_ORACLE_END()
             self.assertFalse((root / "RegMap.i").exists())
 
             wrong_stage = (
-                "ARCHON_ORACLE_BEGIN(1, 3)\n"
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 3)\n"
+                "ARCHML_ORACLE_END()\n"
             )
             result = run_case(
                 _KNOWN_INSTR_MAP, _KNOWN_MIR, wrong_stage, empty
@@ -296,9 +296,9 @@ ARCHON_ORACLE_END()
             self.assertFalse((root / "RegMap.i").exists())
 
             invalid_priority = (
-                "ARCHON_ORACLE_BEGIN(1, 4)\n"
-                'ARCHON_ORACLE_I64("isched.operation.1.priority", 32768)\n'
-                "ARCHON_ORACLE_END()\n"
+                "ARCHML_ORACLE_BEGIN(1, 4)\n"
+                'ARCHML_ORACLE_I64("isched.operation.1.priority", 32768)\n'
+                "ARCHML_ORACLE_END()\n"
             )
             result = run_case(
                 _KNOWN_INSTR_MAP, _KNOWN_MIR, empty, invalid_priority
@@ -375,7 +375,7 @@ ARCHON_ORACLE_END()
                         time.sleep(0.01)
                     self.assertTrue(socket_path.exists())
                     environment = os.environ.copy()
-                    environment["ARCHON_ORACLE_SOCKET"] = str(socket_path)
+                    environment["ARCHML_ORACLE_SOCKET"] = str(socket_path)
                     result = subprocess.run(
                         [str(root / "isched")],
                         cwd=root,
@@ -443,7 +443,7 @@ ARCHON_ORACLE_END()
                         [
                             *compiler, "-std=c99", "-Wall", "-Wextra",
                             "-Werror", "-pedantic",
-                            '-DARCHON_IR_PROGRAM_FILE="Program.i"',
+                            '-DARCHML_IR_PROGRAM_FILE="Program.i"',
                             "IR.c", "consumer.c", "-o", consumer,
                         ],
                         cwd=root,
@@ -579,8 +579,8 @@ ISCHED_MIR_DEP(1, 0, 0, 0)
             subprocess.run(
                 [
                     *compilers[0], "-std=c99", "-Wall", "-Wextra", "-Werror",
-                    "-pedantic", '-DARCHON_IR_PROGRAM_FILE="Program.i"',
-                    "-DARCHON_ISEL_NO_MAIN", "-DARCHON_REGALLOC_NO_MAIN",
+                    "-pedantic", '-DARCHML_IR_PROGRAM_FILE="Program.i"',
+                    "-DARCHML_ISEL_NO_MAIN", "-DARCHML_REGALLOC_NO_MAIN",
                     "IR.c", "Graphs.c", "Rewrite.c", "ISel.c", "Pipeline.c",
                     "ISched.c", "Regalloc.c", "Emitter.c", "Driver.c", "-o",
                     "driver",
@@ -860,8 +860,8 @@ _ISCHED_ANNOTATION_DRIVER = r"""#include "ISched.h"
 #include <assert.h>
 
 int main(void) {
-    ArchonOracleAnnotations annotations;
-    ArchonOracleDiagnostic diagnostic;
+    ArchMLOracleAnnotations annotations;
+    ArchMLOracleDiagnostic diagnostic;
     ISched_Resource resources[] = {{"alu", 1u, 0u}};
     ISched_Operation operations[] = {
         {0u, "a", 0u, 1u, 1u, 1u, 0, 0u},
@@ -882,11 +882,11 @@ int main(void) {
     ISched_Result result;
     char message[128];
 
-    archon_oracle_annotations_init(&annotations);
-    archon_oracle_diagnostic_init(&diagnostic);
-    assert(archon_oracle_annotations_load(
+    archml_oracle_annotations_init(&annotations);
+    archml_oracle_diagnostic_init(&diagnostic);
+    assert(archml_oracle_annotations_load(
                "facts.oracle.i", &annotations, &diagnostic) ==
-           ARCHON_ORACLE_STATUS_OK);
+           ARCHML_ORACLE_STATUS_OK);
     assert(isched_schedule_with_annotations(
                &problem, &options, &known, &annotations, &result,
                message, sizeof message) == ISCHED_STATUS_SAT);
@@ -915,14 +915,14 @@ int main(void) {
                &problem, &options, &known, &annotations, &result,
                message, sizeof message) == ISCHED_STATUS_ORACLE_ERROR);
     assert(result.status == ISCHED_STATUS_ORACLE_ERROR);
-    annotations.protocol_version = ARCHON_ORACLE_PROTOCOL_VERSION;
+    annotations.protocol_version = ARCHML_ORACLE_PROTOCOL_VERSION;
     capacity_known[0] = 1u;
     annotations.entries[0].value.u64 = UINT64_C(0);
     assert(isched_schedule_with_annotations(
                &problem, &options, &known, &annotations, &result,
                message, sizeof message) == ISCHED_STATUS_ORACLE_ERROR);
     assert(result.status == ISCHED_STATUS_ORACLE_ERROR);
-    archon_oracle_annotations_dispose(&annotations);
+    archml_oracle_annotations_dispose(&annotations);
     return 0;
 }
 """
@@ -932,14 +932,14 @@ _ISCHED_ORACLE_WORKER = r"""#include "Oracle.h"
 #include <stdio.h>
 #include <string.h>
 
-static ArchonOracleStatus respond(
-        const ArchonOracleWorkerRequest *request,
-        ArchonOracleWorkerResponse *response,
+static ArchMLOracleStatus respond(
+        const ArchMLOracleWorkerRequest *request,
+        ArchMLOracleWorkerResponse *response,
         void *context,
-        ArchonOracleDiagnostic *diagnostic) {
+        ArchMLOracleDiagnostic *diagnostic) {
     if (!request || !response || !request->artifact_data ||
-            request->stage != ARCHON_ORACLE_STAGE_ISCHED)
-        return ARCHON_ORACLE_STATUS_INVALID_ARGUMENT;
+            request->stage != ARCHML_ORACLE_STAGE_ISCHED)
+        return ARCHML_ORACLE_STATUS_INVALID_ARGUMENT;
     if (request->artifact_path &&
             strstr(request->artifact_path, "InstrMap.i") != NULL) {
         static const unsigned char capacity[] = "\"alu\", 1, 0)";
@@ -952,7 +952,7 @@ static ArchonOracleStatus respond(
                     capacity, sizeof capacity - 1u) == 0)
                 break;
         if (offset + sizeof capacity - 1u > request->artifact_size)
-            return ARCHON_ORACLE_STATUS_INVALID_ARGUMENT;
+            return ARCHML_ORACLE_STATUS_INVALID_ARGUMENT;
         request->artifact_data[
             offset + (sizeof "\"alu\", " - 1u)] = (unsigned char)'2';
         response->artifact_size = request->artifact_size;
@@ -961,43 +961,43 @@ static ArchonOracleStatus respond(
     if (request->artifact_path &&
             strstr(request->artifact_path, "RegMap.i") != NULL &&
             context && *(const int *)context) {
-        archon_oracle_diagnostic_set(
-            diagnostic, ARCHON_ORACLE_STATUS_WORKER_ERROR, 0,
+        archml_oracle_diagnostic_set(
+            diagnostic, ARCHML_ORACLE_STATUS_WORKER_ERROR, 0,
             "forced RegMap failure");
-        return ARCHON_ORACLE_STATUS_WORKER_ERROR;
+        return ARCHML_ORACLE_STATUS_WORKER_ERROR;
     }
-    return ARCHON_ORACLE_STATUS_OK;
+    return ARCHML_ORACLE_STATUS_OK;
 }
 
 int main(int argc, char **argv) {
-    ArchonOracleServer server;
-    ArchonOracleDiagnostic diagnostic;
-    ArchonOracleStatus status = ARCHON_ORACLE_STATUS_OK;
+    ArchMLOracleServer server;
+    ArchMLOracleDiagnostic diagnostic;
+    ArchMLOracleStatus status = ARCHML_ORACLE_STATUS_OK;
     unsigned request;
     int fail_regmap;
     if (argc != 2 && argc != 3)
         return 2;
     fail_regmap = argc == 2;
-    archon_oracle_server_init(&server);
-    archon_oracle_diagnostic_init(&diagnostic);
-    status = archon_oracle_server_open(
+    archml_oracle_server_init(&server);
+    archml_oracle_diagnostic_init(&diagnostic);
+    status = archml_oracle_server_open(
         &server, argv[1], 4u, 0u, &diagnostic);
     for (request = 0u;
-            request < 4u && status == ARCHON_ORACLE_STATUS_OK;
+            request < 4u && status == ARCHML_ORACLE_STATUS_OK;
             ++request) {
-        archon_oracle_diagnostic_init(&diagnostic);
-        status = archon_oracle_server_serve_once(
+        archml_oracle_diagnostic_init(&diagnostic);
+        status = archml_oracle_server_serve_once(
             &server, respond, &fail_regmap, &diagnostic);
     }
-    archon_oracle_server_dispose(&server);
+    archml_oracle_server_dispose(&server);
     if (request == 4u &&
-            (status == ARCHON_ORACLE_STATUS_OK ||
+            (status == ARCHML_ORACLE_STATUS_OK ||
              (fail_regmap &&
-              status == ARCHON_ORACLE_STATUS_WORKER_ERROR)))
+              status == ARCHML_ORACLE_STATUS_WORKER_ERROR)))
         return 0;
     (void)fprintf(
         stderr, "%s: %s\n",
-        archon_oracle_status_string(status), diagnostic.message);
+        archml_oracle_status_string(status), diagnostic.message);
     return 1;
 }
 """
@@ -1007,8 +1007,8 @@ _KNOWN_INSTR_MAP = """\
 ISCHED_RESOURCE(0, "alu", 1, 0)
 ISCHED_INSTRUCTION("A", 0, 1, 1, 1, 0)
 ISCHED_INSTRUCTION("B", 0, 1, 1, 1, 0)
-ARCHON_INSTR(1, 0, "A", 0, 0, 0, 0, 0)
-ARCHON_INSTR(2, 1, "B", 0, 0, 0, 0, 0)
+ARCHML_INSTR(1, 0, "A", 0, 0, 0, 0, 0)
+ARCHML_INSTR(2, 1, "B", 0, 0, 0, 0, 0)
 """
 
 
@@ -1296,14 +1296,14 @@ int main(void) {
 
 
 _INSTR_MAP = """\
-ARCHON_INSTR_MAP_BEGIN("RISCV32")
-ARCHON_INSTR(1u, 0u, "ADD", 0u, 1u, 4u, 0u, 0u)
-ARCHON_INSTR(2u, 1u, "SUB", 1u, 1u, 4u, 0u, 0u)
-ARCHON_INSTR_OPERAND(2u, 7u, 1u)
-ARCHON_INSTR(3u, 2u, "XOR", 1u, 1u, 4u, 0u, 0u)
-ARCHON_INSTR_OPERAND(3u, 8u, 2u)
-ARCHON_INSTR_ROOT(9u, 3u)
-ARCHON_INSTR_MAP_END()
+ARCHML_INSTR_MAP_BEGIN("RISCV32")
+ARCHML_INSTR(1u, 0u, "ADD", 0u, 1u, 4u, 0u, 0u)
+ARCHML_INSTR(2u, 1u, "SUB", 1u, 1u, 4u, 0u, 0u)
+ARCHML_INSTR_OPERAND(2u, 7u, 1u)
+ARCHML_INSTR(3u, 2u, "XOR", 1u, 1u, 4u, 0u, 0u)
+ARCHML_INSTR_OPERAND(3u, 8u, 2u)
+ARCHML_INSTR_ROOT(9u, 3u)
+ARCHML_INSTR_MAP_END()
 """
 
 

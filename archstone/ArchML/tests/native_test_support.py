@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-from archon.compiler import compile_file
-from archon.irgen.backend import _render_abi
-from archon.irgen.native_target import resolve_native_target
+from archml.compiler import compile_file
+from archml.irgen.backend import _render_abi
+from archml.irgen.native_target import resolve_native_target
 
 
 def write_native_abi(directory):

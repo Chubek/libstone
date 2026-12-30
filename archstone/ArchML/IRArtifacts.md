@@ -1,9 +1,9 @@
 # IR generation and artifact contracts
 
-`tools/archon-irgen` is the checkout-safe spelling of:
+`tools/archml-irgen` is the checkout-safe spelling of:
 
 ```sh
-python3 -m archon irgen IR [ARCHDB ...] -o DIRECTORY
+python3 -m archml irgen IR [ARCHDB ...] -o DIRECTORY
 ```
 
 The wrapper resolves the repository from its own real path, not the caller's
@@ -12,13 +12,13 @@ working directory, ArchDB path, or output path need no wrapper-specific
 escaping:
 
 ```sh
-/checkout/cornerstone/Archon/tools/archonc \
-  /checkout/cornerstone/Archon/stdspec/riscv/rv32i.arch \
-  -o "/tmp/Archon demo/rv32i.archdb"
+/checkout/cornerstone/ArchML/tools/archmlc \
+  /checkout/cornerstone/ArchML/stdspec/riscv/rv32i.arch \
+  -o "/tmp/ArchML demo/rv32i.archdb"
 
-/checkout/cornerstone/Archon/tools/archon-irgen \
-  anf "/tmp/Archon demo/rv32i.archdb" \
-  -o "/tmp/Archon demo/generated"
+/checkout/cornerstone/ArchML/tools/archml-irgen \
+  anf "/tmp/ArchML demo/rv32i.archdb" \
+  -o "/tmp/ArchML demo/generated"
 ```
 
 Generation writes a sibling temporary tree and atomically installs it. An
@@ -31,9 +31,9 @@ requires `--force`; input ArchDBs remain protected even with `--force`.
 The generation-time flow is:
 
 ```text
-.arch source ──archonc──> ArchDB
+.arch source ──archmlc──> ArchDB
                             │
-                            └──archon-irgen IR──> strict-C99 sources
+                            └──archml-irgen IR──> strict-C99 sources
                                                  + target tables and patterns
 ```
 
@@ -42,7 +42,7 @@ bridge through a representation-specific checked adapter:
 
 | Stage | Input used by the driver | Files written |
 | --- | --- | --- |
-| `decode` | native `Program.i` embedded when `IR.c` is compiled | canonical stream available through `archon_pipeline_emit_program` |
+| `decode` | native `Program.i` embedded when `IR.c` is compiled | canonical stream available through `archml_pipeline_emit_program` |
 | `rewrite` | verified neutral view and generated rule bank | `Rewritten.i` engine-statistics/decision record |
 | `schedule` | neutral lowering view | canonical `MIR.i` |
 | `isel` | neutral view and generated e-graph pattern bank | `Selected.i`, canonical `InstrMap.i` |
@@ -56,7 +56,7 @@ section. The emitter ignores allocation records it does not consume.
 When the optional Oracle runtime is configured, any `.i` artifact can be copied
 to a private POSIX shared-memory object and offered to an external worker over
 local IPC. A successful worker response may atomically replace the artifact and
-write a separate typed `ARCHON_ORACLE_*` annotation macro stream. Sidecars keep
+write a separate typed `ARCHML_ORACLE_*` annotation macro stream. Sidecars keep
 analysis metadata out of the underlying artifact grammar. Missing Oracle
 configuration is a no-op; malformed responses or illegal stage directives are
 diagnosed rather than trusted.
@@ -94,14 +94,14 @@ the selected native IR directly.
 
 | IR form | Inclusion control |
 | --- | --- |
-| ANF | `ARCHON_IR_PROGRAM_FILE`; legacy alias `ARCHON_PROGRAM_FILE` |
-| untyped TAC | `ARCHON_IR_PROGRAM_FILE`; compatibility alias `ARCHON_IR_PROGRAM` |
-| typed TAC | `ARCHON_IR_PROGRAM_FILE`; compatibility alias `ARCHON_IR_PROGRAM` |
-| Memory SSA | `ARCHON_IR_PROGRAM_FILE`; compatibility alias `ARCHON_IR_PROGRAM` |
-| Sea of Nodes | `ARCHON_IR_PROGRAM_FILE`, or `ARCHON_IR_INCLUDE_PROGRAM` for `"Program.i"` |
-| CPS | `ARCHON_IR_PROGRAM_FILE`; compatibility alias `ARCHON_CPS_PROGRAM_FILE` |
-| gated SSA | `ARCHON_IR_PROGRAM_FILE` |
-| supercombinators | `ARCHON_IR_PROGRAM_FILE`; compatibility alias `ARCHON_SUPERCOMBINATOR_PROGRAM_FILE` |
+| ANF | `ARCHML_IR_PROGRAM_FILE`; legacy alias `ARCHML_PROGRAM_FILE` |
+| untyped TAC | `ARCHML_IR_PROGRAM_FILE`; compatibility alias `ARCHML_IR_PROGRAM` |
+| typed TAC | `ARCHML_IR_PROGRAM_FILE`; compatibility alias `ARCHML_IR_PROGRAM` |
+| Memory SSA | `ARCHML_IR_PROGRAM_FILE`; compatibility alias `ARCHML_IR_PROGRAM` |
+| Sea of Nodes | `ARCHML_IR_PROGRAM_FILE`, or `ARCHML_IR_INCLUDE_PROGRAM` for `"Program.i"` |
+| CPS | `ARCHML_IR_PROGRAM_FILE`; compatibility alias `ARCHML_CPS_PROGRAM_FILE` |
+| gated SSA | `ARCHML_IR_PROGRAM_FILE` |
+| supercombinators | `ARCHML_IR_PROGRAM_FILE`; compatibility alias `ARCHML_SUPERCOMBINATOR_PROGRAM_FILE` |
 
 Optional decoders remain available as library code when no file macro is
 defined, but report that no embedded program is available.
@@ -110,7 +110,7 @@ The macro value must itself be a C string token:
 
 ```sh
 cc -std=c99 -pedantic-errors \
-  '-DARCHON_IR_PROGRAM_FILE="/absolute/path/to/Program.i"' \
+  '-DARCHML_IR_PROGRAM_FILE="/absolute/path/to/Program.i"' \
   -c generated/IR.c
 ```
 
@@ -130,7 +130,7 @@ Macro punctuation is also schema-specific:
 
 Never infer a schema from a filename or include two representation schemas into
 one `IR.c`. `Rewrite.c` has its own optional
-`ARCHON_REWRITE_PROGRAM_FILE`/`ARCHON_REWRITE_INCLUDE_PROGRAM` controls.
+`ARCHML_REWRITE_PROGRAM_FILE`/`ARCHML_REWRITE_INCLUDE_PROGRAM` controls.
 
 ## Canonical neutral artifacts
 
@@ -138,14 +138,14 @@ After decoding and verifying the native source, `Pipeline.c` can normalize it
 to the shared Macro ABI v1 contracts:
 
 ```c
-int archon_pipeline_emit_program(
+int archml_pipeline_emit_program(
     FILE *output, char *diagnostic, size_t diagnostic_capacity);
-int archon_pipeline_emit_mir(
+int archml_pipeline_emit_mir(
     FILE *output, char *diagnostic, size_t diagnostic_capacity);
 ```
 
-`archon_pipeline_emit_program` writes canonical `ARCHON_PROGRAM_*` records;
-`archon_pipeline_emit_mir` writes canonical `ARCHON_MIR_*` records. Both APIs
+`archml_pipeline_emit_program` writes canonical `ARCHML_PROGRAM_*` records;
+`archml_pipeline_emit_mir` writes canonical `ARCHML_MIR_*` records. Both APIs
 decode afresh, produce deterministic stream IDs, return zero on success, and
 never replace the representation-specific source file. The caller owns the
 output stream and chooses its path, such as `CanonicalProgram.i`. Inputs whose
@@ -154,15 +154,15 @@ rather than silently linearized.
 
 ## Generated embedding facade
 
-`ArchonEmbed.h` and `ArchonEmbed.c` wrap the existing pipeline and emitter APIs
-for applications that do not want the generated CLI. `archon_embed_run` accepts
+`ArchMLEmbed.h` and `ArchMLEmbed.c` wrap the existing pipeline and emitter APIs
+for applications that do not want the generated CLI. `archml_embed_run` accepts
 typed rewrite, dialect, stopping, output-path, hook, and artifact-policy
-options. It returns an `ArchonEmbedResult` containing bounded diagnostics and
+options. It returns an `ArchMLEmbedResult` containing bounded diagnostics and
 the exact reached/failed component status; it does not print diagnostics.
 
 The facade removes stale fixed-name intermediates before each run.
-`ARCHON_EMBED_ARTIFACTS_RETAIN` leaves newly produced files available for
-inspection, while `ARCHON_EMBED_ARTIFACTS_DISCARD` removes them after success
+`ARCHML_EMBED_ARTIFACTS_RETAIN` leaves newly produced files available for
+inspection, while `ARCHML_EMBED_ARTIFACTS_DISCARD` removes them after success
 or failure. Neither mode removes `Program.i` or successful assembly output.
 Oracle-enabled output adds an explicit options pointer. Oracle-disabled output
 contains no Oracle header/type/function reference and links without
@@ -267,14 +267,14 @@ writes into the process working directory, returns paths instead of
 reported rather than silently skipped.
 ## Native runtime interchange
 
-The optional native backend accepts typed `ArchonMIRModule` views and the
-independent `archon-mir 1` text grammar documented in [MachineIR.md](MachineIR.md).
+The optional native backend accepts typed `ArchMLMIRModule` views and the
+independent `archml-mir 1` text grammar documented in [MachineIR.md](MachineIR.md).
 The runtime never preprocesses its inputs. Native generation publishes
 `BackendManifest.json`, with a validated target identity, ArchDB fingerprint,
 ABI, and separately versioned public API and MachineIR schema. It does not
 publish `MIR.i` or any of the legacy artifacts described above.
 
-The RV64 `--emit-physical` driver option writes `archon-physical 1`, the target name
+The RV64 `--emit-physical` driver option writes `archml-physical 1`, the target name
 and ArchDB SHA-256, then functions, labels, physical instructions, symbolic
 branch/call/address records and data definitions. Symbolic transfers are
 retained until the assembler/linker resolves them; the stream ends with `end`.
@@ -292,7 +292,7 @@ relocations. [AMD64 and AArch64](NativeScalarGAS.md) reject both alternate
 formats; AMD64 supports GAS PIC using GOTPCREL and PLT.
 
 The generated target facts carry declared ABI v1 or v2 as JSON. The optional
-`ARCHON_TARGET_OPERAND_REGISTER_RANGE` callback reports explicitly bounded
+`ARCHML_TARGET_OPERAND_REGISTER_RANGE` callback reports explicitly bounded
 register operands without changing the existing operand callback. The C
-`archon_target_operand_register_range` query also supplies the effective
+`archml_target_operand_register_range` query also supplies the effective
 range for an unbounded register class.

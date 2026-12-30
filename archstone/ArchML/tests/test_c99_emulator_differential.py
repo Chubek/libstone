@@ -8,10 +8,10 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.c99_emulator import generate_emulator, generate_emulator_header
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml.c99_emulator import generate_emulator, generate_emulator_header
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 STDSPEC = Path(__file__).resolve().parents[1] / "stdspec"
@@ -157,7 +157,7 @@ class C99StateDifferential(unittest.TestCase):
                         previous = expected.copy()
                         try:
                             updated = target.execute_state(name, operands, expected)
-                        except ArchonError as exc:
+                        except ArchMLError as exc:
                             self.assertIsNotNone(message, f"{prefix}: {text}: {exc}")
                             self.assertRegex(str(exc), message)
                             self.assertEqual(expected, previous)

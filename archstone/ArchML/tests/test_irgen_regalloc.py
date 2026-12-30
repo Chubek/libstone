@@ -9,10 +9,10 @@ import tempfile
 import time
 import unittest
 
-from archon.irgen import macros
-from archon.irgen import oracle
-from archon.irgen.regalloc import emit
-from archon.irgen.untyped_tac import ALIASES, NAME, emit_ir
+from archml.irgen import macros
+from archml.irgen import oracle
+from archml.irgen.regalloc import emit
+from archml.irgen.untyped_tac import ALIASES, NAME, emit_ir
 
 
 class IRGenRegalloc(unittest.TestCase):
@@ -110,7 +110,7 @@ int main(void) {
                 root,
                 "IR.c",
                 "test",
-                '-DARCHON_IR_PROGRAM_FILE="Program.i"',
+                '-DARCHML_IR_PROGRAM_FILE="Program.i"',
                 "test.c",
             )
             subprocess.run([str(root / "test")], cwd=root, check=True)
@@ -257,7 +257,7 @@ REGMAP_FIXED(3, "fixed_alias")
                     0,
                     ids["block"],
                     1,
-                    "ARCHON_SCHEDULE_FALLBACK",
+                    "ARCHML_SCHEDULE_FALLBACK",
                     0,
                 ),
                 macros.Record(
@@ -303,7 +303,7 @@ REGMAP_FIXED(3, "fixed_alias")
                     ids["register0"],
                     0,
                     32,
-                    "ARCHON_WRITE_DISCARD",
+                    "ARCHML_WRITE_DISCARD",
                 ),
                 macros.Record(
                     "RESERVED",
@@ -329,7 +329,7 @@ REGMAP_FIXED(3, "fixed_alias")
                     0,
                     ids["scheduled0"],
                     position,
-                    "ARCHON_REG_EVENT_DEF",
+                    "ARCHML_REG_EVENT_DEF",
                     ids["vreg"],
                     0,
                 ),
@@ -339,7 +339,7 @@ REGMAP_FIXED(3, "fixed_alias")
                     1,
                     ids["scheduled1"],
                     position + 1,
-                    "ARCHON_REG_EVENT_USE",
+                    "ARCHML_REG_EVENT_USE",
                     ids["vreg"],
                     0,
                 ),
@@ -388,12 +388,12 @@ REGMAP_FIXED(3, "fixed_alias")
             assignments = [
                 record
                 for record in parsed.records
-                if record.macro == "ARCHON_REGALLOCATED_ASSIGN"
+                if record.macro == "ARCHML_REGALLOCATED_ASSIGN"
             ]
             events = [
                 record
                 for record in parsed.records
-                if record.macro == "ARCHON_REGALLOCATED_EVENT"
+                if record.macro == "ARCHML_REGALLOCATED_EVENT"
             ]
             self.assertEqual(len(assignments), 1)
             self.assertEqual(assignments[0].args[2], ids["vreg"])
@@ -490,7 +490,7 @@ REGMAP_FIXED(3, "fixed_alias")
             self.assertIn('#include "Oracle.h"', generated["Regalloc.c"])
             self.assertEqual(
                 generated["Regalloc.c"].count(
-                    "archon_oracle_process_file("
+                    "archml_oracle_process_file("
                 ),
                 1,
             )
@@ -521,54 +521,54 @@ MIR_RANGE(3, 2, 4)
 #include "Oracle.h"
 #include <string.h>
 
-static ArchonOracleStatus transform(
-        const ArchonOracleWorkerRequest *request,
-        ArchonOracleWorkerResponse *response,
+static ArchMLOracleStatus transform(
+        const ArchMLOracleWorkerRequest *request,
+        ArchMLOracleWorkerResponse *response,
         void *user_data,
-        ArchonOracleDiagnostic *diagnostic) {
+        ArchMLOracleDiagnostic *diagnostic) {
     static const char replacement[] = "REGMAP_FIXED(1, 2)\\n";
     static const char malformed[] = "REGMAP_FIXED(\\n";
     const char *artifact =
         user_data == NULL ? replacement : malformed;
     size_t artifact_size = strlen(artifact);
-    ArchonOracleStatus status;
+    ArchMLOracleStatus status;
     (void)diagnostic;
     if (request->artifact_capacity < artifact_size)
-        return ARCHON_ORACLE_STATUS_LIMIT_EXCEEDED;
+        return ARCHML_ORACLE_STATUS_LIMIT_EXCEEDED;
     memcpy(request->artifact_data, artifact, artifact_size);
     response->artifact_size = artifact_size;
     response->artifact_changed = 1;
     if (user_data != NULL)
-        return ARCHON_ORACLE_STATUS_OK;
-    status = archon_oracle_response_add_bool(
+        return ARCHML_ORACLE_STATUS_OK;
+    status = archml_oracle_response_add_bool(
         response, "regalloc.reserved_register.3", 1);
-    if (status == ARCHON_ORACLE_STATUS_OK)
-        status = archon_oracle_response_add_u64(
+    if (status == ARCHML_ORACLE_STATUS_OK)
+        status = archml_oracle_response_add_u64(
             response, "regalloc.spill_cost.2", UINT64_C(100));
-    if (status == ARCHON_ORACLE_STATUS_OK)
-        status = archon_oracle_response_add_u64(
+    if (status == ARCHML_ORACLE_STATUS_OK)
+        status = archml_oracle_response_add_u64(
             response, "regalloc.spill_cost.3", UINT64_C(1));
-    if (status == ARCHON_ORACLE_STATUS_OK)
-        status = archon_oracle_response_add_string(
+    if (status == ARCHML_ORACLE_STATUS_OK)
+        status = archml_oracle_response_add_string(
             response, "regalloc.raw_code", "REGALLOC_ASSIGN(3, 3)");
     return status;
 }
 
 int main(int argc, char **argv) {
-    ArchonOracleServer server;
-    ArchonOracleDiagnostic diagnostic;
-    ArchonOracleStatus status;
+    ArchMLOracleServer server;
+    ArchMLOracleDiagnostic diagnostic;
+    ArchMLOracleStatus status;
     if (argc != 2 && argc != 3)
         return 2;
-    archon_oracle_server_init(&server);
-    archon_oracle_diagnostic_init(&diagnostic);
-    status = archon_oracle_server_open(
+    archml_oracle_server_init(&server);
+    archml_oracle_diagnostic_init(&diagnostic);
+    status = archml_oracle_server_open(
         &server, argv[1], 1u, 5000u, &diagnostic);
-    if (status == ARCHON_ORACLE_STATUS_OK)
-        status = archon_oracle_server_serve_once(
+    if (status == ARCHML_ORACLE_STATUS_OK)
+        status = archml_oracle_server_serve_once(
             &server, transform, argc == 3 ? argv[2] : NULL, &diagnostic);
-    archon_oracle_server_dispose(&server);
-    return status == ARCHON_ORACLE_STATUS_OK ? 0 : 1;
+    archml_oracle_server_dispose(&server);
+    return status == ARCHML_ORACLE_STATUS_OK ? 0 : 1;
 }
 """,
                 encoding="ascii",
@@ -593,7 +593,7 @@ int main(int argc, char **argv) {
                 time.sleep(0.01)
             self.assertTrue(socket_path.exists())
             environment = os.environ.copy()
-            environment["ARCHON_ORACLE_SOCKET"] = str(socket_path)
+            environment["ARCHML_ORACLE_SOCKET"] = str(socket_path)
             subprocess.run(
                 [str(root / "regalloc")],
                 cwd=root,
@@ -630,7 +630,7 @@ int main(int argc, char **argv) {
                     break
                 time.sleep(0.01)
             self.assertTrue(malformed_socket.exists())
-            environment["ARCHON_ORACLE_SOCKET"] = str(malformed_socket)
+            environment["ARCHML_ORACLE_SOCKET"] = str(malformed_socket)
             malformed = subprocess.run(
                 [str(root / "regalloc")],
                 cwd=root,
@@ -678,9 +678,9 @@ int main(int argc, char **argv) {
             sidecar = root / "RegMap.oracle.i"
             sidecar.write_text(
                 """\
-ARCHON_ORACLE_BEGIN(1, 5)
-ARCHON_ORACLE_U64("regalloc.spill_cost.1", UINT64_C(1)
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 5)
+ARCHML_ORACLE_U64("regalloc.spill_cost.1", UINT64_C(1)
+ARCHML_ORACLE_END()
 """,
                 encoding="ascii",
             )
@@ -697,9 +697,9 @@ ARCHON_ORACLE_END()
 
             sidecar.write_text(
                 """\
-ARCHON_ORACLE_BEGIN(1, 5)
-ARCHON_ORACLE_U64("regalloc.spill_cost.1", UINT64_C(1000001))
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 5)
+ARCHML_ORACLE_U64("regalloc.spill_cost.1", UINT64_C(1000001))
+ARCHML_ORACLE_END()
 """,
                 encoding="ascii",
             )
@@ -716,9 +716,9 @@ ARCHON_ORACLE_END()
 
             sidecar.write_text(
                 """\
-ARCHON_ORACLE_BEGIN(1, 5)
-ARCHON_ORACLE_STRING("regalloc.raw_code", "REGALLOC_ASSIGN(1, 0)")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 5)
+ARCHML_ORACLE_STRING("regalloc.raw_code", "REGALLOC_ASSIGN(1, 0)")
+ARCHML_ORACLE_END()
 """,
                 encoding="ascii",
             )
@@ -733,7 +733,7 @@ ARCHON_ORACLE_END()
             "options": {"oracle": False},
         })
         self.assertNotIn("Oracle.h", files["Regalloc.c"])
-        self.assertNotIn("archon_oracle_", files["Regalloc.c"])
+        self.assertNotIn("archml_oracle_", files["Regalloc.c"])
 
 
 if __name__ == "__main__":

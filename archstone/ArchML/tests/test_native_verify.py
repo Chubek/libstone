@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 
-NATIVE = Path(__file__).resolve().parents[1] / "archon" / "irgen" / "native"
+NATIVE = Path(__file__).resolve().parents[1] / "archml" / "irgen" / "native"
 
 CLIENT = r"""
 #include "NativeInternal.h"
@@ -19,20 +19,20 @@ CLIENT = r"""
 #include <stdlib.h>
 #include <string.h>
 
-#define NONE ARCHON_MIR_NONE
-#define I64 ARCHON_MIR_I64
-#define PTR ARCHON_MIR_PTR
-#define VOID ARCHON_MIR_VOID
-#define VALID ARCHON_BACKEND_OK
-#define INVALID ARCHON_BACKEND_INVALID
-#define LIMIT ARCHON_BACKEND_LIMIT
-#define UNSUPPORTED ARCHON_BACKEND_UNSUPPORTED
+#define NONE ARCHML_MIR_NONE
+#define I64 ARCHML_MIR_I64
+#define PTR ARCHML_MIR_PTR
+#define VOID ARCHML_MIR_VOID
+#define VALID ARCHML_BACKEND_OK
+#define INVALID ARCHML_BACKEND_INVALID
+#define LIMIT ARCHML_BACKEND_LIMIT
+#define UNSUPPORTED ARCHML_BACKEND_UNSUPPORTED
 
 /* The verifier must reject bad inputs before reaching this lowering stub. */
 const ANABI an_abi = { .stack_align = 16 };
 static unsigned compilations;
 
-int an_compile_module(ANContext *ctx, const ArchonMIRModule *module, ANOut *out)
+int an_compile_module(ANContext *ctx, const ArchMLMIRModule *module, ANOut *out)
 {
     (void)ctx;
     (void)module;
@@ -45,13 +45,13 @@ int an_compile_module(ANContext *ctx, const ArchonMIRModule *module, ANOut *out)
     return 1;
 }
 
-static void check(const ArchonMIRModule *module, ArchonBackendStatus status,
+static void check(const ArchMLMIRModule *module, ArchMLBackendStatus status,
     const char *message)
 {
-    ArchonBackendDiagnostic diag;
-    ArchonBackendArtifact artifact = {0};
+    ArchMLBackendDiagnostic diag;
+    ArchMLBackendArtifact artifact = {0};
     unsigned before = compilations;
-    ArchonBackendStatus actual = archon_backend_compile(module, NULL, &artifact, &diag);
+    ArchMLBackendStatus actual = archml_backend_compile(module, NULL, &artifact, &diag);
     if (actual != status)
         fprintf(stderr, "expected %d (%s), got %d (%s)\n", (int)status, message,
                 (int)actual, diag.message);
@@ -60,11 +60,11 @@ static void check(const ArchonMIRModule *module, ArchonBackendStatus status,
     assert(compilations == before + (status == VALID));
     if (status != VALID) {
         assert(!artifact.data && !artifact.size);
-        assert(diag.stage == ARCHON_BACKEND_VERIFY);
+        assert(diag.stage == ARCHML_BACKEND_VERIFY);
         assert(strstr(diag.message, message) != NULL);
     } else
         assert(artifact.data && artifact.size == 1);
-    archon_backend_artifact_destroy(&artifact);
+    archml_backend_artifact_destroy(&artifact);
 }
 
 static int cancel(void *user)
@@ -75,81 +75,81 @@ static int cancel(void *user)
 
 static void test_dominance(void)
 {
-    const ArchonMIRType types[] = {I64, I64};
-    const ArchonMIRInst def = {ARCHON_MIR_CONST, 1, NONE, NONE, 1, NULL, NULL, 0};
-    ArchonMIRBlock blocks[130] = {0};
-    ArchonMIRFunction fn = {"dom", I64, types, 2, 1, blocks, 130, NULL, 0};
-    const ArchonMIRModule module = {
-        .version = ARCHON_MIR_SCHEMA_VERSION, .functions = &fn, .function_count = 1
+    const ArchMLMIRType types[] = {I64, I64};
+    const ArchMLMIRInst def = {ARCHML_MIR_CONST, 1, NONE, NONE, 1, NULL, NULL, 0};
+    ArchMLMIRBlock blocks[130] = {0};
+    ArchMLMIRFunction fn = {"dom", I64, types, 2, 1, blocks, 130, NULL, 0};
+    const ArchMLMIRModule module = {
+        .version = ARCHML_MIR_SCHEMA_VERSION, .functions = &fn, .function_count = 1
     };
     size_t i;
 
     /* Entry follows decreasing block IDs; definition block crosses both
        word boundaries in the dominator bitset and dominates the last use. */
     for (i = 2; i < fn.block_count; ++i)
-        blocks[i].term = (ArchonMIRTerm){
-            .kind = ARCHON_MIR_BR, .value = NONE, .yes = { (uint32_t)i - 1, NULL, 0 }
+        blocks[i].term = (ArchMLMIRTerm){
+            .kind = ARCHML_MIR_BR, .value = NONE, .yes = { (uint32_t)i - 1, NULL, 0 }
         };
-    blocks[0].term = (ArchonMIRTerm){
-        .kind = ARCHON_MIR_BR, .value = NONE, .yes = {129, NULL, 0}
+    blocks[0].term = (ArchMLMIRTerm){
+        .kind = ARCHML_MIR_BR, .value = NONE, .yes = {129, NULL, 0}
     };
     blocks[128].insts = &def;
     blocks[128].inst_count = 1;
-    blocks[1].term = (ArchonMIRTerm){ .kind = ARCHON_MIR_RETURN, .value = 1 };
+    blocks[1].term = (ArchMLMIRTerm){ .kind = ARCHML_MIR_RETURN, .value = 1 };
     check(&module, VALID, "");
 
     /* Keep every block reachable but introduce a second path around def. */
-    blocks[129].term = (ArchonMIRTerm){
-        .kind = ARCHON_MIR_CBR, .value = 0, .yes = {128, NULL, 0}, .no = {127, NULL, 0}
+    blocks[129].term = (ArchMLMIRTerm){
+        .kind = ARCHML_MIR_CBR, .value = 0, .yes = {128, NULL, 0}, .no = {127, NULL, 0}
     };
     check(&module, INVALID, "dominate");
 }
 
 int main(void)
 {
-    ArchonMIRType types[] = {I64, PTR, I64, I64, I64, I64, PTR};
-    ArchonMIRType log_types[] = {PTR, I64};
-    ArchonMIRType other_types[] = {I64};
-    ArchonMIRImport logger = {"logger", VOID, log_types, 2};
-    ArchonMIRGlobal global = {"data", NULL, 1};
-    ArchonValue initial[] = {2}, next[] = {4}, arg[] = {3}, log_args[] = {6, 5};
-    ArchonValue counter[] = {3};
-    ArchonMIRInst init[] = { {ARCHON_MIR_CONST, 2, NONE, NONE, 42, NULL, NULL, 0} };
-    ArchonMIRInst step[] = { {ARCHON_MIR_ADD, 4, 3, 0, 0, NULL, NULL, 0} };
-    ArchonMIRInst result[] = {
-        {ARCHON_MIR_CALL, 5, NONE, NONE, 0, "other", arg, 1},
-        {ARCHON_MIR_GLOBAL_ADDR, 6, NONE, NONE, 0, "data", NULL, 0},
-        {ARCHON_MIR_CALL, NONE, NONE, NONE, 0, "logger", log_args, 2},
+    ArchMLMIRType types[] = {I64, PTR, I64, I64, I64, I64, PTR};
+    ArchMLMIRType log_types[] = {PTR, I64};
+    ArchMLMIRType other_types[] = {I64};
+    ArchMLMIRImport logger = {"logger", VOID, log_types, 2};
+    ArchMLMIRGlobal global = {"data", NULL, 1};
+    ArchMLValue initial[] = {2}, next[] = {4}, arg[] = {3}, log_args[] = {6, 5};
+    ArchMLValue counter[] = {3};
+    ArchMLMIRInst init[] = { {ARCHML_MIR_CONST, 2, NONE, NONE, 42, NULL, NULL, 0} };
+    ArchMLMIRInst step[] = { {ARCHML_MIR_ADD, 4, 3, 0, 0, NULL, NULL, 0} };
+    ArchMLMIRInst result[] = {
+        {ARCHML_MIR_CALL, 5, NONE, NONE, 0, "other", arg, 1},
+        {ARCHML_MIR_GLOBAL_ADDR, 6, NONE, NONE, 0, "data", NULL, 0},
+        {ARCHML_MIR_CALL, NONE, NONE, NONE, 0, "logger", log_args, 2},
     };
     /* Layout order deliberately differs from CFG order: entry -> body (2).
        The body reaches exit (1), or feeds its own parameter on a back edge. */
-    ArchonMIRBlock blocks[] = {
-        {NULL, 0, init, 1, { .kind = ARCHON_MIR_BR, .value = NONE, .yes = {2, initial, 1} }},
-        {NULL, 0, result, 3, { .kind = ARCHON_MIR_RETURN, .value = 5 }},
+    ArchMLMIRBlock blocks[] = {
+        {NULL, 0, init, 1, { .kind = ARCHML_MIR_BR, .value = NONE, .yes = {2, initial, 1} }},
+        {NULL, 0, result, 3, { .kind = ARCHML_MIR_RETURN, .value = 5 }},
         {counter, 1, step, 1,
-            { .kind = ARCHON_MIR_CBR, .value = 0, .yes = {2, next, 1}, .no = {1, NULL, 0} }},
+            { .kind = ARCHML_MIR_CBR, .value = 0, .yes = {2, next, 1}, .no = {1, NULL, 0} }},
     };
-    const ArchonMIRBlock other[] = {
-        { .term = { .kind = ARCHON_MIR_RETURN, .value = 0 } }
+    const ArchMLMIRBlock other[] = {
+        { .term = { .kind = ARCHML_MIR_RETURN, .value = 0 } }
     };
-    ArchonMIRFunction fn[] = {
+    ArchMLMIRFunction fn[] = {
         {"run", I64, types, 7, 2, blocks, 3, NULL, 0},
         {"other", I64, other_types, 1, 1, other, 1, NULL, 0},
     };
-    ArchonMIRModule module = {
-        ARCHON_MIR_SCHEMA_VERSION, fn, 2, &logger, 1, &global, 1
+    ArchMLMIRModule module = {
+        ARCHML_MIR_SCHEMA_VERSION, fn, 2, &logger, 1, &global, 1
     };
-    const ArchonMIRModule initial_module = module;
-    ArchonBackendArtifact artifact = {0};
-    ArchonBackendDiagnostic diag;
-    ArchonBackendOptions options = { .cancelled = cancel };
+    const ArchMLMIRModule initial_module = module;
+    ArchMLBackendArtifact artifact = {0};
+    ArchMLBackendDiagnostic diag;
+    ArchMLBackendOptions options = { .cancelled = cancel };
     unsigned polls = 0;
 
     check(&module, VALID, "");
     assert(module.functions == initial_module.functions && module.imports == initial_module.imports);
     options.user = &polls;
-    assert(archon_backend_compile(&module, &options, &artifact, &diag) == ARCHON_BACKEND_CANCELLED);
-    assert(diag.stage == ARCHON_BACKEND_VERIFY && !artifact.data && !artifact.size);
+    assert(archml_backend_compile(&module, &options, &artifact, &diag) == ARCHML_BACKEND_CANCELLED);
+    assert(diag.stage == ARCHML_BACKEND_VERIFY && !artifact.data && !artifact.size);
 
     module.version = 99;
     check(&module, UNSUPPORTED, "version");
@@ -179,7 +179,7 @@ int main(void)
     types[1] = VOID;
     check(&module, INVALID, "value type");
     types[1] = PTR;
-    fn[0].result = (ArchonMIRType)99;
+    fn[0].result = (ArchMLMIRType)99;
     check(&module, INVALID, "function declaration");
     fn[0].result = I64;
     blocks[0].inst_count = SIZE_MAX;
@@ -212,9 +212,9 @@ int main(void)
     blocks[2].term.value = 1;
     check(&module, INVALID, "branch condition");
     blocks[2].term.value = 0;
-    blocks[2].term.kind = (ArchonMIRTermKind)99;
+    blocks[2].term.kind = (ArchMLMIRTermKind)99;
     check(&module, INVALID, "unknown terminator");
-    blocks[2].term.kind = ARCHON_MIR_CBR;
+    blocks[2].term.kind = ARCHML_MIR_CBR;
     blocks[0].term.value = 0;
     check(&module, INVALID, "unexpected terminator value");
     blocks[0].term.value = NONE;
@@ -231,9 +231,9 @@ int main(void)
     init[0].a = NONE - 1u;
     check(&module, INVALID, "unexpected fixed value operand");
     init[0].a = NONE;
-    init[0].op = (ArchonMIROpcode)99;
+    init[0].op = (ArchMLMIROpcode)99;
     check(&module, UNSUPPORTED, "unknown instruction");
-    init[0].op = ARCHON_MIR_CONST;
+    init[0].op = ARCHML_MIR_CONST;
     blocks[0].inst_count = 0;
     check(&module, INVALID, "no definition");
     blocks[0].inst_count = 1;
@@ -271,7 +271,7 @@ class NativeVerifyTests(unittest.TestCase):
         cc = shlex.split(os.environ.get("CC", "cc"))
         if not cc or not shutil.which(cc[0]):
             self.skipTest("C99 compiler is unavailable")
-        with tempfile.TemporaryDirectory(prefix="archon-native-verify-") as directory:
+        with tempfile.TemporaryDirectory(prefix="archml-native-verify-") as directory:
             root = Path(directory)
             (root / "TargetNative.h").write_text(
                 '#define AN_TARGET_NAME "RISCV64IM/LP64"\n#define AN_RV64_HAS_M 1\n',

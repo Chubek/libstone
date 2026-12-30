@@ -11,8 +11,8 @@ import sys
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, graphs, isel, proof_tool, rewrite
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, graphs, isel, proof_tool, rewrite
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +67,7 @@ class GeneratedProofTool(unittest.TestCase):
         self.assertIn("late:RISCV32:register-homes\tunknown\tboundary", listing.stdout)
 
         rw = rewrite.emit(self.rv32)["PatternBank_RISCV32.i"]
-        self.assertIn('ARCHON_IDENTITY_RULE("identity.+%.32.1"', rw)
+        self.assertIn('ARCHML_IDENTITY_RULE("identity.+%.32.1"', rw)
         sel = isel.emit(self.rv32)["ISelPattern_RISCV32.i"]
         self.assertIn('"ADDI", "add", 32u, 2u, 2u, 2u, 32u, 12u', sel)
 
@@ -191,7 +191,7 @@ class GeneratedProofTool(unittest.TestCase):
         self.assertIn("unknown: explicit target choice", result.stdout)
 
         unsupported = self.root / "Program.i"
-        unsupported.write_text("ARCHON_REWRITE_IDENTITY(0)\n", encoding="ascii")
+        unsupported.write_text("ARCHML_REWRITE_IDENTITY(0)\n", encoding="ascii")
         result = self.run_cli("--verify", IDENTITY, unsupported, after)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(".i/MIR unsupported", result.stderr)
@@ -283,7 +283,7 @@ _OBSERVER_C = r"""
 #include <assert.h>
 #include <stdio.h>
 
-static void report(void *user, const char *id, ArchonRewriteEngine engine) {
+static void report(void *user, const char *id, ArchMLRewriteEngine engine) {
     size_t *seen = (size_t *)user;
     ++*seen;
     assert(id != NULL);
@@ -291,34 +291,34 @@ static void report(void *user, const char *id, ArchonRewriteEngine engine) {
 }
 
 int main(void) {
-    ArchonRewriteGraph graph;
-    ArchonGraphsAPI api;
-    ArchonGraphsNodeId inputs[2], initial, output;
-    ArchonRewriteStats stats;
+    ArchMLRewriteGraph graph;
+    ArchMLGraphsAPI api;
+    ArchMLGraphsNodeId inputs[2], initial, output;
+    ArchMLRewriteStats stats;
     size_t seen = 0;
-    assert(archon_rewrite_generated_rule_id(archon_generated_rewrite_rule_count) == NULL);
-    assert(archon_rewrite_graph_init(&graph) == ARCHON_REWRITE_OK);
-    api = archon_rewrite_graph_api(&graph);
-    assert(archon_rewrite_graph_intern(&graph,
-        archon_rewrite_opcode("source:value:bits:32"), 1, ARCHON_GRAPHS_FLAG_PURE,
-        NULL, 0, &inputs[0]) == ARCHON_REWRITE_OK);
-    assert(archon_rewrite_graph_intern(&graph,
-        archon_rewrite_opcode("sem:constant:bits:32"), 0,
-        ARCHON_GRAPHS_FLAG_PURE | ARCHON_GRAPHS_FLAG_CONSTANT,
-        NULL, 0, &inputs[1]) == ARCHON_REWRITE_OK);
-    assert(archon_rewrite_graph_intern(&graph,
-        archon_rewrite_opcode("sem:+%:bits:32"), 0, ARCHON_GRAPHS_FLAG_PURE,
-        inputs, 2, &initial) == ARCHON_REWRITE_OK);
-    assert(archon_rewrite_run_generated_observed(&api, initial,
-        ARCHON_REWRITE_DIRECTED, NULL, &output, &stats, report, &seen) == ARCHON_REWRITE_OK);
+    assert(archml_rewrite_generated_rule_id(archml_generated_rewrite_rule_count) == NULL);
+    assert(archml_rewrite_graph_init(&graph) == ARCHML_REWRITE_OK);
+    api = archml_rewrite_graph_api(&graph);
+    assert(archml_rewrite_graph_intern(&graph,
+        archml_rewrite_opcode("source:value:bits:32"), 1, ARCHML_GRAPHS_FLAG_PURE,
+        NULL, 0, &inputs[0]) == ARCHML_REWRITE_OK);
+    assert(archml_rewrite_graph_intern(&graph,
+        archml_rewrite_opcode("sem:constant:bits:32"), 0,
+        ARCHML_GRAPHS_FLAG_PURE | ARCHML_GRAPHS_FLAG_CONSTANT,
+        NULL, 0, &inputs[1]) == ARCHML_REWRITE_OK);
+    assert(archml_rewrite_graph_intern(&graph,
+        archml_rewrite_opcode("sem:+%:bits:32"), 0, ARCHML_GRAPHS_FLAG_PURE,
+        inputs, 2, &initial) == ARCHML_REWRITE_OK);
+    assert(archml_rewrite_run_generated_observed(&api, initial,
+        ARCHML_REWRITE_DIRECTED, NULL, &output, &stats, report, &seen) == ARCHML_REWRITE_OK);
     assert(seen == stats.applications && seen == 1 && output == inputs[0]);
 
     seen = 0;
-    assert(archon_rewrite_run_generated_observed(&api, initial,
-        ARCHON_REWRITE_EQUALITY_SATURATION, NULL, &output, &stats, report, &seen)
-        == ARCHON_REWRITE_OK);
+    assert(archml_rewrite_run_generated_observed(&api, initial,
+        ARCHML_REWRITE_EQUALITY_SATURATION, NULL, &output, &stats, report, &seen)
+        == ARCHML_REWRITE_OK);
     assert(seen == stats.applications && seen >= 2);
-    archon_rewrite_graph_dispose(&graph);
+    archml_rewrite_graph_dispose(&graph);
     return 0;
 }
 """

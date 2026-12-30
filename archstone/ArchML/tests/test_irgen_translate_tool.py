@@ -11,9 +11,9 @@ import sys
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, pipeline_stages
-from archon.irgen.translate_tool import emit
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, pipeline_stages
+from archml.irgen.translate_tool import emit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ class TranslateToolTests(unittest.TestCase):
         cls.gated = emit({"ir": "gated"})["Translate.py"]
 
     def setUp(self):
-        work = tempfile.TemporaryDirectory(prefix="test-archon-translate-", dir=TEMP)
+        work = tempfile.TemporaryDirectory(prefix="test-archml-translate-", dir=TEMP)
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
         self.script = self.root / "Translate.py"
@@ -44,7 +44,7 @@ class TranslateToolTests(unittest.TestCase):
         return (self.root / name).read_text(encoding="utf-8")
 
     def parts(self):
-        inline, marker, schema = self.read("Lang.asdl").partition("-- archon-translate-end\n")
+        inline, marker, schema = self.read("Lang.asdl").partition("-- archml-translate-end\n")
         self.assertTrue(marker)
         mapping = "\n".join(line[3:] for line in inline.splitlines()[1:])
         return schema.lstrip("\n"), mapping
@@ -73,10 +73,10 @@ class TranslateToolTests(unittest.TestCase):
         self.assertIn(diagnostic, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(self.read(destination), "keep this output\n")
-        self.assertEqual(list(self.root.glob(".archon-translate-*")), [])
+        self.assertEqual(list(self.root.glob(".archml-translate-*")), [])
 
     def test_auto_discovery_and_verbatim_vendoring(self):
-        self.assertIn("archon.irgen.translate_tool", {stage.__name__ for stage in pipeline_stages()})
+        self.assertIn("archml.irgen.translate_tool", {stage.__name__ for stage in pipeline_stages()})
         code = self.anf["Translate.py"]
         self.assertEqual(code, emit({"ir": "anf"})["Translate.py"])
         self.assertIn("Copyright (c) 2026 Chubak Bidpaa", code)
@@ -87,8 +87,8 @@ class TranslateToolTests(unittest.TestCase):
             if isinstance(line, ast.Assign) and isinstance(line.targets[0], ast.Name)
             and line.targets[0].id in {"ASDL_SOURCE", "AUROCKS_SOURCE"}
         }
-        self.assertEqual(embedded["ASDL_SOURCE"], (ROOT.parent / "ASDL/scripts/asdl.pl").read_bytes())
-        self.assertEqual(embedded["AUROCKS_SOURCE"], (ROOT.parent / "Aurocks/scripts/aurocks.pl").read_bytes())
+        self.assertEqual(embedded["ASDL_SOURCE"], (ROOT.parents[1] / "cornerstone/ASDL/scripts/asdl.pl").read_bytes())
+        self.assertEqual(embedded["AUROCKS_SOURCE"], (ROOT.parents[1] / "cornerstone/Aurocks/scripts/aurocks.pl").read_bytes())
 
     def test_translate_and_decode_with_generated_c99(self):
         self.require_perl()
@@ -114,7 +114,7 @@ class TranslateToolTests(unittest.TestCase):
         shutil.copyfile(FIXTURE / "decode.c", self.root / "decode.c")
         checked = subprocess.run(
             [*compiler, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic",
-             '-DARCHON_IR_PROGRAM_FILE="MyProgram.i"', "IR.c", "decode.c", "-o", "decode"],
+             '-DARCHML_IR_PROGRAM_FILE="MyProgram.i"', "IR.c", "decode.c", "-o", "decode"],
             cwd=self.root, capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(checked.returncode, 0, checked.stderr)
@@ -125,10 +125,10 @@ class TranslateToolTests(unittest.TestCase):
         self.assertEqual(decoded.returncode, 0, decoded.stderr)
         self.assertIn("program MiniCalc", decoded.stdout)
         self.assertIn("function @compute(%x: i32, %y: i32) -> i32", decoded.stdout)
-        self.assertIn("%archon_v_3: i32 = add %x, 0x2", decoded.stdout)
-        self.assertIn("%archon_v_4: i32 = mul %archon_v_3, %y", decoded.stdout)
-        self.assertIn("%archon_v_6: i32 = sub %scaled, 0x3", decoded.stdout)
-        self.assertIn("%archon_v_7: i32 = sub %archon_v_6, 0x1", decoded.stdout)
+        self.assertIn("%archml_v_3: i32 = add %x, 0x2", decoded.stdout)
+        self.assertIn("%archml_v_4: i32 = mul %archml_v_3, %y", decoded.stdout)
+        self.assertIn("%archml_v_6: i32 = sub %scaled, 0x3", decoded.stdout)
+        self.assertIn("%archml_v_7: i32 = sub %archml_v_6, 0x1", decoded.stdout)
         self.assertIn("function @is_two(%x: i32) -> bool", decoded.stdout)
         self.assertIn("function @ready() -> bool", decoded.stdout)
 
@@ -208,22 +208,22 @@ class TranslateToolTests(unittest.TestCase):
 
     def test_inline_mapping_block_must_be_closed(self):
         schema = self.read("Lang.asdl")
-        self.write("Lang.asdl", schema[:schema.index("-- archon-translate-end")])
+        self.write("Lang.asdl", schema[:schema.index("-- archml-translate-end")])
         self.assert_rejected("unterminated inline mapping")
 
     def test_synthetic_names_do_not_collide_with_source_names(self):
         self.require_perl()
         self.write("MySource.lang", """
             module Names;
-            fn archon_fn_2(archon_v_1: i32) -> i32 { return archon_v_1 + 2; }
+            fn archml_fn_2(archml_v_1: i32) -> i32 { return archml_v_1 + 2; }
             fn second() -> i32 { return 0; }
         """)
         result = self.run_translate()
         self.assertEqual(result.returncode, 0, result.stderr)
         text = self.read("MyProgram.i")
-        self.assertIn('IR_FUNCTION_BEGIN(archon_fn_1, "archon_fn_2", IR_TYPE_I32);', text)
-        self.assertIn('IR_FUNCTION_BEGIN(archon_fn_3, "second", IR_TYPE_I32);', text)
-        self.assertIn('IR_PARAM(archon_v_2, "archon_v_1", IR_TYPE_I32);', text)
+        self.assertIn('IR_FUNCTION_BEGIN(archml_fn_1, "archml_fn_2", IR_TYPE_I32);', text)
+        self.assertIn('IR_FUNCTION_BEGIN(archml_fn_3, "second", IR_TYPE_I32);', text)
+        self.assertIn('IR_PARAM(archml_v_2, "archml_v_1", IR_TYPE_I32);', text)
 
     def test_rejects_syntax_and_type_errors_without_overwriting_output(self):
         self.require_perl()

@@ -9,14 +9,14 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RV64IM = ROOT / "stdspec" / "riscv" / "rv64im.arch"
 PROGRAM = """\
-archon-mir 1
+archml-mir 1
 module 1 1 0
 function preserve_order void 2 5 1 0
 types ptr i64 i64 i64 i64
@@ -39,7 +39,7 @@ class NativeSchedulerTests(unittest.TestCase):
         if not cc or not shutil.which(cc[0]) or not shutil.which("cmake"):
             self.skipTest("host C99 compiler and CMake required")
 
-        with tempfile.TemporaryDirectory(prefix="archon-schedule-") as directory:
+        with tempfile.TemporaryDirectory(prefix="archml-schedule-") as directory:
             root = Path(directory)
             generated = write_generated_directory(
                 generate_ir(
@@ -58,11 +58,11 @@ class NativeSchedulerTests(unittest.TestCase):
                 check=True, cwd=root, timeout=60,
             )
             subprocess.run(
-                ["cmake", "--build", build, "--target", "archon-backend"],
+                ["cmake", "--build", build, "--target", "archml-backend"],
                 check=True, cwd=root, timeout=60,
             )
             result = subprocess.run(
-                [build / "archon-backend", "--input", "-"],
+                [build / "archml-backend", "--input", "-"],
                 input=PROGRAM, capture_output=True, text=True, cwd=root,
                 timeout=10,
             )

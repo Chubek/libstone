@@ -10,13 +10,13 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen.core import (
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen.core import (
     compile_standard_architectures,
     standard_spec_entry_points,
 )
-from archon.irgen.targetfacts import emit, normalize
+from archml.irgen.targetfacts import emit, normalize
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,9 +28,9 @@ def _macro_count(name, filename, index):
     return f"""
 enum {{
     target_macro_{name.lower()}_{index} = 0
-#define ARCHON_TARGET_{name}(...) + 1
+#define ARCHML_TARGET_{name}(...) + 1
 #include "{filename}"
-#undef ARCHON_TARGET_{name}
+#undef ARCHML_TARGET_{name}
 }};
 """
 
@@ -56,7 +56,7 @@ class TargetFactsTests(unittest.TestCase):
 
         TEMP_ROOT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="archon-targetfacts-", dir=TEMP_ROOT
+            prefix="archml-targetfacts-", dir=TEMP_ROOT
         ) as temporary:
             directory = Path(temporary)
             for name, text in generated.items():
@@ -95,60 +95,60 @@ static const int expects_abi[] = {{
 }};
 int main(void) {{
     size_t i;
-    assert(archon_target_facts_validate());
-    assert(archon_target_architecture_count == {len(facts)}u);
-    assert(archon_target_instruction_count == {expected_instructions}u);
+    assert(archml_target_facts_validate());
+    assert(archml_target_architecture_count == {len(facts)}u);
+    assert(archml_target_instruction_count == {expected_instructions}u);
 {os.linesep.join(runtime_macro_assertions)}
-    for (i = 0u; i < archon_target_architecture_count; ++i) {{
-        const ArchonTargetArchitectureFact *target =
-            archon_target_architecture(i);
+    for (i = 0u; i < archml_target_architecture_count; ++i) {{
+        const ArchMLTargetArchitectureFact *target =
+            archml_target_architecture(i);
         assert(target != NULL);
-        assert(archon_target_find_architecture(target->identifier) == target);
+        assert(archml_target_find_architecture(target->identifier) == target);
         assert(target->abi_knowledge ==
-            (expects_abi[i] ? ARCHON_TARGET_KNOWN : ARCHON_TARGET_UNKNOWN));
+            (expects_abi[i] ? ARCHML_TARGET_KNOWN : ARCHML_TARGET_UNKNOWN));
         assert((target->abi_json != NULL) == expects_abi[i]);
     }}
-    for (i = 0u; i < archon_target_instruction_count; ++i) {{
-        const ArchonTargetInstructionFact *instruction =
-            archon_target_instruction(i);
-        const ArchonTargetArchitectureFact *target =
-            archon_target_architecture(instruction->target_index);
-        const ArchonTargetCostFact *code_size;
-        const ArchonTargetScheduleFact *schedule;
+    for (i = 0u; i < archml_target_instruction_count; ++i) {{
+        const ArchMLTargetInstructionFact *instruction =
+            archml_target_instruction(i);
+        const ArchMLTargetArchitectureFact *target =
+            archml_target_architecture(instruction->target_index);
+        const ArchMLTargetCostFact *code_size;
+        const ArchMLTargetScheduleFact *schedule;
         size_t j;
         assert(instruction != NULL);
         assert(instruction->size_bytes == instruction->encoding_width / 8u);
         assert(instruction->semantic_equivalence_knowledge ==
-               ARCHON_TARGET_UNKNOWN);
+               ARCHML_TARGET_UNKNOWN);
         assert(instruction->cost_count == 5u);
-        code_size = &archon_target_costs[instruction->first_cost];
-        assert(code_size->kind == ARCHON_TARGET_COST_CODE_SIZE_BYTES);
-        assert(code_size->knowledge == ARCHON_TARGET_KNOWN);
+        code_size = &archml_target_costs[instruction->first_cost];
+        assert(code_size->kind == ARCHML_TARGET_COST_CODE_SIZE_BYTES);
+        assert(code_size->knowledge == ARCHML_TARGET_KNOWN);
         assert(code_size->numerator == instruction->size_bytes);
         for (j = 1u; j < instruction->cost_count; ++j)
-            assert(archon_target_costs[instruction->first_cost + j].knowledge ==
-                   ARCHON_TARGET_UNKNOWN);
-        schedule = &archon_target_schedules[instruction->schedule_index];
+            assert(archml_target_costs[instruction->first_cost + j].knowledge ==
+                   ARCHML_TARGET_UNKNOWN);
+        schedule = &archml_target_schedules[instruction->schedule_index];
         assert(schedule->policy ==
-               ARCHON_TARGET_SCHEDULE_CONSERVATIVE_UNKNOWN);
-        assert(schedule->latency_knowledge == ARCHON_TARGET_UNKNOWN);
+               ARCHML_TARGET_SCHEDULE_CONSERVATIVE_UNKNOWN);
+        assert(schedule->latency_knowledge == ARCHML_TARGET_UNKNOWN);
         assert(schedule->execution_resources_knowledge ==
-               ARCHON_TARGET_UNKNOWN);
+               ARCHML_TARGET_UNKNOWN);
         assert(schedule->conservative_barrier);
         assert(!schedule->may_reorder && !schedule->may_speculate);
         for (j = 0u; j < instruction->operand_count; ++j) {{
             size_t child = instruction->first_operand + j;
-            const ArchonTargetOperandFact *operand = &archon_target_operands[child];
-            const ArchonTargetOperandClassFact *facts =
-                &archon_target_operand_classes[operand->operand_class_index];
+            const ArchMLTargetOperandFact *operand = &archml_target_operands[child];
+            const ArchMLTargetOperandClassFact *facts =
+                &archml_target_operand_classes[operand->operand_class_index];
             uint32_t first = UINT32_MAX, last = UINT32_MAX;
-            if (facts->kind == ARCHON_TARGET_OPERAND_REGISTER) {{
-                assert(archon_target_operand_register_range(child, &first, &last));
+            if (facts->kind == ARCHML_TARGET_OPERAND_REGISTER) {{
+                assert(archml_target_operand_register_range(child, &first, &last));
                 assert(first <= last && last < target->register_count);
                 if (target->register_count == 16u && facts->encoding_width == 3u)
                     assert(first == 0u && last == 7u);
             }} else {{
-                assert(!archon_target_operand_register_range(child, &first, &last));
+                assert(!archml_target_operand_register_range(child, &first, &last));
                 assert(first == UINT32_MAX && last == UINT32_MAX);
             }}
         }}
@@ -291,9 +291,9 @@ int main(void) {{
     def test_adapter_rejects_encoding_facts_the_database_does_not_cross_check(self):
         malformed = compile_file(STDSPEC / "riscv" / "rv32i.arch")
         malformed["instructions"][0]["fields"][0]["lsb"] = 32
-        with self.assertRaisesRegex(ArchonError, "outside the instruction encoding"):
+        with self.assertRaisesRegex(ArchMLError, "outside the instruction encoding"):
             normalize(malformed)
-        with self.assertRaises(ArchonError):
+        with self.assertRaises(ArchMLError):
             emit({"architectures": ["not-an-archdb"]})
 
 

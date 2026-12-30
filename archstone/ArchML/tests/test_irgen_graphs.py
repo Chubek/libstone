@@ -9,9 +9,9 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen.graphs import emit as emit_graphs
-from archon.irgen.memory_ssa import ALIASES, NAME, emit_ir
+from archml.compiler import compile_file
+from archml.irgen.graphs import emit as emit_graphs
+from archml.irgen.memory_ssa import ALIASES, NAME, emit_ir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,7 +92,7 @@ class GraphsAndMemorySSA(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(set(first), {"IR.c", "IR.h"})
         self.assertEqual(set(emit_graphs(self.context)), {"Graphs.c", "Graphs.h"})
-        self.assertIn("ARCHON_IR_OP_RISCV32_ADD", first["IR.h"])
+        self.assertIn("ARCHML_IR_OP_RISCV32_ADD", first["IR.h"])
         self.assertIn('"RISCV32"', first["IR.c"])
         self.assertIn('"ADD"', first["IR.c"])
         # An architecture-free generation remains valid and has no target guess.
@@ -132,7 +132,7 @@ class GraphsAndMemorySSA(unittest.TestCase):
                     compiler,
                     root,
                     ["Graphs.c", "IR.c", "memory_harness.c"],
-                    definitions=('-DARCHON_IR_PROGRAM_FILE="Program.i"',),
+                    definitions=('-DARCHML_IR_PROGRAM_FILE="Program.i"',),
                 )
                 again = subprocess.run(
                     [str(root / ("test-" + Path(compiler[0]).name))],
@@ -157,12 +157,12 @@ _GRAPH_HARNESS = r"""#include "Graphs.h"
 #include <string.h>
 
 int main(void) {
-    ArchonCFG cfg;
-    ArchonDFG dfg;
-    ArchonPDG pdg;
-    ArchonGraphNodeId entry, left, right, exit_node, first, second, third;
-    ArchonGraphNodeId adjacent, order[4];
-    ArchonGraphEdgeId edge, adjacent_edge;
+    ArchMLCFG cfg;
+    ArchMLDFG dfg;
+    ArchMLPDG pdg;
+    ArchMLGraphNodeId entry, left, right, exit_node, first, second, third;
+    ArchMLGraphNodeId adjacent, order[4];
+    ArchMLGraphEdgeId edge, adjacent_edge;
     uint32_t components[4];
     size_t count, component_count, length, second_length;
     char message[128];
@@ -170,91 +170,91 @@ int main(void) {
     int answer;
     FILE *stream;
 
-    assert(archon_cfg_init(&cfg) == ARCHON_GRAPH_OK);
-    assert(archon_cfg_add_block(&cfg, "entry", &entry) == ARCHON_GRAPH_OK);
-    assert(archon_cfg_add_block(&cfg, "left", &left) == ARCHON_GRAPH_OK);
-    assert(archon_cfg_add_block(&cfg, "right", &right) == ARCHON_GRAPH_OK);
-    assert(archon_cfg_add_block(&cfg, "exit\nblock", &exit_node) == ARCHON_GRAPH_OK);
+    assert(archml_cfg_init(&cfg) == ARCHML_GRAPH_OK);
+    assert(archml_cfg_add_block(&cfg, "entry", &entry) == ARCHML_GRAPH_OK);
+    assert(archml_cfg_add_block(&cfg, "left", &left) == ARCHML_GRAPH_OK);
+    assert(archml_cfg_add_block(&cfg, "right", &right) == ARCHML_GRAPH_OK);
+    assert(archml_cfg_add_block(&cfg, "exit\nblock", &exit_node) == ARCHML_GRAPH_OK);
     assert(entry == 0u && left == 1u && right == 2u && exit_node == 3u);
-    assert(archon_graph_set_entry(&cfg, entry) == ARCHON_GRAPH_OK);
-    assert(archon_cfg_add_edge(&cfg, entry, right, "false", &edge) == ARCHON_GRAPH_OK);
+    assert(archml_graph_set_entry(&cfg, entry) == ARCHML_GRAPH_OK);
+    assert(archml_cfg_add_edge(&cfg, entry, right, "false", &edge) == ARCHML_GRAPH_OK);
     assert(edge == 0u);
-    assert(archon_cfg_add_edge(&cfg, entry, left, "true", &edge) == ARCHON_GRAPH_OK);
-    assert(archon_cfg_add_edge(&cfg, left, exit_node, "join", &edge) == ARCHON_GRAPH_OK);
-    assert(archon_cfg_add_edge(&cfg, right, exit_node, "join", &edge) == ARCHON_GRAPH_OK);
-    assert(archon_graph_validate(&cfg, message, sizeof message) == ARCHON_GRAPH_OK);
-    assert(archon_graph_successor_count(&cfg, entry) == 2u);
-    assert(archon_graph_predecessor_count(&cfg, exit_node) == 2u);
-    assert(archon_graph_successor(
-        &cfg, entry, 0u, &adjacent, &adjacent_edge) == ARCHON_GRAPH_OK);
+    assert(archml_cfg_add_edge(&cfg, entry, left, "true", &edge) == ARCHML_GRAPH_OK);
+    assert(archml_cfg_add_edge(&cfg, left, exit_node, "join", &edge) == ARCHML_GRAPH_OK);
+    assert(archml_cfg_add_edge(&cfg, right, exit_node, "join", &edge) == ARCHML_GRAPH_OK);
+    assert(archml_graph_validate(&cfg, message, sizeof message) == ARCHML_GRAPH_OK);
+    assert(archml_graph_successor_count(&cfg, entry) == 2u);
+    assert(archml_graph_predecessor_count(&cfg, exit_node) == 2u);
+    assert(archml_graph_successor(
+        &cfg, entry, 0u, &adjacent, &adjacent_edge) == ARCHML_GRAPH_OK);
     assert(adjacent == right && adjacent_edge == 0u);
-    assert(archon_graph_predecessor(
-        &cfg, exit_node, 0u, &adjacent, &adjacent_edge) == ARCHON_GRAPH_OK);
+    assert(archml_graph_predecessor(
+        &cfg, exit_node, 0u, &adjacent, &adjacent_edge) == ARCHML_GRAPH_OK);
     assert(adjacent == left);
-    assert(archon_graph_reachable(&cfg, entry, exit_node, &answer) == ARCHON_GRAPH_OK);
+    assert(archml_graph_reachable(&cfg, entry, exit_node, &answer) == ARCHML_GRAPH_OK);
     assert(answer);
-    assert(archon_cfg_dominates(&cfg, entry, exit_node, &answer) == ARCHON_GRAPH_OK);
+    assert(archml_cfg_dominates(&cfg, entry, exit_node, &answer) == ARCHML_GRAPH_OK);
     assert(answer);
-    assert(archon_cfg_dominates(&cfg, left, exit_node, &answer) == ARCHON_GRAPH_OK);
+    assert(archml_cfg_dominates(&cfg, left, exit_node, &answer) == ARCHML_GRAPH_OK);
     assert(!answer);
-    assert(archon_graph_topological_sort(&cfg, order, 4u, &count) == ARCHON_GRAPH_OK);
+    assert(archml_graph_topological_sort(&cfg, order, 4u, &count) == ARCHML_GRAPH_OK);
     assert(count == 4u && order[0] == entry && order[1] == left &&
            order[2] == right && order[3] == exit_node);
-    assert(archon_graph_serialize(&cfg, &serialized, &length) == ARCHON_GRAPH_OK);
-    assert(archon_graph_serialize(
-        &cfg, &serialized_again, &second_length) == ARCHON_GRAPH_OK);
+    assert(archml_graph_serialize(&cfg, &serialized, &length) == ARCHML_GRAPH_OK);
+    assert(archml_graph_serialize(
+        &cfg, &serialized_again, &second_length) == ARCHML_GRAPH_OK);
     assert(length == second_length && strcmp(serialized, serialized_again) == 0);
     assert(strstr(serialized, "exit\\nblock") != NULL);
     assert(fwrite(serialized, 1u, length, stdout) == length);
     stream = tmpfile();
     assert(stream != NULL);
-    assert(archon_graph_write(&cfg, stream) == ARCHON_GRAPH_OK);
+    assert(archml_graph_write(&cfg, stream) == ARCHML_GRAPH_OK);
     assert(fclose(stream) == 0);
-    archon_graph_free_serialized(serialized);
-    archon_graph_free_serialized(serialized_again);
+    archml_graph_free_serialized(serialized);
+    archml_graph_free_serialized(serialized_again);
 
-    assert(archon_dfg_init(&dfg) == ARCHON_GRAPH_OK);
-    assert(archon_dfg_add_value(&dfg, "definition", &first) == ARCHON_GRAPH_OK);
-    assert(archon_dfg_add_value(&dfg, "middle", &second) == ARCHON_GRAPH_OK);
-    assert(archon_dfg_add_value(&dfg, "user", &third) == ARCHON_GRAPH_OK);
-    assert(archon_dfg_add_use(&dfg, first, second, 0u, "lhs", &edge) == ARCHON_GRAPH_OK);
-    assert(archon_dfg_add_use(&dfg, first, third, 1u, "rhs", &edge) == ARCHON_GRAPH_OK);
-    assert(archon_dfg_add_use(&dfg, second, third, 0u, "value", &edge) == ARCHON_GRAPH_OK);
-    assert(archon_graph_topological_sort(&dfg, order, 4u, &count) == ARCHON_GRAPH_OK);
+    assert(archml_dfg_init(&dfg) == ARCHML_GRAPH_OK);
+    assert(archml_dfg_add_value(&dfg, "definition", &first) == ARCHML_GRAPH_OK);
+    assert(archml_dfg_add_value(&dfg, "middle", &second) == ARCHML_GRAPH_OK);
+    assert(archml_dfg_add_value(&dfg, "user", &third) == ARCHML_GRAPH_OK);
+    assert(archml_dfg_add_use(&dfg, first, second, 0u, "lhs", &edge) == ARCHML_GRAPH_OK);
+    assert(archml_dfg_add_use(&dfg, first, third, 1u, "rhs", &edge) == ARCHML_GRAPH_OK);
+    assert(archml_dfg_add_use(&dfg, second, third, 0u, "value", &edge) == ARCHML_GRAPH_OK);
+    assert(archml_graph_topological_sort(&dfg, order, 4u, &count) == ARCHML_GRAPH_OK);
     assert(count == 3u && order[0] == first && order[1] == second && order[2] == third);
-    assert(archon_graph_validate(&dfg, message, sizeof message) == ARCHON_GRAPH_OK);
+    assert(archml_graph_validate(&dfg, message, sizeof message) == ARCHML_GRAPH_OK);
 
-    assert(archon_pdg_init(&pdg) == ARCHON_GRAPH_OK);
-    assert(archon_pdg_add_node(&pdg, "load", &first) == ARCHON_GRAPH_OK);
-    assert(archon_pdg_add_node(&pdg, "store", &second) == ARCHON_GRAPH_OK);
-    assert(archon_pdg_add_node(&pdg, "return", &third) == ARCHON_GRAPH_OK);
-    assert(archon_pdg_add_dependency(
-        &pdg, first, second, ARCHON_DEPENDENCY_MEMORY, 0u, "RAW", &edge) ==
-        ARCHON_GRAPH_OK);
-    assert(archon_pdg_add_dependency(
-        &pdg, second, first, ARCHON_DEPENDENCY_ANTI, 0u, "WAR", &edge) ==
-        ARCHON_GRAPH_OK);
-    assert(archon_pdg_add_dependency(
-        &pdg, second, third, ARCHON_DEPENDENCY_ORDER, 0u, "order", &edge) ==
-        ARCHON_GRAPH_OK);
-    assert(archon_graph_topological_sort(&pdg, order, 4u, &count) ==
-        ARCHON_GRAPH_CYCLE);
-    assert(archon_graph_strong_components(
-        &pdg, components, 4u, &component_count) == ARCHON_GRAPH_OK);
+    assert(archml_pdg_init(&pdg) == ARCHML_GRAPH_OK);
+    assert(archml_pdg_add_node(&pdg, "load", &first) == ARCHML_GRAPH_OK);
+    assert(archml_pdg_add_node(&pdg, "store", &second) == ARCHML_GRAPH_OK);
+    assert(archml_pdg_add_node(&pdg, "return", &third) == ARCHML_GRAPH_OK);
+    assert(archml_pdg_add_dependency(
+        &pdg, first, second, ARCHML_DEPENDENCY_MEMORY, 0u, "RAW", &edge) ==
+        ARCHML_GRAPH_OK);
+    assert(archml_pdg_add_dependency(
+        &pdg, second, first, ARCHML_DEPENDENCY_ANTI, 0u, "WAR", &edge) ==
+        ARCHML_GRAPH_OK);
+    assert(archml_pdg_add_dependency(
+        &pdg, second, third, ARCHML_DEPENDENCY_ORDER, 0u, "order", &edge) ==
+        ARCHML_GRAPH_OK);
+    assert(archml_graph_topological_sort(&pdg, order, 4u, &count) ==
+        ARCHML_GRAPH_CYCLE);
+    assert(archml_graph_strong_components(
+        &pdg, components, 4u, &component_count) == ARCHML_GRAPH_OK);
     assert(component_count == 2u);
     assert(components[first] == 0u && components[second] == 0u &&
            components[third] == 1u);
-    assert(archon_graph_validate(&pdg, message, sizeof message) == ARCHON_GRAPH_OK);
-    pdg.edges[0].target = ARCHON_GRAPH_INVALID_NODE;
-    assert(archon_graph_validate(&pdg, message, sizeof message) ==
-        ARCHON_GRAPH_INVALID_GRAPH);
+    assert(archml_graph_validate(&pdg, message, sizeof message) == ARCHML_GRAPH_OK);
+    pdg.edges[0].target = ARCHML_GRAPH_INVALID_NODE;
+    assert(archml_graph_validate(&pdg, message, sizeof message) ==
+        ARCHML_GRAPH_INVALID_GRAPH);
     assert(strstr(message, "edge") != NULL);
     pdg.edges[0].target = second;
-    assert(strcmp(archon_dependency_kind_name(ARCHON_DEPENDENCY_MEMORY), "memory") == 0);
+    assert(strcmp(archml_dependency_kind_name(ARCHML_DEPENDENCY_MEMORY), "memory") == 0);
 
-    archon_graph_dispose(&cfg);
-    archon_graph_dispose(&dfg);
-    archon_graph_dispose(&pdg);
+    archml_graph_dispose(&cfg);
+    archml_graph_dispose(&dfg);
+    archml_graph_dispose(&pdg);
     return 0;
 }
 """
@@ -348,7 +348,7 @@ int main(void) {
     assert(IR_architecture_count() == 4u);
     assert(strcmp(IR_architecture(0u)->name, "RISCV32") == 0);
     operation = IR_find_operation("RISCV32", "ADD");
-    assert(operation == ARCHON_IR_OP_RISCV32_ADD);
+    assert(operation == ARCHML_IR_OP_RISCV32_ADD);
     metadata = IR_operation_metadata(operation);
     assert(metadata != NULL && metadata->operand_count == 3u);
     assert(metadata->input_count == 2u && metadata->result_count == 1u);
@@ -466,23 +466,23 @@ int main(void) {
     assert(IR_add_block(&transactional, "to", &left) == IR_OK);
     assert(IR_set_entry(&transactional, entry) == IR_OK);
     assert(IR_builder_init(&builder, &transactional, entry) == IR_OK);
-    transactional.cfg.kind = ARCHON_GRAPH_DFG;
+    transactional.cfg.kind = ARCHML_GRAPH_DFG;
     assert(IR_build_jump(&builder, left) == IR_MALFORMED);
     assert(transactional.node_count == 0u);
     assert(transactional.blocks[entry].node_count == 0u);
     assert(transactional.cfg.edge_count == 0u);
-    transactional.cfg.kind = ARCHON_GRAPH_CFG;
+    transactional.cfg.kind = ARCHML_GRAPH_CFG;
     IR_program_destroy(&transactional);
     return 0;
 }
 """
 
 
-_PROGRAM_I = r"""ARCHON_IR_DECLARE_BLOCK(0, "macro-entry");
-ARCHON_IR_ENTRY(0);
-ARCHON_IR_BLOCK(0);
-ARCHON_IR_CONSTANT(0, IR_TYPE_UINT, 32, 7, "seven");
-ARCHON_IR_RETURN(0, IR_NO_VALUE);
+_PROGRAM_I = r"""ARCHML_IR_DECLARE_BLOCK(0, "macro-entry");
+ARCHML_IR_ENTRY(0);
+ARCHML_IR_BLOCK(0);
+ARCHML_IR_CONSTANT(0, IR_TYPE_UINT, 32, 7, "seven");
+ARCHML_IR_RETURN(0, IR_NO_VALUE);
 """
 
 

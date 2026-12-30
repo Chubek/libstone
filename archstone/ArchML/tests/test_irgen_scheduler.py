@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.irgen import anf, oracle, scheduler
+from archml.irgen import anf, oracle, scheduler
 
 
 PROGRAM = r'''IR_PROGRAM_BEGIN("dependency-test");
@@ -62,52 +62,52 @@ static char *read_file(const char *path) {
 }
 
 static void lower(const char *path) {
-    struct archon_ir_program program;
-    struct archon_scheduler_options options;
+    struct archml_ir_program program;
+    struct archml_scheduler_options options;
     char diagnostic[256];
     FILE *output;
-    assert(archon_ir_load_embedded(&program, diagnostic,
-                                   sizeof diagnostic) == ARCHON_IR_OK);
+    assert(archml_ir_load_embedded(&program, diagnostic,
+                                   sizeof diagnostic) == ARCHML_IR_OK);
     assert(program.function_count == 1u);
-    assert(program.functions[0].values[2].type.kind == ARCHON_IR_T_I32);
-    assert(archon_ir_verify(&program, diagnostic,
-                            sizeof diagnostic) == ARCHON_IR_OK);
-    archon_scheduler_default_options(&options);
+    assert(program.functions[0].values[2].type.kind == ARCHML_IR_T_I32);
+    assert(archml_ir_verify(&program, diagnostic,
+                            sizeof diagnostic) == ARCHML_IR_OK);
+    archml_scheduler_default_options(&options);
     output = fopen(path, "wb");
     assert(output != NULL);
-    assert(archon_scheduler_emit_mir(output, &program, &options,
-               diagnostic, sizeof diagnostic) == ARCHON_SCHEDULER_OK);
+    assert(archml_scheduler_emit_mir(output, &program, &options,
+               diagnostic, sizeof diagnostic) == ARCHML_SCHEDULER_OK);
     assert(fclose(output) == 0);
-    archon_ir_program_dispose(&program);
+    archml_ir_program_dispose(&program);
 }
 
 static void reject_bad_types(void) {
-    struct archon_ir_program program;
-    struct archon_ir_builder builder;
+    struct archml_ir_program program;
+    struct archml_ir_builder builder;
     char diagnostic[256];
-    archon_ir_program_init(&program);
-    archon_ir_builder_init(&builder, &program);
-    assert(archon_ir_builder_program_begin(&builder, "bad") == ARCHON_IR_OK);
-    assert(archon_ir_builder_function_begin(
-        &builder, "bad", "bad", IR_TYPE_I64) == ARCHON_IR_OK);
-    assert(archon_ir_builder_parameter(
-        &builder, "x", "x", IR_TYPE_I32) == ARCHON_IR_OK);
-    assert(archon_ir_builder_block_begin(
-        &builder, "entry", "entry") == ARCHON_IR_OK);
-    assert(archon_ir_builder_let_begin(
+    archml_ir_program_init(&program);
+    archml_ir_builder_init(&builder, &program);
+    assert(archml_ir_builder_program_begin(&builder, "bad") == ARCHML_IR_OK);
+    assert(archml_ir_builder_function_begin(
+        &builder, "bad", "bad", IR_TYPE_I64) == ARCHML_IR_OK);
+    assert(archml_ir_builder_parameter(
+        &builder, "x", "x", IR_TYPE_I32) == ARCHML_IR_OK);
+    assert(archml_ir_builder_block_begin(
+        &builder, "entry", "entry") == ARCHML_IR_OK);
+    assert(archml_ir_builder_let_begin(
         &builder, "wrong", "wrong", IR_TYPE_I64, IR_PRIM_ADD,
-        IR_EFFECT_NONE) == ARCHON_IR_OK);
-    assert(archon_ir_builder_argument_value(&builder, "x") == ARCHON_IR_OK);
-    assert(archon_ir_builder_argument_value(&builder, "x") == ARCHON_IR_OK);
-    assert(archon_ir_builder_operation_end(&builder) == ARCHON_IR_OK);
-    assert(archon_ir_builder_return(&builder, "wrong") == ARCHON_IR_OK);
-    assert(archon_ir_builder_block_end(&builder) == ARCHON_IR_OK);
-    assert(archon_ir_builder_function_end(&builder) == ARCHON_IR_OK);
-    assert(archon_ir_builder_program_end(&builder) == ARCHON_IR_OK);
-    assert(archon_ir_verify(&program, diagnostic, sizeof diagnostic) ==
-           ARCHON_IR_INVALID_PROGRAM);
+        IR_EFFECT_NONE) == ARCHML_IR_OK);
+    assert(archml_ir_builder_argument_value(&builder, "x") == ARCHML_IR_OK);
+    assert(archml_ir_builder_argument_value(&builder, "x") == ARCHML_IR_OK);
+    assert(archml_ir_builder_operation_end(&builder) == ARCHML_IR_OK);
+    assert(archml_ir_builder_return(&builder, "wrong") == ARCHML_IR_OK);
+    assert(archml_ir_builder_block_end(&builder) == ARCHML_IR_OK);
+    assert(archml_ir_builder_function_end(&builder) == ARCHML_IR_OK);
+    assert(archml_ir_builder_program_end(&builder) == ARCHML_IR_OK);
+    assert(archml_ir_verify(&program, diagnostic, sizeof diagnostic) ==
+           ARCHML_IR_INVALID_PROGRAM);
     assert(strstr(diagnostic, "invalid types") != NULL);
-    archon_ir_program_dispose(&program);
+    archml_ir_program_dispose(&program);
 }
 
 int main(void) {
@@ -165,7 +165,7 @@ class IRGenScheduler(unittest.TestCase):
         ir = anf.emit_ir(None)
         self.assertEqual(set(ir), {"IR.c", "IR.h"})
         self.assertIn("Program.i schema", ir["IR.h"])
-        self.assertIn("archon_ir_verify", ir["IR.h"])
+        self.assertIn("archml_ir_verify", ir["IR.h"])
         generated = scheduler.emit({"options": {"oracle": False}})
         self.assertEqual(set(generated), {"Scheduler.c", "Scheduler.h"})
         self.assertIn("MachineIR (MIR.i) X-macro schema", generated["Scheduler.h"])
@@ -176,7 +176,7 @@ class IRGenScheduler(unittest.TestCase):
         self.assertIn("MIR_DEPENDENCY", generated["Scheduler.h"])
         self.assertNotIn('"Oracle.h"', generated["Scheduler.c"])
         self.assertNotIn("@ORACLE_", generated["Scheduler.c"])
-        self.assertNotIn("archon_oracle_", generated["Scheduler.c"])
+        self.assertNotIn("archml_oracle_", generated["Scheduler.c"])
         self.assertIn(
             '#include "Oracle.h"',
             scheduler.emit({})["Scheduler.c"],
@@ -187,7 +187,7 @@ class IRGenScheduler(unittest.TestCase):
             enabled_source,
         )
         self.assertNotIn(
-            "archon_oracle_annotations_lookup_bool", enabled_source
+            "archml_oracle_annotations_lookup_bool", enabled_source
         )
 
     def test_oracle_schedule_advice_is_parsed_once_and_only_adds_edges(self):
@@ -214,32 +214,32 @@ IR_FUNCTION_END();
 IR_PROGRAM_END();
 '''
         advice = """\
-ARCHON_ORACLE_BEGIN(1, 2)
-ARCHON_ORACLE_U64("scheduler.operation.2.latency", UINT64_C(2))
-ARCHON_ORACLE_I64("scheduler.operation.2.priority", INT64_C(100))
-ARCHON_ORACLE_BOOL("scheduler.operation.1.depends_on.0", 1)
-ARCHON_ORACLE_STRING("scheduler.operation.2.unknown", "preserved")
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 2)
+ARCHML_ORACLE_U64("scheduler.operation.2.latency", UINT64_C(2))
+ARCHML_ORACLE_I64("scheduler.operation.2.priority", INT64_C(100))
+ARCHML_ORACLE_BOOL("scheduler.operation.1.depends_on.0", 1)
+ARCHML_ORACLE_STRING("scheduler.operation.2.unknown", "preserved")
+ARCHML_ORACLE_END()
 """
         driver = r'''#include "Scheduler.h"
 
 #include <stdio.h>
 
 int main(void) {
-    struct archon_scheduler_options options;
+    struct archml_scheduler_options options;
     char diagnostic[256];
-    enum archon_scheduler_status status;
+    enum archml_scheduler_status status;
     FILE *output;
-    archon_scheduler_default_options(&options);
+    archml_scheduler_default_options(&options);
     options.annotation_path = "Advice.i";
     output = fopen("MIR.i", "wb");
     if (output == NULL)
         return 2;
-    status = archon_scheduler_emit_embedded(
+    status = archml_scheduler_emit_embedded(
         output, &options, diagnostic, sizeof diagnostic);
-    if (fclose(output) != 0 && status == ARCHON_SCHEDULER_OK)
+    if (fclose(output) != 0 && status == ARCHML_SCHEDULER_OK)
         return 2;
-    if (status != ARCHON_SCHEDULER_OK) {
+    if (status != ARCHML_SCHEDULER_OK) {
         (void)fprintf(stderr, "%s\n", diagnostic);
         return 3;
     }
@@ -254,7 +254,7 @@ int main(void) {
         if not compilers:
             self.skipTest("no strict C99 compiler is available")
         with tempfile.TemporaryDirectory(
-            dir="/tmp/opencode", prefix="archon-scheduler-oracle-"
+            dir="/tmp/opencode", prefix="archml-scheduler-oracle-"
         ) as raw:
             root = Path(raw)
             files = {
@@ -277,7 +277,7 @@ int main(void) {
                         "-Wextra",
                         "-Werror",
                         "-pedantic",
-                        '-DARCHON_IR_PROGRAM_FILE="Program.i"',
+                        '-DARCHML_IR_PROGRAM_FILE="Program.i"',
                         "IR.c",
                         "Oracle.c",
                         "Scheduler.c",
@@ -309,9 +309,9 @@ int main(void) {
 
                 (root / "Advice.i").write_text(
                     """\
-ARCHON_ORACLE_BEGIN(1, 2)
-ARCHON_ORACLE_BOOL("scheduler.operation.0.depends_on.1", 1)
-ARCHON_ORACLE_END()
+ARCHML_ORACLE_BEGIN(1, 2)
+ARCHML_ORACLE_BOOL("scheduler.operation.0.depends_on.1", 1)
+ARCHML_ORACLE_END()
 """,
                     encoding="ascii",
                 )
@@ -492,7 +492,7 @@ ARCHON_ORACLE_END()
                             "-Wextra",
                             "-Werror",
                             "-pedantic",
-                            '-DARCHON_IR_PROGRAM_FILE="Program.i"',
+                            '-DARCHML_IR_PROGRAM_FILE="Program.i"',
                             "IR.c",
                             "Scheduler.c",
                             "driver.c",

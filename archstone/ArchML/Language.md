@@ -1,12 +1,12 @@
-# Archon language subset
+# ArchML language subset
 
 [Toy8](examples/toy8.arch) is a complete, small architecture description. To
-try it from `cornerstone/Archon`:
+try it from `cornerstone/ArchML`:
 
 ```sh
-python3 -m archon compile examples/toy8.arch -o toy8.archdb
-python3 -m archon asm toy8.archdb 'add r1, r2, r3'  # 5302
-python3 -m archon run toy8.archdb 'add r1, r2, r3' --reg r2=255 --reg r3=2
+python3 -m archml compile examples/toy8.arch -o toy8.archdb
+python3 -m archml asm toy8.archdb 'add r1, r2, r3'  # 5302
+python3 -m archml run toy8.archdb 'add r1, r2, r3' --reg r2=255 --reg r3=2
 ```
 
 The execution writes `1` to `r1`: the sum wraps at eight bits.
@@ -141,7 +141,7 @@ values. A bare `label` is its absolute byte address; `@label` is its byte
 offset from the start of the instruction using it. Labels can appear before
 or after their uses. In the example, the first `movi` loads `6` and the
 second loads `-2` at base address zero. These are numeric immediate
-fixups, not branch instructions or linker relocations. Archon checks the
+fixups, not branch instructions or linker relocations. ArchML checks the
 resolved value against the declared immediate's width and signedness.
 Either label form accepts a single numeric addend, such as `end + 2` or
 `@start - 2`. Blank lines and `#` comments are ignored.
@@ -161,7 +161,7 @@ complete partition of the modeled register file's volatility and fixed
 roles. The preserved stack pointer is also fixed, so those two lists
 intentionally overlap for it.
 
-```archon
+```archml
 abi_facts LP64 {
     schema_version = 1;
     register_file = IntegerRegisters;

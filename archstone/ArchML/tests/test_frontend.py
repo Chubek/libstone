@@ -1,10 +1,10 @@
-"""Tests for the Archon frontend and its source locations."""
+"""Tests for the ArchML frontend and its source locations."""
 
 from textwrap import dedent
 import unittest
 
-from archon.diagnostics import ArchonError, Location
-from archon.frontend import parse
+from archml.diagnostics import ArchMLError, Location
+from archml.frontend import parse
 
 
 class FrontendTests(unittest.TestCase):
@@ -157,11 +157,11 @@ class FrontendTests(unittest.TestCase):
         ]
         for declaration, message in cases:
             with self.subTest(declaration=declaration):
-                with self.assertRaisesRegex(ArchonError, message):
+                with self.assertRaisesRegex(ArchMLError, message):
                     self.parse("module M { " + declaration + " }")
 
     def test_unsupported_declaration_has_location(self):
-        with self.assertRaisesRegex(ArchonError, "unsupported declaration 'foreach'") as caught:
+        with self.assertRaisesRegex(ArchMLError, "unsupported declaration 'foreach'") as caught:
             self.parse("""
                 module M {
                     // Bulk generation is not supported by this frontend.
@@ -178,13 +178,13 @@ class FrontendTests(unittest.TestCase):
             ('instruction N { assembly { syntax "nop"; dialect GNU; } }',
              "unsupported assembly member 'dialect'"),
         ]:
-            with self.subTest(declaration=declaration), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(ArchMLError, message):
                 self.parse("module M { " + declaration + " }")
 
     def test_reports_missing_instruction_members(self):
         for body, missing in [('assembly "nop";', "encoding"), ("encoding F {}", "assembly")]:
             with self.subTest(missing=missing):
-                with self.assertRaisesRegex(ArchonError, f"instruction requires '{missing}'") as caught:
+                with self.assertRaisesRegex(ArchMLError, f"instruction requires '{missing}'") as caught:
                     self.parse(f"module M {{\n    instruction NOP {{ {body} }}\n}}")
                 self.assertEqual(caught.exception.location, Location(self.filename, 2, 5))
 
@@ -212,7 +212,7 @@ class FrontendTests(unittest.TestCase):
             ),
         ]
         for source, message, loc in cases:
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message) as caught:
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message) as caught:
                 self.parse(source)
             self.assertEqual(caught.exception.location, loc)
 

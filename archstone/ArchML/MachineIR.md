@@ -42,7 +42,7 @@ be copied and used on CFG edges and in function signatures. Scalar MIR
 FP arithmetic opcodes do not accept it; Cephyr uses typed TF helper calls.
 
 Unused instruction value fields and unused terminator values must be
-`ARCHON_MIR_NONE`, not zero. Other unused instruction fields are zero or
+`ARCHML_MIR_NONE`, not zero. Other unused instruction fields are zero or
 `NULL`. Symbol references must match a declared function/import or data symbol
 of the correct kind. External signatures are contracts supplied by the caller;
 the backend cannot inspect separately compiled function implementations.
@@ -93,7 +93,7 @@ the backend cannot inspect separately compiled function implementations.
   If a `func_addr` is statically visible through copies, the backend rejects a
   mismatching signature. The producer must establish that all dynamic targets
   satisfy the signature; the backend cannot verify the actual run-time address.
-  Functions, imports, and calls accept up to `ARCHON_MIR_MAX_PARAMS` (128)
+  Functions, imports, and calls accept up to `ARCHML_MIR_MAX_PARAMS` (128)
   scalar ABI parameters or arguments.
    `ret -` returns void.
    `trap` raises the target breakpoint exception.
@@ -121,15 +121,15 @@ MIR results. These operations provide the scalar building blocks for C11
 
 ## Runtime text interchange
 
-The same C API can ingest a bounded, length-delimited `archon-mir 1` token
-stream with `archon_backend_compile_text`. It is not an X-macro file and is
+The same C API can ingest a bounded, length-delimited `archml-mir 1` token
+stream with `archml_backend_compile_text`. It is not an X-macro file and is
 never preprocessed. Only ASCII spaces, tabs and line endings separate tokens.
 There are no comments, quoting, directives or include mechanisms. Counts and
 indices are unsigned decimal; constant words and displacements also accept
 `0x` hex bit patterns. `-` means no SSA value (void calls and returns).
 
 ```text
-archon-mir 1
+archml-mir 1
 module 1 0 0
 function add_two i64 2 3 1 0
 types i64 i64 i64
@@ -163,7 +163,7 @@ Imports use `import SYMBOL RESULT COUNT PARAM_TYPES...`. Globals use
 `global SYMBOL COUNT zero` or `global SYMBOL COUNT init VALUES...`. Count zero
 with `zero` declares an external data symbol. Defined symbols are exported.
 The stream ends with `end`; extra tokens are rejected. The supported opcode
-names are the lower-case `ARCHON_MIR_*` names in `Backend.h` (without the
+names are the lower-case `ARCHML_MIR_*` names in `Backend.h` (without the
 prefix), excluding the separately spelled terminators. New v1 operations are
 appended to the public enum so existing opcode values and text remain
 unchanged.
@@ -175,14 +175,14 @@ provider selects physical operations against the reviewed native target;
 allocation determines value homes ahead of selection. It then emits checked
 physical operands to the assembly sink. Selected and allocated instructions
 are internal lowering operations, not public mutable MIR interchange phases.
-For inspection, `ARCHON_BACKEND_PHYSICAL_RECORDS` publishes read-only physical
+For inspection, `ARCHML_BACKEND_PHYSICAL_RECORDS` publishes read-only physical
 records instead of assembly. Native scheduling preserves exact incoming order
-by default; `ARCHON_BACKEND_SCHEDULE_PURE` enables checked reordering inside
+by default; `ARCHML_BACKEND_SCHEDULE_PURE` enables checked reordering inside
 pure regions only. Neither infers hardware latency. An unsupported operation
 or failed compatibility check prevents publishing an artifact.
 
 Assembly output defaults to the existing non-PIC contract (`lla` for data or
-function addresses). `ARCHON_BACKEND_PIC` instead emits `.option pic` and GAS
+function addresses). `ARCHML_BACKEND_PIC` instead emits `.option pic` and GAS
 `la`, allowing the assembler to use GOT-based address materialization for
 preemptible external symbols. It does not change MIR pointer types or call
 signatures. PIC is rejected with physical records or raw machine code because

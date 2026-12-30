@@ -9,10 +9,10 @@ import sys
 import tempfile
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml import database
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,7 +98,7 @@ class C99Emulator(unittest.TestCase):
 
     def cli(self, *args, ok=True):
         result = subprocess.run(
-            [sys.executable, "-m", "archon", *map(str, args)],
+            [sys.executable, "-m", "archml", *map(str, args)],
             cwd=ROOT, capture_output=True, check=False,
         )
         if ok:
@@ -138,9 +138,9 @@ class C99Emulator(unittest.TestCase):
     def test_cli_selects_emulator_without_changing_default_codec(self):
         self.cli("compile", TOY8, "-o", self.db_path)
         default = self.cli("gen", self.db_path).stdout
-        self.assertIn(b"archon_encode(", default)
-        self.assertNotIn(b"archon_emu_execute(", default)
-        self.assertIn(b"archon_emu_execute(", self.cli("gen", self.db_path, "--emulator").stdout)
+        self.assertIn(b"archml_encode(", default)
+        self.assertNotIn(b"archml_emu_execute(", default)
+        self.assertIn(b"archml_emu_execute(", self.cli("gen", self.db_path, "--emulator").stdout)
         generated = self.directory / "named.c"
         header = self.directory / "named.h"
         args = ("gen", self.db_path, "--emulator", "--prefix", "toy")
@@ -195,15 +195,15 @@ class C99Emulator(unittest.TestCase):
     const uint64_t swap_same[] = {{1, 1}};
     uint64_t regs[] = {{{_uint64s(initial)}}};
     size_t consumed = 123;
-    assert(archon_emu_register_count() == 8);
-    assert(archon_emu_register_width() == 8);
-    assert(archon_emu_run(code, sizeof code, regs, 8, &consumed) == ARCHON_EMU_OK);
+    assert(archml_emu_register_count() == 8);
+    assert(archml_emu_register_width() == 8);
+    assert(archml_emu_run(code, sizeof code, regs, 8, &consumed) == ARCHML_EMU_OK);
     assert(consumed == sizeof code);
     assert(memcmp(regs, expected, sizeof regs) == 0);
-    assert(archon_emu_execute("SWAP", swap_same, 2, regs, 8) == ARCHON_EMU_OK);
+    assert(archml_emu_execute("SWAP", swap_same, 2, regs, 8) == ARCHML_EMU_OK);
     assert(memcmp(regs, expected, sizeof regs) == 0);
     regs[4] = 256;
-    assert(archon_emu_step(code, 2, regs, 8) == ARCHON_EMU_INVALID_ARGUMENT);
+    assert(archml_emu_step(code, 2, regs, 8) == ARCHML_EMU_INVALID_ARGUMENT);
     assert(regs[1] == expected[1] && regs[4] == 256);
 """)
 
@@ -277,7 +277,7 @@ class C99Emulator(unittest.TestCase):
         """)
         expected = target.execute_program(shifts, initial)
         conflict = target.assemble_program("pair r2, r1, r1")
-        with self.assertRaisesRegex(ArchonError, "conflicting parallel writes"):
+        with self.assertRaisesRegex(ArchMLError, "conflicting parallel writes"):
             target.execute_program(conflict, initial)
         good = target.assemble_program("right r1, -8, 1")
         after_good = target.execute_program(good, initial)

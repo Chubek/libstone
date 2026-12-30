@@ -1,6 +1,6 @@
 # AMD64 and AArch64 native scalar GAS
 
-The opt-in native profile generates a C99 library and an `archon-backend`
+The opt-in native profile generates a C99 library and an `archml-backend`
 driver. They accept [runtime MachineIR v1](MachineIR.md) (in-memory or text),
 verify typed SSA, symbols, operand kinds, dominance, and call/edge signatures,
 and lower directly to GAS in-process. The library does not invoke an assembler,
@@ -19,15 +19,15 @@ use reviewed baseline ISA sequences in addition to those instructions; there
 are no claims that these rules were derived from ArchSem, or that the broader
 instruction set can be encoded or emulated from the spec.
 
-For example, from `cornerstone/Archon`:
+For example, from `cornerstone/ArchML`:
 
 ```sh
-python3 -m archon compile stdspec/amd64/root.arch -o amd64.archdb
-python3 -m archon irgen gated --archdb amd64.archdb \
+python3 -m archml compile stdspec/amd64/root.arch -o amd64.archdb
+python3 -m archml irgen gated --archdb amd64.archdb \
   --profile native --abi SysVAMD64 --no-oracle -o generated
 cmake -S generated -B build
 cmake --build build
-build/archon-backend --input input.mir > output.s
+build/archml-backend --input input.mir > output.s
 ```
 
 Use `stdspec/aarch64/root.arch` and `--abi AAPCS64` for AArch64. The generated
@@ -96,7 +96,7 @@ or general variadic ABI classification.
 
 Default address materialization assumes statically resolved, nearby code/data:
 RIP-relative `lea` on AMD64 and `adrp`/`add` on AArch64. The assembly-only
-`ARCHON_BACKEND_PIC` flag (`--pic`) materializes data and function addresses
+`ARCHML_BACKEND_PIC` flag (`--pic`) materializes data and function addresses
 through the ELF GOT: RIP-relative GOTPCREL loads on AMD64 and `adrp`/`ldr`
 with GOT page/low relocations on AArch64. Direct calls use the ELF PLT where
 required. Both targets leave object production, relocation, and range checks
@@ -111,7 +111,7 @@ and `link_executable` Python bridges remain RV64-only.
 
 ## Independent verification
 
-Run from `cornerstone/Archon`:
+Run from `cornerstone/ArchML`:
 
 ```sh
 python3 -m unittest discover -s tests -p 'test_native_scalar_gas.py' -v
@@ -128,6 +128,6 @@ interposition and the scalar variadic call protocol. AArch64 uses GNU cross
 binutils if found or Clang's AArch64 integrated assembler and LLD, and runs in
 native AArch64 Linux or QEMU user mode. The AArch64 PIC test checks dynamic GOT
 and PLT relocations in a cross-linked shared object and executes the PIC code
-in a statically linked binary. Set `ARCHON_QEMU_AARCH64` to a QEMU
+in a statically linked binary. Set `ARCHML_QEMU_AARCH64` to a QEMU
 executable outside `PATH`. These are regression checks, not general proofs of
 translation correctness.

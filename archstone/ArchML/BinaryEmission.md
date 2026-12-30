@@ -27,7 +27,7 @@ invoke tools, assemble ELF objects, link executables, or execute generated code.
 
 ### PIC assembly
 
-`ARCHON_BACKEND_PIC` (driver option `--pic`) is an assembly-only alternative.
+`ARCHML_BACKEND_PIC` (driver option `--pic`) is an assembly-only alternative.
 It preserves the default ABI and instruction lowering, adds `.option pic`, and
 uses GAS `la` rather than `lla` for both data and function addresses. For
 preemptible external symbols, the assembler can therefore emit GOT-relative
@@ -41,11 +41,11 @@ loader. The existing default output is unchanged.
 
 ## Raw instruction bytes
 
-Use `ARCHON_BACKEND_MACHINE_CODE` with `archon_backend_compile_ex` (or
-`archon_backend_compile_text_ex`), or run:
+Use `ARCHML_BACKEND_MACHINE_CODE` with `archml_backend_compile_ex` (or
+`archml_backend_compile_text_ex`), or run:
 
 ```sh
-build/archon-backend --input function.mir --emit-code > function.bin
+build/archml-backend --input function.mir --emit-code > function.bin
 ```
 
 The module must define exactly one function and no imports or globals. Its
@@ -87,9 +87,9 @@ header and section geometry, and atomically publishes the object. Linking is
 a separate step that takes already-produced objects:
 
 ```sh
-python3 -m archon native-object program.mir --backend build/archon-backend \
+python3 -m archml native-object program.mir --backend build/archml-backend \
     --assembler clang -o program.o
-python3 -m archon native-link --linker ld.lld --entry _start \
+python3 -m archml native-link --linker ld.lld --entry _start \
     -o program.elf startup.o program.o
 ```
 
@@ -97,7 +97,7 @@ Use `--assembler-flavor gnu` with a RISC-V GNU assembler. The backend,
 assembler, and linker are trusted host executables; the native C library
 never runs them automatically.
 
-`archon.irgen.objectwriter.link_executable(linker, objects, entry, output)`
+`archml.irgen.objectwriter.link_executable(linker, objects, entry, output)`
 requires an explicit, trusted LLVM ELF LLD (`ld.lld`). GNU `ld` is not
 supported. Each input must be a regular little-endian RISC-V ELF64
 relocatable object (`ET_REL`) with zero RISC-V ELF flags: the soft-float
@@ -120,7 +120,7 @@ executable file bytes. The destination is replaced atomically after validation;
 an error leaves an existing destination untouched and does not create a partial
 output. The bridge does not execute the result.
 
-The link tests build two Archon objects and a separate freestanding RV64 C
+The link tests build two ArchML objects and a separate freestanding RV64 C
 fixture, verify the resolved entry and call/address instructions, and run the
 image when Unicorn with RV64 support is available. The broader end-to-end suite
 also supports QEMU. GNU `as` was not used in this verification.

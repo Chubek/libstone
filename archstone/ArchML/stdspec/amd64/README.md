@@ -14,17 +14,17 @@ source second). `NOT` uses `F7 /2`. `XCHG` uses `87`, with the first register in
 Assembly uses Intel operand order and lowercase register aliases: `rax`, `rcx`,
 `rdx`, `rbx`, `rsp`, `rbp`, `rsi`, `rdi`, in encoding order. Disassembly
 prints the internal names `gpr0` through `gpr7`. The numbered names are
-accepted by Archon but are not AMD64 assembly syntax. Machine state has all
+accepted by ArchML but are not AMD64 assembly syntax. Machine state has all
 16 GPR slots; the explicit `LegacyGPR` operand range still rejects `r8`–`r15`
 and `gpr8`–`gpr15` in these instruction forms.
 
-From `cornerstone/Archon`:
+From `cornerstone/ArchML`:
 
 ```sh
-python3 -m archon compile stdspec/amd64/root.arch -o amd64.archdb
-python3 -m archon asm amd64.archdb 'mov rax, rbx'  # 4889d8
-python3 -m archon dis amd64.archdb 4889d8          # mov gpr0, gpr3
-python3 -m archon run amd64.archdb 'bswap rax' --reg rax=0x0102030405060708
+python3 -m archml compile stdspec/amd64/root.arch -o amd64.archdb
+python3 -m archml asm amd64.archdb 'mov rax, rbx'  # 4889d8
+python3 -m archml dis amd64.archdb 4889d8          # mov gpr0, gpr3
+python3 -m archml run amd64.archdb 'bswap rax' --reg rax=0x0102030405060708
 # gpr0 becomes 0x0807060504030201 (printed in decimal)
 python3 -m unittest discover -s stdspec/amd64 -v
 ```
@@ -52,7 +52,7 @@ objdump -d -Mintel amd64-golden.o
 
 Assemblers can reverse the register fields for `XCHG` without changing its behavior.
 They can also choose the accumulator short form or encode `xchg rax, rax` as
-`nop`; Archon always emits this subset's `48 87 /r` form.
+`nop`; ArchML always emits this subset's `48 87 /r` form.
 
 ## Limits
 
@@ -64,7 +64,7 @@ The exchange semantics are only for registers; this spec does not model the
 locking behavior of memory `XCHG`.
 `MOVSXD r64, r/m32` is not included: its register-direct form reads a
 32-bit register name and writes a 64-bit register name, which the current
-Archon register operands cannot distinguish. Flag-writing ALU operations and
+ArchML register operands cannot distinguish. Flag-writing ALU operations and
 stack or control-transfer operations are not included as runnable instructions.
 
 ### Calling convention

@@ -1,6 +1,6 @@
-# Embedding Archon
+# Embedding ArchML
 
-Archon has two embedding layers. The Python and C++ library APIs cover
+ArchML has two embedding layers. The Python and C++ library APIs cover
 architecture compilation, database operations, instruction encoding and
 execution, and generation. Generated codecs, emulators, and IR libraries
 provide their own C runtime APIs and do not embed Python.
@@ -15,12 +15,12 @@ provide their own C runtime APIs and do not embed Python.
 
 ## Python
 
-Use `archon.api` for the compiler and runtime, and `archon.irgen.api` for
-IRGen. From `cornerstone/Archon` or with that directory on `PYTHONPATH`:
+Use `archml.api` for the compiler and runtime, and `archml.irgen.api` for
+IRGen. From `cornerstone/ArchML` or with that directory on `PYTHONPATH`:
 
 ```python
-from archon import api
-from archon.irgen import api as irgen
+from archml import api
+from archml.irgen import api as irgen
 
 db = api.compile_file("stdspec/riscv/rv32i.arch")
 target = api.Target(db)
@@ -52,55 +52,55 @@ the optional library requires CMake and CPython 3.10+ development headers and
 the embedding library for a GIL-enabled build. It is independent of the
 generated backend C library.
 
-From `cornerstone/Archon`, build and install into a prefix you control:
+From `cornerstone/ArchML`, build and install into a prefix you control:
 
 ```sh
 cmake -S . -B build-embedding
 cmake --build build-embedding
-cmake --install build-embedding --prefix "$HOME/.local/archon"
+cmake --install build-embedding --prefix "$HOME/.local/archml"
 ```
 
 A separate application can set `CMAKE_PREFIX_PATH` to that prefix and
 link the installed target:
 
 ```cmake
-find_package(Archon CONFIG REQUIRED)
+find_package(ArchML CONFIG REQUIRED)
 add_executable(example example.cpp)
-target_link_libraries(example PRIVATE Archon::Archon)
+target_link_libraries(example PRIVATE ArchML::ArchML)
 ```
 
-Pass the package root reported by CMake as `Archon_PYTHON_DIR` and a path to
+Pass the package root reported by CMake as `ArchML_PYTHON_DIR` and a path to
 an `.arch` file to the example below. The directory containing the
-`archon` package in the checkout can also be used as a package root.
+`archml` package in the checkout can also be used as a package root.
 
 ```cpp
-#include <archon/Archon.hpp>
-#include <archon/Archon-IRGen.hpp>
+#include <archml/ArchML.hpp>
+#include <archml/ArchML-IRGen.hpp>
 
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
-    archon::Interpreter python(argv[1]);
-    auto db = archon::compile_file(argv[2]);
-    archon::Target target(db);
+    archml::Interpreter python(argv[1]);
+    auto db = archml::compile_file(argv[2]);
+    archml::Target target(db);
     auto inst = target.assemble("addi x1, x0, 42");  // RV32I input
     auto result = target.execute_state(inst, target.new_state());
     if (result.registers().at(1).as_uint64() != 42) return 1;
-    auto files = archon::irgen::generate_ir("anf", {db}, {{"oracle", false}});
-    archon::irgen::write_generated_directory(files, "generated", {argv[2]});
+    auto files = archml::irgen::generate_ir("anf", {db}, {{"oracle", false}});
+    archml::irgen::write_generated_directory(files, "generated", {argv[2]});
 }
 ```
 
 Use one main interpreter per process. An application that already owns
-CPython should not create `archon::Interpreter`; register the trusted
-package root with `archon::add_package_path` before the first API call.
+CPython should not create `archml::Interpreter`; register the trusted
+package root with `archml::add_package_path` before the first API call.
 Construct and destroy an owned interpreter on the same thread. Destroy all
-Archon objects and join their calling threads before finalizing Python.
-`archon::Value` is a reference-owning handle; copies refer to the
+ArchML objects and join their calling threads before finalizing Python.
+`archml::Value` is a reference-owning handle; copies refer to the
 same Python object. The wrappers acquire the GIL for their operations. Python
-exceptions cross the API as `archon::Error`.
+exceptions cross the API as `archml::Error`.
 
 If the host has already registered a private parent package containing
-`archon`, `archon::PackageScope` routes facade imports through that parent on
+`archml`, `archml::PackageScope` routes facade imports through that parent on
 the current thread without changing `sys.path`. Create and destroy nested
 scopes in reverse order on the same thread.
 
@@ -113,15 +113,15 @@ ArchDB, script, or bank path located in or aliased into the destination.
 Generate and build once per target. This example uses RV64IM:
 
 ```sh
-./tools/archonc stdspec/riscv/rv64im.arch -o rv64im.archdb
-./tools/archon-irgen gated rv64im.archdb --target RISCV64IM \
+./tools/archmlc stdspec/riscv/rv64im.arch -o rv64im.archdb
+./tools/archml-irgen gated rv64im.archdb --target RISCV64IM \
     --profile native --abi LP64 --no-oracle -o generated
 cmake -S generated -B build
 cmake --build build
-build/archon-backend --input program.mir >program.s
-build/archon-backend --input program.mir --pic >program-pic.s
-build/archon-backend --input program.mir --schedule-pure --emit-physical >program.physical
-build/archon-backend --input function.mir --emit-code >function.bin
+build/archml-backend --input program.mir >program.s
+build/archml-backend --input program.mir --pic >program-pic.s
+build/archml-backend --input program.mir --schedule-pure --emit-physical >program.physical
+build/archml-backend --input function.mir --emit-code >function.bin
 ```
 
 For the base RV64I profile, compile `stdspec/riscv/rv64i.arch` and select
@@ -130,27 +130,27 @@ the qualified ISA, and lists the runtime MIR operations unavailable on RV64I.
 See [native profile coverage](stdspec/riscv/README.md#rv64-native-profiles).
 For AMD64 and AArch64, see the [scalar GAS profiles](NativeScalarGAS.md).
 
-The generated `archon_backend` static library exposes `Backend.h`. Link it
-into an application compiled as C99 or C11. `archon_backend_compile` compiles a
-caller-owned `ArchonMIRModule`; `archon_backend_compile_text` decodes the
+The generated `archml_backend` static library exposes `Backend.h`. Link it
+into an application compiled as C99 or C11. `archml_backend_compile` compiles a
+caller-owned `ArchMLMIRModule`; `archml_backend_compile_text` decodes the
 [runtime text format](MachineIR.md). Both borrow input and options only until
 return. Callers must provide valid array storage for the duration of the call,
 including when invoking from another language through an FFI. Input views and
 referenced memory must not be concurrently mutated.
 
-On RV64, the `_ex` compile variants additionally accept `ARCHON_BACKEND_SCHEDULE_PURE`
-with either `ARCHON_BACKEND_PHYSICAL_RECORDS` or `ARCHON_BACKEND_MACHINE_CODE`.
-`ARCHON_BACKEND_PIC` is assembly-only and selects `.option pic` plus GAS `la`
+On RV64, the `_ex` compile variants additionally accept `ARCHML_BACKEND_SCHEDULE_PURE`
+with either `ARCHML_BACKEND_PHYSICAL_RECORDS` or `ARCHML_BACKEND_MACHINE_CODE`.
+`ARCHML_BACKEND_PIC` is assembly-only and selects `.option pic` plus GAS `la`
 address materialization; combining it with either non-assembly output mode is
 invalid. The output modes are mutually exclusive.
-`archon_backend_compile_physical` is the typed convenience API for physical
+`archml_backend_compile_physical` is the typed convenience API for physical
 inspection with default ordering.
 The AMD64 and AArch64 profiles reject those three RV64-specific options.
 AMD64 and AArch64 both support assembly-only PIC lowering with ELF GOT and PLT
 relocations.
 
-Initialize an `ArchonBackendArtifact` to zero and reuse it only after calling
-`archon_backend_artifact_destroy`. Successful textual output is NUL-terminated
+Initialize an `ArchMLBackendArtifact` to zero and reuse it only after calling
+`archml_backend_artifact_destroy`. Successful textual output is NUL-terminated
 and `size` excludes the terminator. Treat raw machine code as bytes of that
 size, not as a string. On failure no buffer is published; diagnostics report
 the relevant stage and available indices. Options support a cooperative
@@ -161,10 +161,10 @@ independent.
 
 `cmake --install build --prefix PREFIX` installs the public header, library,
 driver and manifest. CMake consumers using the prefix can
-`find_package(ArchonBackend CONFIG REQUIRED)` and link `Archon::Backend`.
-Gated SSA generation also provides `GatedBackend.h` and `Archon::GatedBackend`
+`find_package(ArchMLBackend CONFIG REQUIRED)` and link `ArchML::Backend`.
+Gated SSA generation also provides `GatedBackend.h` and `ArchML::GatedBackend`
 for the verified single-block scalar adapter with an explicit return value.
-Typed TAC generation provides `TypedTACBackend.h` and `Archon::TypedTACBackend`
+Typed TAC generation provides `TypedTACBackend.h` and `ArchML::TypedTACBackend`
 for its bounded scalar control-flow adapter, including branches and phi inputs
 on loop backedges. It accepts 64-bit word parameters and word or void returns,
 plus internal booleans. It does not lower calls, memory, or effects. Both

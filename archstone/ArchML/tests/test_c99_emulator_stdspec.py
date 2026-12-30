@@ -8,9 +8,9 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.c99_emulator import generate_emulator
-from archon.compiler import compile_file
-from archon.runtime import Target
+from archml.c99_emulator import generate_emulator
+from archml.compiler import compile_file
+from archml.runtime import Target
 
 
 ROOT = Path(__file__).resolve().parents[1]

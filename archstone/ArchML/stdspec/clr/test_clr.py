@@ -4,10 +4,10 @@ import hashlib
 from pathlib import Path
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml import database
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 HERE = Path(__file__).resolve().parent
@@ -44,17 +44,17 @@ class CILSubsetTests(unittest.TestCase):
         covered = {int(golden, 16) for golden, _ in self.vectors}
         for opcode in sorted(set(range(256)) - covered):
             with self.subTest(opcode=f"{opcode:02x}"):
-                with self.assertRaisesRegex(ArchonError, "unknown instruction encoding"):
+                with self.assertRaisesRegex(ArchMLError, "unknown instruction encoding"):
                     self.target.decode(bytes([opcode]))
 
     def test_rejects_unsupported_assembly_and_extra_bytes(self):
         for assembly in ("ldc.i4 -1", "ldc.i4.s 0", "ldc.i4.0 0", "add unused0",
                          "ldarg.0", "ceq", "volatile.", "ret", "ADD"):
-            with self.subTest(assembly=assembly), self.assertRaises(ArchonError):
+            with self.subTest(assembly=assembly), self.assertRaises(ArchMLError):
                 self.target.assemble(assembly)
         for data in (b"", b"\x16\x26", b"\x1f\x00", b"\xfe\x01", b"MZ"):
             with self.subTest(data=data):
-                with self.assertRaisesRegex(ArchonError, "expected 1 instruction bytes"):
+                with self.assertRaisesRegex(ArchMLError, "expected 1 instruction bytes"):
                     self.target.decode(data)
 
     def test_raw_program(self):
@@ -62,7 +62,7 @@ class CILSubsetTests(unittest.TestCase):
         data = bytes.fromhex("18 19 d6 26")
         self.assertEqual(self.target.assemble_program(assembly), data)
         self.assertEqual(self.target.disassemble_program(data), assembly)
-        with self.assertRaisesRegex(ArchonError, "at byte address 0x1: unknown"):
+        with self.assertRaisesRegex(ArchMLError, "at byte address 0x1: unknown"):
             self.target.disassemble_program(b"\x00\xfe\x01")  # nop, then ceq
 
     def test_constants_generic_stack_operations_and_rollback(self):
@@ -105,7 +105,7 @@ class CILSubsetTests(unittest.TestCase):
         })
         snapshot = malformed.copy()
         name, operands = self.target.assemble("pop")
-        with self.assertRaisesRegex(ArchonError, "EvaluationStack.*underflow"):
+        with self.assertRaisesRegex(ArchMLError, "EvaluationStack.*underflow"):
             self.target.execute_state(name, operands, malformed)
         self.assertEqual(malformed, snapshot)
 
@@ -115,7 +115,7 @@ class CILSubsetTests(unittest.TestCase):
         })
         snapshot = partial.copy()
         name, operands = self.target.assemble("dup")
-        with self.assertRaisesRegex(ArchonError, "ValueKinds.*overflow"):
+        with self.assertRaisesRegex(ArchMLError, "ValueKinds.*overflow"):
             self.target.execute_state(name, operands, partial)
         self.assertEqual(partial, snapshot)
 
@@ -134,7 +134,7 @@ class CILSubsetTests(unittest.TestCase):
                 continue
             with self.subTest(assembly=assembly):
                 name, operands = self.target.assemble(assembly)
-                with self.assertRaisesRegex(ArchonError, "no executable semantics"):
+                with self.assertRaisesRegex(ArchMLError, "no executable semantics"):
                     self.target.execute_state(name, operands, self.target.new_state())
 
 

@@ -1,5 +1,5 @@
 # Selected records from Clang 23.1.5 / llc SPIR-V 1.2 output for store.cpp.
-# Little-endian record bytes	Archon assembly
+# Little-endian record bytes	ArchML assembly
 1100020006000000	OpCapability.Kernel
 1100020004000000	OpCapability.Addresses
 1100020026000000	OpCapability.GenericPointer

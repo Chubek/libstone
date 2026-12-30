@@ -11,10 +11,10 @@ import sys
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import assembler_script, build_context, pipeline_stages
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import assembler_script, build_context, pipeline_stages
+from archml.runtime import Target
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +100,7 @@ class AssemblerScriptTests(unittest.TestCase):
         temporary_output = self.root / staged
         self.assertEqual(temporary_output.name, destination.name)
         self.assertEqual(temporary_output.parent.parent, destination.parent)
-        self.assertTrue(temporary_output.parent.name.startswith(".archon-as."))
+        self.assertTrue(temporary_output.parent.name.startswith(".archml-as."))
         self.assertFalse(temporary_output.parent.exists())
         self.assertEqual(destination.read_bytes(), b"assembled")
         self.assertEqual(destination.stat().st_mode & 0o777, 0o751)
@@ -110,7 +110,7 @@ class AssemblerScriptTests(unittest.TestCase):
         context = build_context("anf", [self.rv32, self.rv64], options={"target": "RISCV64IM"})
         files = assembler_script.emit(context)
         self.assertNotIn("AsmOPT.lua", files)
-        self.assertNotIn("ArchonAssembler.py", files)
+        self.assertNotIn("ArchMLAssembler.py", files)
         script = files["Assembler.sh"]
         self.assertIn("riscv64-linux-gnu-as", script)
         self.assertIn("-march=rv64im -mabi=lp64", script)
@@ -140,10 +140,10 @@ class AssemblerScriptTests(unittest.TestCase):
             (self.rv64, {"assembler": "sandstone", "sandstone_bank": "bank",
                          "assembler_format": "elf"}, "bin, obj"),
             (self.rv64, {"sandstone_bank": "bank"}, "requires assembler=sandstone"),
-            (None, {"assembler": "archon"}, "requires a selected ArchDB"),
+            (None, {"assembler": "archml"}, "requires a selected ArchDB"),
         )
         for db, options, message in cases:
-            with self.subTest(options=options), self.assertRaisesRegex(ArchonError, re.escape(message)):
+            with self.subTest(options=options), self.assertRaisesRegex(ArchMLError, re.escape(message)):
                 self.generate(db, **options)
 
     def test_argv_controls_are_literal_and_status_is_not_masked(self):
@@ -189,7 +189,7 @@ class AssemblerScriptTests(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(output.read_bytes(), b"previous build")
-                self.assertFalse(list(folder.glob(".archon-as.*")))
+                self.assertFalse(list(folder.glob(".archml-as.*")))
         self.assertFalse((self.root / "BUG").exists())
 
     def test_bad_invocation_cannot_overwrite_an_input(self):
@@ -232,9 +232,9 @@ class AssemblerScriptTests(unittest.TestCase):
                 self.assertTrue(alias.is_symlink())
                 self.assertEqual(path.read_bytes(), before)
                 alias.unlink()
-        self.generate(self.rv64, assembler="archon", assembler_program=sys.executable)
-        for path, role in ((self.generated / "ArchonAssembler.py", "generated Archon assembler"),
-                           (self.generated / "_archon_asm_runtime/runtime.py", "bundled Archon runtime")):
+        self.generate(self.rv64, assembler="archml", assembler_program=sys.executable)
+        for path, role in ((self.generated / "ArchMLAssembler.py", "generated ArchML assembler"),
+                           (self.generated / "_archml_asm_runtime/runtime.py", "bundled ArchML runtime")):
             with self.subTest(role=role):
                 result = self.run_wrapper("-o", str(path), "a.s")
                 self.assertEqual(result.returncode, 2)
@@ -288,13 +288,13 @@ class AssemblerScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "fasm out.bin").read_bytes(), b"\xc3")
 
-    def test_archon_is_standalone_and_resolves_codec_labels(self):
-        self.generate(self.rv64, assembler="archon", assembler_program=sys.executable)
+    def test_archml_is_standalone_and_resolves_codec_labels(self):
+        self.generate(self.rv64, assembler="archml", assembler_program=sys.executable)
         left = self.write_source("-first #.archs", "local: add x1, x2, x3\naddi x4, x0, @local")
         right = self.write_source("second .archs", "local: addi x5, x0, local\n")
         result = self.run_wrapper(
             "-o", "test.bin", "--", left, right,
-            env={**os.environ, "PYTHONPATH": "/unavailable/checkout/archon"},
+            env={**os.environ, "PYTHONPATH": "/unavailable/checkout/archml"},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         target = Target(self.rv64)
@@ -311,8 +311,8 @@ class AssemblerScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not match any instruction", result.stderr)
 
-    def test_archon_supports_a_registerless_target(self):
-        self.generate(self.jvm, assembler="archon", assembler_program=sys.executable)
+    def test_archml_supports_a_registerless_target(self):
+        self.generate(self.jvm, assembler="archml", assembler_program=sys.executable)
         source = self.write_source("java.s", "iconst_1\niconst_2\niadd\n")
         result = self.run_wrapper("-o", "program.bytes", source)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -381,8 +381,8 @@ assert(asm_optimize("addi x0, x0, 0", "unit.s") == "nop")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_sandstone_against_real_bank_if_configured(self):
-        assembler = os.environ.get("ARCHON_TEST_SANDSTONE_AS")
-        bank = os.environ.get("ARCHON_TEST_SANDSTONE_BANK")
+        assembler = os.environ.get("ARCHML_TEST_SANDSTONE_AS")
+        bank = os.environ.get("ARCHML_TEST_SANDSTONE_BANK")
         if not assembler or not bank:
             self.skipTest("requires the new sandstone-as and the shipped RV64 spec's compiled bank")
         self.generate(self.rv64, assembler="sandstone", assembler_program=str(Path(assembler).resolve()),

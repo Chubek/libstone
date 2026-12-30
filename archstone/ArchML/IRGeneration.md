@@ -1,10 +1,10 @@
 # IR generation
 
-`archon irgen` turns one or more validated ArchDBs into a deterministic
+`archml irgen` turns one or more validated ArchDBs into a deterministic
 directory of standalone C99 sources. The selected representation always emits
 `IR.c` and `IR.h`; installed pipeline stages are then run in stable order and
 may add support files such as graph and rewrite runtimes. Full generation emits
-`ArchonEmbed.h`/`ArchonEmbed.c` as the stable, bounded C11 application facade;
+`ArchMLEmbed.h`/`ArchMLEmbed.c` as the stable, bounded C11 application facade;
 it delegates to the generated component APIs and does not require `Driver.c`.
 See [the pipeline guide](IRPipeline.md#c11-embedding-api).
 
@@ -13,13 +13,13 @@ See [the pipeline guide](IRPipeline.md#c11-embedding-api).
 Generate Gated SSA for explicit databases:
 
 ```sh
-python3 -m archon compile stdspec/riscv/rv32i.arch -o rv32.archdb
-python3 -m archon compile stdspec/wasm/root.arch -o wasm.archdb
-python3 -m archon irgen gated rv32.archdb wasm.archdb -o generated/gated
+python3 -m archml compile stdspec/riscv/rv32i.arch -o rv32.archdb
+python3 -m archml compile stdspec/wasm/root.arch -o wasm.archdb
+python3 -m archml irgen gated rv32.archdb wasm.archdb -o generated/gated
 ```
 
 `-d/--database/--archdb ARCHDB` is also repeatable and may be combined with
-positional ArchDBs. With no ArchDB arguments, Archon discovers and compiles every
+positional ArchDBs. With no ArchDB arguments, ArchML discovers and compiles every
 `architecture` entry point below `stdspec/`.
 
 **Target coverage is profile-specific.** Every
@@ -63,7 +63,7 @@ allocator, and emitter use the lexicographically first architecture unless one
 is chosen explicitly:
 
 ```sh
-python3 -m archon irgen anf rv32.archdb rv64.archdb \
+python3 -m archml irgen anf rv32.archdb rv64.archdb \
   --target RISCV64 -o generated/rv64
 ```
 
@@ -71,19 +71,19 @@ python3 -m archon irgen anf rv32.archdb rv64.archdb \
 
 Full generation also includes `Assembler.sh`, `Linker.sh`, `Proof.py`,
 `Proofs.smt`, `PrettyPrint.py`, `Translate.py`, and `RunSandbox.c`. The shell
-wrappers have executable permissions when written by `archon-irgen`. See
+wrappers have executable permissions when written by `archml-irgen`. See
 [IRTools.md](IRTools.md) for provider selection and the generated tools' input
 and output formats. The sandbox runner is a separate Linux executable, not
 part of the portable C99 IR libraries or a stage that runs at generation time.
 
 ## Python API and plug-in contract
 
-New callers can use `archon.irgen.api`; the original `archon.irgen` API
+New callers can use `archml.irgen.api`; the original `archml.irgen` API
 shown below remains available and exposes plug-in modules for callers that
 need them. See [Embedding.md](Embedding.md) for both library languages.
 
 ```python
-from archon.irgen import generate_ir, write_generated_directory
+from archml.irgen import generate_ir, write_generated_directory
 
 files = generate_ir(
     "gated",
@@ -112,7 +112,7 @@ compile_standard_architectures(root=None) -> list[dict]
 `generate` aliases `generate_ir`, and `write_directory` aliases
 `write_generated_directory`.
 
-Every representation module below `archon.irgen` has this interface:
+Every representation module below `archml.irgen` has this interface:
 
 ```python
 NAME = "canonical-name"
@@ -170,19 +170,19 @@ The Gated backend provides:
 `IR.h` documents every declaration. A minimal builder looks like:
 
 ```c
-struct archon_ir_program program;
-struct archon_ir_builder builder;
-archon_ir_block_id entry;
-struct archon_ir_value x, zero;
+struct archml_ir_program program;
+struct archml_ir_builder builder;
+archml_ir_block_id entry;
+struct archml_ir_value x, zero;
 
-archon_ir_program_init(&program);
-archon_ir_builder_init(&builder, &program);
-entry = archon_ir_create_block(&program, "entry");
-archon_ir_position_at_end(&builder, entry);
-x = archon_ir_build_parameter(&builder, archon_ir_uint(32), 0);
-zero = archon_ir_build_constant(&builder, archon_ir_uint(32), 0);
+archml_ir_program_init(&program);
+archml_ir_builder_init(&builder, &program);
+entry = archml_ir_create_block(&program, "entry");
+archml_ir_position_at_end(&builder, entry);
+x = archml_ir_build_parameter(&builder, archml_ir_uint(32), 0);
+zero = archml_ir_build_constant(&builder, archml_ir_uint(32), 0);
 /* Build target, phi, gate, and effect nodes here. */
-archon_ir_program_dispose(&program);
+archml_ir_program_dispose(&program);
 ```
 
 Compile generated sources without the Python runtime:
@@ -194,33 +194,33 @@ cc -std=c99 -Wall -Wextra -Werror -pedantic \
 
 ### `Program.i`
 
-`archon_ir_emit_program_i(stream, program)` emits these macro records:
+`archml_ir_emit_program_i(stream, program)` emits these macro records:
 
 ```c
-ARCHON_IR_PROGRAM_BEGIN(version, "gated")
-ARCHON_IR_BLOCK(id, sealed, "name")
-ARCHON_IR_NODE(id, block, opcode, type_kind, width, payload)
-ARCHON_IR_INPUT(node_id, value_id, incoming_block_or_zero)
-ARCHON_IR_PROGRAM_END()
+ARCHML_IR_PROGRAM_BEGIN(version, "gated")
+ARCHML_IR_BLOCK(id, sealed, "name")
+ARCHML_IR_NODE(id, block, opcode, type_kind, width, payload)
+ARCHML_IR_INPUT(node_id, value_id, incoming_block_or_zero)
+ARCHML_IR_PROGRAM_END()
 ```
 
 Define the five macros and include `Program.i` to consume it in any C99 tool.
-The generated runtime also supplies `archon_ir_load_program_i`. Compile `IR.c`
+The generated runtime also supplies `archml_ir_load_program_i`. Compile `IR.c`
 with the macro below to activate that loader:
 
 ```sh
-cc -std=c99 '-DARCHON_IR_PROGRAM_FILE="Program.i"' \
+cc -std=c99 '-DARCHML_IR_PROGRAM_FILE="Program.i"' \
   generated/gated/IR.c consumer.c -o consumer
 ```
 
-Without `ARCHON_IR_PROGRAM_FILE`, the loader returns
-`ARCHON_IR_PROGRAM_UNAVAILABLE`. Loading uses the same verifier as programmatic
+Without `ARCHML_IR_PROGRAM_FILE`, the loader returns
+`ARCHML_IR_PROGRAM_UNAVAILABLE`. Loading uses the same verifier as programmatic
 construction.
 
 This representation-specific input is distinct from the canonical Macro ABI
 v1 Program contract. Every generated `Pipeline.h` exposes
-`archon_pipeline_emit_program`, which decodes and verifies the native input and
-writes canonical `ARCHON_PROGRAM_*` records to a caller-selected stream without
+`archml_pipeline_emit_program`, which decodes and verifies the native input and
+writes canonical `ARCHML_PROGRAM_*` records to a caller-selected stream without
 modifying the source `Program.i`.
 
 ## Native runtime profile

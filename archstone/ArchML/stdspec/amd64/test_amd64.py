@@ -3,9 +3,9 @@
 from pathlib import Path
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 HERE = Path(__file__).resolve().parent
@@ -90,7 +90,7 @@ class AMD64SubsetTests(unittest.TestCase):
             "4893",     # Accumulator short form for XCHG, too short
             "664889d8",  # Additional legacy prefix, too long
         ):
-            with self.subTest(data=data), self.assertRaises(ArchonError):
+            with self.subTest(data=data), self.assertRaises(ArchMLError):
                 self.target.decode(bytes.fromhex(data))
 
     def test_rejects_assembly_outside_subset(self):
@@ -98,7 +98,7 @@ class AMD64SubsetTests(unittest.TestCase):
                          "mov eax, ebx", "mov [rax], rbx", "mov rax, 1",
                          "movsxd rax, ebx", "lock xchg rax, rbx", "add rax, rbx",
                          "call rax"):
-            with self.subTest(assembly=assembly), self.assertRaises(ArchonError):
+            with self.subTest(assembly=assembly), self.assertRaises(ArchMLError):
                 self.target.assemble(assembly)
 
     def test_extended_registers_exist_in_state_but_not_in_legacy_operands(self):
@@ -107,9 +107,9 @@ class AMD64SubsetTests(unittest.TestCase):
                           ("NOT", {"dst": 8}), ("BSWAP", {"dst": 15}),
                           ("XCHG", {"lhs": 15, "rhs": 0})):
             with self.subTest(name=name, operands=bad):
-                with self.assertRaisesRegex(ArchonError, r"register class range \[0\.\.7\]"):
+                with self.assertRaisesRegex(ArchMLError, r"register class range \[0\.\.7\]"):
                     self.target.encode(name, bad)
-                with self.assertRaisesRegex(ArchonError, "register class range"):
+                with self.assertRaisesRegex(ArchMLError, "register class range"):
                     self.target.execute_state(name, bad, state)
         self.assertEqual(state.registers, list(range(REGISTER_COUNT)))
 

@@ -1,13 +1,13 @@
 # Generated IR tools
 
-Full `archon-irgen` runs also emit two shell drivers, three Python tools,
+Full `archml-irgen` runs also emit two shell drivers, three Python tools,
 and the source for a Linux runner.
 They are separate from the generated C libraries: generation does not invoke
 an assembler, linker, solver, or parser toolchain.
 
 ```sh
-./tools/archonc stdspec/riscv/rv64im.arch -o rv64im.archdb
-./tools/archon-irgen gated rv64im.archdb --profile native --no-oracle \
+./tools/archmlc stdspec/riscv/rv64im.arch -o rv64im.archdb
+./tools/archml-irgen gated rv64im.archdb --profile native --no-oracle \
     --assembler llvm --linker lld -o generated
 ```
 
@@ -18,7 +18,7 @@ generated/Assembler.sh -o module.o -- module.s
 generated/Linker.sh -o program.elf --entry _start -- startup.o module.o
 ```
 
-Choose the assembler with `--assembler gas|nasm|fasm|llvm|sandstone|archon`.
+Choose the assembler with `--assembler gas|nasm|fasm|llvm|sandstone|archml`.
 The default is GAS. `llvm` uses `llvm-mc`; `--assembler-program` selects a
 specific executable, such as a cross assembler. The assembler must understand
 the source's dialect. The wrapper does not translate GAS to Intel syntax or
@@ -31,10 +31,10 @@ make an unsupported legacy emitter target executable.
 | `nasm` | Select an object or flat format with `--assembler-format`; the AMD64 default is `elf64`. |
 | `fasm` | The assembly source's `format` directive selects the format; the wrapper does not guess. |
 | `sandstone` | `bin` (default) or Sandstone `obj` JSON. Supply `--sandstone-bank PATH`, `--sandstone-archml PATH`, or both. `--sandstone-syntax NAME` selects a syntax in the bank. |
-| `archon` | Flat binary from the selected ArchDB's instruction subset, including prefix-disjoint mixed lengths. It recognizes that database's canonical syntax and file-local labels, not GAS sections, assembler macros, or external references. |
+| `archml` | Flat binary from the selected ArchDB's instruction subset, including prefix-disjoint mixed lengths. It recognizes that database's canonical syntax and file-local labels, not GAS sections, assembler macros, or external references. |
 
-With `--assembler archon`, the portable `Driver.c` defaults to `--dialect
-archon` and emits `Program.archs`. Feed that file to the matching generated
+With `--assembler archml`, the portable `Driver.c` defaults to `--dialect
+archml` and emits `Program.archs`. Feed that file to the matching generated
 launcher:
 
 ```sh
@@ -86,8 +86,8 @@ The former `yld` provider, Yellowstone Lua layouts and Lua link-time
 optimization hooks are no longer supported.
 
 ```sh
-./tools/archonc stdspec/amd64/root.arch -o amd64.archdb
-./tools/archon-irgen anf amd64.archdb --assembler gas --linker objchain \
+./tools/archmlc stdspec/amd64/root.arch -o amd64.archdb
+./tools/archml-irgen anf amd64.archdb --assembler gas --linker objchain \
     --linker-program /path/to/objchain -o generated-objchain
 generated-objchain/Assembler.sh -o startup.o startup.s
 generated-objchain/Linker.sh -o app -- startup.o helpers.o
@@ -177,7 +177,7 @@ own line; an optional `{{title}}` inserts escaped inline text. Without
 ## Translating a source language
 
 ```sh
-./tools/archon-irgen anf rv64im.archdb --no-oracle -o generated-anf
+./tools/archml-irgen anf rv64im.archdb --no-oracle -o generated-anf
 python3 generated-anf/Translate.py --grammar examples/translate/Lang.g \
     --absyn examples/translate/Lang.asdl --out MyProgram.i \
     examples/translate/MySource.lang
@@ -188,7 +188,7 @@ files. It requires Python and Perl but no checkout or generated C compiler
 invocation. It uses Aurocks grammar data and ASDL schema validation, then
 lowers supported typed trees into the real ANF `Program.i` macro format.
 The example declares its semantic mapping as JSON in ASDL comments between
-`-- archon-translate-begin` and `-- archon-translate-end`. If there is no
+`-- archml-translate-begin` and `-- archml-translate-end`. If there is no
 inline mapping, the tool looks for `<grammar stem>.translate.json` beside the
 grammar. `--mapping PATH` explicitly overrides either default.
 
@@ -236,8 +236,8 @@ untrusted, including when consuming it in a terminal.
 ## Integration tests
 
 Run `python3 -m unittest discover -s tests -p 'test_irgen_toolchain_integration.py'`
-from `cornerstone/Archon`. To exercise the locally built downstream tools,
-set `ARCHON_TEST_SANDSTONE_AS` to `sandstone-as`,
-`ARCHON_TEST_SANDSTONE_BANK` to a compiled `riscv64.dsymspec` bank, and
-`ARCHON_OBJCHAIN` to the built `objchain` executable. The RV64 execution test uses Unicorn with RISC-V
+from `cornerstone/ArchML`. To exercise the locally built downstream tools,
+set `ARCHML_TEST_SANDSTONE_AS` to `sandstone-as`,
+`ARCHML_TEST_SANDSTONE_BANK` to a compiled `riscv64.dsymspec` bank, and
+`ARCHML_OBJCHAIN` to the built `objchain` executable. The RV64 execution test uses Unicorn with RISC-V
 support.

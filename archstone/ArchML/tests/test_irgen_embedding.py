@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir
+from archml.compiler import compile_file
+from archml.irgen import generate_ir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,33 +33,33 @@ IR_PROGRAM_END();
 """
 
 _ORACLE_DECLARATIONS = """\
-    ArchonOracleOptions oracle;
-    char long_socket[ARCHON_ORACLE_MAX_SOCKET_PATH + 2u];
+    ArchMLOracleOptions oracle;
+    char long_socket[ARCHML_ORACLE_MAX_SOCKET_PATH + 2u];
 """
 
 _ORACLE_INITIALIZE = """\
-    archon_oracle_options_init(&oracle);
+    archml_oracle_options_init(&oracle);
     options.oracle = &oracle;
 """
 
 _ORACLE_INVALID_TEST = """\
-    archon_embed_options_init(&options);
-    archon_oracle_options_init(&oracle);
+    archml_embed_options_init(&options);
+    archml_oracle_options_init(&oracle);
     memset(long_socket, 's', sizeof long_socket - 1u);
     long_socket[sizeof long_socket - 1u] = '\\0';
     oracle.socket_path = long_socket;
     options.oracle = &oracle;
-    options.stop_after = ARCHON_EMBED_STAGE_REWRITE;
-    if (archon_embed_run(&options, &result) !=
-            ARCHON_EMBED_STATUS_PIPELINE_ERROR ||
+    options.stop_after = ARCHML_EMBED_STAGE_REWRITE;
+    if (archml_embed_run(&options, &result) !=
+            ARCHML_EMBED_STATUS_PIPELINE_ERROR ||
             !result.stage_valid ||
-            result.stage != ARCHON_EMBED_STAGE_REWRITE ||
+            result.stage != ARCHML_EMBED_STAGE_REWRITE ||
             strstr(result.diagnostic, "socket path") == NULL ||
             !bounded(&result))
         return 17;
 """
 
-CLIENT = r"""#include "ArchonEmbed.h"
+CLIENT = r"""#include "ArchMLEmbed.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -87,32 +87,32 @@ static int contains(const char *path, const char *text) {
     return found;
 }
 
-static int bounded(const ArchonEmbedResult *result) {
+static int bounded(const ArchMLEmbedResult *result) {
     return result != NULL &&
-        result->diagnostic[ARCHON_EMBED_MAX_DIAGNOSTIC_BYTES] == '\0' &&
-        strlen(result->diagnostic) <= ARCHON_EMBED_MAX_DIAGNOSTIC_BYTES;
+        result->diagnostic[ARCHML_EMBED_MAX_DIAGNOSTIC_BYTES] == '\0' &&
+        strlen(result->diagnostic) <= ARCHML_EMBED_MAX_DIAGNOSTIC_BYTES;
 }
 
 int main(void) {
-    ArchonEmbedOptions options;
-    ArchonEmbedResult result;
+    ArchMLEmbedOptions options;
+    ArchMLEmbedResult result;
     char long_output[2048];
 @ORACLE_DECLARATIONS@
 
-    archon_embed_options_init(&options);
-    if (options.stop_after != ARCHON_EMBED_STAGE_EMIT ||
-            options.rewrite != ARCHON_EMBED_REWRITE_CONVENTIONAL ||
-            options.dialect != ARCHON_EMBED_DIALECT_GAS ||
-            options.artifact_policy != ARCHON_EMBED_ARTIFACTS_DISCARD)
+    archml_embed_options_init(&options);
+    if (options.stop_after != ARCHML_EMBED_STAGE_EMIT ||
+            options.rewrite != ARCHML_EMBED_REWRITE_CONVENTIONAL ||
+            options.dialect != ARCHML_EMBED_DIALECT_GAS ||
+            options.artifact_policy != ARCHML_EMBED_ARTIFACTS_DISCARD)
         return 1;
 @ORACLE_INITIALIZE@
-    options.stop_after = ARCHON_EMBED_STAGE_SCHEDULE;
-    options.rewrite = ARCHON_EMBED_REWRITE_EGRAPH;
-    options.artifact_policy = ARCHON_EMBED_ARTIFACTS_RETAIN;
-    if (archon_embed_run(&options, &result) != ARCHON_EMBED_STATUS_OK ||
-            result.pipeline_status != ARCHON_PIPELINE_STATUS_OK ||
+    options.stop_after = ARCHML_EMBED_STAGE_SCHEDULE;
+    options.rewrite = ARCHML_EMBED_REWRITE_EGRAPH;
+    options.artifact_policy = ARCHML_EMBED_ARTIFACTS_RETAIN;
+    if (archml_embed_run(&options, &result) != ARCHML_EMBED_STATUS_OK ||
+            result.pipeline_status != ARCHML_PIPELINE_STATUS_OK ||
             !result.stage_valid ||
-            result.stage != ARCHON_EMBED_STAGE_SCHEDULE ||
+            result.stage != ARCHML_EMBED_STAGE_SCHEDULE ||
             result.output_emitted ||
             !result.artifacts_retained ||
             !exists("Rewritten.i") || !exists("MIR.i") ||
@@ -121,45 +121,45 @@ int main(void) {
             !bounded(&result))
         return 2;
 
-    if (archon_embed_cleanup_intermediates(&result) !=
-            ARCHON_EMBED_STATUS_OK ||
+    if (archml_embed_cleanup_intermediates(&result) !=
+            ARCHML_EMBED_STATUS_OK ||
             exists("Rewritten.i") || exists("MIR.i") ||
             !bounded(&result))
         return 3;
 
-    archon_embed_options_init(&options);
+    archml_embed_options_init(&options);
 @ORACLE_INITIALIZE@
-    options.rewrite = ARCHON_EMBED_REWRITE_EGRAPH;
-    options.dialect = ARCHON_EMBED_DIALECT_SANDSTONE;
+    options.rewrite = ARCHML_EMBED_REWRITE_EGRAPH;
+    options.dialect = ARCHML_EMBED_DIALECT_SANDSTONE;
     options.output_path = "embedded.asm";
-    if (archon_embed_run(&options, &result) != ARCHON_EMBED_STATUS_OK ||
+    if (archml_embed_run(&options, &result) != ARCHML_EMBED_STATUS_OK ||
             !result.output_emitted || result.artifacts_retained ||
             !exists("embedded.asm") || exists("Regallocated.i") ||
             !contains("embedded.asm", "local targets = lsandas.symas.targets") ||
             result.diagnostic[0] != '\0' || !bounded(&result))
         return 4;
 
-    archon_embed_options_init(&options);
-    options.stop_after = (ArchonEmbedStage)99;
-    if (archon_embed_run(&options, &result) !=
-            ARCHON_EMBED_STATUS_INVALID_ARGUMENT ||
+    archml_embed_options_init(&options);
+    options.stop_after = (ArchMLEmbedStage)99;
+    if (archml_embed_run(&options, &result) !=
+            ARCHML_EMBED_STATUS_INVALID_ARGUMENT ||
             result.pipeline_status !=
-                ARCHON_PIPELINE_STATUS_INVALID_ARGUMENT ||
+                ARCHML_PIPELINE_STATUS_INVALID_ARGUMENT ||
             result.stage_valid ||
             strstr(result.diagnostic, "stopping stage") == NULL ||
             !bounded(&result))
         return 5;
 
-    archon_embed_options_init(&options);
+    archml_embed_options_init(&options);
 @ORACLE_INITIALIZE@
     memset(long_output, 'x', sizeof long_output - 1u);
     long_output[sizeof long_output - 1u] = '\0';
     options.output_path = long_output;
-    if (archon_embed_run(&options, &result) !=
-            ARCHON_EMBED_STATUS_PIPELINE_ERROR ||
-            result.pipeline_status != ARCHON_PIPELINE_STATUS_STAGE_FAILED ||
+    if (archml_embed_run(&options, &result) !=
+            ARCHML_EMBED_STATUS_PIPELINE_ERROR ||
+            result.pipeline_status != ARCHML_PIPELINE_STATUS_STAGE_FAILED ||
             !result.stage_valid ||
-            result.stage != ARCHON_EMBED_STAGE_EMIT ||
+            result.stage != ARCHML_EMBED_STAGE_EMIT ||
             result.emitter_status != EMITTER_STATUS_IO_ERROR ||
             result.output_emitted || !bounded(&result))
         return 6;
@@ -214,28 +214,28 @@ class GeneratedEmbeddingTests(unittest.TestCase):
         enabled = generate_ir(
             "anf", [self.database], options={"oracle": True}
         )
-        self.assertTrue({"ArchonEmbed.h", "ArchonEmbed.c"} <= disabled.keys())
+        self.assertTrue({"ArchMLEmbed.h", "ArchMLEmbed.c"} <= disabled.keys())
         self.assertNotIn("Oracle.c", disabled)
         self.assertNotIn("Oracle.h", disabled)
         for name, text in disabled.items():
             self.assertNotIn("@ORACLE_", text, name)
             self.assertNotIn('"Oracle.h"', text, name)
-            self.assertNotIn("ArchonOracle", text, name)
-            self.assertNotIn("archon_oracle_", text, name)
-        self.assertNotIn("ArchonOracle", disabled["Emitter.h"])
-        self.assertNotIn("ArchonOracle", disabled["ArchonEmbed.h"])
+            self.assertNotIn("ArchMLOracle", text, name)
+            self.assertNotIn("archml_oracle_", text, name)
+        self.assertNotIn("ArchMLOracle", disabled["Emitter.h"])
+        self.assertNotIn("ArchMLOracle", disabled["ArchMLEmbed.h"])
 
         self.assertIn('#include "Oracle.h"', enabled["Emitter.h"])
         self.assertIn(
-            "const ArchonOracleOptions *oracle;", enabled["Emitter.h"]
+            "const ArchMLOracleOptions *oracle;", enabled["Emitter.h"]
         )
         self.assertIn(
-            "const ArchonOracleOptions *oracle;", enabled["ArchonEmbed.h"]
+            "const ArchMLOracleOptions *oracle;", enabled["ArchMLEmbed.h"]
         )
         self.assertNotIn("@ORACLE_OPTION_FIELD@", enabled["Emitter.h"])
-        self.assertNotIn("getenv(", enabled["ArchonEmbed.c"])
+        self.assertNotIn("getenv(", enabled["ArchMLEmbed.c"])
         self.assertNotIn("getenv(", enabled["Emitter.c"])
-        self.assertNotIn("Driver", enabled["ArchonEmbed.c"])
+        self.assertNotIn("Driver", enabled["ArchMLEmbed.c"])
 
     def test_c11_embedding_client_runs_without_driver_for_both_variants(self):
         for oracle_enabled in (False, True):
@@ -247,9 +247,9 @@ class GeneratedEmbeddingTests(unittest.TestCase):
             with tempfile.TemporaryDirectory(
                 dir=TMP_ROOT,
                 prefix=(
-                    "archon-embed-oracle-"
+                    "archml-embed-oracle-"
                     if oracle_enabled
-                    else "archon-embed-no-oracle-"
+                    else "archml-embed-no-oracle-"
                 ),
             ) as raw:
                 directory = Path(raw)
@@ -275,7 +275,7 @@ class GeneratedEmbeddingTests(unittest.TestCase):
                         "ISched.c",
                         "Regalloc.c",
                         "Emitter.c",
-                        "ArchonEmbed.c",
+                        "ArchMLEmbed.c",
                         "embed-client.c",
                     )
                 )
@@ -292,9 +292,9 @@ class GeneratedEmbeddingTests(unittest.TestCase):
                                 "-Wall",
                                 "-Wextra",
                                 "-Werror",
-                                '-DARCHON_IR_PROGRAM_FILE="Program.i"',
-                                "-DARCHON_ISEL_NO_MAIN",
-                                "-DARCHON_REGALLOC_NO_MAIN",
+                                '-DARCHML_IR_PROGRAM_FILE="Program.i"',
+                                "-DARCHML_ISEL_NO_MAIN",
+                                "-DARCHML_REGALLOC_NO_MAIN",
                                 "-I.",
                                 *sources,
                                 "-o",
@@ -308,7 +308,7 @@ class GeneratedEmbeddingTests(unittest.TestCase):
                         environment = os.environ.copy()
                         # A hostile convenience variable must not configure the
                         # embedding API; only options.oracle may do so.
-                        environment["ARCHON_ORACLE_SOCKET"] = str(
+                        environment["ARCHML_ORACLE_SOCKET"] = str(
                             directory / "must-not-be-used.sock"
                         )
                         completed = subprocess.run(

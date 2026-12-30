@@ -5,10 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError, Location
-from archon.frontend import parse
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError, Location
+from archml.frontend import parse
+from archml.runtime import Target
 
 
 _BASE = """
@@ -135,7 +135,7 @@ class TemplateTests(unittest.TestCase):
             (0, "sint width must be between 1 and 4096"),
             (4, "does not match the width and signedness"),
         ):
-            with self.subTest(width=width), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(width=width), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(_IMMEDIATE + f'def SET = Set<"set", 5, {width}>;')
 
     def test_template_syntax_is_bounded(self):
@@ -154,7 +154,7 @@ class TemplateTests(unittest.TestCase):
             ("def X = T<T<>>;", "expected a template argument"),
             ("def X = T<0b" + "0" * 4097 + ">;", "exceeds 4096 digits"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 parse("module M {" + source + "}", "test.arch")
 
     def test_rejects_unknown_wrong_arity_and_argument_types_at_use_site(self):
@@ -169,7 +169,7 @@ class TemplateTests(unittest.TestCase):
             ('def ADD = Binary<"add{rd}", 0x33>;', "cannot contain braces"),
             (r'def ADD = Binary<"add\n", 0x33>;', "must be printable"),
         ):
-            with self.subTest(source=source), self.assertRaisesRegex(ArchonError, message) as caught:
+            with self.subTest(source=source), self.assertRaisesRegex(ArchMLError, message) as caught:
                 self.compile(_BINARY + "\n" + source)
             loc = caught.exception.location
             self.assertEqual(loc.filename, str(self.directory / "root.arch"))
@@ -180,7 +180,7 @@ class TemplateTests(unittest.TestCase):
             ("-1", "must be a natural number"),
             ("0x1" + "0" * 1024, "exceeds the 4096-bit integer limit"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(_IMMEDIATE + f'def SET = Set<"set", {arg}, 3>;')
 
     def test_rejects_invalid_template_parameter_uses_even_without_instances(self):
@@ -192,9 +192,9 @@ class TemplateTests(unittest.TestCase):
             ("{Name}", "{{Name}}", "invalid assembly placeholder"),
             ("out rd: GPR", "out Name: GPR", "conflicts with a template parameter"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(_BINARY.replace(original, replacement))
-        with self.assertRaisesRegex(ArchonError, "must have type 'nat'"):
+        with self.assertRaisesRegex(ArchMLError, "must have type 'nat'"):
             self.compile(_IMMEDIATE.replace("sint<Width>", "sint<Opcode>")
                          .replace("Opcode: nat", "Opcode: bits<3>"))
 
@@ -207,30 +207,30 @@ class TemplateTests(unittest.TestCase):
              "overlapping encodings for instructions 'ADD' and 'OTHER'"),
             (_ADD + 'def OTHER = Binary<"add", 0x34>;', "duplicate assembly mnemonic 'add'"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(_BINARY + declarations)
         # encode_register's argument is not substituted; validation still runs with Base disabled.
-        with self.assertRaisesRegex(ArchonError, "unknown operand 'Opcode'"):
+        with self.assertRaisesRegex(ArchMLError, "unknown operand 'Opcode'"):
             self.compile(_BINARY.replace("encode_register(rd)", "encode_register(Opcode)") + _ADD,
                          features=[])
 
     def test_imported_body_errors_report_body_and_instantiation_sites(self):
         path = self.write("ops.arch", "module Ops {" + _BINARY.replace("bits<7>", "bits<8>") + "}")
         with self.assertRaisesRegex(
-            ArchonError, r"constant 128 does not fit encoding field 'opcode'.*instantiating 'ADD' at .*root\.arch",
+            ArchMLError, r"constant 128 does not fit encoding field 'opcode'.*instantiating 'ADD' at .*root\.arch",
         ) as caught:
             self.compile('import ops; def ADD = Binary<"add", 128>;', features=[])
         self.assertEqual(caught.exception.location.filename, str(path))
 
     def test_caps_expansion_count_and_interpolation_size(self):
         defs = "\n".join(f'def I{i:04d} = Binary<"add", 1>;' for i in range(4097))
-        with self.assertRaisesRegex(ArchonError, "at most 4096 template definitions"):
+        with self.assertRaisesRegex(ArchMLError, "at most 4096 template definitions"):
             self.compile(_BINARY + defs)
         text = "x" * 16385
-        with self.assertRaisesRegex(ArchonError, "exceeds 16384 characters"):
+        with self.assertRaisesRegex(ArchMLError, "exceeds 16384 characters"):
             self.compile(_BINARY + f'def ADD = Binary<"{text}", 1>;')
         text = "x" * 9000
-        with self.assertRaisesRegex(ArchonError, "expanded assembly exceeds 16384 characters"):
+        with self.assertRaisesRegex(ArchMLError, "expanded assembly exceeds 16384 characters"):
             self.compile(_BINARY.replace("{Name}", "{Name}{Name}") +
                          f'def ADD = Binary<"{text}", 1>;')
 

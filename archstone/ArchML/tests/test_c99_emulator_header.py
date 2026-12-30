@@ -8,10 +8,10 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.c99_emulator import generate_emulator, generate_emulator_header
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError, Location
-from archon.semantics import compile_semantics
+from archml.c99_emulator import generate_emulator, generate_emulator_header
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError, Location
+from archml.semantics import compile_semantics
 
 
 TOY8 = Path(__file__).resolve().parents[1] / "examples" / "toy8.arch"
@@ -83,7 +83,7 @@ int main(void) {
         inst = next(inst for inst in db["instructions"] if inst["name"] == "MOVI")
         inst["semantics"]["effects"]["writes"] = []
         for generate in (generate_emulator, generate_emulator_header):
-            with self.subTest(generate=generate), self.assertRaisesRegex(ArchonError, "effects do not match"):
+            with self.subTest(generate=generate), self.assertRaisesRegex(ArchMLError, "effects do not match"):
                 generate(db)
 
         inst["semantics"] = compile_semantics(
@@ -94,7 +94,7 @@ int main(void) {
             {},
         )
         for generate in (generate_emulator, generate_emulator_header):
-            with self.subTest(generate=generate), self.assertRaisesRegex(ArchonError, "up to 64 bits"):
+            with self.subTest(generate=generate), self.assertRaisesRegex(ArchMLError, "up to 64 bits"):
                 generate(db)
 
     def test_rejects_state_values_wider_than_the_c_abi(self):
@@ -118,7 +118,7 @@ int main(void) {
             db["state"][category].append(row)
             for generate in (generate_emulator, generate_emulator_header):
                 with self.subTest(category=category, generate=generate), self.assertRaisesRegex(
-                    ArchonError, message,
+                    ArchMLError, message,
                 ):
                     generate(db)
 
@@ -140,7 +140,7 @@ architecture Wide {
             db = compile_file(source)
         for generate in (generate_emulator, generate_emulator_header):
             with self.subTest(generate=generate), self.assertRaisesRegex(
-                ArchonError, "semantic widths of up to 64 bits in 'NOP'",
+                ArchMLError, "semantic widths of up to 64 bits in 'NOP'",
             ):
                 generate(db)
 

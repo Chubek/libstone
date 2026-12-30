@@ -40,13 +40,13 @@ conversion, and comparison behavior likewise exceeds current straight-line
 ArchSem. Those instructions remain explicitly encoding-only rather than
 executing against unchecked tags.
 
-From `cornerstone/Archon`:
+From `cornerstone/ArchML`:
 
 ```sh
-python3 -m archon check stdspec/jvm/root.arch
-python3 -m archon compile stdspec/jvm/root.arch -o jvm.archdb
-python3 -m archon asm jvm.archdb iconst_m1  # 02
-python3 -m archon dis jvm.archdb 60        # iadd
+python3 -m archml check stdspec/jvm/root.arch
+python3 -m archml compile stdspec/jvm/root.arch -o jvm.archdb
+python3 -m archml asm jvm.archdb iconst_m1  # 02
+python3 -m archml dis jvm.archdb 60        # iadd
 python3 -m unittest discover -s stdspec/jvm -v
 ```
 
@@ -80,7 +80,7 @@ All 81 also assembled and disassembled with Jawa 2.2.0, consuming exactly
 one byte and reporting no explicit operands.
 
 This is a raw opcode codec with limited constant execution, not a JVM
-interpreter or verifier. The Archon address width is metadata only; it does
+interpreter or verifier. The ArchML address width is metadata only; it does
 not describe a JVM reference size. The modeled stacks do not implement
 class-file `max_stack` accounting, local variables, or return-address values.
 

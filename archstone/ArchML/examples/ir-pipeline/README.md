@@ -1,31 +1,31 @@
 # Generated IR pipeline example
 
-This directory is a strict-C99 integration fixture for `tools/archon-irgen`.
+This directory is a strict-C99 integration fixture for `tools/archml-irgen`.
 It uses the bundled RV32I ArchDB and keeps every interchange file versioned and
 human-readable.
 
 From any working directory:
 
 ```sh
-/path/to/Archon/examples/ir-pipeline/build.py demo
+/path/to/ArchML/examples/ir-pipeline/build.py demo
 ```
 
 The script:
 
 1. compiles `stdspec/riscv/rv32i.arch`;
-2. invokes `tools/archon-irgen anf ...`;
+2. invokes `tools/archml-irgen anf ...`;
 3. compiles every generated `.c` file with
    `-std=c99 -pedantic-errors -Wall -Wextra -Werror`;
 4. links the generated Oracle IPC runtime (it remains inactive when no Oracle
    socket is configured);
 5. checks the standalone scheduler, selector, and allocator contracts;
-6. links and runs `embed_client.c` through `ArchonEmbed.h` without `Driver.c`;
+6. links and runs `embed_client.c` through `ArchMLEmbed.h` without `Driver.c`;
 7. links and runs the generated ANF CLI driver through register allocation;
 8. checks exact RV32I GAS and Sandstone assembly.
 
 `embed_client.c` initializes every option explicitly, supplies an inactive
-`ArchonOracleOptions`, selects e-graph rewriting and GAS output, and receives a
-fixed-capacity `ArchonEmbedResult`. It does not inspect arguments or the
+`ArchMLOracleOptions`, selects e-graph rewriting and GAS output, and receives a
+fixed-capacity `ArchMLEmbedResult`. It does not inspect arguments or the
 environment.
 
 Other useful commands are:

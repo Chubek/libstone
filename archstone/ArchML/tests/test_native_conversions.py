@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 from test_irgen_native import EXAMPLE, RV64IM, RV_FLAGS, TMP_ROOT, run, unicorn_exit_status
 
@@ -28,7 +28,7 @@ def conversion(name, op, width, src_type="i64", dst_type="i64"):
 
 
 def module(functions):
-    return (f"archon-mir 1\nmodule {len(functions)} 0 0\n"
+    return (f"archml-mir 1\nmodule {len(functions)} 0 0\n"
             + "".join(functions) + "end\n").encode("ascii")
 
 
@@ -40,7 +40,7 @@ class NativeConversionsTests(unittest.TestCase):
         if not cc or not cmake:
             raise unittest.SkipTest("a host C compiler and CMake are required")
         tmp = tempfile.TemporaryDirectory(
-            prefix="archon-conversions-", dir=TMP_ROOT if TMP_ROOT.is_dir() else None,
+            prefix="archml-conversions-", dir=TMP_ROOT if TMP_ROOT.is_dir() else None,
         )
         cls.addClassCleanup(tmp.cleanup)
         cls.work = Path(tmp.name)
@@ -52,8 +52,8 @@ class NativeConversionsTests(unittest.TestCase):
         build = cls.work / "build"
         run(cmake, "-S", generated, "-B", build, f"-DCMAKE_C_COMPILER={cc}",
             "-DCMAKE_C_FLAGS=-Wall -Wextra -Werror -pedantic", cwd=cls.work)
-        run(cmake, "--build", build, "--target", "archon-backend", cwd=cls.work)
-        cls.driver = build / "archon-backend"
+        run(cmake, "--build", build, "--target", "archml-backend", cwd=cls.work)
+        cls.driver = build / "archml-backend"
 
     def compile(self, functions):
         return subprocess.run(
@@ -117,7 +117,7 @@ class NativeConversionsTests(unittest.TestCase):
         run(lld, "-m", "elf64lriscv", "-static", "-e", "_start",
             "start.o", "conversions.o", "check.o", "-o", program, cwd=self.work)
 
-        qemu = (os.environ.get("ARCHON_QEMU_RISCV64") or shutil.which("qemu-riscv64")
+        qemu = (os.environ.get("ARCHML_QEMU_RISCV64") or shutil.which("qemu-riscv64")
                 or shutil.which("qemu-riscv64-static"))
         if qemu:
             result = subprocess.run(

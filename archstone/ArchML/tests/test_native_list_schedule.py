@@ -9,14 +9,14 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NATIVE = ROOT / "archon" / "irgen" / "native"
+NATIVE = ROOT / "archml" / "irgen" / "native"
 PROGRAM = """\
-archon-mir 1
+archml-mir 1
 module 1 1 0
 function schedule_probe i64 2 10 1 0
 types ptr i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -43,7 +43,7 @@ class NativeListScheduleTests(unittest.TestCase):
         cmake = shutil.which("cmake")
         if not cmake or not cc or not shutil.which(cc[0]):
             self.skipTest("CMake and a host C99 compiler are required")
-        with tempfile.TemporaryDirectory(prefix="archon-schedule-driver-") as directory:
+        with tempfile.TemporaryDirectory(prefix="archml-schedule-driver-") as directory:
             root = Path(directory)
             generated = write_generated_directory(
                 generate_ir(
@@ -55,7 +55,7 @@ class NativeListScheduleTests(unittest.TestCase):
             build = root / "build"
             for args in (("-S", generated, "-B", build, f"-DCMAKE_C_COMPILER={';'.join(cc)}",
                           "-DCMAKE_C_FLAGS=-Wall -Wextra -Werror -pedantic"),
-                         ("--build", build, "--target", "archon-backend")):
+                         ("--build", build, "--target", "archml-backend")):
                 built = subprocess.run(
                     [cmake, *args], capture_output=True, text=True, cwd=root, timeout=60,
                 )
@@ -63,7 +63,7 @@ class NativeListScheduleTests(unittest.TestCase):
 
             def assembly(*flags):
                 result = subprocess.run(
-                    [build / "archon-backend", "--input", "-", *flags],
+                    [build / "archml-backend", "--input", "-", *flags],
                     input=PROGRAM, capture_output=True, text=True, cwd=root, timeout=10,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -89,7 +89,7 @@ class NativeListScheduleTests(unittest.TestCase):
             self.assertEqual(operations(scheduled),
                              ["sub", "xor", "mul", "sd", "call", "ld", "slt", "or", "sub"])
             invalid = subprocess.run(
-                [build / "archon-backend", "--input", "-", "--schedule-pure"],
+                [build / "archml-backend", "--input", "-", "--schedule-pure"],
                 input=PROGRAM.replace("sub 3 1 1", "sub 3 4 1"),
                 capture_output=True, text=True, cwd=root, timeout=10,
             )
@@ -100,7 +100,7 @@ class NativeListScheduleTests(unittest.TestCase):
         cc = shlex.split(os.environ.get("CC", "cc"))
         if not cc or not shutil.which(cc[0]):
             self.skipTest("C99 compiler unavailable")
-        with tempfile.TemporaryDirectory(prefix="archon-list-schedule-") as directory:
+        with tempfile.TemporaryDirectory(prefix="archml-list-schedule-") as directory:
             root = Path(directory)
             source = root / "test.c"
             source.write_text(SOURCE, encoding="ascii")
@@ -122,11 +122,11 @@ SOURCE = r"""
 #include <stdlib.h>
 #include <string.h>
 
-#define N ARCHON_MIR_NONE
-#define I ARCHON_MIR_I64
-#define P ARCHON_MIR_PTR
+#define N ARCHML_MIR_NONE
+#define I ARCHML_MIR_I64
+#define P ARCHML_MIR_PTR
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
-#define INS(op, dst, a, b, imm) { ARCHON_MIR_##op, dst, a, b, imm, NULL, NULL, 0 }
+#define INS(op, dst, a, b, imm) { ARCHML_MIR_##op, dst, a, b, imm, NULL, NULL, 0 }
 
 /* Real SSA, legality and schedule verification without target emission. */
 const ANABI an_abi = { .stack_align = 16 };
@@ -136,9 +136,9 @@ int an_symbol(const char *name)
     return name && *name;
 }
 
-int an_error(ANContext *ctx, ArchonBackendStatus status, const char *message)
+int an_error(ANContext *ctx, ArchMLBackendStatus status, const char *message)
 {
-    if (ctx->diag->status == ARCHON_BACKEND_OK) {
+    if (ctx->diag->status == ARCHML_BACKEND_OK) {
         ctx->diag->status = status;
         ctx->diag->instruction = ctx->instruction;
         strcpy(ctx->diag->message, message);
@@ -148,27 +148,27 @@ int an_error(ANContext *ctx, ArchonBackendStatus status, const char *message)
 
 int an_continue(ANContext *ctx)
 {
-    if (ctx->diag->status != ARCHON_BACKEND_OK)
+    if (ctx->diag->status != ARCHML_BACKEND_OK)
         return 0;
     if (ctx->options && ctx->options->cancelled &&
         ctx->options->cancelled(ctx->options->user))
-        return an_error(ctx, ARCHON_BACKEND_CANCELLED, "cancelled");
+        return an_error(ctx, ARCHML_BACKEND_CANCELLED, "cancelled");
     return 1;
 }
 
-static void same_inst(const ArchonMIRInst *a, const ArchonMIRInst *b)
+static void same_inst(const ArchMLMIRInst *a, const ArchMLMIRInst *b)
 {
     assert(a->op == b->op && a->dst == b->dst && a->a == b->a && a->b == b->b);
     assert(a->imm == b->imm && a->symbol == b->symbol &&
            a->args == b->args && a->arg_count == b->arg_count);
 }
 
-static void reject(ANContext *ctx, const ArchonMIRBlock *block,
+static void reject(ANContext *ctx, const ArchMLMIRBlock *block,
     const size_t *order, size_t count, const char *message)
 {
-    ctx->diag->status = ARCHON_BACKEND_OK;
+    ctx->diag->status = ARCHML_BACKEND_OK;
     assert(!an_verify_schedule(ctx, block, order, count));
-    assert(ctx->diag->status == ARCHON_BACKEND_INTERNAL);
+    assert(ctx->diag->status == ARCHML_BACKEND_INTERNAL);
     assert(strstr(ctx->diag->message, message));
 }
 
@@ -185,37 +185,37 @@ static int count_poll(void *data)
     return 0;
 }
 
-static int advise(const void *user, size_t fn, size_t block, ArchonValue dst)
+static int advise(const void *user, size_t fn, size_t block, ArchMLValue dst)
 {
     assert(fn == 7 && block == 11);
     /* Test the legacy nonzero contract, including negative and large values. */
     return dst == 2 ? *(const int *)user : 0;
 }
 
-static int contains(const void *user, ArchonBackendFactKind kind,
+static int contains(const void *user, ArchMLBackendFactKind kind,
                     size_t fn, size_t block, uint32_t dst)
 {
-    assert(kind == ARCHON_BACKEND_FACT_OBSERVABLE_INPUT);
+    assert(kind == ARCHML_BACKEND_FACT_OBSERVABLE_INPUT);
     return advise(user, fn, block, dst);
 }
 
 static void preferences(void)
 {
-    const ArchonMIRInst insts[] = {
+    const ArchMLMIRInst insts[] = {
         INS(CONST, 0, N, N, 17),
         INS(CONST, 1, N, N, 23),
         INS(COPY, 2, 1, N, 0),
         INS(STORE, N, 4, 0, 0),
         INS(COPY, 3, 0, N, 0)
     };
-    const ArchonMIRBlock block = { .insts = insts, .inst_count = COUNT(insts) };
-    ArchonMIRInst out[COUNT(insts)];
+    const ArchMLMIRBlock block = { .insts = insts, .inst_count = COUNT(insts) };
+    ArchMLMIRInst out[COUNT(insts)];
     const size_t expected[] = { 1, 0, 2, 3, 4 }, hit[] = { 1, 2, 0, 3, 4 };
-    ArchonBackendDiagnostic diag = {0};
+    ArchMLBackendDiagnostic diag = {0};
     ANContext ctx = { .diag = &diag, .function = 7, .block = 11 };
     int reply = 0;
-    const ArchonBackendFactHints facts = { .contains = contains, .user = &reply };
-    const ArchonBackendScheduleHints legacy = { .prefer = advise, .user = &reply };
+    const ArchMLBackendFactHints facts = { .contains = contains, .user = &reply };
+    const ArchMLBackendScheduleHints legacy = { .prefer = advise, .user = &reply };
     size_t i;
 
     ctx.facts = &facts;
@@ -236,11 +236,11 @@ static void preferences(void)
 
 static void regions(void)
 {
-    const ArchonMIRType types[] = { P, I, I, I, I, I, I, I, I, I,
+    const ArchMLMIRType types[] = { P, I, I, I, I, I, I, I, I, I,
                                    I, I, I, I, I, I, I, I, I };
-    const ArchonMIRType formal[] = { I, I };
-    const ArchonValue args[] = { 2, 9 };
-    const ArchonMIRInst insts[] = {
+    const ArchMLMIRType formal[] = { I, I };
+    const ArchMLValue args[] = { 2, 9 };
+    const ArchMLMIRInst insts[] = {
         INS(CONST, 2, N, N, 42),
         INS(CONST, 3, N, N, 7),
         INS(COPY, 4, 3, N, 0),
@@ -250,7 +250,7 @@ static void regions(void)
         INS(XOR, 7, 1, 1, 0),
         INS(DIV_U, 8, 6, 1, 0),
         INS(REM_U, 9, 8, 1, 0),
-        { ARCHON_MIR_CALL, 10, N, N, 0, "observe", args, COUNT(args) },
+        { ARCHML_MIR_CALL, 10, N, N, 0, "observe", args, COUNT(args) },
         INS(OR, 11, 10, 1, 0),
         INS(SHL, 12, 10, 1, 0),
         INS(ULT, 13, 12, 5, 0),
@@ -260,24 +260,24 @@ static void regions(void)
         INS(AND, 17, 16, 2, 0),
         INS(EQ, 18, 17, 1, 0),
     };
-    const ArchonMIRBlock block = {
+    const ArchMLMIRBlock block = {
         .insts = insts, .inst_count = COUNT(insts),
-        .term = { .kind = ARCHON_MIR_TRAP, .value = N }
+        .term = { .kind = ARCHML_MIR_TRAP, .value = N }
     };
-    const ArchonMIRImport observe = { "observe", I, formal, COUNT(formal) };
-    ArchonMIRFunction fn = {
-        "regions", ARCHON_MIR_VOID, types, COUNT(types), 2, &block, 1, NULL, 0
+    const ArchMLMIRImport observe = { "observe", I, formal, COUNT(formal) };
+    ArchMLMIRFunction fn = {
+        "regions", ARCHML_MIR_VOID, types, COUNT(types), 2, &block, 1, NULL, 0
     };
-    const ArchonMIRModule module = {
-        ARCHON_MIR_SCHEMA_VERSION, &fn, 1, &observe, 1, NULL, 0
+    const ArchMLMIRModule module = {
+        ARCHML_MIR_SCHEMA_VERSION, &fn, 1, &observe, 1, NULL, 0
     };
     const size_t expected[] = { 1, 2, 0, 3, 4, 5, 7, 6, 8, 9, 11, 10, 12,
                                 13, 15, 16, 14, 17 };
     size_t bad[COUNT(insts)], i, polls = 0;
-    ArchonMIRInst scheduled[COUNT(insts)], repeat[COUNT(insts)];
-    ArchonMIRBlock reordered = block;
-    ArchonBackendDiagnostic diag = {0};
-    ArchonBackendOptions opts = { .cancelled = count_poll, .user = &polls };
+    ArchMLMIRInst scheduled[COUNT(insts)], repeat[COUNT(insts)];
+    ArchMLMIRBlock reordered = block;
+    ArchMLBackendDiagnostic diag = {0};
+    ArchMLBackendOptions opts = { .cancelled = count_poll, .user = &polls };
     ANContext ctx = { .diag = &diag };
     assert(an_verify(&ctx, &module));
     ctx.options = &opts;
@@ -299,7 +299,7 @@ static void regions(void)
     reordered.insts = scheduled;
     fn.blocks = &reordered;
     assert(an_verify(&ctx, &module));
-    assert(reordered.term.kind == ARCHON_MIR_TRAP);
+    assert(reordered.term.kind == ARCHML_MIR_TRAP);
 
     reject(&ctx, &block, expected, COUNT(expected) - 1, "length");
     reject(&ctx, &block, NULL, COUNT(expected), "length");
@@ -333,32 +333,32 @@ static void regions(void)
     reject(&ctx, &block, bad, COUNT(bad), "boundary");
 
     /* Cancel even at the last checkpoint before publication. */
-    diag.status = ARCHON_BACKEND_OK;
+    diag.status = ARCHML_BACKEND_OK;
     opts.cancelled = cancel_on;
     ctx.options = &opts;
     memcpy(repeat, insts, sizeof(repeat));
     assert(!an_schedule_block(&ctx, &block, repeat));
-    assert(diag.status == ARCHON_BACKEND_CANCELLED && !polls);
+    assert(diag.status == ARCHML_BACKEND_CANCELLED && !polls);
     for (i = 0; i < COUNT(insts); ++i)
         same_inst(&repeat[i], &insts[i]);
 }
 
 static void at_limit(void)
 {
-    ArchonMIRInst *insts = malloc(AN_MAX_INSTS * sizeof(*insts));
-    ArchonMIRInst *out = malloc(AN_MAX_INSTS * sizeof(*out));
-    ArchonMIRType *types = malloc(AN_MAX_VALUE * sizeof(*types));
-    ArchonMIRBlock block = {
+    ArchMLMIRInst *insts = malloc(AN_MAX_INSTS * sizeof(*insts));
+    ArchMLMIRInst *out = malloc(AN_MAX_INSTS * sizeof(*out));
+    ArchMLMIRType *types = malloc(AN_MAX_VALUE * sizeof(*types));
+    ArchMLMIRBlock block = {
         .insts = insts, .inst_count = AN_MAX_INSTS,
-        .term = { .kind = ARCHON_MIR_RETURN, .value = AN_MAX_VALUE - 1 }
+        .term = { .kind = ARCHML_MIR_RETURN, .value = AN_MAX_VALUE - 1 }
     };
-    const ArchonMIRFunction fn = {
+    const ArchMLMIRFunction fn = {
         "limit", I, types, AN_MAX_VALUE, 1, &block, 1, NULL, 0
     };
-    const ArchonMIRModule module = {
-        ARCHON_MIR_SCHEMA_VERSION, &fn, 1, NULL, 0, NULL, 0
+    const ArchMLMIRModule module = {
+        ARCHML_MIR_SCHEMA_VERSION, &fn, 1, NULL, 0, NULL, 0
     };
-    ArchonBackendDiagnostic diag = {0};
+    ArchMLBackendDiagnostic diag = {0};
     ANContext ctx = { .diag = &diag };
     size_t i;
     assert(insts && out && types);
@@ -367,12 +367,12 @@ static void at_limit(void)
         types[i] = I;
     /* Put a long chain at the end of a maximal-size block. Value 1 is
      * defined before the stores; the last region begins by defining 2. */
-    insts[0] = (ArchonMIRInst)INS(CONST, 1, N, N, 0);
+    insts[0] = (ArchMLMIRInst)INS(CONST, 1, N, N, 0);
     for (i = 1; i < AN_MAX_INSTS - AN_MAX_VALUE + 2u; ++i)
-        insts[i] = (ArchonMIRInst)INS(STORE, N, 0, 1, 0);
+        insts[i] = (ArchMLMIRInst)INS(STORE, N, 0, 1, 0);
     for (; i < AN_MAX_INSTS; ++i) {
-        const ArchonValue dst = (ArchonValue)(i - (AN_MAX_INSTS - AN_MAX_VALUE));
-        insts[i] = (ArchonMIRInst)INS(COPY, dst, dst - 1u, N, 0);
+        const ArchMLValue dst = (ArchMLValue)(i - (AN_MAX_INSTS - AN_MAX_VALUE));
+        insts[i] = (ArchMLMIRInst)INS(COPY, dst, dst - 1u, N, 0);
     }
     assert(an_verify(&ctx, &module));
     assert(an_schedule_block(&ctx, &block, out));
@@ -380,7 +380,7 @@ static void at_limit(void)
         same_inst(&insts[i], &out[i]);
     block.inst_count++;
     assert(!an_schedule_block(&ctx, &block, out));
-    assert(diag.status == ARCHON_BACKEND_LIMIT);
+    assert(diag.status == ARCHML_BACKEND_LIMIT);
     free(types);
     free(out);
     free(insts);
@@ -388,9 +388,9 @@ static void at_limit(void)
 
 int main(void)
 {
-    ArchonBackendDiagnostic diag = {0};
+    ArchMLBackendDiagnostic diag = {0};
     ANContext ctx = { .diag = &diag };
-    const ArchonMIRBlock empty = { .term = { .kind = ARCHON_MIR_TRAP, .value = N } };
+    const ArchMLMIRBlock empty = { .term = { .kind = ARCHML_MIR_TRAP, .value = N } };
     assert(an_schedule_block(&ctx, &empty, NULL));
     assert(an_verify_schedule(&ctx, &empty, NULL, 0));
     preferences();

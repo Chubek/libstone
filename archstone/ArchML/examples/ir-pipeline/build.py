@@ -15,8 +15,8 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-ARCHONC = ROOT / "tools" / "archonc"
-IRGEN = ROOT / "tools" / "archon-irgen"
+ARCHMLC = ROOT / "tools" / "archmlc"
+IRGEN = ROOT / "tools" / "archml-irgen"
 RV32I = ROOT / "stdspec" / "riscv" / "rv32i.arch"
 ANF_FIXTURE = HERE / "fixtures" / "v1" / "anf"
 SELECTOR_FIXTURE = HERE / "expected" / "v1" / "selector"
@@ -24,7 +24,7 @@ EMITTER_FIXTURE = HERE / "expected" / "v1" / "emitter" / "rv32i"
 REGALLOC_FIXTURE = HERE / "expected" / "v1" / "regalloc"
 SCHEDULER_EXPECTED = HERE / "expected" / "v1" / "scheduler" / "MIR.i"
 PIPELINE_MIR_EXPECTED = HERE / "expected" / "v1" / "pipeline" / "MIR.i"
-MANIFEST = ".archon-ir-pipeline-manifest.json"
+MANIFEST = ".archml-ir-pipeline-manifest.json"
 DRIVER_INTERMEDIATES = (
     "Rewritten.i",
     "MIR.i",
@@ -204,7 +204,7 @@ def build(build: Path) -> None:
     built: set[Path] = {database, *previous_outputs}
     _record(build, built)
 
-    _run([str(ARCHONC), str(RV32I), "-o", str(database)])
+    _run([str(ARCHMLC), str(RV32I), "-o", str(database)])
     _run(
         [
             str(IRGEN),
@@ -233,12 +233,12 @@ def build(build: Path) -> None:
         definitions = []
         if source.stem == "IR":
             definitions.append(
-                "-DARCHON_IR_PROGRAM_FILE="
+                "-DARCHML_IR_PROGRAM_FILE="
                 + json.dumps(str(ANF_FIXTURE / "Program.i"))
             )
         elif source.stem == "ISel":
             definitions.append(
-                "-DARCHON_MIR_FILE="
+                "-DARCHML_MIR_FILE="
                 + json.dumps(str(SELECTOR_FIXTURE / "MIR.i"))
             )
         _compile(
@@ -251,7 +251,7 @@ def build(build: Path) -> None:
         object_by_stem[source.stem] = output
 
     required = {
-        "ArchonEmbed",
+        "ArchMLEmbed",
         "Driver",
         "Emitter",
         "Graphs",
@@ -291,7 +291,7 @@ def build(build: Path) -> None:
         generated / "Regalloc.c",
         regalloc_library,
         include_directories,
-        ["-DARCHON_REGALLOC_NO_MAIN"],
+        ["-DARCHML_REGALLOC_NO_MAIN"],
     )
 
     isel_library = objects / "ISel.library.o"
@@ -302,12 +302,12 @@ def build(build: Path) -> None:
         generated / "ISel.c",
         isel_library,
         include_directories,
-        ["-DARCHON_ISEL_NO_MAIN"],
+        ["-DARCHML_ISEL_NO_MAIN"],
     )
 
     executables = {
         "embedded-pipeline": [
-            object_by_stem["ArchonEmbed"],
+            object_by_stem["ArchMLEmbed"],
             object_by_stem["Emitter"],
             object_by_stem["Graphs"],
             object_by_stem["IR"],

@@ -1,4 +1,4 @@
--- archon-translate-begin
+-- archml-translate-begin
 -- {
 --   "version": 1,
 --   "integer_type": "i32",
@@ -113,7 +113,7 @@
 --     "False": {"op": "false"}
 --   }
 -- }
--- archon-translate-end
+-- archml-translate-end
 
 module MiniCalc {
     program = (identifier name, function* functions)

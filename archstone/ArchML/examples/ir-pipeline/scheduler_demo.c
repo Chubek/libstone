@@ -5,15 +5,15 @@
 
 int main(void) {
     char diagnostic[256];
-    enum archon_scheduler_status status;
+    enum archml_scheduler_status status;
 
-    status = archon_scheduler_emit_embedded(
+    status = archml_scheduler_emit_embedded(
         stdout, NULL, diagnostic, sizeof diagnostic);
-    if (status != ARCHON_SCHEDULER_OK) {
+    if (status != ARCHML_SCHEDULER_OK) {
         (void)fprintf(
             stderr,
             "scheduler-demo: %s: %s\n",
-            archon_scheduler_status_name(status),
+            archml_scheduler_status_name(status),
             diagnostic);
         return 1;
     }

@@ -9,11 +9,11 @@ from shutil import copyfile
 from tempfile import TemporaryDirectory
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen.native_target import resolve_native_target
-from archon.runtime import Target
+from archml import database
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen.native_target import resolve_native_target
+from archml.runtime import Target
 
 
 STDSPEC = Path(__file__).resolve().parents[1] / "stdspec"
@@ -77,7 +77,7 @@ class NativeTargetTests(unittest.TestCase):
         self.assertEqual(database.dumps(database.loads(text)), text)
         self.assertEqual(Target(database.loads(text)).encode("ADD", {"rd": 1, "rs1": 2, "rs2": 3}),
                          bytes.fromhex("b3003100"))
-        with self.assertRaisesRegex(ArchonError, "missing declarative abi_facts"):
+        with self.assertRaisesRegex(ArchMLError, "missing declarative abi_facts"):
             resolve_native_target(database.loads(text))
 
     def test_base_profile_qualifies_independently_without_m(self):
@@ -97,11 +97,11 @@ class NativeTargetTests(unittest.TestCase):
         for stem in set(checks) - {"ADD", "ADDI", "AND", "OR", "SUB", "XOR", "SLL", "SRL", "SRA"}:
             self.assertEqual(checks[stem]["evidence"], "reviewed-isa-manifest")
         db["unreviewed"] = True
-        with self.assertRaisesRegex(ArchonError, r"fingerprint.*rv64i\.arch"):
+        with self.assertRaisesRegex(ArchMLError, r"fingerprint.*rv64i\.arch"):
             resolve_native_target(db)
         db = compile_file(RISCV / "rv64i.arch")
         instruction(db, "ADD")["semantics"] = instruction(db, "SUB")["semantics"]
-        with self.assertRaisesRegex(ArchonError, "ADD does not match the reviewed ArchSem"):
+        with self.assertRaisesRegex(ArchMLError, "ADD does not match the reviewed ArchSem"):
             resolve_native_target(db)
 
     def test_abi_facts_validation_at_db_boundaries(self):
@@ -129,18 +129,18 @@ class NativeTargetTests(unittest.TestCase):
             db = deepcopy(self.db)
             db["abi_facts"].update(overrides)
             with self.subTest(overrides=overrides):
-                with self.assertRaisesRegex(ArchonError, message):
+                with self.assertRaisesRegex(ArchMLError, message):
                     database.dumps(db)
-                with self.assertRaisesRegex(ArchonError, message):
+                with self.assertRaisesRegex(ArchMLError, message):
                     database.loads(json.dumps(db))
-                with self.assertRaisesRegex(ArchonError, message):
+                with self.assertRaisesRegex(ArchMLError, message):
                     resolve_native_target(db)
         for text, message in (
             ('"schema_version": 1, "schema_version": 1,', "duplicate JSON key"),
             ("", r"missing abi_facts\.schema_version"),
         ):
             db_text = database.dumps(self.db).replace('"schema_version": 1,', text)
-            with self.assertRaisesRegex(ArchonError, message):
+            with self.assertRaisesRegex(ArchMLError, message):
                 database.loads(db_text)
 
     def test_well_formed_abi_mutations_do_not_qualify(self):
@@ -175,7 +175,7 @@ class NativeTargetTests(unittest.TestCase):
                 abi["unallocatable"].append(8)
             with self.subTest(key=key):
                 db = database.loads(database.dumps(db))
-                with self.assertRaisesRegex(ArchonError, rf"abi_facts\.{key}.*reviewed LP64"):
+                with self.assertRaisesRegex(ArchMLError, rf"abi_facts\.{key}.*reviewed LP64"):
                     resolve_native_target(db)
 
     def test_abi_facts_source_resolution_and_determinism(self):
@@ -196,7 +196,7 @@ class NativeTargetTests(unittest.TestCase):
                  "unsupported abi_facts member"),
             ):
                 root.write_text(source.replace(before, after), encoding="utf-8")
-                with self.subTest(after=after), self.assertRaisesRegex(ArchonError, message):
+                with self.subTest(after=after), self.assertRaisesRegex(ArchMLError, message):
                     compile_file(root)
 
             root.write_text(source.replace("[zero, sp, gp, tp]", "[tp, gp, sp, zero]")
@@ -206,18 +206,18 @@ class NativeTargetTests(unittest.TestCase):
             root.write_text(source.replace("args = [a0, a1,", "args = [a1, a0,"), encoding="utf-8")
             ordered = compile_file(root)
             self.assertEqual(ordered["abi_facts"]["args"][:2], [11, 10])
-            with self.assertRaisesRegex(ArchonError, r"abi_facts\.args.*reviewed LP64"):
+            with self.assertRaisesRegex(ArchMLError, r"abi_facts\.args.*reviewed LP64"):
                 resolve_native_target(ordered)
 
     def test_rejects_wrong_targets_and_configurations(self):
         for spec in ("riscv/rv32i.arch", "mips32/root.arch", "pdp11/root.arch", "wasm/root.arch"):
             with self.subTest(spec=spec), self.assertRaisesRegex(
-                ArchonError, "no reviewed native lowering provider: architecture is",
+                ArchMLError, "no reviewed native lowering provider: architecture is",
             ):
                 resolve_native_target(compile_file(STDSPEC / spec))
-        with self.assertRaisesRegex(ArchonError, "expected I and M"):
+        with self.assertRaisesRegex(ArchMLError, "expected I and M"):
             resolve_native_target(compile_file(RISCV / "rv64im.arch", features=["I"]))
-        with self.assertRaisesRegex(ArchonError, "invalid ArchDB"):
+        with self.assertRaisesRegex(ArchMLError, "invalid ArchDB"):
             resolve_native_target({})
 
     def test_rejects_mnemonic_lookalikes_and_unreviewed_db(self):
@@ -246,7 +246,7 @@ class NativeTargetTests(unittest.TestCase):
         ):
             db = deepcopy(self.db)
             mutate(db)
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 resolve_native_target(db)
 
     def test_native_operand_bit_mappings(self):
@@ -294,7 +294,7 @@ class NativeTargetTests(unittest.TestCase):
                 if row["in_db"]:
                     self.assertEqual(target.encode(stem, operands), golden.to_bytes(4, "little"))
                 else:
-                    with self.assertRaises(ArchonError):
+                    with self.assertRaises(ArchMLError):
                         target.decode(golden.to_bytes(4, "little"))
 
     def test_comparison_and_modular_multiply_witnesses(self):

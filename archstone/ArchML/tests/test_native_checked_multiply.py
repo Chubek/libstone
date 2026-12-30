@@ -8,15 +8,15 @@ import struct
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 from test_irgen_native import RV64IM, RV_FLAGS, TMP_ROOT, run
 
 
 # Three independent values live across the multiply, occupying the allocator's
 # register homes. Stores also distinguish success from a trap before side effects.
-MIR = """archon-mir 1
+MIR = """archml-mir 1
 module 1 0 0
 function mul_checked i64 3 7 1 0
 types i64 i64 ptr i64 i64 i64 i64
@@ -67,7 +67,7 @@ class NativeCheckedMultiplyTests(unittest.TestCase):
         if not cc or not cmake:
             raise unittest.SkipTest("a host C compiler and CMake are required")
         TMP_ROOT.mkdir(parents=True, exist_ok=True)
-        tmp = tempfile.TemporaryDirectory(prefix="archon-checked-mul-", dir=TMP_ROOT)
+        tmp = tempfile.TemporaryDirectory(prefix="archml-checked-mul-", dir=TMP_ROOT)
         cls.addClassCleanup(tmp.cleanup)
         cls.work = Path(tmp.name)
         generated = write_generated_directory(
@@ -78,11 +78,11 @@ class NativeCheckedMultiplyTests(unittest.TestCase):
         build = cls.work / "build"
         run(cmake, "-S", generated, "-B", build, f"-DCMAKE_C_COMPILER={cc}",
             "-DCMAKE_C_FLAGS=-Wall -Wextra -Werror -pedantic", cwd=cls.work)
-        run(cmake, "--build", build, "--target", "archon-backend", cwd=cls.work)
+        run(cmake, "--build", build, "--target", "archml-backend", cwd=cls.work)
         source = cls.work / "multiply.mir"
         source.write_text(MIR, encoding="ascii")
         cls.asm = cls.work / "multiply.s"
-        cls.asm.write_text(run(build / "archon-backend", "--input", source, cwd=cls.work),
+        cls.asm.write_text(run(build / "archml-backend", "--input", source, cwd=cls.work),
                            encoding="ascii")
 
     def test_emits_multiply_and_trap(self):

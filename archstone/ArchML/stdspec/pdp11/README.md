@@ -77,19 +77,19 @@ Executing one of those words reports `no executable semantics`; it never
 pretends the instruction is a no-op.
 
 This package declares a 64 KiB `MainMemory`, but the mode-zero instructions
-in this subset never access it. Archon also does not model instruction fetch,
+in this subset never access it. ArchML also does not model instruction fetch,
 implicit normal PC advance, or trace traps. An explicit register-direct write
 to `r7`/`pc` updates that register slot, while program execution itself remains
 linear. The tests use full machine state to verify flags, unchanged memory,
 input immutability, aliases, same-register operands, and transactional failure.
 
-From `cornerstone/Archon`:
+From `cornerstone/ArchML`:
 
 ```sh
-python3 -m archon compile stdspec/pdp11/root.arch -o pdp11.archdb
-python3 -m archon asm pdp11.archdb 'mov sp, pc'  # 8711
-python3 -m archon dis pdp11.archdb 8711          # mov r6, r7
-python3 -m archon run pdp11.archdb 'inc r0' --reg r0=32767
+python3 -m archml compile stdspec/pdp11/root.arch -o pdp11.archdb
+python3 -m archml asm pdp11.archdb 'mov sp, pc'  # 8711
+python3 -m archml dis pdp11.archdb 8711          # mov r6, r7
+python3 -m archml run pdp11.archdb 'inc r0' --reg r0=32767
 python3 -m unittest discover -s stdspec/pdp11 -v
 ```
 
@@ -103,7 +103,7 @@ cross-checked against DEC's [PDP-11/20 Handbook][dec20] (pp. 13, 19–23,
 assembler and disassembler also agreed on every vector with the CPU set to
 `11/20`. For example, `deposit -m 1000 MOV R1,R2` followed by `examine 1000`
 prints octal `010102`, which is `42 10` in memory order. SIMH prints `SP`
-and `PC` where Archon prints `r6` and `r7`.
+and `PC` where ArchML prints `r6` and `r7`.
 
 The ArchSem register and condition-code behavior was separately checked
 against the instruction descriptions in those handbooks and SIMH's PDP-11

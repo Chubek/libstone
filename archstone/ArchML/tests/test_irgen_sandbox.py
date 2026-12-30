@@ -12,8 +12,8 @@ import tempfile
 import time
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, pipeline_stages, sandbox
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, pipeline_stages, sandbox
 
 
 ROOT = Path(__file__).resolve().parents[1]

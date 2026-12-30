@@ -1,5 +1,5 @@
 architecture Toy8 {
-    description = "An eight-register machine illustrating the Archon integer subset";
+    description = "An eight-register machine illustrating the ArchML integer subset";
     version = "1.0";
     endian = little;
     parameter XLEN: nat in {8} = 8;

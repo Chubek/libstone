@@ -1,7 +1,7 @@
-# Little-endian Xtensa 24-bit base forms. Bytes are in memory order.
+# Little-endian Xtensa 24-bit and Code Density forms. Bytes are in memory order.
 302180	add a2, a1, a3
 200f80	add a0, a15, a2
-20f0cf	sub a15, a0, a2
+20f0c0	sub a15, a0, a2
 30e510	and a14, a5, a3
 f09720	or a9, a7, a15
 000330	xor a0, a3, a0
@@ -30,3 +30,7 @@ a00f00	jx a15
 a00000	jx a0
 c00700	callx0 a7
 800000	ret
+3a21	add.n a2, a1, a3
+fd01	mov.n a15, a1
+3df0	nop.n
+0df0	ret.n

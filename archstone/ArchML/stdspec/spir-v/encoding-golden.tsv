@@ -1,4 +1,4 @@
-# Little-endian instruction bytes<TAB>Archon assembly
+# Little-endian instruction bytes<TAB>ArchML assembly
 00000100	OpNop
 38000100	OpFunctionEnd
 fd000100	OpReturn

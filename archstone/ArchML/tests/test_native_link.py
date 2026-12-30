@@ -10,10 +10,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import generate_ir, write_generated_directory
-from archon.irgen.objectwriter import assemble_object, link_executable
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import generate_ir, write_generated_directory
+from archml.irgen.objectwriter import assemble_object, link_executable
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "stdspec/riscv/rv64im.arch"
@@ -24,23 +24,23 @@ PHDR = struct.Struct("<IIQQQQQQ")
 SHDR = struct.Struct("<IIQQQQIIQQ")
 SYM = struct.Struct("<IBBHQQ")
 
-MAIN = """archon-mir 1
+MAIN = """archml-mir 1
 module 1 1 1
-function archon_main i64 0 3 1 0
+function archml_main i64 0 3 1 0
 types ptr i64 i64
 block 0 3
 params
 global_addr 0 datum
 load 1 0 0
-call 2 archon_adjust 1 1
+call 2 archml_adjust 1 1
 ret 2
-import archon_adjust i64 1 i64
+import archml_adjust i64 1 i64
 global datum 1 init 40
 end
 """
-ADJUST = """archon-mir 1
+ADJUST = """archml-mir 1
 module 1 1 0
-function archon_adjust i64 1 2 1 0
+function archml_adjust i64 1 2 1 0
 types i64 i64
 block 0 1
 params
@@ -50,9 +50,9 @@ import native_add2 i64 1 i64
 end
 """
 TARGET = """\
-extern long archon_main(void);
+extern long archml_main(void);
 long native_add2(long x) { return x + 2; }
-int target_main(void) { return archon_main() != 42; }
+int target_main(void) { return archml_main() != 42; }
 """
 
 
@@ -70,7 +70,7 @@ def run(*argv):
 
 class LinkGuardTests(unittest.TestCase):
     def setUp(self):
-        work = temporary_directory("archon-link-guards-")
+        work = temporary_directory("archml-link-guards-")
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
         self.obj = self.root / "in.o"
@@ -80,11 +80,11 @@ class LinkGuardTests(unittest.TestCase):
         self.obj.write_bytes(EHDR.pack(
             IDENT, 1, 243, 1, 0, 0, 64, 0, 64, 0, 0, 64, 2, 1,
         ) + bytes(64) + SHDR.pack(1, 3, 0, 0, 192, len(names), 0, 0, 1, 0) + names)
-        tool = patch("archon.irgen.objectwriter._tool", return_value="/trusted/ld.lld")
+        tool = patch("archml.irgen.objectwriter._tool", return_value="/trusted/ld.lld")
         tool.start()
         self.addCleanup(tool.stop)
 
-    @patch("archon.irgen.objectwriter.subprocess.run")
+    @patch("archml.irgen.objectwriter.subprocess.run")
     def test_rejects_invalid_inputs_before_invoking_linker(self, invoke):
         baseline = self.obj.read_bytes()
         for offset, replacement, message in (
@@ -103,42 +103,42 @@ class LinkGuardTests(unittest.TestCase):
         ):
             with self.subTest(message=message, offset=offset):
                 self.obj.write_bytes(baseline[:offset] + replacement + baseline[offset + 1:])
-                with self.assertRaisesRegex(ArchonError, rf"link input .*in\.o.*ET_REL.*{message}"):
+                with self.assertRaisesRegex(ArchMLError, rf"link input .*in\.o.*ET_REL.*{message}"):
                     link_executable("ld.lld", [self.obj], "_start", self.dest)
         self.obj.write_bytes(b"!<arch>\n")
-        with self.assertRaisesRegex(ArchonError, "truncated ELF header"):
+        with self.assertRaisesRegex(ArchMLError, "truncated ELF header"):
             link_executable("ld.lld", [self.obj], "_start", self.dest)
-        with self.assertRaisesRegex(ArchonError, "not a regular file"):
+        with self.assertRaisesRegex(ArchMLError, "not a regular file"):
             link_executable("ld.lld", [self.root / "missing.o"], "_start", self.dest)
         invoke.assert_not_called()
         self.assertEqual(self.dest.read_bytes(), b"previous destination")
 
-    @patch("archon.irgen.objectwriter.subprocess.run")
+    @patch("archml.irgen.objectwriter.subprocess.run")
     def test_rejects_option_like_entry_stdout_and_alias_destinations(self, invoke):
         for entry in ("", "0x10000", "@argv", "--help", "_start\n", "\x00_start", "_" * 256):
-            with self.subTest(entry=entry), self.assertRaisesRegex(ArchonError, "entry symbol"):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ArchMLError, "entry symbol"):
                 link_executable("ld.lld", [self.obj], entry, self.dest)
-        with self.assertRaisesRegex(ArchonError, "at least one"):
+        with self.assertRaisesRegex(ArchMLError, "at least one"):
             link_executable("ld.lld", [], "_start", self.dest)
-        with self.assertRaisesRegex(ArchonError, "file destination"):
+        with self.assertRaisesRegex(ArchMLError, "file destination"):
             link_executable("ld.lld", [self.obj], "_start", Path("-"))
-        with self.assertRaisesRegex(ArchonError, "must be a regular file"):
+        with self.assertRaisesRegex(ArchMLError, "must be a regular file"):
             link_executable("ld.lld", [self.obj], "_start", self.root)
         self.dest.unlink()
         self.dest.hardlink_to(self.obj)
-        with self.assertRaisesRegex(ArchonError, "must differ"):
+        with self.assertRaisesRegex(ArchMLError, "must differ"):
             link_executable("ld.lld", [self.obj], "_start", self.dest)
         invoke.assert_not_called()
 
-    @patch("archon.irgen.objectwriter.subprocess.run")
+    @patch("archml.irgen.objectwriter.subprocess.run")
     def test_gnu_linker_is_explicitly_unsupported(self, invoke):
         invoke.return_value = subprocess.CompletedProcess([], 0, stdout=b"GNU ld 2.47\n")
-        with self.assertRaisesRegex(ArchonError, "GNU ld is not supported"):
+        with self.assertRaisesRegex(ArchMLError, "GNU ld is not supported"):
             link_executable("ld", [self.obj], "_start", self.dest)
         self.assertEqual(invoke.call_count, 1)
         self.assertEqual(self.dest.read_bytes(), b"previous destination")
 
-    @patch("archon.irgen.objectwriter.subprocess.run")
+    @patch("archml.irgen.objectwriter.subprocess.run")
     def test_links_private_validated_snapshot(self, invoke):
         original = self.obj.read_bytes()
         header = EHDR.pack(IDENT, 2, 243, 1, 0x10000, 64, 0, 0, 64, 56, 1, 0, 0, 0)
@@ -161,7 +161,7 @@ class LinkGuardTests(unittest.TestCase):
         self.assertTrue(self.dest.read_bytes().endswith(code))
         self.assertEqual(set(self.root.iterdir()), {self.obj, self.dest})
 
-    @patch("archon.irgen.objectwriter.subprocess.run")
+    @patch("archml.irgen.objectwriter.subprocess.run")
     def test_malformed_executables_are_not_published(self, invoke):
         # Pretend the linker exited successfully; check the staged artifact
         # independently of the tool exit status.
@@ -196,7 +196,7 @@ class LinkGuardTests(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 0)
 
                 invoke.side_effect = produce
-                with self.assertRaisesRegex(ArchonError, "linker output .*ET_EXEC.*" + reason):
+                with self.assertRaisesRegex(ArchMLError, "linker output .*ET_EXEC.*" + reason):
                     link_executable("ld.lld", [self.obj], "_start", self.dest)
                 self.assertEqual(self.dest.read_bytes(), b"previous destination")
                 self.assertEqual(set(self.root.iterdir()), {self.obj, self.dest})
@@ -212,7 +212,7 @@ class NativeLinkIntegrationTests(unittest.TestCase):
         if not re.search(rb"^\s*riscv64\s+-", run(clang, "--print-targets"), re.M):
             raise unittest.SkipTest("Clang lacks RISC-V 64 support")
 
-        work = temporary_directory("archon-native-link-")
+        work = temporary_directory("archml-native-link-")
         cls.addClassCleanup(work.cleanup)
         cls.root = Path(work.name)
         generated = write_generated_directory(
@@ -221,13 +221,13 @@ class NativeLinkIntegrationTests(unittest.TestCase):
         )
         build = cls.root / "build"
         run(cmake, "-S", generated, "-B", build)
-        run(cmake, "--build", build, "--target", "archon-backend")
+        run(cmake, "--build", build, "--target", "archml-backend")
         cls.main = cls.root / "@main ; program.o"
         cls.adjust = cls.root / "-adjust.o"
         for source, obj in ((MAIN, cls.main), (ADJUST, cls.adjust)):
             mir = obj.with_suffix(".mir")
             mir.write_text(source)
-            assemble_object(build / "archon-backend", clang, "clang", mir, obj)
+            assemble_object(build / "archml-backend", clang, "clang", mir, obj)
 
         target = cls.root / "target.c"
         target.write_text(TARGET)
@@ -272,18 +272,18 @@ class NativeLinkIntegrationTests(unittest.TestCase):
                     and (first >> 7) & 31 == (second >> 15) & 31}
 
         self.assertIn(symbols[b"target_main"][1], pcrel_pair_targets(b"_start", 0x67))  # jalr
-        self.assertIn(symbols[b"archon_adjust"][1], pcrel_pair_targets(b"archon_main", 0x67))
-        self.assertIn(symbols[b"native_add2"][1], pcrel_pair_targets(b"archon_adjust", 0x67))
-        self.assertIn(symbols[b"datum"][1], pcrel_pair_targets(b"archon_main", 0x13))  # addi
+        self.assertIn(symbols[b"archml_adjust"][1], pcrel_pair_targets(b"archml_main", 0x67))
+        self.assertIn(symbols[b"native_add2"][1], pcrel_pair_targets(b"archml_adjust", 0x67))
+        self.assertIn(symbols[b"datum"][1], pcrel_pair_targets(b"archml_main", 0x13))  # addi
         self.assertEqual(mapped(b"datum")[1], struct.pack("<Q", 40))
 
     def test_missing_entry_or_import_leaves_no_partial_file(self):
         dest = self.root / "failed.elf"
-        with self.assertRaisesRegex(ArchonError, "native linker failed"):
+        with self.assertRaisesRegex(ArchMLError, "native linker failed"):
             link_executable(self.lld, self.objects, "missing_entry", dest)
         self.assertFalse(dest.exists())
         dest.write_bytes(b"original")
-        with self.assertRaisesRegex(ArchonError, "native linker failed"):
+        with self.assertRaisesRegex(ArchMLError, "native linker failed"):
             link_executable(self.lld, self.objects[:-1], "_start", dest)
         self.assertEqual(dest.read_bytes(), b"original")
 
@@ -307,18 +307,18 @@ class NativeLinkIntegrationTests(unittest.TestCase):
         exe = run(inspect, "-hWs", self.program)
         for report in (obj, exe):
             self.assertRegex(report, rb"Machine:\s+RISC-V\b")
-            self.assertRegex(report, rb"(?m)\barchon_main$")
+            self.assertRegex(report, rb"(?m)\barchml_main$")
             self.assertRegex(report, rb"(?m)\bdatum$")
-        self.assertRegex(obj, rb"(?m)\bUND\s+archon_adjust$")
-        self.assertRegex(exe, rb"(?m)\b\d+\s+archon_adjust$")
+        self.assertRegex(obj, rb"(?m)\bUND\s+archml_adjust$")
+        self.assertRegex(exe, rb"(?m)\b\d+\s+archml_adjust$")
         self.assertRegex(exe, rb"(?m)\b_start$")
 
     def test_objchain_relocatable_inspection(self):
-        inspect = os.environ.get("ARCHON_OBJCHAIN") or shutil.which("objchain")
+        inspect = os.environ.get("ARCHML_OBJCHAIN") or shutil.which("objchain")
         if not inspect:
-            self.skipTest("set ARCHON_OBJCHAIN to a built objchain executable")
+            self.skipTest("set ARCHML_OBJCHAIN to a built objchain executable")
         report = run(inspect, "dump", self.main)
         self.assertIn(b"ELF64 RISC-V relocatable", report)
-        self.assertRegex(report, rb"symbol \d+ archon_main .*section=\d+")
-        self.assertRegex(report, rb"symbol \d+ archon_adjust .*section=UND")
+        self.assertRegex(report, rb"symbol \d+ archml_main .*section=\d+")
+        self.assertRegex(report, rb"symbol \d+ archml_adjust .*section=UND")
         self.assertIn(b"CALL_PLT", report)

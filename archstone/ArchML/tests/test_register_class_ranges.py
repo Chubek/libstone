@@ -10,13 +10,13 @@ import subprocess
 import tempfile
 import unittest
 
-from archon import database
-from archon.c99 import generate_codec
-from archon.c99_emulator import generate_emulator, generate_emulator_header
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.irgen import emitter, isel
-from archon.runtime import Target
+from archml import database
+from archml.c99 import generate_codec
+from archml.c99_emulator import generate_emulator, generate_emulator_header
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.irgen import emitter, isel
+from archml.runtime import Target
 
 
 STDSPEC = Path(__file__).resolve().parents[1] / "stdspec"
@@ -92,17 +92,17 @@ class RegisterClassRangesTests(unittest.TestCase):
                         self.assertEqual(target.decode(encoded), ("SCOPED", operands))
                         self.assertEqual(target.encode("SCOPED", operands), encoded)
                         continue
-                    with self.assertRaisesRegex(ArchonError, "register class range"):
+                    with self.assertRaisesRegex(ArchMLError, "register class range"):
                         target.decode(encoded)
-                    with self.assertRaisesRegex(ArchonError, "register class range"):
+                    with self.assertRaisesRegex(ArchMLError, "register class range"):
                         target.encode("SCOPED", operands)
         self.assertEqual(target.assemble("scoped first, low"), ("SCOPED", {"dst": 2, "src": 1}))
         self.assertEqual(target.assemble("scoped last, first"), ("SCOPED", {"dst": 5, "src": 2}))
         state = target.new_state(registers=list(range(16)))
         for text in ("scoped low, r2", "scoped high, r2", "scoped r2, last"):
-            with self.subTest(text=text), self.assertRaisesRegex(ArchonError, "register class range"):
+            with self.subTest(text=text), self.assertRaisesRegex(ArchMLError, "register class range"):
                 target.assemble(text)
-        with self.assertRaisesRegex(ArchonError, "register class range"):
+        with self.assertRaisesRegex(ArchMLError, "register class range"):
             target.execute_state("SCOPED", {"dst": 6, "src": 1}, state)
         self.assertEqual(state.registers, list(range(16)))
         self.assertEqual(target.encode(*target.assemble("wide r15, 3")), bytes.fromhex("f3ff"))
@@ -116,7 +116,7 @@ class RegisterClassRangesTests(unittest.TestCase):
             ("[8..15]", r"cannot encode register operand 'dst'"),
             ("*", r"cannot encode register operand 'dst'"),
         ):
-            with self.subTest(scope=scope), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(scope=scope), self.assertRaisesRegex(ArchMLError, message):
                 _compile(SOURCE.replace("[2..5]", scope))
 
     def test_mutated_archdb_bounds_fail_at_each_public_boundary(self):
@@ -150,7 +150,7 @@ class RegisterClassRangesTests(unittest.TestCase):
     def assert_bad_db(self, db, message):
         for load in (database.dumps, lambda value: database.loads(json.dumps(value)),
                      Target, generate_codec, generate_emulator):
-            with self.assertRaisesRegex(ArchonError, message):
+            with self.assertRaisesRegex(ArchMLError, message):
                 load(db)
 
     @staticmethod
@@ -203,7 +203,7 @@ REGALLOC_OPERAND_REGISTER(0)
 REGALLOC_INSTRUCTION_END()
 REGALLOC_EMISSION_END()
 """
-        self._run_c(files, "-DARCHON_ISEL_NO_MAIN", "checks.c", "Emitter.c", "ISel.c")
+        self._run_c(files, "-DARCHML_ISEL_NO_MAIN", "checks.c", "Emitter.c", "ISel.c")
 
 
 C_CODEC = r"""
@@ -287,18 +287,18 @@ int main(void)
     Emitter_Options options = {0};
     Emitter_Diagnostic diagnostic;
     Emitter_Operand_Info info;
-    ArchonISelOperand operand = {ARCHON_ISEL_OPERAND_VALUE, 64, 0, 1};
-    ArchonISelOperation operation = {"copy", NULL, 64, 0, 0, &operand, 1};
-    ArchonISelChoice choice;
+    ArchMLISelOperand operand = {ARCHML_ISEL_OPERAND_VALUE, 64, 0, 1};
+    ArchMLISelOperation operation = {"copy", NULL, 64, 0, 0, &operand, 1};
+    ArchMLISelChoice choice;
     size_t index;
 
-    assert(archon_isel_pattern_count("AMD64") > 0);
-    assert(archon_isel_select_operation("AMD64", &operation, &choice, NULL, 0)
-        == ARCHON_ISEL_OK);
+    assert(archml_isel_pattern_count("AMD64") > 0);
+    assert(archml_isel_select_operation("AMD64", &operation, &choice, NULL, 0)
+        == ARCHML_ISEL_OK);
     operation.operation = NULL;
     operation.explicit_target = "MOV";
-    assert(archon_isel_select_operation("AMD64", &operation, &choice, NULL, 0)
-        == ARCHON_ISEL_OK);
+    assert(archml_isel_select_operation("AMD64", &operation, &choice, NULL, 0)
+        == ARCHML_ISEL_OK);
 
     assert(Emitter_lookup_instruction("MOV", &index));
     assert(Emitter_operand_info(index, 0, &info));

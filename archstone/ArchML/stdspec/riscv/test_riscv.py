@@ -3,9 +3,9 @@
 from pathlib import Path
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
-from archon.runtime import Target
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 HERE = Path(__file__).resolve().parent
@@ -33,13 +33,13 @@ class RiscVSubsetTests(unittest.TestCase):
         for width in (32, 64):
             target = make_target(width)
             for imm in (-2049, 2048):
-                with self.subTest(width=width, imm=imm), self.assertRaises(ArchonError):
+                with self.subTest(width=width, imm=imm), self.assertRaises(ArchMLError):
                     target.assemble(f"addi x1, x2, {imm}")
             for imm in (-1, 1 << 20):
-                with self.subTest(width=width, imm=imm), self.assertRaises(ArchonError):
+                with self.subTest(width=width, imm=imm), self.assertRaises(ArchMLError):
                     target.assemble(f"lui x1, {imm}")
             for word in (0x00311093, 0x02000033, 0x0000001B):  # slli, mul, addiw
-                with self.subTest(width=width, word=word), self.assertRaises(ArchonError):
+                with self.subTest(width=width, word=word), self.assertRaises(ArchMLError):
                     target.decode(word.to_bytes(4, "little"))
 
     def test_register_effects(self):

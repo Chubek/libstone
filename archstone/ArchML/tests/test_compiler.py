@@ -5,8 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from archon.compiler import compile_file
-from archon.diagnostics import ArchonError
+from archml.compiler import compile_file
+from archml.diagnostics import ArchMLError
 
 
 _SETTINGS = """
@@ -106,22 +106,22 @@ class CompilerTest(unittest.TestCase):
         root = self.architecture("import isa.a;")
         self.write("isa/a.arch", "module A {\n    import b;\n}")
         last = self.write("isa/b.arch", "module B {\n    import a;\n}")
-        with self.assertRaisesRegex(ArchonError, r"import cycle: .*a\.arch -> .*b\.arch -> .*a\.arch") as caught:
+        with self.assertRaisesRegex(ArchMLError, r"import cycle: .*a\.arch -> .*b\.arch -> .*a\.arch") as caught:
             compile_file(root)
         self.assertEqual(caught.exception.location.filename, str(last.resolve()))
         self.assertEqual((caught.exception.location.line, caught.exception.location.column), (2, 5))
 
         self.write("isa/b.arch", "module B { import missing; }")
-        with self.assertRaisesRegex(ArchonError, r"cannot read .*isa/missing\.arch") as caught:
+        with self.assertRaisesRegex(ArchMLError, r"cannot read .*isa/missing\.arch") as caught:
             compile_file(root)
         self.assertEqual(caught.exception.location.filename, str(last.resolve()))
 
     def test_entrypoint_and_import_kinds(self):
         root = self.write("root.arch", "module Root {}")
-        with self.assertRaisesRegex(ArchonError, "expected an architecture declaration"):
+        with self.assertRaisesRegex(ArchMLError, "expected an architecture declaration"):
             compile_file(root)
         self.write("other.arch", "architecture Other {}")
-        with self.assertRaisesRegex(ArchonError, "expected a module declaration"):
+        with self.assertRaisesRegex(ArchMLError, "expected a module declaration"):
             self.compile("import other;")
 
     def test_parameters_validate_domains_and_overrides(self):
@@ -132,11 +132,11 @@ class CompilerTest(unittest.TestCase):
             ({"XLEN": True}, "outside its domain"),
             ({"XLEN": 64}, "outside its domain"),
         ):
-            with self.subTest(parameters=parameters), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(parameters=parameters), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(body, parameters=parameters)
-        with self.assertRaisesRegex(ArchonError, "default .* outside"):
+        with self.assertRaisesRegex(ArchMLError, "default .* outside"):
             self.compile(body.replace("{16, 32}", "{32}"), parameters={"XLEN": 32})
-        with self.assertRaisesRegex(ArchonError, "domain of natural numbers"):
+        with self.assertRaisesRegex(ArchMLError, "domain of natural numbers"):
             self.compile(body.replace("{16, 32}", "{16, -1}"))
 
     def test_feature_replacement_and_dependency_validation(self):
@@ -157,13 +157,13 @@ class CompilerTest(unittest.TestCase):
             (["M"], "requires enabled feature.*I"),
             (["Y"], "unknown feature 'Y'"),
         ):
-            with self.subTest(selection=selection), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(selection=selection), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(body, features=selection)
-        with self.assertRaisesRegex(ArchonError, "feature dependency cycle: A -> B -> A"):
+        with self.assertRaisesRegex(ArchMLError, "feature dependency cycle: A -> B -> A"):
             self.compile(body + "feature A requires B; feature B requires A;")
-        with self.assertRaisesRegex(ArchonError, "unknown required feature 'Missing'"):
+        with self.assertRaisesRegex(ArchMLError, "unknown required feature 'Missing'"):
             self.compile(body + "feature A requires Missing;")
-        with self.assertRaisesRegex(ArchonError, "requires enabled feature.*I"):
+        with self.assertRaisesRegex(ArchMLError, "requires enabled feature.*I"):
             self.compile(body.replace("feature I = enabled;", "feature I;")
                              .replace("feature M requires", "feature M = enabled requires"))
 
@@ -180,7 +180,7 @@ class CompilerTest(unittest.TestCase):
             (body.replace("Registers.*", "Missing.*"), "unknown register file"),
             (body.replace("encoding Tiny", "encoding Missing"), "unknown instruction format"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(source)
 
     def test_register_model_constraints(self):
@@ -191,11 +191,11 @@ class CompilerTest(unittest.TestCase):
             ("alias zero = x[0]", "alias x1 = x[0]", "conflicts with a numbered register"),
             ("zero = 0", "zero = 4", "zero register index .*out of range"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(body.replace(original, replacement))
-        with self.assertRaisesRegex(ArchonError, "cannot encode register operand 'rd'"):
+        with self.assertRaisesRegex(ArchMLError, "cannot encode register operand 'rd'"):
             self.compile(body.replace("count = 4", "count = 5").replace("x[0..3]", "x[0..4]"))
-        with self.assertRaisesRegex(ArchonError, "multiple register files"):
+        with self.assertRaisesRegex(ArchMLError, "multiple register files"):
             self.compile(body + "register_file Extra { count = 1; width = 16; register y[0..0]; }")
 
     def test_field_ranges_and_encoding_bijection(self):
@@ -214,9 +214,9 @@ class CompilerTest(unittest.TestCase):
             ("disp = imm;", "disp = 0;", "missing encoding for operand"),
             ("field disp: Immediate", "field disp: uint<3>", "width and signedness"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(body.replace(original, replacement))
-        with self.assertRaisesRegex(ArchonError, "encoded by multiple"):
+        with self.assertRaisesRegex(ArchMLError, "encoded by multiple"):
             self.compile(body.replace("disp = imm;", "disp = rd;")
                              .replace("field disp: Immediate", "field disp: bits<3>"))
 
@@ -239,7 +239,7 @@ class CompilerTest(unittest.TestCase):
             ("set {rd}{imm}", "must have a separator"),
             ("set {rd},\\n{imm}", "one printable line"),
         ):
-            with self.subTest(template=template), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(template=template), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(body.replace("set {rd}, {imm}", template))
 
     def test_configuration_validates_disabled_instructions_but_excludes_their_conflicts(self):
@@ -248,14 +248,14 @@ class CompilerTest(unittest.TestCase):
             "instruction SET {", "instruction OTHER { requires feature(M);"
         ).replace("set {rd}", "other {rd}")
         self.assertEqual(len(self.compile(body + other)["instructions"]), 1)
-        with self.assertRaisesRegex(ArchonError, "overlapping encodings"):
+        with self.assertRaisesRegex(ArchMLError, "overlapping encodings"):
             self.compile(body + other, features=["M"])
-        with self.assertRaisesRegex(ArchonError, "unknown assembly placeholder"):
+        with self.assertRaisesRegex(ArchMLError, "unknown assembly placeholder"):
             self.compile(body + other.replace("other {rd}", "other {bad}"))
-        with self.assertRaisesRegex(ArchonError, "cannot read out operand"):
+        with self.assertRaisesRegex(ArchMLError, "cannot read out operand"):
             self.compile(body + other.replace("sext<XLEN>(imm)", "read(rd)"))
         same_mnemonic = other.replace("other {rd}", "set {rd}").replace("opcode = 5", "opcode = 4")
-        with self.assertRaisesRegex(ArchonError, "duplicate assembly mnemonic 'set'"):
+        with self.assertRaisesRegex(ArchMLError, "duplicate assembly mnemonic 'set'"):
             self.compile(body + same_mnemonic, features=["M"])
 
         long = """
@@ -267,8 +267,7 @@ class CompilerTest(unittest.TestCase):
             }
         """
         self.assertEqual(len(self.compile(body + long)["instructions"]), 1)
-        with self.assertRaisesRegex(ArchonError, "mixed instruction widths"):
-            self.compile(body + long, features=["M"])
+        self.assertEqual(len(self.compile(body + long, features=["M"])["instructions"]), 2)
 
     def test_overlapping_encodings_with_different_masks(self):
         body = _SETTINGS + _REGISTERS + _FORMAT + _INSTRUCTION + """
@@ -277,7 +276,7 @@ class CompilerTest(unittest.TestCase):
                 assembly "fixed";
             }
         """
-        with self.assertRaisesRegex(ArchonError, "overlapping encodings"):
+        with self.assertRaisesRegex(ArchMLError, "overlapping encodings"):
             self.compile(body)
 
 

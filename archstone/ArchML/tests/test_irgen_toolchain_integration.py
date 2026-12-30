@@ -9,8 +9,8 @@ import sys
 import tempfile
 import unittest
 
-from archon import database
-from archon.compiler import compile_file
+from archml import database
+from archml.compiler import compile_file
 
 from test_irgen_native import ELF_HEADER, EXAMPLE, RV64IM, TMP_ROOT, unicorn_exit_status
 
@@ -65,7 +65,7 @@ LTO_SOURCES = (
 class IRToolchainIntegration(unittest.TestCase):
     def setUp(self):
         TMP_ROOT.mkdir(parents=True, exist_ok=True)
-        work = tempfile.TemporaryDirectory(prefix="archon-irgen-tools-", dir=TMP_ROOT)
+        work = tempfile.TemporaryDirectory(prefix="archml-irgen-tools-", dir=TMP_ROOT)
         self.addCleanup(work.cleanup)
         self.work = Path(work.name)
         self.generated = self.work / "generated scripts"
@@ -82,7 +82,7 @@ class IRToolchainIntegration(unittest.TestCase):
     def generate(self, *args, target_db=None, directory=None):
         output = directory or self.generated
         self.run_command(
-            ROOT / "tools/archon-irgen", "gated", target_db or self.host_db,
+            ROOT / "tools/archml-irgen", "gated", target_db or self.host_db,
             "--no-oracle", *args, "-o", output,
         )
         return output
@@ -112,9 +112,9 @@ class IRToolchainIntegration(unittest.TestCase):
     def test_gas_and_objchain_link_two_objects(self):
         self.host_elf("as")
         self.host_elf("readelf")
-        objchain = os.environ.get("ARCHON_OBJCHAIN") or shutil.which("objchain")
+        objchain = os.environ.get("ARCHML_OBJCHAIN") or shutil.which("objchain")
         if not objchain:
-            self.skipTest("set ARCHON_OBJCHAIN to a built objchain executable")
+            self.skipTest("set ARCHML_OBJCHAIN to a built objchain executable")
         out = self.generate("--assembler", "gas", "--linker", "objchain", "--linker-program", objchain)
         startup, helper = self.assembly_objects(out)
         report = self.run_command(objchain, "dump", startup)
@@ -246,10 +246,10 @@ class IRToolchainIntegration(unittest.TestCase):
         )
         build = self.work / "native-build"
         self.run_command("cmake", "-S", out, "-B", build)
-        self.run_command("cmake", "--build", build, "--target", "archon-backend")
+        self.run_command("cmake", "--build", build, "--target", "archml-backend")
         asm = self.work / "factorial.s"
         asm.write_bytes(self.run_command(
-            build / "archon-backend", "--input", EXAMPLE / "factorial.mir",
+            build / "archml-backend", "--input", EXAMPLE / "factorial.mir",
         ))
         entry = self.create_text("rv-start.s", """\
     .text
@@ -283,16 +283,16 @@ _start:
 
     def test_cli_rejects_removed_linker(self):
         self.run_command(
-            ROOT / "tools/archon-irgen", "gated", self.host_db, "--linker", "yld",
+            ROOT / "tools/archml-irgen", "gated", self.host_db, "--linker", "yld",
             "-o", self.generated, status=2,
         )
         self.assertFalse(self.generated.exists())
 
     def test_generated_sandstone_hook_runs_after_macro_expansion(self):
-        assembler = os.environ.get("ARCHON_TEST_SANDSTONE_AS")
-        bank = os.environ.get("ARCHON_TEST_SANDSTONE_BANK")
+        assembler = os.environ.get("ARCHML_TEST_SANDSTONE_AS")
+        bank = os.environ.get("ARCHML_TEST_SANDSTONE_BANK")
         if not assembler or not bank:
-            self.skipTest("set ARCHON_TEST_SANDSTONE_AS and ARCHON_TEST_SANDSTONE_BANK")
+            self.skipTest("set ARCHML_TEST_SANDSTONE_AS and ARCHML_TEST_SANDSTONE_BANK")
         path = self.work / "rv64im.archdb"
         database.save(compile_file(RV64IM), path)
         out = self.generate(
@@ -329,7 +329,7 @@ add x1, x2, x3
         path = self.generated / "layout.ld"
         path.write_text(LAYOUT, encoding="ascii")
         args = (
-            ROOT / "tools/archon-irgen", "gated", self.host_db, "--linker", "gnu",
+            ROOT / "tools/archml-irgen", "gated", self.host_db, "--linker", "gnu",
             "-o", self.generated,
         )
         result = subprocess.run(

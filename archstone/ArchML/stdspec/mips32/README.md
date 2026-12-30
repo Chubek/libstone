@@ -10,7 +10,7 @@ zero-extend their unsigned 16-bit immediates, and `LUI` places its unsigned
 immediate in bits 31:16 with the low half cleared. Shift counts are immediate
 values from 0 to 31; only `SRA` replicates the sign bit.
 
-Archon disassembles registers as `r0`–`r31`. The assembler also accepts the
+ArchML disassembles registers as `r0`–`r31`. The assembler also accepts the
 declared O32 aliases without a `$` prefix, e.g. `zero` and `a0`. Common MIPS
 assemblers instead use `$0`–`$31` or `$zero` and `$a0`. Reads of register zero
 return zero and writes to it are discarded.
@@ -53,7 +53,7 @@ described. These facts do not add native MIPS backend support.
 
 See also the machine-readable [golden vectors](encoding-golden.tsv).
 
-| Archon assembly | Machine word | Little-endian bytes |
+| ArchML assembly | Machine word | Little-endian bytes |
 | --- | --- | --- |
 | `addu r1, r2, r3` | `0x00430821` | `21 08 43 00` |
 | `subu r4, r5, r6` | `0x00A62023` | `23 20 A6 00` |
@@ -76,8 +76,8 @@ See also the machine-readable [golden vectors](encoding-golden.tsv).
 To cross-check with `llvm-mc -triple=mipsel -mcpu=mips32 -show-encoding`,
 write registers as `$` followed by their number, e.g. `addu $1, $2, $3`.
 Use `.set noat` to disable the assembler's warnings about using `$1`.
-External tools can print `sll $0, $0, 0` as `nop`; Archon accepts only the
-underlying instruction. Run the local tests from `cornerstone/Archon/` with
+External tools can print `sll $0, $0, 0` as `nop`; ArchML accepts only the
+underlying instruction. Run the local tests from `cornerstone/ArchML/` with
 `python3 -m unittest discover -s stdspec/mips32`.
 
 ## Limits

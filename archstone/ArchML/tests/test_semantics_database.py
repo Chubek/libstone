@@ -3,9 +3,9 @@
 import json
 import unittest
 
-from archon.database import dumps, loads
-from archon.diagnostics import ArchonError, Location
-from archon.semantics import compile_semantics, execute_semantics
+from archml.database import dumps, loads
+from archml.diagnostics import ArchMLError, Location
+from archml.semantics import compile_semantics, execute_semantics
 
 
 def database(source):
@@ -31,7 +31,7 @@ def database(source):
 class SemanticsDatabase(unittest.TestCase):
     def assert_invalid(self, db, message):
         for check in (lambda data: loads(json.dumps(data)), dumps):
-            with self.subTest(check=check), self.assertRaisesRegex(ArchonError, message):
+            with self.subTest(check=check), self.assertRaisesRegex(ArchMLError, message):
                 check(db)
 
     def test_new_and_legacy_v1_round_trips(self):

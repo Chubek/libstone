@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +18,7 @@ SEGMENT = struct.Struct("<IIQQQQQQ")
 
 FACTORIAL = (ROOT / "examples/native-backend/factorial.mir").read_text(encoding="ascii")
 INVENTORY = """
-archon-mir 1
+archml-mir 1
 module 1 0 0
 function all_forms void 3 38 3 0
 types i64 i64 ptr i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 func_ptr i64 i64 i64 i64 i64 i64 i64 i64 ptr func_ptr i64 ptr i64 i64 i64 func_ptr
@@ -77,7 +77,7 @@ end
 """.format(count=42 + 520, stores="store 2 23 2040\n" * 520)
 
 OBJECT_MEMORY = """\
-archon-mir 1
+archml-mir 1
 module 1 0 1
 function object_memory i64 0 7 1 2
 types ptr i64 ptr i64 i64 ptr i64
@@ -106,7 +106,7 @@ FAULT_INJECTION = r"""
 
 int main(void)
 {
-    ArchonBackendDiagnostic diag = {0};
+    ArchMLBackendDiagnostic diag = {0};
     ANContext ctx = { .diag = &diag };
     ANOut out = {0};
     uint32_t words[2];
@@ -145,7 +145,7 @@ int main(void)
     assert(an_layout_begin(&out, 0, "f"));
     assert(an_layout_label(&out, 0, 0));
     assert(!an_layout_label(&out, 0, 0));
-    assert(out.status == ARCHON_BACKEND_INTERNAL && !strcmp(out.detail, "duplicate native label"));
+    assert(out.status == ARCHML_BACKEND_INTERNAL && !strcmp(out.detail, "duplicate native label"));
     an_layout_dispose(&out);
 
     memset(&out, 0, sizeof out);
@@ -154,7 +154,7 @@ int main(void)
     assert(an_layout_reference(&out, 0, 1, 0));
     out.instructions = 2;
     assert(!an_layout_finish(&ctx, &out, 1));
-    assert(out.status == ARCHON_BACKEND_INTERNAL && strstr(out.detail, "unresolved"));
+    assert(out.status == ARCHML_BACKEND_INTERNAL && strstr(out.detail, "unresolved"));
     an_layout_dispose(&out);
 
     memset(&out, 0, sizeof out);
@@ -162,7 +162,7 @@ int main(void)
     assert(an_layout_label(&out, 0, 0));
     assert(an_layout_reference(&out, 0, 0, 0));
     assert(!an_layout_reference(&out, 0, 0, 1));
-    assert(out.status == ARCHON_BACKEND_INTERNAL && strstr(out.detail, "overlapping"));
+    assert(out.status == ARCHML_BACKEND_INTERNAL && strstr(out.detail, "overlapping"));
     an_layout_dispose(&out);
 
     memset(&out, 0, sizeof out);
@@ -171,7 +171,7 @@ int main(void)
     out.instructions = 1;
     assert(an_layout_label(&out, 0, 1));
     assert(!an_layout_finish(&ctx, &out, 2));
-    assert(out.status == ARCHON_BACKEND_INTERNAL && strstr(out.detail, "does not name"));
+    assert(out.status == ARCHML_BACKEND_INTERNAL && strstr(out.detail, "does not name"));
     an_layout_dispose(&out);
 
     {
@@ -185,7 +185,7 @@ int main(void)
         assert(an_layout_reference(&out, 0, 0, 0));
         out.instructions = 2;
         assert(!an_layout_finish(&ctx, &out, 1));
-        assert(out.status == ARCHON_BACKEND_INTERNAL && strstr(out.detail, "would overwrite code"));
+        assert(out.status == ARCHML_BACKEND_INTERNAL && strstr(out.detail, "would overwrite code"));
         assert(code[0] == 0x13 && code[4] == 0);
         an_layout_dispose(&out);
     }
@@ -211,8 +211,8 @@ class NativeMachineCodeTests(unittest.TestCase):
         )
         cls.run_ok(cmake, "-S", cls.generated, "-B", build,
                    "-DCMAKE_C_FLAGS=-Wall -Wextra -Werror -pedantic-errors")
-        cls.run_ok(cmake, "--build", build, "--target", "archon-backend")
-        cls.driver, cls.library = build / "archon-backend", build / "libarchon_backend.a"
+        cls.run_ok(cmake, "--build", build, "--target", "archml-backend")
+        cls.driver, cls.library = build / "archml-backend", build / "libarchml_backend.a"
 
     @staticmethod
     def run_ok(*argv, text=None):

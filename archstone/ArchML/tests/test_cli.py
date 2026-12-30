@@ -7,15 +7,15 @@ import sys
 import tempfile
 import unittest
 
-from archon import database
-from archon.diagnostics import ArchonError
+from archml import database
+from archml.diagnostics import ArchMLError
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RV32 = ROOT / "stdspec" / "riscv" / "rv32i.arch"
 
 
-class ArchonCLI(unittest.TestCase):
+class ArchMLCLI(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -24,7 +24,7 @@ class ArchonCLI(unittest.TestCase):
 
     def cli(self, *args, stdin=None, ok=True):
         result = subprocess.run(
-            [sys.executable, "-m", "archon", *map(str, args)],
+            [sys.executable, "-m", "archml", *map(str, args)],
             cwd=ROOT, input=stdin, capture_output=True, check=False,
         )
         if ok:
@@ -53,7 +53,7 @@ class ArchonCLI(unittest.TestCase):
 
     def test_standalone_compiler_wrapper(self):
         result = subprocess.run(
-            [str(ROOT / "tools" / "archonc"), str(RV32)],
+            [str(ROOT / "tools" / "archmlc"), str(RV32)],
             cwd=self.directory, capture_output=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode())
@@ -139,7 +139,7 @@ class ArchonCLI(unittest.TestCase):
 
         db = self.compile_db()
         db["instructions"][0]["mask"] = -1
-        with self.assertRaisesRegex(ArchonError, r"instructions\[0\]\.mask"):
+        with self.assertRaisesRegex(ArchMLError, r"instructions\[0\]\.mask"):
             database.loads(json.dumps(db))
 
         self.assertIn(b"invalid hex", self.cli("dis", self.db, "xyz", ok=False).stderr)

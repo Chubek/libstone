@@ -3,7 +3,7 @@
 `root.arch` assembles and disassembles selected opcodes using standard,
 case-sensitive WAT mnemonics. Each supported instruction is exactly one
 byte and has no explicit immediate. Stack operands are implicit in Wasm,
-not encoded in the byte or supplied in the Archon assembly string.
+not encoded in the byte or supplied in the ArchML assembly string.
 
 ## Coverage
 
@@ -44,18 +44,18 @@ floating-point or trapping behavior. Current straight-line ArchSem provides
 none of those facilities, so these entries deliberately have no executable
 semantics.
 
-From `cornerstone/Archon`:
+From `cornerstone/ArchML`:
 
 ```sh
-python3 -m archon check stdspec/wasm/root.arch
-python3 -m archon compile stdspec/wasm/root.arch -o wasm32.archdb
-python3 -m archon asm wasm32.archdb 'i32.add'  # 6a
-python3 -m archon dis wasm32.archdb 8a         # i64.rotr
+python3 -m archml check stdspec/wasm/root.arch
+python3 -m archml compile stdspec/wasm/root.arch -o wasm32.archdb
+python3 -m archml asm wasm32.archdb 'i32.add'  # 6a
+python3 -m archml dis wasm32.archdb 8a         # i64.rotr
 python3 -m unittest discover -s stdspec/wasm -v
 ```
 
 `asm-program` and `dis-program` can also process raw sequences of these
-opcodes. Such a sequence is not a Wasm module, and Archon does not check
+opcodes. Such a sequence is not a Wasm module, and ArchML does not check
 whether the sequence is valid on a Wasm operand stack.
 
 The tests round-trip every golden vector through the serialized ArchDB, pin the
@@ -92,7 +92,7 @@ All goldens were cross-checked using Binaryen `wasm-as` 133 with
 following as `sample.wat` and use `wasm-as sample.wat --mvp-features -o sample.wasm`.
 The instruction bytes at the end of Binaryen's function body are
 `01 41 01 41 02 6a 1a 0b`: the two constants and the terminating `0b` are
-provided by Binaryen but not supported by this Archon subset.
+provided by Binaryen but not supported by this ArchML subset.
 
 ```wat
 (module

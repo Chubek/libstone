@@ -7,12 +7,12 @@ import sys
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "stdspec" / "riscv" / "rv64im.arch"
-PROGRAM = b"""archon-mir 1
+PROGRAM = b"""archml-mir 1
 module 1 1 1
 function apply i64 2 6 3 1
 types ptr i64 ptr i64 i64 i64
@@ -35,7 +35,7 @@ global datum 1 init 0x8000000000000000
 end
 """
 
-INDIRECT = b"""archon-mir 1
+INDIRECT = b"""archml-mir 1
 module 2 1 0
 function invoke i64 1 4 1 0
 types i64 func_ptr func_ptr i64
@@ -54,7 +54,7 @@ import incompatible i64 1 ptr
 end
 """
 
-PIC_ADDRESSES = b"""archon-mir 1
+PIC_ADDRESSES = b"""archml-mir 1
 module 1 1 1
 function addresses i64 0 3 1 0
 types ptr func_ptr i64
@@ -76,7 +76,7 @@ class RuntimeTextTests(unittest.TestCase):
         cmake = shutil.which("cmake")
         if not cmake or not shutil.which("cc"):
             raise unittest.SkipTest("CMake and a host C compiler are required")
-        temp = tempfile.TemporaryDirectory(prefix="archon-text-")
+        temp = tempfile.TemporaryDirectory(prefix="archml-text-")
         cls.addClassCleanup(temp.cleanup)
         cls.work = Path(temp.name)
         generated = write_generated_directory(
@@ -85,9 +85,9 @@ class RuntimeTextTests(unittest.TestCase):
         )
         build = cls.work / "build"
         for args in (("-S", generated, "-B", build, "-DCMAKE_C_FLAGS=-Wall -Wextra -Werror -pedantic-errors"),
-                     ("--build", build, "--target", "archon-backend")):
+                     ("--build", build, "--target", "archml-backend")):
             subprocess.run([cmake, *args], check=True, capture_output=True, timeout=60)
-        cls.driver = build / "archon-backend"
+        cls.driver = build / "archml-backend"
 
     def cli(self, *args, data=None):
         return subprocess.run(
@@ -110,7 +110,7 @@ class RuntimeTextTests(unittest.TestCase):
 
     def test_large_cfg_with_scheduling(self):
         block_count = 4096
-        header = f"archon-mir 1\nmodule 1 0 0\nfunction chain i64 1 2 {block_count} 0\ntypes i64 i64\n"
+        header = f"archml-mir 1\nmodule 1 0 0\nfunction chain i64 1 2 {block_count} 0\ntypes i64 i64\n"
         jump = "block 0 0\nparams\nbr {} 0\n"
         program = (
             header + "".join(jump.format(i) for i in range(1, block_count))
@@ -126,7 +126,7 @@ class RuntimeTextTests(unittest.TestCase):
 
     def test_rejects_malformed_data_without_publishing(self):
         for source, diagnostic in (
-            (b"#include <anything>", b"archon-mir"),
+            (b"#include <anything>", b"archml-mir"),
             (PROGRAM.replace(b"mir 1", b"mir 2"), b"unsupported schema"),
             (PROGRAM.replace(b"consume", b"bad;\n.string"), b"invalid symbol"),
             (PROGRAM.replace(b"apply", b"ap\x00ply"), b"NUL"),
@@ -142,7 +142,7 @@ class RuntimeTextTests(unittest.TestCase):
                 self.assertIn(diagnostic, result.stderr)
 
     def test_lp64_accepts_float_negation_in_every_output_mode(self):
-        floating = b"""archon-mir 1
+        floating = b"""archml-mir 1
 module 1 0 0
 function calc f64 1 2 1 0
 types f64 f64
@@ -161,7 +161,7 @@ end
                     self.assertIn(b"xor ", res.stdout)
 
     def test_lp64_rejects_unimplemented_float_arithmetic_in_every_output_mode(self):
-        floating = b"""archon-mir 1
+        floating = b"""archml-mir 1
 module 1 0 0
 function calc f32 2 3 1 0
 types f32 f32 f32
@@ -248,7 +248,7 @@ end
         if b"riscv64" not in targets.stdout:
             self.skipTest("Clang lacks RV64 support")
         out = self.work / "object with spaces.o"
-        argv = [sys.executable, "-m", "archon", "native-object", "-", "--backend", self.driver,
+        argv = [sys.executable, "-m", "archml", "native-object", "-", "--backend", self.driver,
                 "--assembler", clang, "-o", out]
         result = subprocess.run(argv, input=PROGRAM, cwd=ROOT, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)

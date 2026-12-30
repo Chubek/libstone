@@ -1,4 +1,4 @@
-archon-mir 1
+archml-mir 1
 module 1 0 0
 function factorial i64 1 5 3 0
 types i64 i64 i64 i64 i64

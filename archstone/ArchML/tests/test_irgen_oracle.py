@@ -19,11 +19,11 @@ import threading
 import time
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, pipeline_stages
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, pipeline_stages
 
 try:
-    from archon.irgen import oracle
+    from archml.irgen import oracle
 except ImportError as error:  # Keep discovery useful while the peer stage lands.
     oracle = None
     _ORACLE_IMPORT_ERROR = error
@@ -43,45 +43,45 @@ _CLIENT = r"""
 #include <stdlib.h>
 #include <string.h>
 
-static ArchonOracleStage parse_stage(const char *name) {
+static ArchMLOracleStage parse_stage(const char *name) {
     if (strcmp(name, "rewrite") == 0)
-        return ARCHON_ORACLE_STAGE_REWRITE;
+        return ARCHML_ORACLE_STAGE_REWRITE;
     if (strcmp(name, "schedule") == 0)
-        return ARCHON_ORACLE_STAGE_SCHEDULE;
+        return ARCHML_ORACLE_STAGE_SCHEDULE;
     if (strcmp(name, "isel") == 0)
-        return ARCHON_ORACLE_STAGE_ISEL;
+        return ARCHML_ORACLE_STAGE_ISEL;
     if (strcmp(name, "isched") == 0)
-        return ARCHON_ORACLE_STAGE_ISCHED;
+        return ARCHML_ORACLE_STAGE_ISCHED;
     if (strcmp(name, "regalloc") == 0)
-        return ARCHON_ORACLE_STAGE_REGALLOC;
+        return ARCHML_ORACLE_STAGE_REGALLOC;
     if (strcmp(name, "emit") == 0)
-        return ARCHON_ORACLE_STAGE_EMIT;
-    return ARCHON_ORACLE_STAGE_INVALID;
+        return ARCHML_ORACLE_STAGE_EMIT;
+    return ARCHML_ORACLE_STAGE_INVALID;
 }
 
 int main(int argc, char **argv) {
-    ArchonOracleDiagnostic diagnostic;
-    ArchonOracleStatus status;
-    ArchonOracleStage stage;
+    ArchMLOracleDiagnostic diagnostic;
+    ArchMLOracleStatus status;
+    ArchMLOracleStage stage;
 
-    ArchonOracleOptions options;
+    ArchMLOracleOptions options;
 
     if (argc != 4 && argc != 5)
         return 2;
     stage = parse_stage(argv[2]);
-    archon_oracle_options_init(&options);
+    archml_oracle_options_init(&options);
     if (strcmp(argv[3], "-") != 0)
         options.socket_path = argv[3];
     if (argc == 5)
         options.max_artifact_bytes = (size_t)strtoull(argv[4], NULL, 10);
-    archon_oracle_diagnostic_init(&diagnostic);
-    status = archon_oracle_process_file(
+    archml_oracle_diagnostic_init(&diagnostic);
+    status = archml_oracle_process_file(
         argv[1], stage, &options, &diagnostic);
-    printf("%s\n", archon_oracle_status_string(status));
+    printf("%s\n", archml_oracle_status_string(status));
     if (diagnostic.message[0] != '\0')
         printf("%s\n", diagnostic.message);
-    return status == ARCHON_ORACLE_STATUS_OK ||
-        status == ARCHON_ORACLE_STATUS_INACTIVE ? 0 : 1;
+    return status == ARCHML_ORACLE_STATUS_OK ||
+        status == ARCHML_ORACLE_STATUS_INACTIVE ? 0 : 1;
 }
 """
 
@@ -95,49 +95,49 @@ _WORKER = r"""
 #include <string.h>
 
 static int parse_stage(
-        const char *name, ArchonOracleStage *stage) {
+        const char *name, ArchMLOracleStage *stage) {
     if (strcmp(name, "rewrite") == 0)
-        *stage = ARCHON_ORACLE_STAGE_REWRITE;
+        *stage = ARCHML_ORACLE_STAGE_REWRITE;
     else if (strcmp(name, "schedule") == 0)
-        *stage = ARCHON_ORACLE_STAGE_SCHEDULE;
+        *stage = ARCHML_ORACLE_STAGE_SCHEDULE;
     else if (strcmp(name, "isel") == 0)
-        *stage = ARCHON_ORACLE_STAGE_ISEL;
+        *stage = ARCHML_ORACLE_STAGE_ISEL;
     else if (strcmp(name, "isched") == 0)
-        *stage = ARCHON_ORACLE_STAGE_ISCHED;
+        *stage = ARCHML_ORACLE_STAGE_ISCHED;
     else if (strcmp(name, "regalloc") == 0)
-        *stage = ARCHON_ORACLE_STAGE_REGALLOC;
+        *stage = ARCHML_ORACLE_STAGE_REGALLOC;
     else if (strcmp(name, "emit") == 0)
-        *stage = ARCHON_ORACLE_STAGE_EMIT;
+        *stage = ARCHML_ORACLE_STAGE_EMIT;
     else
         return 0;
     return 1;
 }
 
-static ArchonOracleStatus transform(
-        const ArchonOracleWorkerRequest *request,
-        ArchonOracleWorkerResponse *response,
+static ArchMLOracleStatus transform(
+        const ArchMLOracleWorkerRequest *request,
+        ArchMLOracleWorkerResponse *response,
         void *context,
-        ArchonOracleDiagnostic *diagnostic) {
+        ArchMLOracleDiagnostic *diagnostic) {
     static const unsigned char prefix[] = "/* oracle:begin */\n";
     static const unsigned char suffix[] = "/* oracle:end */\n";
     size_t size;
-    ArchonOracleStatus status;
+    ArchMLOracleStatus status;
 
     (void)diagnostic;
     if (request == NULL || response == NULL)
-        return ARCHON_ORACLE_STATUS_INVALID_ARGUMENT;
+        return ARCHML_ORACLE_STATUS_INVALID_ARGUMENT;
     if (context == NULL ||
-            request->stage != *(const ArchonOracleStage *)context)
-        return ARCHON_ORACLE_STATUS_INVALID_ARGUMENT;
+            request->stage != *(const ArchMLOracleStage *)context)
+        return ARCHML_ORACLE_STATUS_INVALID_ARGUMENT;
     if (request->artifact_path == NULL ||
             request->artifact_data == NULL ||
             request->artifact_size > (size_t)-1 - sizeof prefix + 1u ||
             request->artifact_size + sizeof prefix - 1u >
                 (size_t)-1 - sizeof suffix + 1u)
-        return ARCHON_ORACLE_STATUS_INVALID_ARGUMENT;
+        return ARCHML_ORACLE_STATUS_INVALID_ARGUMENT;
     size = sizeof prefix - 1u + request->artifact_size + sizeof suffix - 1u;
     if (size > request->artifact_capacity)
-        return ARCHON_ORACLE_STATUS_LIMIT_EXCEEDED;
+        return ARCHML_ORACLE_STATUS_LIMIT_EXCEEDED;
     memmove(
         request->artifact_data + sizeof prefix - 1u,
         request->artifact_data,
@@ -149,53 +149,53 @@ static ArchonOracleStatus transform(
         sizeof suffix - 1u);
     response->artifact_size = size;
     response->artifact_changed = 1;
-    status = archon_oracle_response_add_u64(
+    status = archml_oracle_response_add_u64(
         response, "cost", UINT64_C(42));
-    if (status != ARCHON_ORACLE_STATUS_OK)
+    if (status != ARCHML_ORACLE_STATUS_OK)
         return status;
-    status = archon_oracle_response_add_i64(
+    status = archml_oracle_response_add_i64(
         response, "delta", -INT64_C(7));
-    if (status != ARCHON_ORACLE_STATUS_OK)
+    if (status != ARCHML_ORACLE_STATUS_OK)
         return status;
-    status = archon_oracle_response_add_bool(
+    status = archml_oracle_response_add_bool(
         response, "accepted", 1);
-    if (status != ARCHON_ORACLE_STATUS_OK)
+    if (status != ARCHML_ORACLE_STATUS_OK)
         return status;
-    return archon_oracle_response_add_string(
+    return archml_oracle_response_add_string(
         response, "phase", "peephole");
 }
 
 int main(int argc, char **argv) {
-    ArchonOracleServer server;
-    ArchonOracleDiagnostic diagnostic;
-    ArchonOracleStatus status;
-    ArchonOracleStage expected_stage;
+    ArchMLOracleServer server;
+    ArchMLOracleDiagnostic diagnostic;
+    ArchMLOracleStatus status;
+    ArchMLOracleStage expected_stage;
 
     if (argc != 3)
         return 2;
     if (!parse_stage(argv[2], &expected_stage))
         return 2;
-    archon_oracle_server_init(&server);
-    archon_oracle_diagnostic_init(&diagnostic);
-    status = archon_oracle_server_open(
+    archml_oracle_server_init(&server);
+    archml_oracle_diagnostic_init(&diagnostic);
+    status = archml_oracle_server_open(
         &server, argv[1], 1u, 0u, &diagnostic);
-    if (status != ARCHON_ORACLE_STATUS_OK) {
+    if (status != ARCHML_ORACLE_STATUS_OK) {
         fprintf(
             stderr, "%s: %s\n",
-            archon_oracle_status_string(status), diagnostic.message);
-        archon_oracle_server_dispose(&server);
+            archml_oracle_status_string(status), diagnostic.message);
+        archml_oracle_server_dispose(&server);
         return 1;
     }
-    status = archon_oracle_server_serve_once(
+    status = archml_oracle_server_serve_once(
         &server, transform, &expected_stage, &diagnostic);
-    if (status != ARCHON_ORACLE_STATUS_OK) {
+    if (status != ARCHML_ORACLE_STATUS_OK) {
         fprintf(
             stderr, "%s: %s\n",
-            archon_oracle_status_string(status), diagnostic.message);
-        archon_oracle_server_dispose(&server);
+            archml_oracle_status_string(status), diagnostic.message);
+        archml_oracle_server_dispose(&server);
         return 1;
     }
-    archon_oracle_server_dispose(&server);
+    archml_oracle_server_dispose(&server);
     return 0;
 }
 """
@@ -210,74 +210,74 @@ _ANNOTATION_QUERY = r"""
 #include <string.h>
 
 int main(int argc, char **argv) {
-    ArchonOracleAnnotations annotations;
-    ArchonOracleDiagnostic diagnostic;
-    ArchonOracleStatus status;
+    ArchMLOracleAnnotations annotations;
+    ArchMLOracleDiagnostic diagnostic;
+    ArchMLOracleStatus status;
     uint64_t u64 = 0u;
     int64_t i64 = 0;
     int boolean = 0;
     const char *string = NULL;
-    ArchonOracleStage expected_stage;
+    ArchMLOracleStage expected_stage;
 
     if (argc != 4)
         return 2;
     if (strcmp(argv[3], "rewrite") == 0)
-        expected_stage = ARCHON_ORACLE_STAGE_REWRITE;
+        expected_stage = ARCHML_ORACLE_STAGE_REWRITE;
     else if (strcmp(argv[3], "schedule") == 0)
-        expected_stage = ARCHON_ORACLE_STAGE_SCHEDULE;
+        expected_stage = ARCHML_ORACLE_STAGE_SCHEDULE;
     else if (strcmp(argv[3], "isel") == 0)
-        expected_stage = ARCHON_ORACLE_STAGE_ISEL;
+        expected_stage = ARCHML_ORACLE_STAGE_ISEL;
     else if (strcmp(argv[3], "isched") == 0)
-        expected_stage = ARCHON_ORACLE_STAGE_ISCHED;
+        expected_stage = ARCHML_ORACLE_STAGE_ISCHED;
     else if (strcmp(argv[3], "regalloc") == 0)
-        expected_stage = ARCHON_ORACLE_STAGE_REGALLOC;
+        expected_stage = ARCHML_ORACLE_STAGE_REGALLOC;
     else if (strcmp(argv[3], "emit") == 0)
-        expected_stage = ARCHON_ORACLE_STAGE_EMIT;
+        expected_stage = ARCHML_ORACLE_STAGE_EMIT;
     else
         return 2;
-    archon_oracle_annotations_init(&annotations);
-    archon_oracle_diagnostic_init(&diagnostic);
-    status = archon_oracle_annotations_load(
+    archml_oracle_annotations_init(&annotations);
+    archml_oracle_diagnostic_init(&diagnostic);
+    status = archml_oracle_annotations_load(
         argv[1], &annotations, &diagnostic);
     if (strcmp(argv[2], "reject") == 0) {
-        archon_oracle_annotations_dispose(&annotations);
-        return status == ARCHON_ORACLE_STATUS_OK ? 1 : 0;
+        archml_oracle_annotations_dispose(&annotations);
+        return status == ARCHML_ORACLE_STATUS_OK ? 1 : 0;
     }
-    if (status != ARCHON_ORACLE_STATUS_OK) {
+    if (status != ARCHML_ORACLE_STATUS_OK) {
         fprintf(
             stderr, "%s: %s\n",
-            archon_oracle_status_string(status), diagnostic.message);
-        archon_oracle_annotations_dispose(&annotations);
+            archml_oracle_status_string(status), diagnostic.message);
+        archml_oracle_annotations_dispose(&annotations);
         return 1;
     }
     if (annotations.count != 4u ||
             annotations.stage != expected_stage ||
-            archon_oracle_annotations_get_u64(
-                &annotations, "cost", &u64) != ARCHON_ORACLE_STATUS_OK ||
-            archon_oracle_annotations_get_i64(
-                &annotations, "delta", &i64) != ARCHON_ORACLE_STATUS_OK ||
-            archon_oracle_annotations_get_bool(
+            archml_oracle_annotations_get_u64(
+                &annotations, "cost", &u64) != ARCHML_ORACLE_STATUS_OK ||
+            archml_oracle_annotations_get_i64(
+                &annotations, "delta", &i64) != ARCHML_ORACLE_STATUS_OK ||
+            archml_oracle_annotations_get_bool(
                 &annotations, "accepted", &boolean) !=
-                ARCHON_ORACLE_STATUS_OK ||
-            archon_oracle_annotations_get_string(
+                ARCHML_ORACLE_STATUS_OK ||
+            archml_oracle_annotations_get_string(
                 &annotations, "phase", &string) !=
-                ARCHON_ORACLE_STATUS_OK ||
+                ARCHML_ORACLE_STATUS_OK ||
             u64 != UINT64_C(42) ||
             i64 != -INT64_C(7) ||
             boolean != 1 ||
             string == NULL ||
             strcmp(string, "peephole") != 0) {
-        archon_oracle_annotations_dispose(&annotations);
+        archml_oracle_annotations_dispose(&annotations);
         return 1;
     }
     /* Typed lookup must not coerce a value of another kind. */
-    if (archon_oracle_annotations_get_i64(
+    if (archml_oracle_annotations_get_i64(
             &annotations, "cost", &i64) !=
-            ARCHON_ORACLE_STATUS_TYPE_MISMATCH) {
-        archon_oracle_annotations_dispose(&annotations);
+            ARCHML_ORACLE_STATUS_TYPE_MISMATCH) {
+        archml_oracle_annotations_dispose(&annotations);
         return 1;
     }
-    archon_oracle_annotations_dispose(&annotations);
+    archml_oracle_annotations_dispose(&annotations);
     return 0;
 }
 """
@@ -287,7 +287,7 @@ class OracleEmissionTests(unittest.TestCase):
     def test_expected_oracle_generator_is_available(self):
         self.assertIsNotNone(
             oracle,
-            "expected archon.irgen.oracle: "
+            "expected archml.irgen.oracle: "
             f"{_ORACLE_IMPORT_ERROR!r}",
         )
 
@@ -312,37 +312,37 @@ class OracleEmissionTests(unittest.TestCase):
         self.assertEqual(oracle.emit({"options": {"oracle": False}}), {})
         self.assertTrue(all(text.isascii() for text in default.values()))
         self.assertNotIn("getenv(", default["Oracle.c"])
-        self.assertNotIn("ARCHON_ORACLE_SOCKET", default["Oracle.c"])
-        self.assertIn("archon_oracle_process_file", default["Oracle.h"])
-        self.assertIn("ArchonOracleStage", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_STAGE_INVALID", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_STAGE_REWRITE", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_STAGE_SCHEDULE", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_STAGE_ISEL", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_STAGE_ISCHED", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_STAGE_REGALLOC", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_STAGE_EMIT", default["Oracle.h"])
-        self.assertIn("ArchonOracleWorkerRequest", default["Oracle.h"])
+        self.assertNotIn("ARCHML_ORACLE_SOCKET", default["Oracle.c"])
+        self.assertIn("archml_oracle_process_file", default["Oracle.h"])
+        self.assertIn("ArchMLOracleStage", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_STAGE_INVALID", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_STAGE_REWRITE", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_STAGE_SCHEDULE", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_STAGE_ISEL", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_STAGE_ISCHED", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_STAGE_REGALLOC", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_STAGE_EMIT", default["Oracle.h"])
+        self.assertIn("ArchMLOracleWorkerRequest", default["Oracle.h"])
         self.assertIn("unsigned char *artifact_data", default["Oracle.h"])
-        self.assertIn("archon_oracle_server_init", default["Oracle.h"])
-        self.assertIn("archon_oracle_server_open", default["Oracle.h"])
-        self.assertIn("archon_oracle_server_serve_once", default["Oracle.h"])
-        self.assertIn("archon_oracle_server_dispose", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_STATUS_INACTIVE", default["Oracle.h"])
+        self.assertIn("archml_oracle_server_init", default["Oracle.h"])
+        self.assertIn("archml_oracle_server_open", default["Oracle.h"])
+        self.assertIn("archml_oracle_server_serve_once", default["Oracle.h"])
+        self.assertIn("archml_oracle_server_dispose", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_STATUS_INACTIVE", default["Oracle.h"])
         self.assertIn(
-            '#define ARCHON_ORACLE_WIRE_MAGIC "ARCHORC1"',
+            '#define ARCHML_ORACLE_WIRE_MAGIC "ARCHORC1"',
             default["Oracle.h"],
         )
         self.assertIn(
-            "#define ARCHON_ORACLE_REQUEST_HEADER_BYTES 72u",
+            "#define ARCHML_ORACLE_REQUEST_HEADER_BYTES 72u",
             default["Oracle.h"],
         )
         self.assertIn(
-            "#define ARCHON_ORACLE_RESPONSE_HEADER_BYTES 56u",
+            "#define ARCHML_ORACLE_RESPONSE_HEADER_BYTES 56u",
             default["Oracle.h"],
         )
-        self.assertIn("archon_oracle_annotations_load", default["Oracle.h"])
-        self.assertIn("ARCHON_ORACLE_BEGIN", default["Oracle.h"])
+        self.assertIn("archml_oracle_annotations_load", default["Oracle.h"])
+        self.assertIn("ARCHML_ORACLE_BEGIN", default["Oracle.h"])
 
         stage_names = {
             stage.__name__.rsplit(".", 1)[-1]
@@ -392,7 +392,7 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
         environment = {
             key: value
             for key, value in os.environ.items()
-            if not key.startswith("ARCHON_ORACLE_")
+            if not key.startswith("ARCHML_ORACLE_")
         }
         environment.update(updates)
         return environment
@@ -403,7 +403,7 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
             return {
                 path.name
                 for path in Path("/dev/shm").iterdir()
-                if "archon" in path.name.lower()
+                if "archml" in path.name.lower()
                 and "oracle" in path.name.lower()
             }
         except OSError:
@@ -542,7 +542,7 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
 
     def test_oracle_c_is_strict_c99_with_gcc_and_clang(self):
         with tempfile.TemporaryDirectory(
-            prefix="archon-oracle-c99-", dir=TMP_ROOT
+            prefix="archml-oracle-c99-", dir=TMP_ROOT
         ) as directory:
             root = Path(directory)
             self.write_generated(root)
@@ -563,12 +563,12 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
 
     def test_unconfigured_runtime_is_a_no_socket_noop(self):
         with tempfile.TemporaryDirectory(
-            prefix="archon-oracle-noop-", dir=TMP_ROOT
+            prefix="archml-oracle-noop-", dir=TMP_ROOT
         ) as directory:
             root = Path(directory)
             programs = self.build_runtime(root)
             artifact = root / "arbitrary.i"
-            original = b"ARCHON_TEST_INPUT(1)\n"
+            original = b"ARCHML_TEST_INPUT(1)\n"
             artifact.write_bytes(original)
             inode = artifact.stat().st_ino
             before_shm = self.shm_snapshot()
@@ -593,7 +593,7 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
             "emit",
         )
         with tempfile.TemporaryDirectory(
-            prefix="archon-oracle-stages-", dir=TMP_ROOT
+            prefix="archml-oracle-stages-", dir=TMP_ROOT
         ) as directory:
             root = Path(directory)
             programs = self.build_runtime(root)
@@ -601,7 +601,7 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
                 with self.subTest(stage=stage):
                     artifact = root / f"{stage}.i"
                     socket_path = root / f"stage-{index}.sock"
-                    original = f"ARCHON_STAGE({stage})\n".encode("ascii")
+                    original = f"ARCHML_STAGE({stage})\n".encode("ascii")
                     artifact.write_bytes(original)
                     worker = self.start_worker(
                         programs["worker"], socket_path, stage=stage
@@ -651,13 +651,13 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
 
     def test_round_trip_atomic_writeback_annotations_and_cleanup(self):
         with tempfile.TemporaryDirectory(
-            prefix="archon-oracle-roundtrip-", dir=TMP_ROOT
+            prefix="archml-oracle-roundtrip-", dir=TMP_ROOT
         ) as directory:
             root = Path(directory)
             programs = self.build_runtime(root)
             artifact = root / "custom artifact.i"
             socket_path = root / "oracle.sock"
-            original = b"ARCHON_TEST_INPUT(7)\n"
+            original = b"ARCHML_TEST_INPUT(7)\n"
             expected = (
                 b"/* oracle:begin */\n"
                 + original
@@ -679,12 +679,12 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
             sidecar = self.sidecar(artifact)
             annotation_text = sidecar.read_text(encoding="ascii")
             for macro in (
-                "ARCHON_ORACLE_BEGIN",
-                "ARCHON_ORACLE_U64",
-                "ARCHON_ORACLE_I64",
-                "ARCHON_ORACLE_BOOL",
-                "ARCHON_ORACLE_STRING",
-                "ARCHON_ORACLE_END",
+                "ARCHML_ORACLE_BEGIN",
+                "ARCHML_ORACLE_U64",
+                "ARCHML_ORACLE_I64",
+                "ARCHML_ORACLE_BOOL",
+                "ARCHML_ORACLE_STRING",
+                "ARCHML_ORACLE_END",
             ):
                 self.assertIn(macro, annotation_text)
             subprocess.run(
@@ -706,7 +706,7 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
 
     def test_every_dot_i_name_is_allowed_but_other_suffixes_are_rejected(self):
         with tempfile.TemporaryDirectory(
-            prefix="archon-oracle-names-", dir=TMP_ROOT
+            prefix="archml-oracle-names-", dir=TMP_ROOT
         ) as directory:
             root = Path(directory)
             programs = self.build_runtime(root)
@@ -723,7 +723,7 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
                 with self.subTest(artifact=artifact.name):
                     socket_path = root / f"name-{index}.sock"
                     artifact.write_text(
-                        f"ARCHON_NAME_TEST({index})\n", encoding="ascii"
+                        f"ARCHML_NAME_TEST({index})\n", encoding="ascii"
                     )
                     worker = self.start_worker(
                         programs["worker"], socket_path
@@ -763,13 +763,13 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
 
     def test_malformed_truncated_and_oversized_annotations_are_rejected(self):
         with tempfile.TemporaryDirectory(
-            prefix="archon-oracle-annotations-", dir=TMP_ROOT
+            prefix="archml-oracle-annotations-", dir=TMP_ROOT
         ) as directory:
             root = Path(directory)
             programs = self.build_runtime(root)
             artifact = root / "annotations.i"
             socket_path = root / "annotations.sock"
-            artifact.write_text("ARCHON_ANNOTATION_TEST()\n", encoding="ascii")
+            artifact.write_text("ARCHML_ANNOTATION_TEST()\n", encoding="ascii")
             worker = self.start_worker(programs["worker"], socket_path)
             self.run_client(
                 programs["client"], artifact, socket_path, check=True
@@ -862,7 +862,7 @@ class OracleGeneratedRuntimeTests(unittest.TestCase):
 
     def test_malformed_truncated_and_oversized_protocol_messages_are_rejected(self):
         with tempfile.TemporaryDirectory(
-            prefix="archon-oracle-protocol-", dir=TMP_ROOT
+            prefix="archml-oracle-protocol-", dir=TMP_ROOT
         ) as directory:
             root = Path(directory)
             programs = self.build_runtime(root)

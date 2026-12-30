@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-from archon.compiler import compile_file
-from archon.irgen import generate_ir, write_generated_directory
+from archml.compiler import compile_file
+from archml.irgen import generate_ir, write_generated_directory
 
 
 SPEC = Path(__file__).resolve().parents[1] / "stdspec" / "riscv" / "rv64im.arch"
@@ -18,10 +18,10 @@ CLIENT = r"""
 #include <stdio.h>
 #include <string.h>
 
-#define NONE ARCHON_MIR_NONE
-#define I64 ARCHON_MIR_I64
-#define PTR ARCHON_MIR_PTR
-#define OK ARCHON_BACKEND_OK
+#define NONE ARCHML_MIR_NONE
+#define I64 ARCHML_MIR_I64
+#define PTR ARCHML_MIR_PTR
+#define OK ARCHML_BACKEND_OK
 
 static size_t polls, stop_at;
 
@@ -33,87 +33,87 @@ static int cancel(void *user)
 
 int main(void)
 {
-    const ArchonMIRType types[] = {I64, PTR, I64, I64, ARCHON_MIR_FUNC_PTR};
-    const ArchonMIRType arg_types[] = {PTR};
-    const ArchonValue arg[] = {1};
-    const ArchonMIRImport observer = {"observe", ARCHON_MIR_VOID, arg_types, 1};
+    const ArchMLMIRType types[] = {I64, PTR, I64, I64, ARCHML_MIR_FUNC_PTR};
+    const ArchMLMIRType arg_types[] = {PTR};
+    const ArchMLValue arg[] = {1};
+    const ArchMLMIRImport observer = {"observe", ARCHML_MIR_VOID, arg_types, 1};
     const uint64_t word = UINT64_C(0xfedcba9876543210);
-    const ArchonMIRGlobal globals[] = {
+    const ArchMLMIRGlobal globals[] = {
         {"datum", &word, 1}, {"storage", NULL, 2}, {"external_data", NULL, 0},
     };
-    const ArchonMIRInst insts[] = {
-        {ARCHON_MIR_GLOBAL_ADDR, 1, NONE, NONE, 0, "datum", NULL, 0},
-        {ARCHON_MIR_LOAD, 2, 1, NONE, (uint64_t)-8, NULL, NULL, 0},
-        {ARCHON_MIR_ADD, 3, 0, 2, 0, NULL, NULL, 0},
-        {ARCHON_MIR_STORE, NONE, 1, 3, 8, NULL, NULL, 0},
-        {ARCHON_MIR_CALL, NONE, NONE, NONE, 0, "observe", arg, 1},
-        {ARCHON_MIR_FUNC_ADDR, 4, NONE, NONE, 0, "ret", NULL, 0},
-        {ARCHON_MIR_CALL_INDIRECT, NONE, 4, NONE, 0, "ret", NULL, 0},
+    const ArchMLMIRInst insts[] = {
+        {ARCHML_MIR_GLOBAL_ADDR, 1, NONE, NONE, 0, "datum", NULL, 0},
+        {ARCHML_MIR_LOAD, 2, 1, NONE, (uint64_t)-8, NULL, NULL, 0},
+        {ARCHML_MIR_ADD, 3, 0, 2, 0, NULL, NULL, 0},
+        {ARCHML_MIR_STORE, NONE, 1, 3, 8, NULL, NULL, 0},
+        {ARCHML_MIR_CALL, NONE, NONE, NONE, 0, "observe", arg, 1},
+        {ARCHML_MIR_FUNC_ADDR, 4, NONE, NONE, 0, "ret", NULL, 0},
+        {ARCHML_MIR_CALL_INDIRECT, NONE, 4, NONE, 0, "ret", NULL, 0},
     };
-    const ArchonMIRBlock run[] = {
+    const ArchMLMIRBlock run[] = {
         {NULL, 0, insts, sizeof insts / sizeof insts[0],
-            {.kind = ARCHON_MIR_CBR, .value = 3, .yes = {1, NULL, 0}, .no = {2, NULL, 0}}},
-        {.term = {.kind = ARCHON_MIR_RETURN, .value = 3}},
-        {.term = {.kind = ARCHON_MIR_TRAP, .value = NONE}},
+            {.kind = ARCHML_MIR_CBR, .value = 3, .yes = {1, NULL, 0}, .no = {2, NULL, 0}}},
+        {.term = {.kind = ARCHML_MIR_RETURN, .value = 3}},
+        {.term = {.kind = ARCHML_MIR_TRAP, .value = NONE}},
     };
-    const ArchonMIRBlock ret[] = {
-        {.term = {.kind = ARCHON_MIR_RETURN, .value = NONE}},
+    const ArchMLMIRBlock ret[] = {
+        {.term = {.kind = ARCHML_MIR_RETURN, .value = NONE}},
     };
-    const ArchonMIRFunction functions[] = {
+    const ArchMLMIRFunction functions[] = {
         {"run", I64, types, 5, 1, run, 3, NULL, 0},
-        {"ret", ARCHON_MIR_VOID, NULL, 0, 0, ret, 1, NULL, 0},
+        {"ret", ARCHML_MIR_VOID, NULL, 0, 0, ret, 1, NULL, 0},
     };
-    ArchonMIRModule module = {
-        ARCHON_MIR_SCHEMA_VERSION, functions, 2, &observer, 1, globals, 3
+    ArchMLMIRModule module = {
+        ARCHML_MIR_SCHEMA_VERSION, functions, 2, &observer, 1, globals, 3
     };
-    ArchonBackendArtifact gas = {0}, physical = {0}, other = {0};
-    ArchonBackendDiagnostic diag;
-    ArchonBackendOptions options = {.cancelled = cancel};
+    ArchMLBackendArtifact gas = {0}, physical = {0}, other = {0};
+    ArchMLBackendDiagnostic diag;
+    ArchMLBackendOptions options = {.cancelled = cancel};
 
-    assert(archon_backend_compile(&module, NULL, &gas, &diag) == OK);
-    assert(archon_backend_compile_physical(&module, &options, &physical, &diag) == OK);
+    assert(archml_backend_compile(&module, NULL, &gas, &diag) == OK);
+    assert(archml_backend_compile_physical(&module, &options, &physical, &diag) == OK);
     assert(physical.data && strlen(physical.data) == physical.size);
     stop_at = polls;
     assert(stop_at > 1);
 
     /* Cancellation at the last checkpoint must not publish a partial stream. */
     polls = 0;
-    assert(archon_backend_compile_physical(&module, &options, &other, &diag) ==
-        ARCHON_BACKEND_CANCELLED);
-    assert(diag.stage == ARCHON_BACKEND_EMIT && !other.data && !other.size);
+    assert(archml_backend_compile_physical(&module, &options, &other, &diag) ==
+        ARCHML_BACKEND_CANCELLED);
+    assert(diag.stage == ARCHML_BACKEND_EMIT && !other.data && !other.size);
 
     options.cancelled = NULL;
     options.max_output_bytes = physical.size - 1;
-    assert(archon_backend_compile_physical(&module, &options, &other, &diag) ==
-        ARCHON_BACKEND_LIMIT);
-    assert(diag.stage == ARCHON_BACKEND_EMIT && !other.data && !other.size);
+    assert(archml_backend_compile_physical(&module, &options, &other, &diag) ==
+        ARCHML_BACKEND_LIMIT);
+    assert(diag.stage == ARCHML_BACKEND_EMIT && !other.data && !other.size);
 
     options.max_output_bytes = physical.size;
-    assert(archon_backend_compile_physical(&module, &options, &other, &diag) == OK);
+    assert(archml_backend_compile_physical(&module, &options, &other, &diag) == OK);
     assert(other.size == physical.size);
     assert(memcmp(other.data, physical.data, physical.size + 1) == 0);
-    archon_backend_artifact_destroy(&other);
+    archml_backend_artifact_destroy(&other);
 
     /* Opting in must not affect the default assembler output on later calls. */
-    assert(archon_backend_compile(&module, NULL, &other, &diag) == OK);
+    assert(archml_backend_compile(&module, NULL, &other, &diag) == OK);
     assert(other.size == gas.size && memcmp(other.data, gas.data, gas.size + 1) == 0);
     assert(strstr(gas.data, "\t.option push\n\t.option norvc\n\t.option norelax\n\t.text\n"));
     assert(strstr(gas.data, "\tcall observe\n"));
     assert(strstr(gas.data, "\tlla x7, datum\n"));
     assert(strstr(gas.data, "\tlla x7, ret\n"));
     assert(strstr(gas.data, "\tjalr x1, 0(x7)\n"));
-    assert(!strstr(gas.data, "archon-physical"));
-    archon_backend_artifact_destroy(&other);
+    assert(!strstr(gas.data, "archml-physical"));
+    archml_backend_artifact_destroy(&other);
 
     module.functions = NULL;
-    assert(archon_backend_compile_physical(&module, NULL, &other, &diag) ==
-        ARCHON_BACKEND_INVALID);
-    assert(diag.stage == ARCHON_BACKEND_VERIFY && !other.data && !other.size);
+    assert(archml_backend_compile_physical(&module, NULL, &other, &diag) ==
+        ARCHML_BACKEND_INVALID);
+    assert(diag.stage == ARCHML_BACKEND_VERIFY && !other.data && !other.size);
 
     if (fwrite(physical.data, 1, physical.size, stdout) != physical.size)
         return 1;
-    archon_backend_artifact_destroy(&physical);
-    archon_backend_artifact_destroy(&gas);
+    archml_backend_artifact_destroy(&physical);
+    archml_backend_artifact_destroy(&gas);
     return 0;
 }
 """
@@ -127,7 +127,7 @@ class NativeInspectionTests(unittest.TestCase):
             self.skipTest("CMake and a host C compiler are required")
 
         tmp = Path("/tmp/opencode")
-        with tempfile.TemporaryDirectory(prefix="archon-physical-",
+        with tempfile.TemporaryDirectory(prefix="archml-physical-",
                                          dir=tmp if tmp.is_dir() else None) as directory:
             root = Path(directory)
             generated = write_generated_directory(
@@ -141,9 +141,9 @@ class NativeInspectionTests(unittest.TestCase):
             executable = root / "inspection"
             for command in (
                 (cmake, "-S", generated, "-B", build, f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_C_FLAGS={flags}"),
-                (cmake, "--build", build, "--target", "archon_backend"),
+                (cmake, "--build", build, "--target", "archml_backend"),
                 (cc, "-std=c99", *flags.split(), "-I", generated,
-                 client, build / "libarchon_backend.a", "-o", executable),
+                 client, build / "libarchml_backend.a", "-o", executable),
             ):
                 result = subprocess.run(command, capture_output=True, text=True, cwd=root, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -151,7 +151,7 @@ class NativeInspectionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[:2], ["archon-physical 1", "target RISCV64IM/LP64"])
+        self.assertEqual(lines[:2], ["archml-physical 1", "target RISCV64IM/LP64"])
         self.assertRegex(lines[2], r"^archdb-sha256 [a-f0-9]{64}$")
         self.assertEqual(lines[3], "function run")
         self.assertEqual(lines[-7:], [

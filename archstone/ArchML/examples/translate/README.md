@@ -1,16 +1,16 @@
 # Translate MiniCalc into ANF
 
 `Lang.g` defines the syntax, `Lang.asdl` defines the AST and its translation
-mapping, and `MySource.lang` is a sample program. From `cornerstone/Archon`:
+mapping, and `MySource.lang` is a sample program. From `cornerstone/ArchML`:
 
 ```sh
-./tools/archonc stdspec/riscv/rv32i.arch -o /tmp/translate-target.archdb
-./tools/archon-irgen anf /tmp/translate-target.archdb --no-oracle -o /tmp/translate-anf
+./tools/archmlc stdspec/riscv/rv32i.arch -o /tmp/translate-target.archdb
+./tools/archml-irgen anf /tmp/translate-target.archdb --no-oracle -o /tmp/translate-anf
 cd examples/translate
 python3 /tmp/translate-anf/Translate.py --grammar Lang.g --absyn Lang.asdl \
     --out /tmp/MyProgram.i MySource.lang
 cc -std=c99 -Wall -Wextra -Werror -pedantic \
-    '-DARCHON_IR_PROGRAM_FILE="/tmp/MyProgram.i"' -I/tmp/translate-anf \
+    '-DARCHML_IR_PROGRAM_FILE="/tmp/MyProgram.i"' -I/tmp/translate-anf \
     /tmp/translate-anf/IR.c decode.c -o /tmp/decode-minicalc
 /tmp/decode-minicalc
 ```
@@ -25,7 +25,7 @@ limits than the ANF representation.
 
 The tool does not infer semantics from a grammar or the names of its AST
 constructors. A version 1 JSON mapping is required. Put it in leading
-`-- archon-translate-begin` / `-- archon-translate-end` lines in the ASDL
+`-- archml-translate-begin` / `-- archml-translate-end` lines in the ASDL
 file, with each line of JSON prefixed by `-- `, as in the sample. These are
 ordinary ASDL comments. For a separate mapping, omit the inline block and
 provide `<grammar-stem>.translate.json` beside the grammar. `--mapping FILE`
