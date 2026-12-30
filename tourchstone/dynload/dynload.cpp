@@ -1208,6 +1208,52 @@ tdyn_status_t tdyn_library_section_info(const tdyn_library_t* library,
   return ok();
 }
 
+tdyn_status_t tdyn_library_section_bytes(const tdyn_library_t* library,
+                                         size_t index, const void** data, size_t* size) {
+  if (data) *data=nullptr;
+  if (size) *size=0;
+  if (!library || !data || !size)
+    return fail(TDYN_INVALID_ARGUMENT, "library, data and size required");
+  if (!library->object) return fail(TDYN_INSPECT_ERROR, "library has no inspection data");
+  const auto& sections=library->object->sections();
+  if (index>=sections.size()) return fail(TDYN_NOT_FOUND, "section index out of range");
+  const auto bytes=library->object->sectionContents(sections[index]);
+  if(!bytes) return fail(TDYN_INSPECT_ERROR, "cannot read section contents");
+  *size=bytes.value().size(); *data=bytes.value().data();
+  return ok();
+}
+
+tdyn_status_t tdyn_library_krnidl(const tdyn_library_t* library,
+                                  const void** data, size_t* size) {
+  if(data) *data=nullptr;
+  if(size) *size=0;
+  if(!library || !data || !size)
+    return fail(TDYN_INVALID_ARGUMENT, "library, data and size required");
+  if(!library->object) return fail(TDYN_INSPECT_ERROR, "library has no inspection data");
+  const auto& sections=library->object->sections();
+  size_t found=sections.size();
+  for(size_t i=0;i<sections.size();++i) {
+    const auto& name=sections[i].name;
+    if(name!=".interface" && name!=".krnidl" && name!="__interface") continue;
+    if(found!=sections.size()) return fail(TDYN_INSPECT_ERROR,"multiple KrnIDL sections");
+    found=i;
+  }
+  if(found==sections.size()) return fail(TDYN_NOT_FOUND,"KrnIDL section not found");
+  const void* raw=nullptr; size_t length=0;
+  auto status=tdyn_library_section_bytes(library,found,&raw,&length);
+  if(status!=TDYN_OK) return status;
+  if(length<16 || std::memcmp(raw,"KRNIDL1\0",8)!=0)
+    return fail(TDYN_INSPECT_ERROR,"invalid KrnIDL section signature");
+  const auto* bytes=static_cast<const unsigned char*>(raw);
+  uint64_t payload=0;
+  for(unsigned i=0;i<8;i++) payload|=uint64_t(bytes[8+i])<<(i*8);
+  if(!payload || payload>16u*1024u*1024u || payload>length-16)
+    return fail(TDYN_INSPECT_ERROR,"invalid KrnIDL section payload size");
+  for(size_t i=16+static_cast<size_t>(payload);i<length;i++)
+    if(bytes[i]) return fail(TDYN_INSPECT_ERROR,"nonzero trailing KrnIDL section data");
+  *data=bytes+16; *size=static_cast<size_t>(payload); return ok();
+}
+
 size_t tdyn_library_relocation_count(const tdyn_library_t* library) {
   if (!library || ensureRelocations(library) != TDYN_OK) return 0;
   return library->relocations.size();

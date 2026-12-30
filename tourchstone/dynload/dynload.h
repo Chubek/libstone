@@ -257,6 +257,16 @@ TDYN_API tdyn_status_t tdyn_library_section_info(
     size_t index,
     tdyn_section_info_t* out);
 
+/* Read borrowed bytes from the immutable inspected object. No native load is
+ * performed. Returned storage is valid until the library handle is closed. */
+TDYN_API tdyn_status_t tdyn_library_section_bytes(const tdyn_library_t* library,
+    size_t index, const void** data, size_t* size);
+/* Find and unwrap the version-one KernIR metadata section (.interface,
+ * .krnidl or __interface). Returns length-delimited JSON, not a C string.
+ * Parsing, digest and ABI validation belong to DynIDL. */
+TDYN_API tdyn_status_t tdyn_library_krnidl(const tdyn_library_t* library,
+    const void** data, size_t* size);
+
 TDYN_API size_t tdyn_library_relocation_count(const tdyn_library_t* library);
 TDYN_API tdyn_status_t tdyn_library_relocation_info(
     const tdyn_library_t* library,
