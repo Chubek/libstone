@@ -21,6 +21,7 @@ if(LIBSTONE_BUILD_AUROCKS AND LIBSTONE_BUILD_TOOLS)
 endif()
 
 # Add providers before their consumers so they can reuse existing targets.
+add_subdirectory(leadstone)
 foreach(component IN ITEMS headstone blackstone firestone sandstone limestone
     yellowstone tourchstone novostone wetstone weighstone moonstone flintstone millstone)
   string(TOUPPER "${component}" key)
@@ -55,7 +56,6 @@ endif()
 
 add_subdirectory(cornerstone)
 add_subdirectory(archstone)
-add_subdirectory(leadstone)
 add_subdirectory(mortarstone)
 
 # Quoinstone's modern document compiler can be built independently of the

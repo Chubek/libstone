@@ -193,6 +193,20 @@ cmake -S libstone/flintstone -B build-flintstone
 cmake -S libstone/millstone -B build-millstone -DMULIB_BUILD_TESTS=OFF
 ```
 
+The [CCAMR](headstone/CCAMR/repl), [Xtl](headstone/Xtl/repl), and
+[Lazuli](headstone/Lazuli/repl) REPLGen shells can be built together on POSIX
+from the repository root:
+
+```sh
+cmake -S headstone -B build-headstone-repls \
+  -DCCAMR_BUILD_ICCAMR=ON -DXTL_BUILD_IXTL=ON -DLAZULI_BUILD_ILAZULI=ON
+cmake --build build-headstone-repls --target iccamr ixtl ilazuli
+```
+
+The binaries are in the corresponding language's `repl/` build directory.
+Use `-DLIBSTONE_AMALGAM8_EXECUTABLE=/path/to/amalgam8` to supply a prebuilt
+host compiler with REPLGen support.
+
 ## Options
 
 - `LIBSTONE_BUILD_<COMPONENT>` selects Headstone, Blackstone, Firestone,
