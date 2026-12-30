@@ -55,5 +55,20 @@ $(BUILD)/sdk-test: tests/sdk.cpp $(BUILD)/libkerncc.so
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) $(LINK) -o "$@"
 $(BUILD)/abi-test: tests/c_api.c $(BUILD)/libkerncc.so
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) -o "$@"
-check: all $(BUILD)/sdk-test $(BUILD)/abi-test
+$(BUILD)/catalog-regression: tests/catalog_frontend_regression.cpp $(BUILD)/libkerncc.so
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) -o "$@"
+$(BUILD)/export-regression: tests/export_frontend_regression.cpp $(BUILD)/libkerncc.so
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) -o "$@"
+$(BUILD)/codec-regression: $(KERNIR)/tests/codec_boundaries.cpp $(BUILD)/libkerncc.so
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) -o "$@"
+$(BUILD)/sdk-options-test: tests/sdk_options.c $(BUILD)/libkerncc.so
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) -o "$@"
+$(BUILD)/sdk-filters-test: tests/sdk_filters.cpp $(BUILD)/libkerncc.so
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) -o "$@"
+check: all $(BUILD)/sdk-test $(BUILD)/abi-test $(BUILD)/catalog-regression $(BUILD)/export-regression $(BUILD)/codec-regression $(BUILD)/sdk-options-test $(BUILD)/sdk-filters-test
 	sh tests/check.sh "$(abspath $(BUILD)/kerncc)" "$(abspath $(BUILD)/kernir)" "$(abspath $(BUILD)/sdk-test)" "$(abspath $(BUILD)/abi-test)" "$(abspath $(ROOT)/millstone)" "$(NEOTMG)"
+	"$(BUILD)/catalog-regression" "$(abspath $(ROOT)/millstone)"
+	"$(BUILD)/export-regression"
+	"$(BUILD)/codec-regression"
+	"$(BUILD)/sdk-options-test"
+	"$(BUILD)/sdk-filters-test"
