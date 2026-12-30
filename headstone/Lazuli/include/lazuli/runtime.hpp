@@ -10,7 +10,7 @@ namespace lazuli {
 enum class Capability { Filesystem, Process, Environment, Clock, Network, Random, Native };
 struct Limits {
     std::size_t max_source=1024*1024, max_steps=1000000, max_depth=256,
-        max_collection=100000, max_objects=100000, max_output=1024*1024, max_stack=65536;
+        max_collection=100000, max_objects=100000, max_output=1024*1024, max_stack=65536, max_integer_bits=65536;
 };
 struct Options {
     Limits limits{};
@@ -31,6 +31,7 @@ public:
     virtual bool capability(Capability capability)const noexcept=0;
     virtual bool require(std::string_view feature)=0;
     virtual const Limits& limits()const noexcept=0;
+    virtual std::size_t collect_garbage(){return 0;}
 };
 using NativeFunction=std::function<Value(NativeContext&,const Value&,const std::vector<Value>&,const Value&)>;
 class Registry {

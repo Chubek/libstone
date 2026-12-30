@@ -1,6 +1,8 @@
 #ifndef LAZULI_VALUE_HPP
 #define LAZULI_VALUE_HPP
+#include "BigInt.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -8,6 +10,8 @@
 #include <limits>
 #include <locale>
 #include <map>
+#include <optional>
+#include <unordered_map>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -19,6 +23,7 @@
 #include <vector>
 
 namespace lazuli {
+using BigInt=firestone::bignum::BigInt;
 class Error : public std::runtime_error {
 public:
     std::string ruby_class;
@@ -31,7 +36,7 @@ public:
     using Array=std::vector<Value>;
     using Hash=std::vector<std::pair<Value,Value>>;
     using Ptr=std::shared_ptr<Object>;
-    using Storage=std::variant<std::monostate,bool,std::int64_t,double,Ptr>;
+    using Storage=std::variant<std::monostate,bool,std::int64_t,BigInt,double,Ptr>;
 private:
     Storage data_;
 public:
@@ -45,6 +50,9 @@ public:
     explicit Value(std::string v):Value(string(std::move(v))){}
     explicit Value(const char* v):Value(string(v?v:"")){}
     static Value integer(std::int64_t v){return Value(v);}
+    static Value integer(BigInt v){
+        try{return Value(v.to_int64());}catch(const std::overflow_error&){Value out;out.data_=std::move(v);return out;}
+    }
     static Value floating(double v){return Value(v);}
     static Value boolean(bool v){return Value(v);}
     static Value string(std::string v);
@@ -59,7 +67,9 @@ public:
     static Value regex(std::string pattern,std::string flags={});
     bool is_nil() const noexcept {return std::holds_alternative<std::monostate>(data_);}
     bool is_bool() const noexcept {return std::holds_alternative<bool>(data_);}
-    bool is_int() const noexcept {return std::holds_alternative<std::int64_t>(data_);}
+    bool is_small_int() const noexcept{return std::holds_alternative<std::int64_t>(data_);}
+    bool is_bigint() const noexcept{return std::holds_alternative<BigInt>(data_);}
+    bool is_int() const noexcept {return is_small_int()||is_bigint();}
     bool is_float() const noexcept {return std::holds_alternative<double>(data_);}
     bool is_object() const noexcept {return std::holds_alternative<Ptr>(data_)&&bool(std::get<Ptr>(data_));}
     bool is_string() const noexcept;
@@ -72,8 +82,13 @@ public:
     bool truthy() const noexcept {return !is_nil()&&(!is_bool()||std::get<bool>(data_));}
     explicit operator bool() const noexcept {return truthy();}
     bool as_bool() const {if(!is_bool())throw Error("expected Boolean","TypeError");return std::get<bool>(data_);}
-    std::int64_t as_int() const {if(!is_int())throw Error("expected Integer","TypeError");return std::get<std::int64_t>(data_);}
-    double as_double() const {if(is_float())return std::get<double>(data_);if(is_int())return static_cast<double>(as_int());throw Error("expected Numeric","TypeError");}
+    std::int64_t as_int() const {
+        if(is_small_int())return std::get<std::int64_t>(data_);
+        if(is_bigint())try{return std::get<BigInt>(data_).to_int64();}catch(const std::overflow_error&){throw Error("integer does not fit int64","RangeError");}
+        throw Error("expected Integer","TypeError");
+    }
+    BigInt as_bigint() const {if(is_small_int())return BigInt(as_int());if(is_bigint())return std::get<BigInt>(data_);throw Error("expected Integer","TypeError");}
+    double as_double() const {if(is_float())return std::get<double>(data_);if(is_small_int())return static_cast<double>(as_int());if(is_bigint())return std::strtod(std::get<BigInt>(data_).to_string().c_str(),nullptr);throw Error("expected Numeric","TypeError");}
     Ptr ptr() const {if(!is_object())throw Error("expected heap object","TypeError");return std::get<Ptr>(data_);}
     const Storage& storage()const noexcept{return data_;}
     const std::string& as_string() const;
@@ -103,8 +118,71 @@ struct Object {
     std::map<std::string,Value,std::less<>> ivars;
     std::shared_ptr<void> payload;
 };
+// Per-interpreter allocation accounting and conservative cycle collection.
+// Values held by application code, VM frames or opaque native payloads are
+// roots by reference count. Traverse only the visible Ruby object edges;
+// opaque native payload ownership is deliberately conservative.
+class Heap {
+    std::vector<std::weak_ptr<Object>> objects_;
+    std::size_t limit_;
+    template<class F> static void edges(const Object& o,F visit) {
+        for(auto& v:o.items)visit(v);
+        for(auto& [k,v]:o.entries){visit(k);visit(v);}
+        for(auto& [name,v]:o.ivars)visit(v);
+        visit(o.first);visit(o.last);
+    }
+public:
+    explicit Heap(std::size_t limit=100000):limit_(limit){}
+    Heap(const Heap&)=delete;Heap& operator=(const Heap&)=delete;
+    ~Heap(){try{collect();}catch(...){}}
+    std::size_t tracked() const noexcept {return objects_.size();}
+    std::size_t collect() {
+        std::vector<std::shared_ptr<Object>> nodes;
+        nodes.reserve(objects_.size());
+        std::unordered_map<const Object*,std::size_t> index;
+        for(auto& weak:objects_)if(auto o=weak.lock()){
+            if(index.emplace(o.get(),nodes.size()).second)nodes.push_back(std::move(o));
+        }
+        auto target=[&](const Value& v)->std::optional<std::size_t>{
+            if(!v.is_object())return {};
+            auto it=index.find(std::get<Value::Ptr>(v.storage()).get());
+            if(it==index.end())return {};
+            return it->second;
+        };
+        std::vector<std::size_t> incoming(nodes.size(),0);
+        for(auto& node:nodes)edges(*node,[&](const Value& v){if(auto i=target(v))++incoming[*i];});
+        std::vector<unsigned char> live(nodes.size(),0);
+        std::vector<std::size_t> todo;
+        for(std::size_t i=0;i<nodes.size();++i)
+            if(static_cast<std::size_t>(nodes[i].use_count())>incoming[i]+1){live[i]=1;todo.push_back(i);}
+        for(std::size_t at=0;at<todo.size();++at)
+            edges(*nodes[todo[at]],[&](const Value& v){if(auto j=target(v);j&&!live[*j]){live[*j]=1;todo.push_back(*j);}});
+        std::size_t collected=0;
+        for(std::size_t i=0;i<nodes.size();++i) if(!live[i]){
+            auto& o=*nodes[i];o.items.clear();o.entries.clear();o.ivars.clear();o.first={};o.last={};++collected;
+        }
+        nodes.clear();
+        std::erase_if(objects_,[](auto& p){return p.expired();});
+        return collected;
+    }
+    void track(const std::shared_ptr<Object>& o) {
+        if(objects_.size()>=limit_){
+            collect();
+            if(objects_.size()>=limit_)throw Error("heap object limit exceeded","NoMemoryError");
+        }
+        objects_.push_back(o);
+    }
+};
+inline thread_local Heap* active_heap=nullptr;
+class HeapScope {
+    Heap* saved_;
+public:
+    explicit HeapScope(Heap& heap)noexcept:saved_(active_heap){active_heap=&heap;}
+    ~HeapScope(){active_heap=saved_;}
+    HeapScope(const HeapScope&)=delete;HeapScope& operator=(const HeapScope&)=delete;
+};
 inline Value make_object(ObjectKind k,std::string name={},std::string text={}) {
-    auto o=std::make_shared<Object>();o->kind=k;o->name=std::move(name);o->text=std::move(text);return Value(o);
+    auto o=std::make_shared<Object>();o->kind=k;o->name=std::move(name);o->text=std::move(text);if(active_heap)active_heap->track(o);return Value(o);
 }
 inline Value Value::string(std::string v){return make_object(ObjectKind::String,"String",std::move(v));}
 inline Value Value::symbol(std::string v){auto o=make_object(ObjectKind::Symbol,"Symbol",std::move(v));o.ptr()->frozen=true;return o;}
@@ -130,8 +208,10 @@ inline Value::Hash& Value::hash_items()const {if(!is_hash())throw Error("expecte
 inline bool Value::frozen()const noexcept{return !is_object()||std::get<Ptr>(data_)->frozen;}
 inline void Value::freeze()const {if(is_object())ptr()->frozen=true;}
 inline std::string Value::class_name()const {
-    if(is_nil())return "NilClass";if(is_bool())return truthy()?"TrueClass":"FalseClass";
-    if(is_int())return "Integer";if(is_float())return "Float";
+    if(is_nil())return "NilClass";
+    if(is_bool())return truthy()?"TrueClass":"FalseClass";
+    if(is_int())return "Integer";
+    if(is_float())return "Float";
     auto o=ptr();if(o->kind==ObjectKind::Class)return "Class";if(o->kind==ObjectKind::Module)return "Module";return o->name;
 }
 inline std::string Value::dispatch_class()const {return is_class()?ptr()->name:class_name();}
@@ -147,7 +227,8 @@ inline std::string quote(std::string_view s){
     return out+'"';
 }
 inline std::string float_text(double n){
-    if(std::isnan(n))return "NaN";if(std::isinf(n))return n<0?"-Infinity":"Infinity";
+    if(std::isnan(n))return "NaN";
+    if(std::isinf(n))return n<0?"-Infinity":"Infinity";
     char buf[128];auto r=std::to_chars(buf,buf+sizeof(buf),n,std::chars_format::general);
     if(r.ec!=std::errc{})throw Error("Float formatting failed");
     std::string s(buf,r.ptr);if(s.find_first_of(".eE")==s.npos)s+=".0";return s;
@@ -156,7 +237,8 @@ inline std::string render(const Value& v,std::set<const Object*>& stack,unsigned
     if(depth>128)return "...";
     if(v.is_nil())return inspect?"nil":"";
     if(v.is_bool())return v.truthy()?"true":"false";
-    if(v.is_int())return std::to_string(v.as_int());if(v.is_float())return float_text(v.as_double());
+    if(v.is_int())return v.as_bigint().to_string();
+    if(v.is_float())return float_text(v.as_double());
     auto o=v.ptr();
     if(o->kind==ObjectKind::String)return inspect?quote(o->text):o->text;
     if(o->kind==ObjectKind::Symbol){
@@ -184,12 +266,17 @@ inline bool eq(const Value& a,const Value& b,std::set<std::pair<const Object*,co
     if(depth>128)throw Error("equality nesting limit");
     if(a.is_nil()||b.is_nil())return a.is_nil()&&b.is_nil();
     if(a.is_bool()||b.is_bool())return a.is_bool()&&b.is_bool()&&a.truthy()==b.truthy();
-    if(a.is_int()&&b.is_int())return a.as_int()==b.as_int();
+    if(a.is_int()&&b.is_int())return a.as_bigint()==b.as_bigint();
     if((a.is_int()||a.is_float())&&(b.is_int()||b.is_float())){
         if(strict&&a.is_int()!=b.is_int())return false;
         if(a.is_float()&&b.is_float())return a.as_double()==b.as_double();
-        const auto i=a.is_int()?a.as_int():b.as_int();const auto f=a.is_float()?a.as_double():b.as_double();
-        return std::isfinite(f)&&f>=-9223372036854775808.0&&f<9223372036854775808.0&&std::trunc(f)==f&&static_cast<std::int64_t>(f)==i;
+        const auto i=a.is_int()?a.as_bigint():b.as_bigint();const auto f=a.is_float()?a.as_double():b.as_double();
+        if(!std::isfinite(f)||std::trunc(f)!=f)return false;
+        int exponent=0;auto m=std::frexp(f,&exponent);
+        auto mant=static_cast<std::int64_t>(std::ldexp(m,53));
+        auto n=BigInt(mant);
+        if(exponent>=53)n<<=static_cast<std::size_t>(exponent-53);else n>>=static_cast<std::size_t>(53-exponent);
+        return n==i;
     }
     if(!a.is_object()||!b.is_object())return false;
     auto x=a.ptr(),y=b.ptr();if(x==y)return true;if(x->kind!=y->kind)return false;
@@ -216,6 +303,31 @@ inline std::string Value::inspect()const{std::set<const Object*> seen;return val
 inline std::string Value::to_s()const{std::set<const Object*> seen;return value_detail::render(*this,seen,0,false);}
 inline bool Value::equal(const Value& other)const{std::set<std::pair<const Object*,const Object*>> seen;return value_detail::eq(*this,other,seen,false,0);}
 inline bool Value::eql(const Value& other)const{std::set<std::pair<const Object*,const Object*>> seen;return value_detail::eq(*this,other,seen,true,0);}
+inline Value parse_integer(std::string_view text,std::size_t max_bits=65536){
+    if(text.empty())throw Error("empty integer literal","SyntaxError");
+    bool neg=false;
+    if(text.front()=='-'||text.front()=='+'){neg=text.front()=='-';text.remove_prefix(1);}
+    unsigned base=10;
+    if(text.size()>1&&text.front()=='0'){
+        char prefix=text[1];
+        if(prefix=='x'||prefix=='X'){base=16;text.remove_prefix(2);}
+        else if(prefix=='b'||prefix=='B'){base=2;text.remove_prefix(2);}
+        else if(prefix=='o'||prefix=='O'){base=8;text.remove_prefix(2);}
+        else if(prefix=='d'||prefix=='D'){base=10;text.remove_prefix(2);}
+        else base=8;
+    }
+    if(text.empty()||text.size()>max_bits*2)throw Error("integer literal size or syntax limit","SyntaxError");
+    std::string digits;digits.reserve(text.size());bool previous=false;
+    for(char c:text){
+        if(c=='_'){if(!previous)throw Error("invalid integer underscore","SyntaxError");previous=false;continue;}
+        unsigned d=c>='0'&&c<='9'?static_cast<unsigned>(c-'0'):c>='a'&&c<='z'?static_cast<unsigned>(c-'a'+10):c>='A'&&c<='Z'?static_cast<unsigned>(c-'A'+10):36;
+        if(d>=base)throw Error("invalid integer digit","SyntaxError");
+        digits+=c;previous=true;
+    }
+    if(!previous)throw Error("invalid integer underscore","SyntaxError");
+    BigInt n(digits,base);if(n.bit_length()>max_bits)throw Error("integer bit limit exceeded","RangeError");
+    return Value::integer(neg?-n:std::move(n));
+}
 inline Value hash_get(const Value& h,const Value& k){for(auto& [key,v]:h.hash_items())if(key.eql(k))return v;return {};}
 inline void hash_set(const Value& h,Value k,Value v) {
     if(h.frozen())throw Error("can't modify frozen Hash","FrozenError");
