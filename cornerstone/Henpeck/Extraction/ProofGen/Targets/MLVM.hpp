@@ -1,6 +1,7 @@
 #pragma once
 #include "../IR.hpp"
 #include "../../../Algorithms/Synthesis/X86Backend.hpp"
+#include <charconv>
 #ifdef HENPECK_PROOFGEN_WITH_MLVM
 #include <MLVM/ilkern/ilkern.h>
 #endif
@@ -135,24 +136,170 @@ public:
     }
     Module take(){return std::move(module_);}
 };
+inline constexpr std::string_view module_head=
+    "{\"schema\":\"proofgen.word/1\",\"functions\":[{\"name\":\"proofgen_entry\",\"entry\":\"entry\",\"return_type\":\"i64\",\"params\":[";
+inline constexpr std::string_view block_head=
+    "],\"blocks\":[{\"name\":\"entry\",\"successors\":[],\"instructions\":[";
+inline constexpr std::string_view return_head="],\"terminator\":{\"op\":\"ret\",\"value\":";
+inline constexpr std::string_view module_tail=",\"type\":\"i64\"}}]}]}\n";
 inline std::string json(const Module& m,Limits l) {
-    std::string out="{\"schema\":\"proofgen.word/1\",\"functions\":[{\"name\":\"proofgen_entry\",\"entry\":\"entry\",\"return_type\":\"i64\",\"params\":[";
-    auto append=[&](const std::string& s){
+    std::string out;
+    auto append=[&](std::string_view s){
         bounded(s.size()<=l.bytes&&out.size()<=l.bytes-s.size(),"MLVM output limit");out+=s;
     };
+    append(module_head);
     for(std::size_t i=0;i<m.arity;++i) {
         if(i)append(",");
         append("{\"name\":\"a"+std::to_string(i)+"\",\"type\":\"i64\"}");
     }
-    append("],\"blocks\":[{\"name\":\"entry\",\"successors\":[],\"instructions\":[");
+    append(block_head);
     for(std::size_t i=0;i<m.instructions.size();++i) {
         const auto& ins=m.instructions[i];if(i)append(",");
         append("{\"op\":\""+ins.op+"\",\"result\":\""+ins.result+"\",\"type\":\"i64\",\"operands\":[");
         for(std::size_t j=0;j<ins.operands.size();++j){if(j)append(",");append("\""+ins.operands[j]+"\"");}
         append("]");if(ins.immediate)append(",\"value\":"+std::to_string(*ins.immediate));append("}");
     }
-    append("],\"terminator\":{\"op\":\"ret\",\"value\":\""+m.result+"\",\"type\":\"i64\"}}]}]}\n");
+    append(return_head);append("\""+m.result+"\"");append(module_tail);
     return out;
+}
+
+// Read the actual ProofGen word-profile JSON. This deliberately is not a
+// general JSON or ILKERN parser: the envelope and field order are fixed.
+class WordJson {
+    std::string_view rest_;
+    Budget budget_;
+    bool take(std::string_view text) {
+        if(rest_.substr(0,text.size())!=text)return false;
+        rest_.remove_prefix(text.size());return true;
+    }
+    void expect(std::string_view text){require(take(text),"invalid ProofGen MLVM JSON");}
+    std::string ident() {
+        expect("\"");
+        auto end=rest_.find('"');
+        require(end>0&&end<=32,"invalid MLVM identifier length");
+        auto text=rest_.substr(0,end);
+        for(char c:text)require((c>='a'&&c<='z')||(c>='0'&&c<='9'),"invalid MLVM identifier");
+        rest_.remove_prefix(end+1);
+        return std::string(text);
+    }
+    std::int64_t immediate() {
+        std::int64_t value=0;
+        auto first=rest_.data();
+        auto result=std::from_chars(first,first+rest_.size(),value);
+        require(result.ec==std::errc{},"invalid MLVM i64 immediate");
+        auto digits=static_cast<std::size_t>(result.ptr-first);
+        require(rest_.substr(0,digits)==std::to_string(value),"noncanonical MLVM i64 immediate");
+        rest_.remove_prefix(digits);
+        return value;
+    }
+public:
+    WordJson(std::string_view text,Limits limits):rest_(text),budget_(limits) {
+        bounded(text.size()<=limits.bytes,"MLVM input limit");
+    }
+    Module parse() {
+        Module m{};
+        expect(module_head);
+        if(!take(block_head)) {
+            do {
+                budget_.tick();
+                bounded(m.arity<budget_.limits().nodes,"MLVM parameter limit");
+                expect("{\"name\":");
+                require(ident()=="a"+std::to_string(m.arity++),"invalid MLVM parameter");
+                expect(",\"type\":\"i64\"}");
+            } while(take(","));
+            expect(block_head);
+        }
+        if(!take(return_head)) {
+            do {
+                budget_.tick();
+                bounded(m.instructions.size()<budget_.limits().nodes,"MLVM instruction limit");
+                Instruction i;
+                expect("{\"op\":");i.op=ident();
+                expect(",\"result\":");i.result=ident();
+                expect(",\"type\":\"i64\",\"operands\":[");
+                if(!take("]")) {
+                    do {
+                        require(i.operands.size()<2,"too many MLVM operands");
+                        i.operands.push_back(ident());
+                    } while(take(","));
+                    expect("]");
+                }
+                if(take(",\"value\":"))i.immediate=immediate();
+                expect("}");m.instructions.push_back(std::move(i));
+            } while(take(","));
+            expect(return_head);
+        }
+        m.result=ident();expect(module_tail);
+        require(rest_.empty(),"trailing MLVM input");
+        return m;
+    }
+};
+
+inline p::Term decode(const Module& m,const WordFunction& source,Limits limits) {
+    struct Definition {
+        p::Term value;
+        // A right shift may sign extend. Until masked, its logical model
+        // cannot be used as an ordinary BV64 value.
+        unsigned unmasked_shift=0;
+    };
+    require(m.arity==source.formals.size(),"MLVM entry arity mismatch");
+    Budget budget(limits);
+    std::map<std::string,Definition> values;
+    for(const auto& param:source.formals) {
+        budget.tick();values.emplace(param.symbol(),Definition{param});
+    }
+    auto get=[&](const std::string& name)->const Definition& {
+        auto it=values.find(name);
+        require(it!=values.end(),"undefined MLVM operand");
+        return it->second;
+    };
+    auto plain=[&](const std::string& name)->const p::Term& {
+        const auto& def=get(name);
+        require(!def.unmasked_shift,"unmasked MLVM right shift");
+        return def.value;
+    };
+    auto model=[&](const Instruction& i)->Definition {
+        if(i.op=="const") {
+            require(i.immediate&&i.operands.empty(),"invalid MLVM const");
+            auto n=Integer(*i.immediate);
+            if(n<Integer(0))n=n+(Integer(1)<<64);
+            return {p::Term::number(n,x86::word())};
+        }
+        require(!i.immediate,"unexpected MLVM immediate");
+        if(i.op=="neg"||i.op=="not") {
+            require(i.operands.size()==1,"invalid MLVM unary arity");
+            return {p::unary(i.op=="neg"?p::Op::Neg:p::Op::BvNot,plain(i.operands[0]))};
+        }
+        require(i.operands.size()==2,"invalid MLVM binary arity");
+        const auto& left=get(i.operands[0]);
+        const auto& right=plain(i.operands[1]);
+        if(left.unmasked_shift) {
+            const auto mask=(Integer(1)<<(64-left.unmasked_shift))-Integer(1);
+            require(i.op=="and"&&right.op()==p::Op::Number&&Integer(right.symbol())==mask,
+                    "invalid MLVM logical shift mask");
+            return {left.value};
+        }
+        if(i.op=="shl"||i.op=="shr") {
+            require(right.op()==p::Op::Number&&Integer(right.symbol())<Integer(64),"invalid MLVM shift count");
+            if(i.op=="shl")return {p::binary(p::Op::BvShl,left.value,right)};
+            return {p::binary(p::Op::BvLShr,left.value,right),
+                    static_cast<unsigned>(Integer(right.symbol()).to_int64())};
+        }
+        static const std::map<std::string,p::Op> ops={
+            {"add",p::Op::Add},{"sub",p::Op::Sub},{"mul",p::Op::Mul},
+            {"and",p::Op::BvAnd},{"or",p::Op::BvOr},{"xor",p::Op::BvXor}};
+        auto op=ops.find(i.op);
+        require(op!=ops.end(),"unknown word-profile MLVM opcode");
+        return {p::binary(op->second,left.value,right)};
+    };
+    for(const auto& ins:m.instructions) {
+        budget.tick();
+        auto def=model(ins);
+        budget.depth(def.value.depth());
+        bounded(def.value.key().size()<=limits.bytes,"MLVM decoded term limit");
+        require(values.emplace(ins.result,std::move(def)).second,"duplicate MLVM definition");
+    }
+    return plain(m.result);
 }
 #ifdef HENPECK_PROOFGEN_WITH_MLVM
 struct TreeDelete {void operator()(mlvm_k_value* v)const noexcept {mlvm_k_free(v);}};
@@ -163,7 +310,7 @@ inline Tree array(){return tree(mlvm_k_new(MLVM_K_ARRAY));}
 inline Tree str(const std::string& s){return tree(mlvm_k_string(s.c_str()));}
 inline void put(Tree& t,const char* k,Tree v){if(!mlvm_k_put(t.get(),k,v.release()))throw std::bad_alloc();}
 inline void push(Tree& t,Tree v){if(!mlvm_k_push(t.get(),v.release()))throw std::bad_alloc();}
-inline void linked_verify(const Module& m) {
+inline Tree linked_input(const Module& m) {
     auto root=object(), funcs=array(), f=object(), params=array(), blocks=array(), block=object(), instructions=array();
     put(f,"name",str("proofgen_entry"));put(f,"entry",str("entry"));put(f,"return_type",str("i64"));
     for(std::size_t i=0;i<m.arity;++i){auto p=object();put(p,"name",str("a"+std::to_string(i)));put(p,"type",str("i64"));push(params,std::move(p));}
@@ -180,6 +327,11 @@ inline void linked_verify(const Module& m) {
     put(term,"op",str("ret"));put(term,"value",str(m.result));put(term,"type",str("i64"));
     put(block,"terminator",std::move(term));push(blocks,std::move(block));
     put(f,"blocks",std::move(blocks));push(funcs,std::move(f));put(root,"functions",std::move(funcs));
+    put(root,"schema",str("proofgen.word/1"));
+    return root;
+}
+inline void linked_verify(const Module& m) {
+    auto root=linked_input(m);
     auto options=object();put(options,"operation",str("verify_module"));
     auto response=tree(mlvm_ilkern_run("ilkern.verify.ir_verifier",root.get(),options.get()));
     auto result=mlvm_k_get(response.get(),"result");
@@ -189,6 +341,14 @@ inline void linked_verify(const Module& m) {
             valid&&valid->kind==MLVM_K_BOOL&&valid->as.boolean,"MLVM ILKERN rejected module");
 }
 #endif
+inline void validate_json(std::string_view text,const WordFunction& source,Limits limits) {
+    const auto module=WordJson(text,limits).parse();
+    require(decode(module,source,limits)==source.body,"MLVM translation mismatch");
+    require(json(module,limits)==text,"noncanonical MLVM JSON");
+#ifdef HENPECK_PROOFGEN_WITH_MLVM
+    linked_verify(module);
+#endif
+}
 }
 inline bool mlvm_linked_verifier_available() noexcept {
 #ifdef HENPECK_PROOFGEN_WITH_MLVM
@@ -200,13 +360,19 @@ inline bool mlvm_linked_verifier_available() noexcept {
 inline std::string emit_mlvm(const Program& program,Limits limits={}) {
     auto word=word_target::Lower(program,limits).run();
     auto module=word_target::SSA(word,limits).take();
-#ifdef HENPECK_PROOFGEN_WITH_MLVM
-    word_target::linked_verify(module);
-#endif
-    return word_target::json(module,limits);
+    auto text=word_target::json(module,limits);
+    word_target::validate_json(text,word,limits);
+    return text;
 }
 inline bool replay_mlvm(const Program& program,const std::string& ir,Limits limits={}) {
-    try{return ir.size()<=limits.bytes&&ir==emit_mlvm(program,limits);}
+    try {
+        bounded(ir.size()<=limits.bytes,"MLVM input limit");
+        const auto source=word_target::Lower(program,limits).run();
+        auto canonical=word_target::SSA(source,limits).take();
+        if(ir!=word_target::json(canonical,limits))return false;
+        word_target::validate_json(ir,source,limits);
+        return true;
+    }
     catch(const std::exception&){return false;}
 }
 struct NativeArtifact {std::string code,evidence;};

@@ -1,7 +1,5 @@
 #pragma once
 #include "../IR.hpp"
-#include <sstream>
-#include <limits>
 
 namespace Henpeck::proofgen {
 namespace imperative_detail {
@@ -19,9 +17,10 @@ inline std::string join(const std::vector<std::string>& s,std::string_view sep="
     std::string r;for(std::size_t i=0;i<s.size();++i){if(i)r+=sep;r+=s[i];}return r;
 }
 inline std::string py_tuple(const std::vector<std::string>& xs){return "("+join(xs)+(xs.size()==1?",":"")+")";}
-inline std::string py_type(const Type& t){
+inline std::string py_type(const Type& t,std::size_t depth=0){
+    bounded(depth<=80,"Python type syntax depth limit");
     std::vector<std::string> xs{quote(type_name(t.kind))};if(t.kind==Ty::Data)xs.push_back(quote(t.name));
-    for(auto& child:t.args)xs.push_back(py_type(child));
+    for(auto& child:t.args)xs.push_back(py_type(child,depth+1));
     return py_tuple(xs);
 }
 inline std::string cpp_type(const Type& t){
@@ -30,13 +29,18 @@ inline std::string cpp_type(const Type& t){
 }
 using Env=std::map<std::string,std::string,std::less<>>;
 class Code {
-    std::ostringstream s_;std::size_t depth_{};std::size_t ids_{};
+    std::string source_;
+    std::size_t bytes_,max_indent_,depth_{},ids_{};
 public:
-    void line(const std::string& l){s_<<std::string(depth_*4,' ')<<l<<'\n';}
-    void in(){++depth_;} void out(){--depth_;}
-    void raw(std::string_view x){s_<<x;}
+    Code(Limits limits,std::size_t max_indent):bytes_(limits.bytes),max_indent_(max_indent){}
+    void line(std::string_view l){raw(std::string(depth_*4,' '));raw(l);raw("\n");}
+    void in(){bounded(depth_<max_indent_,"generated source indentation limit");++depth_;}
+    void out(){--depth_;}
+    void raw(std::string_view x){
+        bounded(x.size()<=bytes_-source_.size(),"generated source byte limit");source_.append(x);
+    }
     std::string temp(){return "hp_v"+std::to_string(ids_++);}
-    std::string str()const{return s_.str();}
+    std::string take(){return std::move(source_);}
 };
 inline constexpr const char* python_runtime=R"PY(# Henpeck ProofGen - canonical Python exact computational profile.
 # Runtime values: None; bool; int; pair tuple; (datatype, constructor, fields tuple).
@@ -47,7 +51,7 @@ class _HPBudget:
     def __init__(self, fuel, bits):
         if type(fuel) is not int or fuel < 0 or type(bits) is not int or bits < 64 or bits > 1048576:
             raise ValueError("invalid resource limits")
-        self.fuel, self.bits = fuel, bits
+        self.fuel, self.bits, self.depth = fuel, bits, 0
     def tick(self):
         if self.fuel == 0:
             raise HPResourceLimit("ProofGen execution budget exhausted")
@@ -56,6 +60,22 @@ class _HPBudget:
         if x.bit_length() > self.bits:
             raise HPResourceLimit("ProofGen integer bit limit")
         return x
+    def product(self, x, y):
+        if x and y and x.bit_length() + y.bit_length() - 1 > self.bits:
+            raise HPResourceLimit("ProofGen integer bit limit")
+        return x * y
+
+def _hp_frame(code):
+    def invoke(b, *args):
+        if b.depth == 128:
+            raise HPResourceLimit("ProofGen call depth limit")
+        b.depth += 1
+        try:
+            return code(b, *args)
+        finally:
+            b.depth -= 1
+    return invoke
+
 class _HPClosure:
     def __init__(self, typ, code):
         self.typ, self.code = typ, code
@@ -92,7 +112,7 @@ def _hp_guard(b, t, v, depth=0):
         _hp_guard(b, t[1], v[0], depth+1)
         _hp_guard(b, t[2], v[1], depth+1)
         return
-    if k == 'Data' and type(v) is tuple and len(v) == 3 and v[0] == t[1] and type(v[1]) is str and type(v[2]) is tuple:
+    if k == 'Data' and type(v) is tuple and len(v) == 3 and type(v[0]) is str and v[0] == t[1] and type(v[1]) is str and type(v[2]) is tuple:
         fields = _HP_SCHEMAS[t[1]].get(v[1])
         if fields is not None and len(fields) == len(v[2]):
             for ft, fv in zip(fields, v[2]):
@@ -118,7 +138,7 @@ def _hp_prim(b, op, kind, a):
     elif op == 'bitnot': r = ~x
     elif op == 'add': r = x + y
     elif op == 'sub': r = max(0, x-y) if kind == 'Nat' else x-y
-    elif op == 'mul': r = x*y
+    elif op == 'mul': r = x*y if kind == 'BV64' else b.product(x,y)
     elif op == 'bitand': r = x & y
     elif op == 'bitor': r = x | y
     elif op == 'xor': r = x ^ y
@@ -140,16 +160,7 @@ def _hp_apply(b, closure, args):
     return out
 
 def hp_apply(closure, *args, fuel=2000000, bits=4096):
-    if type(closure) is not _HPClosure:
-        raise ValueError("expected a generated ProofGen closure")
-    b = _HPBudget(fuel, bits)
-    t = closure.typ
-    _hp_arity(args, len(t)-2)
-    for a, ta in zip(args, t[1:-1]):
-        _hp_guard(b, ta, a)
-    out = _hp_apply(b, closure, args)
-    _hp_guard(b, t[-1], out)
-    return out
+    return _hp_apply(_HPBudget(fuel, bits), closure, args)
 
 def _hp_natrec(b, n, acc, step):
     i = 0
@@ -163,12 +174,11 @@ def _hp_match(b, value, branches):
     b.tick()
     return branches[value[1]](b, *value[2])
 
-def _hp_fold(b, value, branches, rec_fields, depth=0):
+@_hp_frame
+def _hp_fold(b, value, branches, rec_fields):
     b.tick()
-    if depth > 256:
-        raise HPResourceLimit("ProofGen fold depth limit")
     fields = value[2]
-    results = tuple(_hp_fold(b, fields[i], branches, rec_fields, depth+1) for i in rec_fields[value[1]])
+    results = tuple(_hp_fold(b, fields[i], branches, rec_fields) for i in rec_fields[value[1]])
     return branches[value[1]](b, *(fields + results))
 
 )PY";
@@ -178,7 +188,7 @@ class PythonEmitter {
     std::string lambda(const Expr& body,const std::vector<std::string>& names,Env env){
         auto f=c_.temp();std::vector<std::string> args{"b"};
         for(auto& x:names){auto v=c_.temp();env[x]=v;args.push_back(v);}
-        c_.line("def "+f+"("+join(args)+"):");c_.in();auto v=emit(body,env);c_.line("return "+v);c_.out();return f;
+        c_.line("@_hp_frame");c_.line("def "+f+"("+join(args)+"):");c_.in();auto v=emit(body,env);c_.line("return "+v);c_.out();return f;
     }
     std::string emit(const Expr& e,Env env){
         c_.line("b.tick()");
@@ -207,24 +217,27 @@ class PythonEmitter {
         }
     }
 public:
-    explicit PythonEmitter(const Program& p):p_(p){}
+    PythonEmitter(const Program& p,Limits limits):p_(p),c_(limits,80){}
     std::string run(){
         c_.raw(python_runtime);c_.line("_HP_SCHEMAS = {");c_.in();for(auto& d:p_.data){c_.line(quote(d.name)+": {");c_.in();for(auto& k:d.constructors){std::vector<std::string> fields;for(auto& t:k.fields)fields.push_back(py_type(t));c_.line(quote(k.name)+": "+py_tuple(fields)+",");}c_.out();c_.line("},");}c_.out();c_.line("}");
-        for(auto& f:p_.functions){Env env;std::vector<std::string> args{"b"};for(auto& p:f.params){auto v=c_.temp();env[p.name]=v;args.push_back(v);}c_.line("def "+fn(f.name)+"("+join(args)+"):");c_.in();auto r=emit(f.body,env);c_.line("return "+r);c_.out();c_.line("");}
+        for(auto& f:p_.functions){Env env;std::vector<std::string> args{"b"};for(auto& p:f.params){auto v=c_.temp();env[p.name]=v;args.push_back(v);}c_.line("@_hp_frame");c_.line("def "+fn(f.name)+"("+join(args)+"):");c_.in();auto r=emit(f.body,env);c_.line("return "+r);c_.out();c_.line("");}
         auto& f=entry(p_);c_.line("def hp_entry(*args, fuel=2000000, bits=4096):");c_.in();c_.line("b = _HPBudget(fuel, bits)");c_.line("_hp_arity(args, "+std::to_string(f.params.size())+")");
         for(std::size_t i=0;i<f.params.size();++i)c_.line("_hp_guard(b, "+py_type(f.params[i].type)+", args["+std::to_string(i)+"])");
-        c_.line("out = "+fn(f.name)+"(b, *args)");c_.line("_hp_guard(b, "+py_type(f.result)+", out)");c_.line("return out");c_.out();return c_.str();
+        c_.line("out = "+fn(f.name)+"(b, *args)");c_.line("_hp_guard(b, "+py_type(f.result)+", out)");c_.line("return out");c_.out();return c_.take();
     }
 };
 inline constexpr const char* cpp_runtime=R"CPP(// Henpeck ProofGen - canonical C++17 exact computational profile.
 #include <libbignum/BigInt.hpp>
+#include <climits>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
+static_assert(CHAR_BIT == 8 && UINT_MAX <= UINT64_MAX && INT_MAX < UINT64_MAX, "ProofGen BV64 ABI");
 namespace hp {
 using Int=firestone::bignum::BigInt;
 struct Type {
@@ -235,12 +248,23 @@ struct Type {
 struct Value;
 using Vec=std::vector<Value>;
 struct Context {
-    std::size_t fuel,bits;
+    std::size_t fuel,bits,depth=0;
     Context(std::size_t f,std::size_t n):fuel(f),bits(n){
         if(n<64||n>1048576)throw std::invalid_argument("ProofGen invalid bit limit");
     }
     void tick(){if(!fuel)throw std::runtime_error("ProofGen fuel exhausted");--fuel;}
-    Int checked(Int x){if(x.bit_length()>bits)throw std::runtime_error("ProofGen integer bit limit");return x;}
+    void check_num(const Int& x)const{if(x.bit_length()>bits)throw std::runtime_error("ProofGen integer bit limit");}
+};
+class Frame {
+    Context& context_;
+public:
+    explicit Frame(Context& b):context_(b) {
+        if(b.depth==128)throw std::runtime_error("ProofGen call depth limit");
+        ++b.depth;
+    }
+    Frame(const Frame&)=delete;
+    Frame& operator=(const Frame&)=delete;
+    ~Frame(){--context_.depth;}
 };
 using Code=std::function<Value(Context&,const Vec&)>;
 struct Closure {Type type;Code code;};
@@ -268,7 +292,7 @@ inline void guard(Context& b,const Type& t,const Value& v,std::size_t depth=0){
     if(t.kind=="Unit"){need(v.kind==K::Unit);return;}
     if(t.kind=="Bool"){need(v.kind==K::Bool);return;}
     if(t.kind=="Nat"||t.kind=="Int"||t.kind=="BV64"){
-        need(v.kind==K::Number);b.checked(v.num);
+        need(v.kind==K::Number);b.check_num(v.num);
         if(t.kind!="Int")need(v.num>=Int(0));
         if(t.kind=="BV64")need(v.num.bit_length()<=64);
         return;
@@ -282,8 +306,24 @@ inline void guard(Context& b,const Type& t,const Value& v,std::size_t depth=0){
     need(t.kind=="Function"&&v.kind==K::Function&&v.callable&&v.callable->type==t);
 }
 inline std::uint64_t word(const Int& x){std::uint64_t r=0;for(unsigned i=0;i<64;++i)if(x.test_bit(i))r|=std::uint64_t(1)<<i;return r;}
-inline Value result(Context& b,Int x){return Value::integer(b.checked(std::move(x)));}
+inline Value result(Context& b,Int x){b.check_num(x);return Value::integer(std::move(x));}
+inline Value decimal(Context& b,std::string_view text) {
+    const bool negative=text.front()=='-';
+    if(negative)text.remove_prefix(1);
+    Int value(0);
+    while(!text.empty()) {
+        b.tick();
+        const auto n=text.size()<9?text.size():9;
+        std::int64_t factor=1,chunk=0;
+        for(char digit:text.substr(0,n)){factor*=10;chunk=chunk*10+(digit-'0');}
+        value=value*Int(factor)+Int(chunk);
+        b.check_num(value);
+        text.remove_prefix(n);
+    }
+    return Value::integer(negative?-value:std::move(value));
+}
 inline Value primitive(Context& b,const std::string& op,const std::string& kind,const Vec& v){
+    b.tick();
     if(op=="not")return Value::boolean(!v[0].flag);
     if(op=="and")return Value::boolean(v[0].flag&&v[1].flag);
     if(op=="or")return Value::boolean(v[0].flag||v[1].flag);
@@ -291,7 +331,8 @@ inline Value primitive(Context& b,const std::string& op,const std::string& kind,
     if(op=="eq"){if(v[0].kind==Value::K::Unit)return Value::boolean(true);
         if(v[0].kind==Value::K::Bool)return Value::boolean(v[0].flag==v[1].flag);
         return Value::boolean(v[0].num==v[1].num);}
-    const auto& x=v[0].num;Int y=v.size()>1?v[1].num:Int(0);
+    static const Int zero(0);
+    const auto& x=v[0].num;const auto& y=v.size()>1?v[1].num:zero;
     if(op=="lt")return Value::boolean(x<y);
     if(op=="le")return Value::boolean(x<=y);
     if(kind=="BV64"){auto u=word(x),w=word(y);std::uint64_t r=0;
@@ -303,7 +344,11 @@ inline Value primitive(Context& b,const std::string& op,const std::string& kind,
         return result(b,Int(std::to_string(r)));}
     if(op=="add")return result(b,x+y);
     if(op=="sub")return result(b,kind=="Nat"&&x<y?Int(0):x-y);
-    if(op=="mul")return result(b,x*y);
+    if(op=="mul"){
+        if(!x.is_zero()&&!y.is_zero()&&x.bit_length()+y.bit_length()-1>b.bits)
+            throw std::runtime_error("ProofGen integer bit limit");
+        return result(b,x*y);
+    }
     if(op=="succ")return result(b,x+Int(1));
     if(op=="neg")return result(b,-x);
     throw std::logic_error("ProofGen unknown primitive");
@@ -320,19 +365,20 @@ inline Value natrec(Context& b,const Value& n,Value base,const Value& step){
 using Branches=std::map<std::string,Code>;
 using RecFields=std::map<std::string,std::vector<std::size_t>>;
 inline Value match(Context& b,const Value& v,const Branches& bs){b.tick();return bs.at(v.ctor)(b,*v.fields);}
-inline Value fold(Context& b,const Value& v,const Branches& bs,const RecFields& rf,std::size_t depth=0){
-    b.tick();if(depth>256)throw std::runtime_error("ProofGen fold depth limit");
-    auto xs=*v.fields;for(auto i:rf.at(v.ctor))xs.push_back(fold(b,(*v.fields)[i],bs,rf,depth+1));
+inline Value fold(Context& b,const Value& v,const Branches& bs,const RecFields& rf){
+    Frame frame(b);
+    b.tick();
+    auto xs=*v.fields;for(auto i:rf.at(v.ctor))xs.push_back(fold(b,(*v.fields)[i],bs,rf));
     return bs.at(v.ctor)(b,xs);
 }
 }
 )CPP";
 class CppEmitter {
     const Program& p_;Code c_;
-    std::string bind(std::string expr){auto v=c_.temp();c_.line("auto "+v+" = "+expr+";");return v;}
+    std::string bind(std::string expr){auto v=c_.temp();c_.line("[[maybe_unused]] auto "+v+" = "+expr+";");return v;}
     std::string lambda(const Expr& body,const std::vector<std::string>& names,Env env){
         auto f=c_.temp();auto args=c_.temp();c_.line("hp::Code "+f+" = [=](hp::Context& b, const hp::Vec& "+args+") -> hp::Value {");c_.in();
-        c_.line("(void)"+args+";");for(std::size_t i=0;i<names.size();++i)env[names[i]]=bind(args+"["+std::to_string(i)+"]");
+        c_.line("hp::Frame hp_frame(b);");c_.line("(void)"+args+";");for(std::size_t i=0;i<names.size();++i)env[names[i]]=bind(args+"["+std::to_string(i)+"]");
         auto v=emit(body,env);c_.line("return "+v+";");c_.out();c_.line("};");return f;
     }
     std::string emit(const Expr& e,Env env){
@@ -341,7 +387,7 @@ class CppEmitter {
         switch(e.op){
         case Op::Unit:return bind("hp::Value::unit()");
         case Op::Bool:return bind("hp::Value::boolean("+e.text+")");
-        case Op::Number:return bind("hp::result(b, hp::Int("+quote(e.text)+"))");
+        case Op::Number:return bind("hp::decimal(b, "+quote(e.text)+")");
         case Op::Var:return env.at(e.text);
         case Op::Let:{auto x=emit(e.kids[0],env);env[e.text]=x;return emit(e.kids[1],env);}
         case Op::Lambda:{auto f=lambda(e.kids[0],e.names,env);return bind("hp::Value::function("+cpp_type(e.type)+", "+f+")");}
@@ -360,18 +406,18 @@ class CppEmitter {
         default:throw Error("unsupported C++ expression");}
     }
 public:
-    explicit CppEmitter(const Program& p):p_(p){}
+    CppEmitter(const Program& p,Limits limits):p_(p),c_(limits,512){}
     std::string run(){
         c_.raw(cpp_runtime);c_.line("inline const hp::Schema& hp::schemas(){");c_.in();c_.line("static const hp::Schema value = {");c_.in();
         for(auto& d:p_.data){c_.line("{"+quote(d.name)+", {");c_.in();for(auto& k:d.constructors){std::vector<std::string> ts;for(auto& t:k.fields)ts.push_back(cpp_type(t));c_.line("{"+quote(k.name)+", {"+join(ts)+"}},");}c_.out();c_.line("}},");}
         c_.out();c_.line("};");c_.line("return value;");c_.out();c_.line("}");
-        for(auto& f:p_.functions)c_.line("static inline hp::Value "+fn(f.name)+"(hp::Context&, const hp::Vec&);");
-        for(auto& f:p_.functions){c_.line("static inline hp::Value "+fn(f.name)+"(hp::Context& b, const hp::Vec& args){");c_.in();c_.line("(void)args;");Env env;for(std::size_t i=0;i<f.params.size();++i)env[f.params[i].name]=bind("args["+std::to_string(i)+"]");auto r=emit(f.body,env);c_.line("return "+r+";");c_.out();c_.line("}");}
+        for(auto& f:p_.functions)c_.line("[[maybe_unused]] static inline hp::Value "+fn(f.name)+"(hp::Context&, const hp::Vec&);");
+        for(auto& f:p_.functions){c_.line("static inline hp::Value "+fn(f.name)+"(hp::Context& b, const hp::Vec& args){");c_.in();c_.line("hp::Frame hp_frame(b);");c_.line("(void)args;");Env env;for(std::size_t i=0;i<f.params.size();++i)env[f.params[i].name]=bind("args["+std::to_string(i)+"]");auto r=emit(f.body,env);c_.line("return "+r+";");c_.out();c_.line("}");}
         auto& f=entry(p_);c_.line("inline hp::Value hp_entry(const hp::Vec& args, std::size_t fuel=2000000, std::size_t bits=4096){");c_.in();c_.line("hp::Context b(fuel,bits);");c_.line("hp::need(args.size()=="+std::to_string(f.params.size())+");");
         for(std::size_t i=0;i<f.params.size();++i)c_.line("hp::guard(b, "+cpp_type(f.params[i].type)+", args["+std::to_string(i)+"]);");
         c_.line("auto out = "+fn(f.name)+"(b,args);");c_.line("hp::guard(b, "+cpp_type(f.result)+", out);");c_.line("return out;");c_.out();c_.line("}");
         c_.line("inline hp::Value hp_apply(const hp::Value& f,const hp::Vec& args,std::size_t fuel=2000000,std::size_t bits=4096){hp::Context b(fuel,bits);return hp::apply(b,f,args);}");
-        return c_.str();
+        return c_.take();
     }
 };
 inline constexpr const char* c_runtime=R"C(/* Henpeck ProofGen - checked bounded C11 computational profile. */
@@ -379,6 +425,7 @@ inline constexpr const char* c_runtime=R"C(/* Henpeck ProofGen - checked bounded
 #include <stdbool.h>
 #include <stddef.h>
 #include <limits.h>
+_Static_assert(CHAR_BIT == 8 && UINT_MAX <= UINT64_MAX && INT_MAX < UINT64_MAX, "ProofGen BV64 ABI");
 typedef enum {HP_OK,HP_OVERFLOW,HP_INVALID_ARGUMENT,HP_RESOURCE_LIMIT} hp_status;
 static inline bool hp_iadd(int64_t a,int64_t b,int64_t *v){
     if((b>0&&a>INT64_MAX-b)||(b<0&&a<INT64_MIN-b))return false;
@@ -413,7 +460,7 @@ fn hp_tick(fuel: &mut u64) -> Result<(),HpError> {
 }
 )RS";
 class ScalarEmitter {
-    const Program& p_;Code c_;bool rust_;std::map<std::string,std::string> pairs_;std::vector<std::string> decls_;
+    const Program& p_;Code c_;Limits limits_;bool rust_;std::map<std::string,std::string> pairs_;std::vector<std::string> decls_;
     std::string type(const Type& t){
         switch(t.kind){
         case Ty::Unit:return rust_?"()":"uint8_t";
@@ -430,7 +477,7 @@ class ScalarEmitter {
     std::string local(const Type& t,std::string expr){auto v=c_.temp();auto ty=type(t);c_.line(rust_?"let "+v+": "+ty+" = "+expr+";":ty+" "+v+" = "+expr+";");return v;}
     std::string decl(const Type& t,bool mut=false){auto v=c_.temp();auto ty=type(t);c_.line(rust_?"let "+std::string(mut?"mut ":"")+v+": "+ty+";":ty+" "+v+";");return v;}
     std::string constant(const Expr& e){
-        auto x=literal(e.text,e.type);if(e.type.kind==Ty::Int){
+        auto x=literal(e.text,e.type,limits_);if(e.type.kind==Ty::Int){
             auto lo=Integer(std::string("-9223372036854775808")),hi=Integer(std::string("9223372036854775807"));
             require(x>=lo&&x<=hi,"Int literal out of bounded target i64 range");
             if(x==lo)return rust_?"i64::MIN":"INT64_MIN";
@@ -471,6 +518,11 @@ class ScalarEmitter {
         throw Error("bounded target unknown primitive");
     }
     std::string emit(const Expr& e,Env env){
+        auto value=expression(e,std::move(env));
+        if(!rust_)c_.line("(void)"+value+";");
+        return value;
+    }
+    std::string expression(const Expr& e,Env env){
         tick();auto kids=[&](){std::vector<std::string> xs;for(auto& x:e.kids)xs.push_back(emit(x,env));return xs;};
         switch(e.op){
         case Op::Unit:return local(e.type,rust_?"()":"0");
@@ -482,8 +534,11 @@ class ScalarEmitter {
         case Op::First:case Op::Second:return local(e.type,emit(e.kids[0],env)+(rust_?(e.op==Op::First?".0":".1"):(e.op==Op::First?".first":".second")));
         case Op::If:{auto cond=emit(e.kids[0],env),r=decl(e.type);c_.line(rust_?"if "+cond+" {":"if ("+cond+") {");c_.in();auto a=emit(e.kids[1],env);c_.line(r+" = "+a+";");c_.out();c_.line("} else {");c_.in();auto d=emit(e.kids[2],env);c_.line(r+" = "+d+";");c_.out();c_.line("}");return r;}
         case Op::Prim:return primitive(e,kids());
-        case Op::Call:{auto xs=kids();if(rust_){xs.push_back("hp_fuel");return local(e.type,fn(e.text)+"("+join(xs)+")?");}
-            auto r=decl(e.type);xs.push_back("&"+r);xs.push_back("hp_fuel");auto st=c_.temp();c_.line("hp_status "+st+" = "+fn(e.text)+"("+join(xs)+");");c_.line("if ("+st+" != HP_OK) return "+st+";");return r;}
+        case Op::Call:{auto xs=kids();
+            if(rust_){xs.push_back("hp_fuel");xs.push_back("hp_depth + 1");return local(e.type,fn(e.text)+"("+join(xs)+")?");}
+            auto r=decl(e.type);xs.push_back("&"+r);xs.push_back("hp_fuel");xs.push_back("hp_depth + 1");
+            auto st=c_.temp();c_.line("hp_status "+st+" = "+fn(e.text)+"("+join(xs)+");");
+            c_.line("if ("+st+" != HP_OK) return "+st+";");return r;}
         case Op::Apply:{auto& f=e.kids[0];require(f.op==Op::Lambda,"bounded target requires direct lambda application");tick();
             std::vector<std::string> xs;for(std::size_t i=1;i<e.kids.size();++i)xs.push_back(emit(e.kids[i],env));
             for(std::size_t i=0;i<f.names.size();++i)env[f.names[i]]=xs[i];
@@ -495,8 +550,15 @@ class ScalarEmitter {
     }
     std::string sig(const Function& f,const std::vector<std::string>& names,std::string name,bool exported=false,bool fuel_arg=true){
         std::vector<std::string> args;for(std::size_t i=0;i<names.size();++i)args.push_back(rust_?names[i]+": "+type(f.params[i].type):type(f.params[i].type)+" "+names[i]);
-        if(rust_){if(fuel_arg)args.push_back(exported?"fuel: u64":"hp_fuel: &mut u64");return std::string(exported?"pub fn ":"fn ")+name+"("+join(args)+") -> Result<"+type(f.result)+",HpError>";}
-        args.push_back(type(f.result)+"* hp_out");if(fuel_arg)args.push_back(exported?"uint64_t fuel":"uint64_t* hp_fuel");return std::string(exported?"":"static inline ")+"hp_status "+name+"("+join(args)+")";
+        if(rust_){
+            if(fuel_arg)args.push_back(exported?"fuel: u64":"hp_fuel: &mut u64");
+            if(!exported)args.push_back("hp_depth: u8");
+            return std::string(exported?"pub fn ":"fn ")+name+"("+join(args)+") -> Result<"+type(f.result)+",HpError>";
+        }
+        args.push_back(type(f.result)+"* hp_out");
+        if(fuel_arg)args.push_back(exported?"uint64_t fuel":"uint64_t* hp_fuel");
+        if(!exported)args.push_back("unsigned hp_depth");
+        return std::string(exported?"":"static inline ")+"hp_status "+name+"("+join(args)+")";
     }
     void guard(const Type& t,const std::string& x){
         if(rust_)return;
@@ -504,19 +566,30 @@ class ScalarEmitter {
         if(t.kind==Ty::Pair){guard(t.args[0],x+".first");guard(t.args[1],x+".second");}
     }
 public:
-    ScalarEmitter(const Program& p,bool rust):p_(p),rust_(rust){}
+    ScalarEmitter(const Program& p,bool rust,Limits limits):p_(p),c_(limits,512),limits_(limits),rust_(rust){}
     std::string run(){
         if(!rust_){for(auto& f:p_.functions){std::vector<std::string> names;for(std::size_t i=0;i<f.params.size();++i)names.push_back("a"+std::to_string(i));c_.line(sig(f,names,fn(f.name))+";");}}
         for(auto& f:p_.functions){Env env;std::vector<std::string> names;for(auto& a:f.params){auto v=c_.temp();env[a.name]=v;names.push_back(v);}
-            c_.line(sig(f,names,fn(f.name))+" {");c_.in();if(!rust_)for(auto& n:names)c_.line("(void)"+n+";");auto r=emit(f.body,env);
+            c_.line(sig(f,names,fn(f.name))+" {");c_.in();
+            c_.line(rust_?"if hp_depth == 128 {return Err(HpError::ResourceLimit);}":"if (hp_depth == 128) return HP_RESOURCE_LIMIT;");
+            if(!rust_)for(auto& n:names)c_.line("(void)"+n+";");
+            auto r=emit(f.body,env);
             c_.line(rust_?"Ok("+r+")":"*hp_out = "+r+";");if(!rust_)c_.line("return HP_OK;");c_.out();c_.line("}");}
         auto& f=entry(p_);std::vector<std::string> names;for(std::size_t i=0;i<f.params.size();++i)names.push_back("a"+std::to_string(i));
         c_.line(sig(f,names,"hp_entry_with_fuel",true)+" {");c_.in();auto args=names;
-        if(rust_){c_.line("let mut fuel = fuel;");args.push_back("&mut fuel");c_.line(fn(f.name)+"("+join(args)+")");}
-        else {c_.line("if (hp_out == NULL) return HP_INVALID_ARGUMENT;");for(std::size_t i=0;i<names.size();++i)guard(f.params[i].type,names[i]);
-            auto r=decl(f.result);args.push_back("&"+r);args.push_back("&fuel");c_.line("hp_status st = "+fn(f.name)+"("+join(args)+");");c_.line("if (st == HP_OK) *hp_out = "+r+";");c_.line("return st;");}
+        if(rust_){c_.line("let mut fuel = fuel;");args.push_back("&mut fuel");args.push_back("0");c_.line(fn(f.name)+"("+join(args)+")");}
+        else {c_.line("if (hp_out == NULL) return HP_INVALID_ARGUMENT;");
+            for(auto helper:{"hp_iadd","hp_isub","hp_imul","hp_uadd","hp_umul"})c_.line("(void)"+std::string(helper)+";");
+            for(const auto& function:p_.functions)c_.line("(void)"+fn(function.name)+";");
+            for(std::size_t i=0;i<names.size();++i)guard(f.params[i].type,names[i]);
+            auto r=decl(f.result);args.push_back("&"+r);args.push_back("&fuel");args.push_back("0");
+            c_.line("hp_status st = "+fn(f.name)+"("+join(args)+");");c_.line("if (st == HP_OK) *hp_out = "+r+";");c_.line("return st;");}
         c_.out();c_.line("}");c_.line(sig(f,names,"hp_entry",true,false)+" {");c_.in();args=names;if(!rust_)args.push_back("hp_out");args.push_back(rust_?"2000000u64":"UINT64_C(2000000)");c_.line(std::string(rust_?"":"return ")+"hp_entry_with_fuel("+join(args)+")"+(rust_?"":";"));c_.out();c_.line("}");
-        std::string r=rust_?rust_runtime:c_runtime;for(auto& d:decls_)r+=d+"\n";return r+c_.str();
+        Code result(limits_,0);
+        result.raw(rust_?rust_runtime:c_runtime);
+        for(const auto& d:decls_)result.line(d);
+        result.raw(c_.take());
+        return result.take();
     }
 };
 }
@@ -527,9 +600,9 @@ inline std::string imperative_contract(std::string_view target){
 }
 inline std::string emit_imperative(const Program& p,std::string_view target,Limits limits={}){
     verify(p,limits);std::string r;
-    if(target=="python"||target=="python3")r=imperative_detail::PythonEmitter(p).run();
-    else if(target=="cpp"||target=="c++")r=imperative_detail::CppEmitter(p).run();
-    else if(target=="c"||target=="rust")r=imperative_detail::ScalarEmitter(p,target=="rust").run();
+    if(target=="python"||target=="python3")r=imperative_detail::PythonEmitter(p,limits).run();
+    else if(target=="cpp"||target=="c++")r=imperative_detail::CppEmitter(p,limits).run();
+    else if(target=="c"||target=="rust")r=imperative_detail::ScalarEmitter(p,target=="rust",limits).run();
     else throw Error("unknown imperative target");
     bounded(r.size()<=limits.bytes,"generated source byte limit");return r;
 }

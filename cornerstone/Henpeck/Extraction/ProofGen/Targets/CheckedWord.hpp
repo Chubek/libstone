@@ -7,14 +7,20 @@ namespace checked_word {
 namespace p=Firestone::proof;
 using WordFunction=word_target::WordFunction;
 struct Artifact {std::string code,evidence;};
-inline std::string preamble(bool cpp,std::size_t arity){
+inline std::string preamble(bool cpp,std::size_t arity,bool use_formals=true){
     std::string out="#include <stdint.h>\n#include <limits.h>\n";
     out+=cpp?"static_assert":"_Static_assert";
-    out+="(CHAR_BIT == 8 && sizeof(uint64_t) == 8 && UINT_MAX <= UINT64_MAX, \"ProofGen BV64 ABI\");\n";
+    out+="(CHAR_BIT == 8 && sizeof(uint64_t) == 8 && UINT_MAX <= UINT64_MAX";
+    if(use_formals)out+=" && INT_MAX < UINT64_MAX";
+    out+=", \"ProofGen BV64 ABI\");\n";
     out+=cpp?"extern \"C\" uint64_t proofgen_entry(":"uint64_t proofgen_entry(";
     if(!arity&&!cpp)out+="void";
     for(std::size_t i=0;i<arity;++i){if(i)out+=", ";out+="uint64_t a"+std::to_string(i);}
-    return out+") {\n  return ";
+    out+=") {\n";
+    if(use_formals) {
+        for(std::size_t i=0;i<arity;++i)out+="  (void)a"+std::to_string(i)+";\n";
+    }
+    return out+"  return ";
 }
 inline std::string emit_expr(const p::Term& t,Budget& b,std::size_t d=0){
     b.tick();b.depth(d);
@@ -40,12 +46,12 @@ class Parser {
     bool match(std::string_view piece){ws();if(code_.substr(at_,piece.size())==piece){at_+=piece.size();return true;}return false;}
     void expect(std::string_view piece){require(match(piece),"checked word source: syntax mismatch");}
     bool first(char ch){ws();return at_<code_.size()&&code_[at_]==ch;}
-    std::string digits(){ws();auto begin=at_;while(at_<code_.size()&&code_[at_]>='0'&&code_[at_]<='9')++at_;
+    std::string digits(){auto begin=at_;while(at_<code_.size()&&code_[at_]>='0'&&code_[at_]<='9')++at_;
         auto value=code_.substr(begin,at_-begin);require(!value.empty()&&(value.size()==1||value.front()!='0'),"noncanonical word constant/index");
         bounded(value.size()<=20,"word constant length");return std::string(value);}
     p::Term expr(std::size_t depth){
         budget_.tick();budget_.depth(depth);bounded(depth<=512,"checked word expression depth");
-        if(match("UINT64_C(")){auto n=digits();expect(")");return p::Term::number(literal(n,bv64_type(),budget_.limits()),word_target::x86::word());}
+        if(match("UINT64_C(")){ws();auto n=digits();expect(")");return p::Term::number(literal(n,bv64_type(),budget_.limits()),word_target::x86::word());}
         if(match("a")){
             auto n=digits();auto idx=Integer(n);bounded(idx<Integer(static_cast<std::int64_t>(word_.formals.size())),"unknown word formal");return word_.formals[static_cast<std::size_t>(idx.to_int64())];
         }
@@ -69,7 +75,10 @@ class Parser {
 public:
     Parser(std::string_view code,const WordFunction& word,bool cpp,Limits l):code_(code),word_(word),budget_(l){
         bounded(code.size()<=l.bytes,"word source byte limit");
-        auto head=preamble(cpp,word.formals.size());require(code.substr(0,head.size())==head,"checked word preamble/ABI mismatch");at_=head.size();
+        auto head=preamble(cpp,word.formals.size());
+        // Previously emitted artifacts omit the no-op parameter uses.
+        if(code.substr(0,head.size())!=head)head=preamble(cpp,word.formals.size(),false);
+        require(code.substr(0,head.size())==head,"checked word preamble/ABI mismatch");at_=head.size();
     }
     p::Term parse(){auto result=expr(0);expect(";");expect("}");ws();require(at_==code_.size(),"trailing checked word source");return result;}
 };
