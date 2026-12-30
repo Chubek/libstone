@@ -52,7 +52,9 @@ loop made 40,401 calls; its Wasm loop made 40,401 `add` and 1,000 `sq` calls.
 For these runs Shiba30 was built with C23 enabled but Lua, Tcl and native
 plugins disabled. The local DynLOAD CMake build produced `libtdynload.so`;
 the KernCC Makefile's default `-ldynload` did not find it. The successful
-build/check used this explicit override (paths are local examples):
+build/check at that earlier revision used this explicit override (paths are
+local examples). The integrated Makefile now defaults to `-ltdynload`;
+`DYNLOAD_LIB` can select another installed name.
 
 ```sh
 make -C millstone/kerncc check \
@@ -85,3 +87,24 @@ A separate sequential run against the coordinator's integrated binaries
 (0.017945–0.020552), and verification 0.005899 s (0.005749–0.006415).
 These are different runs and builds; the results do not establish a performance
 difference between them.
+
+## Outstanding completion criteria
+
+* Full C11 preprocessing and semantic extraction are not established. Prove
+  support with independently compiled configuration and include fixtures;
+  diagnose unsupported constructs rather than approximating them.
+* KernIR/1 is a captured tree with structural checks, not a checked memory
+  model or CFG. A versioned semantic schema, type and dominance verification,
+  cross-module resolution, and memory-effect regression cases are needed.
+* AMIR and Wasm cover restricted scalar subsets. Pointer-heavy ring rejection
+  is reproducible with `make -C millstone/kerncc check`; broader lowering needs
+  executable differential tests for memory, calls, control flow and ABI.
+* KrnIDL/1 lacks floating representation and aggregate layout evidence;
+  safe typed calls and portable projection for those types require versioned,
+  verified ABI metadata. Native replay is trusted code, not a sandbox.
+* Content-addressed dependency-aware caching, a Headstone import workflow,
+  cancellation and pass scheduling, fuzz campaigns, and cross-target ABI
+  fixtures have not been implemented or verified by this snapshot.
+* The Makefile currently uses GNU extensions. A clean build with a genuinely
+  POSIX-only make, independent artifact replay on another host, and full
+  dependency-instrumented ASan/UBSan runs remain to be demonstrated.
