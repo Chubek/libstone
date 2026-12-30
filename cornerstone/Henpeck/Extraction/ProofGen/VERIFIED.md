@@ -52,7 +52,12 @@ auto alternatives = compile_verified_dag(p, {
 
 Even a branch that is not selected must replay successfully. A parent must
 precede its stage; there is no unchecked multi-parent merge. Earlier snapshots
-are retained only for consumers, with a byte cap. Limits also bound pass and
+are retained only for consumers, with a byte cap; a linear chain needs no
+saved snapshots. `compose_verified(expected, first, second)` grafts the
+second certificate's source onto the selected node of the first DAG. It checks
+both premises, requires exact intermediate program identity (including every
+function signature and body), rebases the parents and rewrite ranges, and
+checks the composed DAG under the supplied limits. Limits also bound pass and
 rewrite counts, recursion unrolling, expression/type size, wire size, and work.
 If a cap is exhausted during compilation, no successful artifact is returned.
 Reaching the configured number of algorithmic rounds, or declining to unroll a
@@ -71,7 +76,9 @@ The replay checker implements a fixed set of semantic rules:
 
 - Exact closed primitive folding using arbitrary-precision integers and explicit
   unsigned 64-bit modular arithmetic. Shifts of at least 64 produce zero.
-- Projection from a pair; selection from a known conditional; equal branches.
+- Projection from a pair and rebuilding a pair from the two projections of
+  the same expression (pair eta). Selection from a known conditional, equal
+  branches, and `if b then true else false` reduce directly.
 - Capture-avoiding simultaneous substitution for lets, full beta reduction,
   and inlining acyclic calls. Locally bound variables are freshened, including
   branch and lambda binders; replacement free variables are never captured.
@@ -85,18 +92,94 @@ The scheduler selects locations and rule labels, but the checker independently
 reconstructs the exact replacement and verifies typing. It never trusts a
 supplied replacement, intermediate hash, success flag, or sampled equivalence.
 The wire includes both full input and full output, ordered pass parent/ranges,
-and each local witness. The caller must pin the expected source; replay alone
+and each local witness. HPV1 uses length-prefixed fields with canonical unsigned
+decimal lengths and counts. The two HPIR1 fields are followed by the pass count,
+then `(kind, parent, begin, end)` per pass, then the step count and
+`(function, rule, path length, child indices...)` per step. Pair eta and
+Boolean conditional append rule tags 12 and 13; earlier readers reject these
+tags. Parsing checks finite shape, not whether a rule applies on a given
+branch. The caller must pin the expected source; replay alone
 is not an authenticity signature. Alternative valid proofs of the same
 equivalence may differ in bytes.
 
-The semantic rules are trusted code in the replay checker. Their general
-soundness and the C++ implementation have not been mechanized in the logical
-kernel. The intended equivalence is pure denotation under mathematical
-arithmetic and structural recursion; resource consumption, allocation,
+The semantic rules are trusted code in the replay checker. Under environments
+assigning well-typed values to the free variables, primitive rules follow
+from the three numeric domains and Boolean truth tables. The let, beta, and
+inline rules use the simultaneous substitution lemma: replacing a free
+variable by its argument expression denotes extending the environment with
+that argument's value. Renaming is applied only in the binder's scope (never
+the bound value of a let); globally fresh names cannot capture free names in
+arguments. For named calls, the callee environment initially contains only
+its parameters. Match and fold instantiate the selected branch with its
+fields; a fold also supplies the folds of the immediate recursive fields,
+each in the original environment. The natural recursion rules are its two
+defining equations, with the original predecessor supplied to the step.
+The IR typing rules give total, pure denotations by structural recursion and
+acyclic named calls. Thus discarding or repeating a subexpression preserves
+values. Typed expression contexts preserve local equality by congruence;
+induction on the acyclic call graph extends this to all named functions.
+Transitivity along each parent path gives the DAG result.
+
+This argument and the C++ implementation have not been mechanized in the logical
+kernel. The equivalence is pure denotation; resource consumption, allocation,
 evaluation fuel, and compiler running time need not be preserved. In particular,
 a resource-limited interpretation may fail before or after a valid rewrite.
 Backends and foreign code require their own correctness argument; accepting a
 transformation certificate is not a theorem about arbitrary native code.
+
+## Certified scalar CFG/SSA lowering
+
+```cpp
+auto opt = compile_verified(p);
+auto graph = lower_verified_ssa(opt.output);
+auto imported = deserialize_ssa(serialize_ssa(graph));
+if (!replay_verified_ssa(p, opt, imported))
+    throw Error("untrusted scalar SSA evidence");
+```
+
+The scalar profile lowers the entry and expands named calls reached by its
+syntax. It supports Unit, Bool, Nat, Int and BV64 parameters and results,
+scalar literals and primitives, variables, lexical lets, acyclic named calls,
+and conditionals. It rejects reachable higher-order, product, datatype, and
+structural recursion expressions. Each `if` branches on a Bool and both
+arms jump to one join with a single argument; the join's block parameter is
+the SSA value of the `if`. The checker reads the proposed graph directly and
+does not call the lowering emitter. It accepts independent choices of block
+numbering (with block 0 as entry) and value IDs. Both arms, every instruction,
+and every block are accounted for. It rejects reuse of a block or value ID,
+wrong operands or primitive, values escaped from a sibling arm, incorrect
+or ill-typed joins, loops, and unclaimed code.
+
+The checking invariant is that the lexical environment names available SSA
+definitions with the values of the corresponding source variables. Literals
+and primitives extend the invariant, a let rebinds a local name, and a call
+checks its body with just the passed arguments. A conditional checks both
+arms with the same incoming environment. Its result definition is the join
+parameter, which receives the selected arm's checked result; arm-local
+definitions cannot enter the outgoing environment. The return must use the
+matched root result. Induction on this syntax-directed checking establishes
+equal returned scalar values for every well-typed entry argument list.
+
+`HPSSA1` is an untrusted deterministic graph format using the same
+length-prefixed fields as HPV1. The block count is followed by each block's
+parameter count and `(value ID, Ty tag)` parameters, instruction count and
+`(result ID, Ty tag, Op tag, text, operand count, operand IDs...)`
+instructions, and terminator `(kind, value ID, successor IDs...)`. Return,
+jump and branch have kind tags 0, 1 and 2, respectively, and exactly that
+number of successors in the wire. A branch lists true then false; a jump
+passes the named value to the destination parameter. Value and block IDs are
+bounded by the node limit, and the encoding is bounded by the byte limit.
+Deserialization does not authorize graph execution. The caller supplies the
+source to replay; `evaluate_ssa` also replays before running the graph.
+
+The memory model is an immutable map from executed SSA definitions to
+scalar values. A block entry binds its parameters once; reads refer only to
+dominating definitions along the executed path. This storage is private to
+the evaluator. The only modeled observation is the returned value: there
+are no addresses, heap reads or writes, aliasing, traps, external calls,
+concurrency, or observable allocation. Effects, mutable memory, loops, and
+machine lowering require additional semantics and preservation rules. This
+profile does not certify imperative language output or MLVM/native code.
 
 ## A compiler checked by the FHI1 kernel
 
@@ -138,3 +221,41 @@ This proves preservation for every finite source term in that specific
 language, not merely an enumerated set of trees. It exemplifies the
 proof-directed compiler development workflow; it does not claim that all of
 Henpeck or any external compiler is verified.
+
+`accumulating_compiler_example()` keeps the same compiler and signature but
+checks a second law with different source/target evaluators:
+
+```
+Pi s : PGSource. Pi seed : Nat.
+    Id Nat (evalCodeFrom (compile s) seed) (evalSourceFrom s seed)
+```
+
+Both evaluators thread a natural accumulator; the base returns `seed`, and
+each increment invokes its continuation on `succ seed`. The induction step
+specializes the universally quantified induction hypothesis at `succ seed`.
+`replay_accumulating_compiler_example` checks this exact law and compiler.
+The accumulator is an explicit value, independent of any heap or I/O model.
+
+## Status and validation
+
+| Scope | Status |
+|---|---|
+| FHI1 compiler preservation at zero and arbitrary accumulator | VERIFIED in the FHI1 model |
+| Typed rewrite DAG replay and sequential proof composition | IMPLEMENTED; C++ checker and rule argument above |
+| Scalar CFG/SSA lowering, graph replay, and composition with rewrites | IMPLEMENTED; C++ checker and invariant above |
+| General CFG/SSA lowering for all HPIR1 | PARTIAL; scalar profile only |
+| Mutable memory, external effects, and target machine preservation in this profile | NOT IMPLEMENTED |
+
+The trusted implementation for the rewrite/SSA claims is the HPIR1 typing
+and scope checker, canonical literal representation and integer arithmetic,
+the local rewrite rules, and the SSA checker and semantics above. The
+FHI1 claims additionally depend on the independent inductive checker and
+the explicitly pinned family signature, terms and laws. The optimizer,
+stage graph producer and SSA emitter supply evidence but do not admit it.
+
+Run `ctest --test-dir <build> -R '^henpeck\.proofgen\.verified$'
+--output-on-failure` after building `hp_proofgen_verified`. The tests include
+fixed arithmetic boundary oracles, interpreter comparisons, an independently
+authored SSA graph with independent input/output cases, and rejected wire,
+binding, intermediate, control-flow and resource-limit cases. These tests
+are validation of the implementation, separate from the FHI1 theorems.

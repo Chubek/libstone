@@ -5,14 +5,15 @@
 namespace Henpeck::proofgen {
 enum class RewriteRule {
     Constant, Projection, Conditional, EqualBranches, Let, Beta, Identity,
-    Match, Fold, NatZero, NatSuccessor, Inline
+    Match, Fold, NatZero, NatSuccessor, Inline, PairEta, BooleanConditional
 };
 enum class PassKind { Scalars, Products, Control, Substitution, Datatypes, Recursion, Inline };
 inline bool permits(PassKind p,RewriteRule r){
     switch(p){
     case PassKind::Scalars:return r==RewriteRule::Constant||r==RewriteRule::Identity;
-    case PassKind::Products:return r==RewriteRule::Projection;
-    case PassKind::Control:return r==RewriteRule::Conditional||r==RewriteRule::EqualBranches;
+    case PassKind::Products:return r==RewriteRule::Projection||r==RewriteRule::PairEta;
+    case PassKind::Control:return r==RewriteRule::Conditional||r==RewriteRule::EqualBranches||
+        r==RewriteRule::BooleanConditional;
     case PassKind::Substitution:return r==RewriteRule::Let||r==RewriteRule::Beta;
     case PassKind::Datatypes:return r==RewriteRule::Match||r==RewriteRule::Fold;
     case PassKind::Recursion:return r==RewriteRule::NatZero||r==RewriteRule::NatSuccessor;
@@ -38,8 +39,10 @@ class CopyBudget {
     }
 public:
     explicit CopyBudget(Budget& budget):budget_(budget){}
+    void name(const std::string& value){budget_.tick();bytes(value.size());}
+    void signature_type(const Type& value){type(value,0);}
     void header(const Expr& e,std::size_t depth){
-        node(depth);type(e.type,depth);bytes(e.text.size());for(auto& n:e.names)bytes(n.size());
+        node(depth);type(e.type,depth);bytes(e.text.size());for(auto& n:e.names)name(n);
     }
     void tree(const Expr& e,std::size_t depth=0){
         header(e,depth);for(auto& k:e.kids)tree(k,depth+1);
@@ -50,7 +53,6 @@ public:
 inline std::uint64_t word(const Integer& i){
     std::uint64_t r=0;for(unsigned b=0;b<64;++b)if(i.test_bit(b))r|=std::uint64_t{1}<<b;return r;
 }
-inline Expr word_expr(std::uint64_t n){return number(Integer(std::to_string(n)),bv64_type());}
 inline bool is_number(const Expr& e,const char* s){return e.op==Op::Number&&e.text==s;}
 inline bool is_bool(const Expr& e,bool b){return e.op==Op::Bool&&e.text==(b?"true":"false");}
 inline std::optional<Expr> constant(const Expr& e,Budget& budget){
@@ -74,6 +76,11 @@ inline std::optional<Expr> constant(const Expr& e,Budget& budget){
     if(op=="le")return boolean(x<=y);
     if(a.type.kind==Ty::BV64){
         auto u=word(x),v=word(y);
+        auto word_expr=[&](std::uint64_t value)->std::optional<Expr>{
+            auto n=Integer(std::to_string(value));
+            if(n.bit_length()>budget.limits().bits)return {};
+            return number(std::move(n),bv64_type());
+        };
         if(op=="add")return word_expr(u+v);
         if(op=="sub")return word_expr(u-v);
         if(op=="mul")return word_expr(u*v);
@@ -137,12 +144,13 @@ class Substitution {
     using Renames=std::map<std::string,std::string>;
     void gather(const Expr& e,std::size_t d){
         budget_.tick();budget_.depth(d);
-        names_.insert(e.text);for(auto& n:e.names)names_.insert(n);
+        names_.insert(e.text);
+        for(auto& n:e.names){budget_.tick();names_.insert(n);}
         for(auto& k:e.kids)gather(k,d+1);
     }
     std::string fresh(){
         while(true){budget_.tick();auto n="_pgv"+std::to_string(next_++);
-            if(names_.insert(n).second)return n;}
+            if(names_.insert(n).second){copies_.name(n);return n;}}
     }
     void count(const Expr& e,std::size_t d){
         copies_.tree(e,d);
@@ -151,7 +159,7 @@ class Substitution {
         budget_.tick();budget_.depth(d);
         if(e.op==Op::Var){
             auto r=renames.find(e.text);
-            if(r!=renames.end()){count(e,d);return variable(r->second,e.type);}
+            if(r!=renames.end()){count(e,d);copies_.name(r->second);return variable(r->second,e.type);}
             auto i=bindings.find(e.text);
             if(i!=bindings.end()){count(*i->second,d);return *i->second;}
         }
@@ -170,10 +178,10 @@ class Substitution {
     }
 public:
     explicit Substitution(Budget& budget):budget_(budget),copies_(budget){}
-    Expr run(const Expr& e,const std::vector<std::string>& names,const std::vector<Expr>& args){
+    Expr run(const Expr& e,const std::vector<std::string>& names,const std::vector<const Expr*>& args){
         require(names.size()==args.size(),"substitution arity mismatch");
         gather(e,0);Bindings bindings;
-        for(std::size_t i=0;i<args.size();++i){gather(args[i],0);bindings[names[i]]=&args[i];names_.insert(names[i]);}
+        for(std::size_t i=0;i<args.size();++i){gather(*args[i],0);bindings[names[i]]=args[i];names_.insert(names[i]);}
         return walk(e,bindings,{},0);
     }
 };
@@ -188,19 +196,28 @@ inline std::optional<Expr> derive(const Program& p,const Expr& e,RewriteRule rul
         if((e.op==Op::First||e.op==Op::Second)&&e.kids[0].op==Op::Pair)
             return e.kids[0].kids[e.op==Op::First?0:1];
         return {};
+    case RewriteRule::PairEta:
+        if(e.op==Op::Pair&&e.kids[0].op==Op::First&&e.kids[1].op==Op::Second&&
+           e.kids[0].kids[0]==e.kids[1].kids[0])return e.kids[0].kids[0];
+        return {};
     case RewriteRule::Conditional:
         if(e.op==Op::If&&e.kids[0].op==Op::Bool)return e.kids[is_bool(e.kids[0],true)?1:2];
         return {};
     case RewriteRule::EqualBranches:
         if(e.op==Op::If&&e.kids[1]==e.kids[2])return e.kids[1];
         return {};
+    case RewriteRule::BooleanConditional:
+        if(e.op==Op::If&&is_bool(e.kids[1],true)&&is_bool(e.kids[2],false))return e.kids[0];
+        return {};
     case RewriteRule::Let:
-        if(e.op==Op::Let)return Substitution(b).run(e.kids[1],{e.text},{e.kids[0]});
+        if(e.op==Op::Let)return Substitution(b).run(e.kids[1],{e.text},{&e.kids[0]});
         return {};
     case RewriteRule::Beta:
-        if(e.op==Op::Apply&&e.kids[0].op==Op::Lambda)
-            return Substitution(b).run(e.kids[0].kids[0],e.kids[0].names,
-                std::vector<Expr>(e.kids.begin()+1,e.kids.end()));
+        if(e.op==Op::Apply&&e.kids[0].op==Op::Lambda){
+            std::vector<const Expr*> args;
+            for(std::size_t i=1;i<e.kids.size();++i)args.push_back(&e.kids[i]);
+            return Substitution(b).run(e.kids[0].kids[0],e.kids[0].names,args);
+        }
         return {};
     case RewriteRule::Match:case RewriteRule::Fold:{
         if(e.op!=(rule==RewriteRule::Match?Op::Match:Op::Fold)||e.kids[0].op!=Op::Construct)return {};
@@ -208,12 +225,14 @@ inline std::optional<Expr> derive(const Program& p,const Expr& e,RewriteRule rul
         for(std::size_t i=1;i<e.kids.size();++i){
             auto& branch=e.kids[i];if(branch.text!=ctor.text)continue;
             CopyBudget copies(b);
-            for(auto& field:ctor.kids)copies.tree(field);
-            std::vector<Expr> args=ctor.kids;
+            std::vector<Expr> recursive_args;
+            std::vector<const Expr*> args;
+            for(auto& field:ctor.kids)args.push_back(&field);
             if(rule==RewriteRule::Fold)for(auto& field:ctor.kids)if(field.type==ctor.type){
                 copies.tree(e);copies.tree(field);
-                Expr recursive=e;recursive.kids[0]=field;args.push_back(std::move(recursive));
+                Expr recursive=e;recursive.kids[0]=field;recursive_args.push_back(std::move(recursive));
             }
+            for(auto& arg:recursive_args)args.push_back(&arg);
             return Substitution(b).run(branch.kids[0],branch.names,args);
         }return {};
     }
@@ -231,8 +250,10 @@ inline std::optional<Expr> derive(const Program& p,const Expr& e,RewriteRule rul
     case RewriteRule::Inline:
         if(e.op==Op::Call){
             const auto& f=function(p,e.text);std::vector<std::string> names;
+            std::vector<const Expr*> args;
             for(const auto& a:f.params)names.push_back(a.name);
-            return Substitution(b).run(f.body,names,e.kids);
+            for(const auto& arg:e.kids)args.push_back(&arg);
+            return Substitution(b).run(f.body,names,args);
         }return {};
     }
     return {};

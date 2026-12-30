@@ -43,24 +43,66 @@ inline Model model(Firestone::proof::Limits limits){
     auto law=pi(src,id(nat(),app(eval_code,app(compiler,var(0))),app(eval_src,var(0))));
     return {std::move(signature),compiler,compiler_type,proof,law};
 }
+inline Model accumulating_model(Firestone::proof::Limits limits){
+    using dt::var;using dt::app;using dt::lam;using dt::pi;
+    using dt::id;using dt::nat;using dt::succ;using dt::refl;
+    using i::eliminate;
+    auto m=model(limits);
+    auto src=i::family(0),code=i::family(1),acc=pi(nat(),nat());
+    auto identity=lam(nat(),var(0));
+    auto step=[&](const dt::Expr& family){
+        return lam(family,lam(acc,lam(nat(),app(var(1),succ(var(0))))));
+    };
+    auto motives=std::vector<dt::Expr>{lam(src,acc),lam(code,acc)};
+    auto methods=std::vector<dt::Expr>{identity,step(src),identity,step(code)};
+    auto eval_src=lam(src,eliminate(0,motives,methods,var(0)));
+    auto eval_code=lam(code,eliminate(1,motives,methods,var(0)));
+    auto P0=lam(src,pi(nat(),id(nat(),app(app(eval_code,app(m.compiler,var(1))),var(0)),
+                                      app(app(eval_src,var(1)),var(0)))));
+    auto code_result=app(app(eval_code,var(1)),var(0));
+    auto P1=lam(code,pi(nat(),id(nat(),code_result,code_result)));
+    auto base=lam(nat(),refl(nat(),var(0)));
+    // At a step, specialize the universally quantified induction hypothesis
+    // to the updated accumulator. Both evaluator steps reduce to that case.
+    auto induction=[&](const dt::Expr& family,const dt::Expr& motive){
+        return lam(family,lam(app(motive,var(0)),lam(nat(),app(var(1),succ(var(0))))));
+    };
+    m.proof=lam(src,eliminate(0,{P0,P1},
+        {base,induction(src,P0),base,induction(code,P1)},var(0)));
+    m.law=pi(src,pi(nat(),id(nat(),app(app(eval_code,app(m.compiler,var(1))),var(0)),
+                                  app(app(eval_src,var(1)),var(0)))));
+    return m;
 }
-// A tiny verified compiler, not a proof about arbitrary C++ source or the
-// entirety of Henpeck: unary increment trees map to distinct target code trees.
-inline CompilerExample compiler_example(Firestone::proof::Limits l={}){
-    auto m=example_detail::model(l);inductive::Checker checker(m.signature);
+inline CompilerExample issue(const Model& m,Firestone::proof::Limits l){
+    i::Checker checker(m.signature);
     auto compiler=checker.check(m.compiler,m.compiler_type,l);
     if(!compiler)throw Firestone::proof::Error("compiler example: "+compiler.diagnostic.message);
     auto proof=checker.check(m.proof,m.law,l);
     if(!proof)throw Firestone::proof::Error("compiler example preservation: "+proof.diagnostic.message);
-    return {inductive::serialize(*compiler.checked),inductive::serialize(*proof.checked)};
+    return {i::serialize(*compiler.checked),i::serialize(*proof.checked)};
 }
-inline bool replay_compiler_example(const CompilerExample& e,Firestone::proof::Limits l={}){
+inline bool replay(const CompilerExample& e,Model (*model_for)(Firestone::proof::Limits),
+                   Firestone::proof::Limits l){
     try{
-        auto m=example_detail::model(l);
-        auto compiler=inductive::check_serialized_for(m.signature,e.compiler,l);
-        auto proof=inductive::check_serialized_for(m.signature,e.preservation,l);
+        auto m=model_for(l);
+        auto compiler=i::check_serialized_for(m.signature,e.compiler,l);
+        auto proof=i::check_serialized_for(m.signature,e.preservation,l);
         return compiler&&proof&&compiler.checked->term()==m.compiler&&compiler.checked->type()==m.compiler_type
             &&proof.checked->type()==m.law;
     }catch(const std::exception&){return false;}
+}
+}
+// Unary increment trees map to distinct target code trees.
+inline CompilerExample compiler_example(Firestone::proof::Limits l={}){
+    return example_detail::issue(example_detail::model(l),l);
+}
+inline bool replay_compiler_example(const CompilerExample& e,Firestone::proof::Limits l={}){
+    return example_detail::replay(e,example_detail::model,l);
+}
+inline CompilerExample accumulating_compiler_example(Firestone::proof::Limits l={}){
+    return example_detail::issue(example_detail::accumulating_model(l),l);
+}
+inline bool replay_accumulating_compiler_example(const CompilerExample& e,Firestone::proof::Limits l={}){
+    return example_detail::replay(e,example_detail::accumulating_model,l);
 }
 }
