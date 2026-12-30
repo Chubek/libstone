@@ -1,6 +1,7 @@
 #pragma once
 #include "AnalysisBridge.hpp"
 #include <shiba30/cfg.hpp>
+#include <shiba30/pass_manager.hpp>
 #include <libir/SimpleSSAGraph.hpp>
 #include "../utils/SSAValidation.hpp"
 namespace wetstone::integration::shiba {
@@ -83,6 +84,33 @@ inline ImportedFunction import_ssa(const firestone::ir::SimpleSSAGraph& graph,st
 template<class ShibaSSAArtifact>
 inline ImportedFunction import_artifact(const ShibaSSAArtifact& artifact,std::string name,unsigned pointer_bits=0){
     return import_ssa(artifact.graph(),std::move(name),pointer_bits);
+}
+
+// Native Shiba30 pass-manager integration. These analysis-only passes are
+// cached per unit and do not invalidate or transform the compiler artifact.
+using ReportSink=std::function<void(const sdk::Report&)>;
+inline void add_cfg_pass(shiba30::pass_manager<shiba30::control_flow_graph>& manager,
+                         std::string name,ReportSink sink,std::size_t budget=10000){
+    if(!sink)throw std::invalid_argument("missing Wetstone report sink");
+    auto key="wetstone.cfg:"+name+":"+std::to_string(budget);
+    manager.add(key,[name=std::move(name),key,sink=std::move(sink),budget]
+        (auto& graph,shiba30::analysis_manager& cache){
+            const auto& report=cache.get<sdk::Report>(key,[&]{return analyze(graph,name,budget);});
+            sink(report);return false;
+        });
+}
+inline void add_ssa_pass(shiba30::pass_manager<firestone::ir::SimpleSSAGraph>& manager,
+                         std::string name,unsigned pointer_bits,ReportSink sink,std::size_t budget=10000){
+    if(!sink)throw std::invalid_argument("missing Wetstone report sink");
+    auto key="wetstone.ssa:"+name+":"+std::to_string(pointer_bits)+":"+std::to_string(budget);
+    manager.add(key,[name=std::move(name),key,pointer_bits,sink=std::move(sink),budget]
+        (auto& graph,shiba30::analysis_manager& cache){
+            const auto& report=cache.get<sdk::Report>(key,[&]{
+                return analyze_foreign(graph,[&](const auto& g){return import_ssa(g,name,pointer_bits);},
+                    {"cfg","reachability","lifetime","assertions"},budget);
+            });
+            sink(report);return false;
+        });
 }
 
 }

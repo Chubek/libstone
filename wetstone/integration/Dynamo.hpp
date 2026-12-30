@@ -19,6 +19,19 @@ inline AbstractResult analyze(const dynamo::sem::SemExpr& expression,
             auto it=inputs.find(e.name);if(it==inputs.end())return {A::top(w),true,false};
             if(it->second.width!=w)throw std::invalid_argument("Dynamo variable width mismatch");return {it->second,true,false};
         }
+        if(e.op==Op::Select&&e.args.size()==3){
+            auto c=visit(e.args[0],depth+1);
+            if(c.value.is_bottom())return {A::bottom(w),c.complete,c.may_trap};
+            if(c.value.range.low==c.value.range.high){
+                auto chosen=visit(e.args[c.value.range.low?1:2],depth+1);
+                if(chosen.value.width!=w)return {A::top(w),false,true};
+                return {chosen.value,c.complete&&chosen.complete,c.may_trap||chosen.may_trap};
+            }
+            auto yes=visit(e.args[1],depth+1),no=visit(e.args[2],depth+1);
+            if(yes.value.width!=w||no.value.width!=w)return {A::top(w),false,true};
+            return {yes.value.join(no.value),c.complete&&yes.complete&&no.complete,
+                c.may_trap||yes.may_trap||no.may_trap};
+        }
         bool complete=true,trap=false;
         std::vector<A> a;for(const auto& child:e.args){auto r=visit(child,depth+1);a.push_back(r.value);complete&=r.complete;trap|=r.may_trap;}
         bool pure=false;
@@ -42,9 +55,16 @@ inline AbstractResult analyze(const dynamo::sem::SemExpr& expression,
             if(v.defined&&!state.trapped&&!state.budget_exhausted&&!state.width_refused)return {A::point(v.value.bits,w),true,false};
             return {A::top(w),false,true};
         }
-        if(e.op==Op::Select&&a[1].width==w&&a[2].width==w){
-            if(a[0].range.low==a[0].range.high)return {a[a[0].range.low?1:2],complete,trap};
-            return {a[1].join(a[2]),complete,trap};
+        if(a.size()==2&&a[0].width==a[1].width&&w==1){
+            auto x=a[0].range,y=a[1].range;ai::BitvectorInterval r=ai::BitvectorInterval::top(1);
+            bool comparison=true;
+            switch(e.op){
+            case Op::Eq:r=x.equal(y);break;case Op::Ne:r=x.not_equal(y);break;
+            case Op::ULT:r=x.less(y);break;case Op::ULE:r=x.less_equal(y);break;
+            case Op::UGT:r=x.greater(y);break;case Op::UGE:r=x.greater_equal(y);break;
+            default:comparison=false;break;
+            }
+            if(comparison){auto out=A::top(1);out.range=r;out.reduce();return {out,complete,trap};}
         }
         if(a.size()==1&&a[0].width==w){
             if(e.op==Op::Not)return {a[0].bit_not(),complete,trap};

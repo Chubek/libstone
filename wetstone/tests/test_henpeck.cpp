@@ -39,6 +39,19 @@ int main(){
     state.values[0]=x;state.constraints={Expr::binary(Kind::Ge,x,Expr::integer(0)),Expr::binary(Kind::Lt,x,Expr::integer(2))};
     auto memory=M::execute(load,state,&solver);
     auto safety=M::check(memory,solver);assert(memory.complete&&memory.completed.size()==2&&!safety.has_counterexample&&!safety.inconclusive);
+    // No concrete allocation/index cap: positive symbolic extent and
+    // offset bounded by assumptions, verified using Henpeck's own kernel.
+    ir::Function sparse{"sparse_symbolic",0,{0,1},{{0,{
+        {Opcode::Alloc,2,{A::ref(0)}},{Opcode::Store,{}, {A::ref(2),A::constant(77),A::ref(1)}},
+        {Opcode::Load,3,{A::ref(2),A::ref(1)}},{Opcode::Eq,4,{A::ref(3),A::constant(77)}},
+        {Opcode::Assert,{}, {A::ref(4)}},{Opcode::Return,{}, {A::ref(3)}}}}}};
+    M::ExecutionState symbolic;symbolic.values[0]=x;symbolic.values[1]=y;
+    symbolic.constraints={Expr::binary(Kind::Gt,x,Expr::integer(0)),
+        Expr::binary(Kind::Ge,y,Expr::integer(0)),Expr::binary(Kind::Lt,y,x)};
+    auto sr=M::execute(sparse,symbolic,&solver);
+    auto ss=M::check(sr,solver);
+    assert(sr.complete&&sr.completed.size()==1&&!ss.has_counterexample&&!ss.inconclusive);
+    assert(sr.completed[0].memory.objects().begin()->second.writes.size()==1);
     #if __has_include(<gmpxx.h>) && defined(WETSTONE_TEST_POLY_PROOF)
     ai::poly::Polyhedron poly;
     poly.add({{{0,1},{1,1}},ai::poly::Rational("11/2")});

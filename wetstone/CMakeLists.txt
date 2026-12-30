@@ -87,14 +87,26 @@ install(TARGETS wetstone EXPORT WetstoneTargets)
 install(TARGETS wetstone_alias_analysis EXPORT WetstoneTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(EXPORT WetstoneTargets NAMESPACE Wetstone:: DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Wetstone")
+include(CMakePackageConfigHelpers)
+configure_package_config_file(cmake/WetstoneConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/WetstoneConfig.cmake"
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Wetstone")
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/WetstoneConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMajorVersion)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/WetstoneConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/WetstoneConfigVersion.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Wetstone")
 
 add_library(wetstone_c STATIC sdk/ABI.cpp)
+add_library(Wetstone::c ALIAS wetstone_c)
+set_target_properties(wetstone_c PROPERTIES EXPORT_NAME c)
 target_link_libraries(wetstone_c PUBLIC wetstone)
 set_target_properties(wetstone_c PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(wetstone_cli cli/main.cpp)
 target_link_libraries(wetstone_cli PRIVATE wetstone)
 set_target_properties(wetstone_cli PROPERTIES OUTPUT_NAME wetstone)
-install(TARGETS wetstone_c wetstone_cli ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(TARGETS wetstone_c EXPORT WetstoneTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(TARGETS wetstone_cli ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES sdk/wetstone.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/wetstone/sdk")
 if(WETSTONE_BUILD_TESTS)
     add_executable(wetstone-expansion-test tests/test_expansion.cpp)
@@ -123,6 +135,14 @@ if(WETSTONE_GMP_INCLUDE AND WETSTONE_GMPXX_LIBRARY AND WETSTONE_GMP_LIBRARY)
 endif()
 target_link_libraries(wetstone_cli PRIVATE ${CMAKE_DL_LIBS})
 install(FILES sdk/plugin.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/wetstone/sdk")
+if(UNIX)
+    find_package(Threads REQUIRED)
+    add_library(wetstone_native INTERFACE)
+    add_library(Wetstone::native ALIAS wetstone_native)
+    set_target_properties(wetstone_native PROPERTIES EXPORT_NAME native)
+    target_link_libraries(wetstone_native INTERFACE wetstone Threads::Threads ${CMAKE_DL_LIBS})
+    install(TARGETS wetstone_native EXPORT WetstoneTargets)
+endif()
 if(WETSTONE_BUILD_TESTS AND UNIX AND TARGET wetstone_polyhedron)
     find_package(Threads REQUIRED)
     # Enable C just for the native ABI fixture.

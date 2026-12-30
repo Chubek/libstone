@@ -62,6 +62,16 @@ inline AnalysisResult analyze(const semantic::Function& function,Polyhedron entr
         for(const auto& i:f.block(b).instructions){
             if(!budget.spend()){result.complete=false;return result;}
             if(i.opcode==O::Phi)continue;
+            if(i.opcode==O::Assume&&i.arguments.size()==1){
+                auto a=i.arguments.front();
+                if(a.is_constant){if(!a.literal)state=Polyhedron::bottom();}
+                else if(comparisons.contains(a.value)){
+                    const auto& cmp=comparisons.at(a.value);
+                    assume_comparison(state,cmp.opcode,cmp.arguments[0],cmp.arguments[1],true);
+                    state.equal({{a.value,1}},1);
+                }else result.approximate=true; // nonzero is not a convex constraint
+                continue;
+            }
             if(!i.result){if(i.opcode==O::Store||i.opcode==O::Free||i.opcode==O::Call)result.approximate=true;continue;}
             auto dest=*i.result;bool handled=false,ok=true;
             if((i.opcode==O::Constant||i.opcode==O::Copy||i.opcode==O::Neg)&&i.arguments.size()==1){

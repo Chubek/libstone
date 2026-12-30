@@ -2,6 +2,8 @@
 #include "integration/Dynamo.hpp"
 #include "integration/KernIR.hpp"
 #include "integration/SequentIR.hpp"
+#include <dynamo/abstract_analysis.hpp>
+#include <shiba30/wetstone.hpp>
 #include <cassert>
 #include <iostream>
 using namespace wetstone;
@@ -11,6 +13,12 @@ int main(){
     auto sh=integration::shiba::analyze(cfg,"f");
     assert(sh.facts.get<query::Result>("reachability").facts.at("reachable").contains({"0","2"}));
     assert(!sh.results.at("reachability").complete);
+    shiba30::pass_manager<shiba30::control_flow_graph> passes;shiba30::analysis_manager cache;
+    unsigned visits=0;
+    integration::shiba::add_cfg_pass(passes,"f",[&](const sdk::Report& r){
+        ++visits;assert(r.facts.get<query::Result>("reachability").facts.at("reachable").contains({"0","2"}));
+    });
+    assert(passes.run(cfg,cache).empty()&&passes.run(cfg,cache).empty()&&visits==2);
     firestone::ir::SimpleSSAGraph source;
     auto b0=source.cfg().create_block("entry");
     auto arg=source.parameter(firestone::ir::Type::integer(32));
@@ -28,6 +36,13 @@ int main(){
     assert(wrap.complete&&wrap.value.range.low==1&&wrap.value.range.high==1);
     auto trap=integration::dynamo_adapter::analyze(e_bin(Op::UDiv,e_const(1,8),e_const(0,8)));
     assert(trap.may_trap&&!trap.complete);
+    // Actual Dynamo public analysis path, not just the adapter function.
+    using dynamo::sem::a04::LatticeKind;
+    auto host=dynamo::sem::a04::transfer(expr,{},LatticeKind::KnownBits);
+    assert(host.repr=="0000????");
+    auto host_cmp=dynamo::sem::a04::transfer(e_cmp(Op::ULT,e_var("v",8),e_const(10,8)),
+        {{"v",{"[1,3]",false,false}}},LatticeKind::Interval);
+    assert(host_cmp.repr=="[1,1]");
     am8::kernir::Module m;m.name="fixture";m.filename="fixture.h";
     am8::kernir::Node a;a.kind="function";
     am8::kernir::Node ref;ref.kind="identifier";ref.declaration=0;

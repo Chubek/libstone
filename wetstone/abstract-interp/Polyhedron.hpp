@@ -83,11 +83,34 @@ public:
         }
         return r;
     }
+    // Choose the next variable by estimated Fourier-Motzkin pair count.
+    // The heuristic only changes elimination order, never the meaning of
+    // projection. Saturating costs avoid overflow on large constraint sets.
+    std::optional<Polyhedron> project_many(std::set<Variable> eliminate,Budget& budget)const{
+        auto p=*this;
+        while(!eliminate.empty()&&!p.bottom_){
+            std::map<Variable,std::pair<std::size_t,std::size_t>> signs;
+            for(const auto& c:p.constraints_)for(const auto& [v,k]:c.coefficients){
+                if(!budget.spend())return {};
+                if(!eliminate.contains(v))continue;
+                auto& n=signs[v];if(k>0)++n.first;else ++n.second;
+            }
+            auto cost=[&](Variable v){
+                auto [a,b]=signs[v];
+                if(a&&b>std::numeric_limits<std::size_t>::max()/a)return std::numeric_limits<std::size_t>::max();
+                return a*b;
+            };
+            auto chosen=std::min_element(eliminate.begin(),eliminate.end(),[&](auto a,auto b){
+                return cost(a)<cost(b);
+            });
+            auto next=p.project(*chosen,budget);if(!next)return {};
+            eliminate.erase(chosen);p=std::move(*next);
+        }
+        return p;
+    }
     std::optional<bool> empty(Budget& budget)const{
-        auto p=*this;for(auto v:variables()){
-            if(p.bottom_)return true;
-            auto next=p.project(v,budget);if(!next)return {};p=std::move(*next);
-        }return p.bottom_;
+        if(bottom_)return true;
+        auto p=project_many(variables(),budget);if(!p)return {};return p->bottom_;
     }
     std::optional<bool> entails(const Constraint& c,Budget& budget)const{
         auto p=*this;p.add(negate(c));return p.empty(budget);
@@ -130,8 +153,8 @@ public:
             d.coefficients[lambda]+=c.rhs;d.rhs=c.rhs;r.add(std::move(d));
         }
         for(auto v:original)r.equal({{v,1},{y.at(v),-1},{z.at(v),-1}},0);
-        for(auto v:used)if(!original.contains(v)){auto next=r.project(v,budget);if(!next)return {};r=std::move(*next);}
-        return r;
+        for(auto v:original)used.erase(v);
+        return r.project_many(std::move(used),budget);
     }
     // Cousot-Halbwachs constraint widening. Dropping undecided constraints
     // is conservative and ensures finite stabilization.

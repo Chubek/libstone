@@ -32,7 +32,7 @@ inline Function read_typed(std::string_view wire,std::size_t budget=1000000,std:
     std::string magic;std::size_t bytes;
     require(bool(in>>magic>>bytes)&&magic=="WIR2"&&bytes<=wire.size()&&in.get()=='\n');
     std::string b(bytes,'\0');require(bool(in.read(b.data(),static_cast<std::streamsize>(bytes))));
-    std::istringstream body(b);Function f;f.body=read(body,budget);
+    std::istringstream body(b);Function f;f.body=read_budgeted(body,budget);
     auto spend=[&](std::size_t n){require(n<=budget);budget-=n;};
     std::function<Type(unsigned)> ty=[&](unsigned depth){
         require(depth<=128);spend(1);unsigned kind;Type t;std::size_t children;

@@ -17,7 +17,7 @@ inline void write(std::ostream& out,const ir::Function& f){
         }
     }if(!out)throw std::runtime_error("wire output failed");
 }
-inline ir::Function read(std::istream& in,std::size_t budget=1000000){
+inline ir::Function read_budgeted(std::istream& in,std::size_t& budget){
     auto require=[&](bool ok){if(!ok)throw std::invalid_argument("malformed WIR1");};
     auto count=[&](std::size_t n){require(n<=budget);budget-=n;};
     std::string magic;ir::Function f;std::size_t np,nb;
@@ -35,4 +35,5 @@ inline ir::Function read(std::istream& in,std::size_t budget=1000000){
     }
     in>>std::ws;require(in.eof());ir::verify_ssa(f);return f;
 }
+inline ir::Function read(std::istream& in,std::size_t budget=1000000){return read_budgeted(in,budget);}
 }

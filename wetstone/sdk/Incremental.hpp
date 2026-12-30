@@ -2,9 +2,10 @@
 #include "PersistentCache.hpp"
 #include "Analysis.hpp"
 namespace wetstone::sdk {
-// Persistent products are explicitly serialized by their producer. Full
-// dependency keys AND products are included, so transitive changes invalidate
-// downstream work even if filenames/functions are unchanged.
+// Persistent products are explicitly serialized by their producer. Each
+// dependency's graph descriptor, version and product are recorded exactly
+// once in a key, so transitive changes invalidate downstream work without
+// recursively duplicating the keys of shared dependencies.
 struct Product {
     std::string payload;bool complete=false;bool cached=false;
 };
@@ -23,18 +24,33 @@ public:
     std::map<std::string,Product> analyze(PersistentCache& cache,const semantic::Function& f,
         const std::vector<std::string>& requested,std::string settings={},std::size_t budget=10000)const{
         f.validate();std::map<std::string,Product> products;
-        std::map<std::string,std::string> keys;std::set<std::string> active;
+        std::map<std::string,std::set<std::string>> ancestors;std::set<std::string> active;
         std::function<void(const std::string&)> visit=[&](const std::string& name){
             if(products.contains(name))return;
             if(!active.insert(name).second)throw std::invalid_argument("incremental dependency cycle");
             const auto& p=passes_.at(name);bool ready=true;
-            CacheKey key{p.name,p.version,settings,{},budget};
+            CacheKey key{p.name,p.version,settings,{"wetstone.incremental-dag/v2"},budget};
             std::map<std::string,Product> deps;
             for(const auto& d:p.dependencies){
                 visit(d);const auto& value=products.at(d);ready&=value.complete;
-                deps.emplace(d,value);key.dependencies.push_back(keys.at(d));key.dependencies.push_back(value.payload);
+                deps.emplace(d,value);
+                ancestors[name].insert(d);
+                ancestors[name].insert(ancestors[d].begin(),ancestors[d].end());
             }
-            auto canonical=key.canonical(f);keys[name]=canonical;
+            // The input function, settings and budget are already encoded
+            // once by CacheKey. Distinct ancestor names are sorted for stable
+            // persistence. Preserve each declared edge list as well as payload.
+            key.dependencies.push_back(std::to_string(p.dependencies.size()));
+            for(const auto& d:p.dependencies)key.dependencies.push_back(d);
+            for(const auto& d:ancestors[name]){
+                const auto& dep=passes_.at(d);
+                key.dependencies.push_back(dep.name);
+                key.dependencies.push_back(dep.version);
+                key.dependencies.push_back(std::to_string(dep.dependencies.size()));
+                for(const auto& child:dep.dependencies)key.dependencies.push_back(child);
+                key.dependencies.push_back(products.at(d).payload);
+            }
+            auto canonical=key.canonical(f);
             if(!ready){products[name]={"dependency incomplete",false,false};}
             else if(auto hit=cache.lookup(canonical))products[name]={std::move(*hit),true,true};
             else {

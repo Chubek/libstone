@@ -13,18 +13,18 @@ Diagnostics and inferred facts are not certificates.
 | abstract-interp | Linear template bounds and exact rational polyhedra, projection, hull, affine assignment, widening and CFG fixpoint | Fourier-Motzkin can be expensive; nonlinear, shape, string and floating-point domains are separate work |
 | heap-analysis | CFG fixpoint for allocation-site aliases and possible repeated releases | Weak updates, no pointer contents, field precision, separation logic, or ownership proof |
 | interprocedural | Bounded call strings plus unbounded matched-call IFDS and finite-value IDE tabulation | Explicit finite facts/values, budget exhaustion is incomplete |
-| symbolic-exec | Instruction-local assertion obligations, fresh dynamic inputs, parallel phis, symbolic object heap, pointer contents and fault paths | Bounded cell-based profile; unknown operations and out-of-profile allocation sizes are incomplete |
+| symbolic-exec | Instruction-local assertion obligations, fresh dynamic inputs, parallel phis, symbolic object heap, pointer contents and fault paths | Sparse symbolic extents and direct procedure calls; path budgets, unknown operations and native byte ABI remain limits |
 | invariant-synthesis | Houdini-style candidate elimination through solver entailment | Caller supplies initialization, transition and candidates; no automated candidate generator |
 | termination | Size-change graph composition, finite closure and idempotent descent criterion | Requires sound, complete input size-change graphs over well-founded measures |
 | resource-analysis | Maximum acyclic path cost, customizable per-instruction cost, overflow/cycle rejection | No automatic loop bounds, WCET, stack/heap recurrence inference |
-| concurrency | Lock-order warnings and axiomatic fixed-event relaxed/release/acquire and all-SC executions, happens-before and data race witnesses | No mixed SC/weak orders, fences, data-dependent control or full C memory model |
+| concurrency | Lock-order warnings and axiomatic fixed-event weak/SC atomics, acquire/release/SC fences, SC order, literal compare-exchange and data race witnesses | No data-dependent control or full ISO C memory model |
 | contracts | Solver entailment and byte-region write frame checks | Caller-supplied logical model; no source-level contract parser |
 | temporal | Finite protocol automata on CFG, CTL EX/AX/EU/AU/EF/AF/EG/AG | Protocol analysis abstracts CFG feasibility; no LTL/Buchi monitor generator |
 | models | Expanded coarse C/POSIX external-call model registry | No argument-specific verified library semantics |
 | proof | Finite-domain checks, counterexample replay, Henpeck HOL certificates for Int/Bool obligations and polyhedral integer bounds | Kernel-accepted supported claims only; no general proof synthesis |
 | relational | Finite-domain expression equivalence | No whole-program, memory, or unbounded equivalence proof |
 | queries | Positive recursive Datalog rules and text parser | No negation, aggregates, deletion or incremental evaluation |
-| integration | Typed adapter callback, Shiba30 CFG/SSA, Dynamo modular expressions, KernIR dependency facts, SequentIR CFG, Henpeck proof replay | CFG and AST imports are structural where semantic information is insufficient; MEMGraph is absent from the examined repository |
+| integration | Typed adapter callback, Shiba30 CFG/SSA native passes, Dynamo native modular analysis, KernIR dependency facts, SequentIR CFG, Henpeck proof replay | CFG and AST imports are structural where semantic information is insufficient; MEMGraph is absent from the examined repository |
 
 ## Build
 

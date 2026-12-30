@@ -24,6 +24,13 @@
 
 #include <dynamo/semantic.hpp>
 
+// Standalone installations retain the original lattice engine. In Libstone,
+// pure scalar analysis uses Wetstone automatically unless explicitly disabled.
+#if !defined(DYNAMO_DISABLE_WETSTONE_ANALYSIS) && __has_include("../../../../../wetstone/integration/Dynamo.hpp")
+#include "../../../../../wetstone/integration/Dynamo.hpp"
+#define DYNAMO_HAS_WETSTONE_ANALYSIS 1
+#endif
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -503,9 +510,82 @@ struct FixpointOutcome {
     std::map<std::string, Dom> env;
 };
 
+#if defined(DYNAMO_HAS_WETSTONE_ANALYSIS)
+// Only pure scalar trees may use this route. State, memory, calls, and
+// effectful nodes still go through the native fixpoint evaluator.
+struct WetstoneTransfer {Dom result;bool complete;};
+inline std::optional<WetstoneTransfer> wetstone_transfer(
+    const SemExpr &root, LatticeKind k, const std::map<std::string, Dom> &env,
+    const Budget &budget) {
+    using A = wetstone::ai::TypedInt;
+    std::map<std::string, A> inputs;
+    std::size_t remaining = std::min(budget.max_steps,budget.max_nodes);
+    // Iterative validation avoids recursive traversal of untrusted trees
+    // before applying the depth and node budgets.
+    std::vector<std::pair<const SemExpr*,std::size_t>> todo{{&root,0}};
+    while(!todo.empty()){
+        auto [e,depth]=todo.back();todo.pop_back();
+        if(!remaining||depth>budget.max_depth||depth>128)
+            return WetstoneTransfer{make_top(k),false};
+        --remaining;
+        if(!e->width||e->width>64)return std::nullopt;
+        switch(e->op){
+        case Op::Const:case Op::Var:case Op::Add:case Op::Sub:case Op::Mul:
+        case Op::And:case Op::Or:case Op::Xor:case Op::Shl:case Op::LShr:
+        case Op::AShr:case Op::UDiv:case Op::URem:case Op::SDiv:case Op::SRem:
+        case Op::Not:case Op::Neg:case Op::Eq:case Op::Ne:case Op::ULT:case Op::ULE:
+        case Op::UGT:case Op::UGE:case Op::SLT:case Op::SLE:case Op::SGT:case Op::SGE:
+        case Op::Select:case Op::Zext:case Op::Sext:case Op::Trunc:case Op::Bitcast:break;
+        default:return std::nullopt;
+        }
+        if(e->op==Op::Var){
+            auto value=A::top(e->width);
+            if(auto it=env.find(e->name);it!=env.end()){
+                const auto& d=it->second;
+                if(d.bottom)value=A::bottom(e->width);
+                else if(auto c=is_constant(d))value=A::point(*c,e->width);
+                else if(!d.top&&k==LatticeKind::Interval&&
+                    !d.lo_ninf&&!d.hi_pinf&&d.lo>=0&&d.hi>=d.lo&&
+                    static_cast<std::uint64_t>(d.hi)<=sem::mask_of(e->width)){
+                    value.range.low=static_cast<std::uint64_t>(d.lo);
+                    value.range.high=static_cast<std::uint64_t>(d.hi);value.reduce();
+                }else if(!d.top&&k==LatticeKind::KnownBits&&d.width==e->width){
+                    value=A::from_bits({e->width,d.zeros,d.ones,false});
+                }
+            }
+            auto [it,inserted]=inputs.emplace(e->name,value);
+            if(!inserted&&it->second.width!=value.width)return std::nullopt;
+        }
+        for(const auto& child:e->args)todo.emplace_back(&child,depth+1);
+    }
+    const auto a=wetstone::integration::dynamo_adapter::analyze(root,inputs,
+        std::min(budget.max_steps,budget.max_nodes));
+    if(!a.complete||a.may_trap)return WetstoneTransfer{make_top(k),false};
+    if(a.value.is_bottom())return WetstoneTransfer{make_bottom(k),true};
+    if(a.value.is_top())return WetstoneTransfer{make_top(k),true};
+    if(a.value.range.low==a.value.range.high)
+        return WetstoneTransfer{make_const(k,a.value.range.low,a.value.width),true};
+    Dom d=make_top(k);
+    if(k==LatticeKind::Interval&&a.value.range.high<=static_cast<std::uint64_t>(INT64_MAX)){
+        d.top=false;d.lo=static_cast<std::int64_t>(a.value.range.low);
+        d.hi=static_cast<std::int64_t>(a.value.range.high);
+    }else if(k==LatticeKind::KnownBits&&(a.value.bits.zero||a.value.bits.one)){
+        d.top=false;d.width=a.value.width;d.zeros=a.value.bits.zero;d.ones=a.value.bits.one;
+    }
+    return WetstoneTransfer{d,true};
+}
+#endif
+
 inline FixpointOutcome run_fixpoint(const SemExpr &root, LatticeKind k, const Budget &b,
                                     std::map<std::string, Dom> init_env) {
     FixpointOutcome out;
+#if defined(DYNAMO_HAS_WETSTONE_ANALYSIS)
+    if(auto w=wetstone_transfer(root,k,init_env,b)){
+        out.converged=w->complete;out.exhausted=!w->complete;
+        out.iterations=w->complete?1:0;out.result=w->result;out.env=std::move(init_env);
+        return out;
+    }
+#endif
     // Deterministic node budget (checked once).
     if (count_nodes(root) > b.max_nodes) {
         out.exhausted = true; out.result = make_top(k); out.env = init_env;
@@ -574,6 +654,9 @@ inline AbstractValue transfer(const SemExpr &e,
                               LatticeKind k) {
     std::map<std::string, detail::Dom> denv;
     for (const auto &kv : env) denv[kv.first] = detail::decode(kv.second, k);
+#if defined(DYNAMO_HAS_WETSTONE_ANALYSIS)
+    if(auto w=detail::wetstone_transfer(e,k,denv,Budget{}))return detail::encode(w->result);
+#endif
     detail::Ctx ctx;
     ctx.kind = k;
     ctx.max_steps = std::numeric_limits<std::size_t>::max(); // single-pass, no budget
