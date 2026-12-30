@@ -109,8 +109,11 @@ public:
     Result check(const Expr& term,const Expr& expected,Limits limits={})const{
         Budget b(limits);return check_with_budget(term,expected,b);
     }
+    Expr infer_closed_with_budget(const Expr& term,Budget& b)const{
+        Env env;return infer(term,env,b,1);
+    }
     Expr infer_closed(const Expr& term,Limits limits={})const{
-        Budget b(limits);Env env;return infer(term,env,b,1);
+        Budget b(limits);return infer_closed_with_budget(term,b);
     }
 };
 // Separate wire identity: DTT evidence cannot be read as a HOL theorem.
@@ -125,14 +128,16 @@ inline Expr decode(std::string_view input,Budget& b,std::size_t depth=1){
 inline std::string serialize(const Expr& term,const Expr& type,Limits limits={}){
     std::string out="FSD1;";field(out,term.key());field(out,type.key());wire::check_size(out,limits);return out;
 }
-inline Result check_serialized(std::string_view input,Limits limits={}){
-    Budget b(limits);
+inline Result check_serialized_with_budget(std::string_view input,Budget& b){
     try{
-        bounded(input.size()<=limits.bytes,"DTT artifact limit");require(input.substr(0,5)=="FSD1;","DTT artifact magic");
+        bounded(input.size()<=b.limits().bytes,"DTT artifact limit");require(input.substr(0,5)=="FSD1;","DTT artifact magic");
         wire::Reader r(input.substr(5),b);auto term=decode(r.take(),b),type=decode(r.take(),b);r.end();
         return Checker().check_with_budget(term,type,b);
     }catch(const Error& e){return {{},{e.status(),e.what(),{}}};}
     catch(const std::bad_alloc&){return {{},{Status::ResourceLimit,"allocation failure",{}}};}
     catch(const std::exception& e){return {{},{Status::Error,e.what(),{}}};}
+}
+inline Result check_serialized(std::string_view input,Limits limits={}){
+    Budget b(limits);return check_serialized_with_budget(input,b);
 }
 }
