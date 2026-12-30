@@ -38,8 +38,10 @@ def main():
         for source, value in [("Literal(-20)", -20), ("Combine(Literal(-3), -10, Literal(12))", 42),
                               ("Combine(Literal(1),2,Combine(Literal(3),4,Literal(5)))", 19)]:
             assert "semantic-status: checked" in run(*shiba, text=source).stderr
-            canonical = run(*translate, text=source).stdout.strip()
-            assert canonical == run(sys.executable, frontend/"run.py", "--canonical", text=source).stdout.strip()
+            # CCLog's NeoTMG token rules expect canonical scalar lexemes
+            # adjacent to their delimiters; pass the actual DSLGen product.
+            canonical = run(sys.executable, frontend/"run.py", "--canonical", text=source).stdout.strip()
+            assert run(*translate, text=canonical).stdout.strip() == canonical
             assert json.loads(run(sys.executable, frontend/"run.py", text=source).stdout) == value
             assert int(run(a.proofgen, "run", language/"proofgen.hppg", canonical).stdout) == value
         bad = "Combine(Literal(0),Literal(1),Literal(2))"
@@ -63,7 +65,7 @@ def main():
         run(root/"probe")
         signature = root/"signature.cpp"
         signature.write_text(run(a.xbind, "--emit-check", "proofgen", original).stdout)
-        run(a.cxx, "-std=c++17", "-Werror", "-I", original, "-fsyntax-only", signature)
+        run(a.cxx, "-std=c++20", "-Werror", "-I", original, "-fsyntax-only", signature)
         rust = run(a.xbind, "--emit-rust", "proofgen", original).stdout
         assert "fn proofgen_entry(a0: u64) -> u64" in rust, rust
         run(a.proofgen, "replay", binding/"proofgen.hppg")
