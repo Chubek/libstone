@@ -70,7 +70,15 @@ struct Settings {
     std::string prompt{"repl> "}, continuation{"... "};
     bool vi{}, mouse{true}, suggestions{true}, history{true}, highlight{true};
     unsigned indent{2};
+    // A language may reserve @ for its own syntax (Ruby instance variables).
+    // Host-selected punctuation-only prefix; never saved in history preferences.
+    std::string directive_prefix{"@"};
 };
+inline bool valid_directive_prefix(std::string_view prefix) {
+    return !prefix.empty()&&prefix.size()<=8&&std::all_of(prefix.begin(),prefix.end(),[](unsigned char c){
+        return c>=33&&c<=126&&!(c>='a'&&c<='z')&&!(c>='A'&&c<='Z')&&!(c>='0'&&c<='9')&&c!='_';
+    });
+}
 struct DirectiveContext {
     Language& language;
     Settings& settings;

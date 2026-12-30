@@ -27,7 +27,12 @@ The Makefile builds the actual Amalgam8 CLI and uses its native-form registry:
   (cli "return MyConsole::run(argc, argv);"))
 ```
 
-The final configure callback is optional. The factory returns
+The configure callback is optional. A final quoted punctuation prefix may
+follow it, such as `my::configure "@:"`; the default remains `@`. This lets
+languages reserve `@` for expressions (such as Ruby instance variables).
+The configured prefix controls command dispatch, completion, help text and
+history filtering. The Python SDK accepts `--directive-prefix "@:"`
+alongside `--configure my::configure`. The factory returns
 `std::unique_ptr<replgen::Language>`. A C++ embedding host can explicitly
 register `am8::replgen_plugin::register_plugin(options.native)`; the standard
 Amalgam8 CLI already registers it, and source modules still opt in with

@@ -69,6 +69,7 @@ public:
     explicit Workspace(Factory make,Settings settings_={},std::filesystem::path db={})
         :make_(std::move(make)),settings(std::move(settings_)),history(std::move(db)){
         if(!make_)throw std::invalid_argument("missing language factory");
+        if(!valid_directive_prefix(settings.directive_prefix))throw std::invalid_argument("invalid directive prefix");
         history.restore(settings);new_tab("1");
     }
     Session& current(){return *tabs.at(focused).panes.at(tabs.at(focused).active);}
@@ -107,13 +108,13 @@ public:
     std::vector<Candidate> complete(Session& s) {
         if(s.running())return {};
         auto& e=s.editor;
-        if(e.text.starts_with("@")){
-            if(!e.caret)return {};
+        if(e.text.starts_with(settings.directive_prefix)){
+            if(e.caret<settings.directive_prefix.size())return {};
             std::vector<Candidate> out;
-            auto p=std::string_view(e.text).substr(1,e.caret?e.caret-1:0);
+            auto p=std::string_view(e.text).substr(settings.directive_prefix.size(),e.caret-settings.directive_prefix.size());
             auto names=registry.names();
             for(auto n:{"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","debug","quit"})names.emplace_back(n);
-            for(auto& n:names)if(n.starts_with(p))out.push_back({{0,e.caret},"@"+n,"@"+n,100});
+            for(auto& n:names)if(n.starts_with(p))out.push_back({{0,e.caret},settings.directive_prefix+n,settings.directive_prefix+n,100});
             return rank(e.text,std::move(out));
         }
         try {
@@ -149,9 +150,14 @@ public:
         if(name=="find"){s.search=arg;return;}
         if(name=="config"){configuring=true;return;}
         if(name=="help"){
-            s.append("@tab [name]  @split  @next  @close  @find TEXT  @follow  @clear\n@history  @forget  @config  @inspect  @debug COMMAND  @quit");
+            std::string help;
+            for(auto name:{"tab [name]","split","next","close","find TEXT","follow","clear","history","forget","config","inspect","debug COMMAND","quit"}){
+                if(!help.empty())help+="  ";
+                help+=settings.directive_prefix+name;
+            }
+            s.append(help);
             s.append("F1 config | F2 split | F3 pane | F4 tab | F5 new tab | F6 close | Ctrl+B select AST | Ctrl+K delete AST | F8 duplicate AST | F9/F10 indent/outdent | Tab complete | Ctrl+Z undo");
-            for(auto& n:registry.names())s.append("@"+n);
+            for(auto& n:registry.names())s.append(settings.directive_prefix+n);
             return;
         }
         if(name=="history"){if(settings.history)for(auto& x:history.recent())s.append(x);return;}
@@ -178,7 +184,7 @@ public:
                 if(s.worker.joinable())s.worker.join();
                 s.flush_stream();
                 if(!result.text.empty())s.append((result.ok?"":"Error: ")+result.text);
-                if(result.ok&&!s.cancelled&&settings.history)try{history.remember(s.job->source);}catch(const std::exception& e){status=e.what();}
+                if(result.ok&&!s.cancelled&&settings.history)try{history.remember(s.job->source,settings.directive_prefix);}catch(const std::exception& e){status=e.what();}
                 s.job.reset();dirty=true;
             }
         }
@@ -188,9 +194,9 @@ public:
         if(s.running()){status="Interpreter busy (Ctrl+C cancels)";return false;}
         if(s.editor.text.empty())return false;
         auto source=s.editor.text;
-        if(source.front()=='@'&&source.find('\n')==source.npos){
+        if(source.starts_with(settings.directive_prefix)&&source.find('\n')==source.npos){
             s.editor.clear();
-            try{command(s,std::string_view(source).substr(1));}catch(const std::exception& e){status=e.what();}
+            try{command(s,std::string_view(source).substr(settings.directive_prefix.size()));}catch(const std::exception& e){status=e.what();}
             return true;
         }
         auto a=analyze(s);
@@ -227,7 +233,7 @@ public:
             s.flush_stream();
             if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
             if(!available)s.append("[output truncated]");
-            if(r.ok&&settings.history)try{history.remember(source);}catch(const std::exception& e){status=e.what();}
+            if(r.ok&&settings.history)try{history.remember(source,settings.directive_prefix);}catch(const std::exception& e){status=e.what();}
         }catch(const std::exception& e){s.flush_stream();s.append(std::string("Error: ")+e.what());}
         s.editor.clear();s.history_index=0;s.scroll=0;return true;
     }

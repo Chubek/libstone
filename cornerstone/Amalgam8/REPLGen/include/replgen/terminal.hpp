@@ -157,7 +157,7 @@ public:
         }else{
             panes_.push_back({r.x,r.y+1,r.width,height});render_session(c,panes_[0],*tab.panes[tab.active],true);
         }
-        line(c,r,r.y+r.height-1,work_.status.empty()?"F1 Config | F2 Split | F4 Tab | F5 New | F6 Close | @help":cleaned(work_.status),inverse());
+        line(c,r,r.y+r.height-1,work_.status.empty()?("F1 Config | F2 Split | F4 Tab | F5 New | F6 Close | "+work_.settings.directive_prefix+"help"):cleaned(work_.status),inverse());
     }
     bool handle(const input::Event& event) override {
         auto& s=work_.current();auto& e=s.editor;

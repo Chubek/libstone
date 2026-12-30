@@ -83,8 +83,8 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
                 if(!s.editor.text.empty())s.editor.insert("\n");
                 s.editor.insert(line);
                 auto source=s.editor.text;
-                if(source.starts_with("@")&&source.find('\n')==source.npos){
-                    s.editor.clear();w.command(s,std::string_view(source).substr(1));
+                if(source.starts_with(w.settings.directive_prefix)&&source.find('\n')==source.npos){
+                    s.editor.clear();w.command(s,std::string_view(source).substr(w.settings.directive_prefix.size()));
                     if(w.quit)return 0;
                     auto& active=w.current();for(auto& x:active.log)std::cout<<x<<'\n';active.clear_log();continue;
                 }

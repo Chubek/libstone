@@ -71,12 +71,12 @@ public:
     }
     History(const History&)=delete; History& operator=(const History&)=delete;
     ~History(){close();}
-    void remember(std::string_view s){
+    void remember(std::string_view s,std::string_view directive_prefix="@"){
         // Leading whitespace is an explicit private entry; directives are never stored.
-        if(s.empty()||s.size()>4096||s.front()==' '||s.front()=='\t'||s.front()=='@'||
+        if(s.empty()||s.size()>4096||s.front()==' '||s.front()=='\t'||s.starts_with(directive_prefix)||
             s.find('\0')!=s.npos||clock_==~0u)return;
         if(db_&&std::filesystem::file_size(path_)>max_file-16384)
-            throw std::runtime_error("history size limit; use @forget or a new database");
+            throw std::runtime_error("history size limit; use "+std::string(directive_prefix)+"forget or a new database");
         auto key=std::string(s);auto found=entries_.find(key);
         if(found==entries_.end()&&entries_.size()==max_rows){
             auto oldest=std::min_element(entries_.begin(),entries_.end(),[](auto& a,auto& b){return a.second.second<b.second.second;});

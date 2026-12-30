@@ -32,10 +32,18 @@ inline std::vector<Syntax> lower(const Syntax& form){
     auto prompt=quoted_text(form.items.at(4)),cont=quoted_text(form.items.at(5));
     if(prompt.size()>128||cont.size()>128)fail(form,"REPL prompt too long");
     std::string config;
-    if(form.items.size()==7)config=", "+qualified(form.items[6]);
+    if(form.items.size()>=7)config=", "+qualified(form.items[6]);
+    std::string prefix="@";
+    if(form.items.size()==8){
+        prefix=quoted_text(form.items[7]);
+        if(prefix.empty()||prefix.size()>8||!std::all_of(prefix.begin(),prefix.end(),[](unsigned char c){
+            return c>=33&&c<=126&&!letter(static_cast<char>(c))&&!digit(static_cast<char>(c));
+        }))fail(form.items[7],"invalid directive prefix (expected 1..8 ASCII punctuation bytes)");
+    }
+    auto prefix_init=prefix=="@"?std::string{}:"  settings.directive_prefix="+cpp_string(prefix)+";\n";
     auto raw="#include <replgen/replgen.hpp>\n#include <"+header+">\n"
         "namespace "+name+" { inline int run(int argc, char** argv) {\n"
-        "  replgen::Settings settings; settings.prompt="+cpp_string(prompt)+"; settings.continuation="+cpp_string(cont)+";\n"
+        "  replgen::Settings settings; settings.prompt="+cpp_string(prompt)+"; settings.continuation="+cpp_string(cont)+";\n"+prefix_init+
         "  return replgen::run(argc, argv, "+factory+", settings, "+cpp_string(name)+config+");\n} }\n";
     Syntax key;key.is_atom=true;key.text="cpp";key.span=form.span;
     Syntax body;body.is_atom=true;body.quoted=true;body.text=std::move(raw);body.span=form.span;
@@ -43,7 +51,7 @@ inline std::vector<Syntax> lower(const Syntax& form){
     return {std::move(decl)};
 }
 inline void register_plugin(NativeRegistry& registry){
-    registry.add(NativeForm{.name="replgen",.min_arity=5,.max_arity=6,.validate=[](const Syntax& s){(void)lower(s);},.lower=lower,
+    registry.add(NativeForm{.name="replgen",.min_arity=5,.max_arity=7,.validate=[](const Syntax& s){(void)lower(s);},.lower=lower,
         .capabilities={"cpp-consumer","terminal","optional-history"}});
 }
 }

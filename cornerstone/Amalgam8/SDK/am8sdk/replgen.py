@@ -27,6 +27,7 @@ class ReplSpec:
     prompt: str = "repl> "
     continuation: str = "... "
     configure: Optional[str] = None
+    directive_prefix: str = "@"
 
     def source(self) -> str:
         for name in (self.library, self.namespace):
@@ -40,7 +41,14 @@ class ReplSpec:
         if any(len(x.encode("utf-8")) > 128 or "\x00" in x
                for x in (self.prompt, self.continuation)):
             raise ValueError("invalid prompt")
+        if (not self.directive_prefix or len(self.directive_prefix)>8 or
+                any(not 33<=ord(c)<=126 or c.isalnum() or c=="_" for c in self.directive_prefix)):
+            raise ValueError("invalid directive prefix")
+        if self.directive_prefix!="@" and not self.configure:
+            raise ValueError("a custom directive prefix requires a configure callback")
         optional = f" {self.configure}" if self.configure else ""
+        if self.directive_prefix!="@":
+            optional += " " + _quoted(self.directive_prefix)
         return (f"(library {self.library}\n  (native replgen)\n"
                 f"  (replgen {self.namespace} {_quoted(self.header)} {self.factory} "
                 f"{_quoted(self.prompt)} {_quoted(self.continuation)}{optional})\n"
@@ -56,6 +64,7 @@ def main():
     parser.add_argument("--prompt", default="repl> ")
     parser.add_argument("--continuation", default="... ")
     parser.add_argument("--configure")
+    parser.add_argument("--directive-prefix",default="@")
     a = parser.parse_args()
     try:
         print(ReplSpec(**vars(a)).source(), end="")
