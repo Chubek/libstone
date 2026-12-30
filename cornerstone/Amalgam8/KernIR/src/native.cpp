@@ -100,6 +100,19 @@ std::string abi_checks(const Module& m) {
        ", \"KernIR target char signedness mismatch\");\n";
     return s;
 }
+// The replay file lives in a random private directory. Preserve the logical
+// source name for __FILE__ and diagnostics instead of leaking that directory
+// into the generated artifact. Escape bytes as a C string, not as directives.
+std::string source_line(const std::string& filename) {
+    std::string s="#line 1 \"";
+    for(unsigned char c:filename) {
+        if(c=='\\'||c=='"') { s+='\\';s+=char(c); }
+        else if(c<32||c>=127) {
+            s+='\\';s+=char('0'+((c>>6)&7));s+=char('0'+((c>>3)&7));s+=char('0'+(c&7));
+        } else s+=char(c);
+    }
+    return s+"\"\n";
+}
 std::string section(std::string_view idl) {
     std::string blob("KRNIDL1\0",8);
     for(unsigned i=0;i<8;i++)blob+=char((std::uint64_t(idl.size())>>(i*8))&255);
@@ -129,7 +142,7 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
                 if(sha256(read_checked(path,64u*1024u*1024u))!=digest.get<std::string>())
                     throw Error("observed dependency changed: "+path);
         }
-        original=m.original;
+        original=source_line(m.filename)+m.original;
     }
     auto parent=fs::absolute(output).parent_path(); Temp temp(parent);
     auto src=temp.path/"kernel.c",obj=temp.path/"kernel.o",result=temp.path/"result";
