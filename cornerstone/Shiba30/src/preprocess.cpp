@@ -62,7 +62,8 @@ class Preprocessor : public Macros {
     size_t current = 1, total = 0;
     void mark(size_t line) {
         auto filename = &*c.filenames.insert(file).first;
-        c.origins.push_back({c.source.size(), line, filename});
+        auto physicalName = &*c.filenames.insert(physical.path.string()).first;
+        c.origins.push_back({c.source.size(), line, filename, physicalName});
     }
     void append(string_view s) {
         require(c.source.size() <= c.policy.input_bytes &&
@@ -457,7 +458,8 @@ class Preprocessor : public Macros {
                     once.insert(r.file);
                     if (included.contains(r.file)) continue;
                 }
-                included.insert(r.file);
+                if (included.insert(r.file).second)
+                    c.includedFiles.push_back(r.file.path.string());
                 auto n = r.byteSize();
                 require(n <= limit - total, "header too large");
                 string header;

@@ -419,6 +419,24 @@ int sh_location(const sh_context *c, size_t offset, const char **file, size_t *l
     }
     return 1;
 }
+int sh_physical_file(const sh_context *c, size_t offset, const char **file) {
+    if (!c || c->stage == sh_context::idle || !file || offset > c->source.size()) return 0;
+    if (c->customPrepared) {
+        *file = c->preparedSpan(offset, offset < c->source.size() ? offset+1 : offset)
+                    ? c->file.c_str() : c->generatedFile.c_str();
+        return 1;
+    }
+    auto it = std::upper_bound(c->origins.begin(), c->origins.end(), offset,
+                               [](size_t off, const auto &loc) { return off < loc.offset; });
+    *file = it == c->origins.begin() ? c->file.c_str() : std::prev(it)->physical->c_str();
+    return 1;
+}
+size_t sh_included_file_count(const sh_context *c) {
+    return c ? c->includedFiles.size() : 0;
+}
+const char *sh_included_file(const sh_context *c, size_t index) {
+    return c && index < c->includedFiles.size() ? c->includedFiles[index].c_str() : nullptr;
+}
 int sh_source_span(const sh_context *c, size_t begin, size_t end, size_t *original_begin, size_t *original_end) {
     if (!c || !original_begin || !original_end || c->stage == sh_context::idle) return 0;
     try {

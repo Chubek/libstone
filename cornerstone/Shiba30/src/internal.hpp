@@ -138,9 +138,11 @@ struct sh_context {
     struct Origin {
         size_t offset, line;
         const string *name;
+        const string *physical;
     };
     std::set<string> filenames;
     vector<Origin> origins;
+    vector<string> includedFiles;
     string logicalFile, generatedFile;
     struct PreparedMapping { size_t begin, end, original; };
     vector<PreparedMapping> preparedMappings;

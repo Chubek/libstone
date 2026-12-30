@@ -31,6 +31,7 @@ struct Capture {
     const Parameters& p;
     std::map<sh_id,std::uint32_t> ids;
     std::vector<std::pair<std::uint32_t,sh_id>> bindings;
+    std::vector<std::string> physical;
     std::size_t edges=0;
     std::uint32_t visit(sh_id id,std::size_t depth=1) {
         if(auto it=ids.find(id);it!=ids.end())return it->second;
@@ -48,6 +49,10 @@ struct Capture {
         auto index=static_cast<std::uint32_t>(m.nodes.size());
         if(index>=p.limits.nodes||index==UINT32_MAX)throw Error("KernIR node budget exceeded");
         m.nodes.push_back(std::move(n));
+        const char* physical_file=nullptr;
+        if(!sh_physical_file(ctx,sn.begin,&physical_file)||!physical_file)
+            throw Error("missing Shiba physical source location");
+        physical.emplace_back(physical_file);
         ids[id]=index; bindings.emplace_back(index,sh_semantic_declaration(ctx,id));
         return index;
     }
@@ -75,7 +80,8 @@ bool same_file(std::string_view a,std::string_view b) {
 // Only direct function declarators are automatically exposed. Function-pointer
 // objects and complex declarators remain in the full AST, not as false callables.
 void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& enclosing,
-                 const Node& specs,const Node& decl,bool def,bool facts_only=false) {
+                 const Node& specs,const Node& decl,bool def,const std::vector<std::string>& physical,
+                 bool facts_only=false) {
     auto& node=m.nodes[id];
     auto params=child(m,decl,"parameters");
     if(!params || child(m,decl,"declarator") || child(m,decl,"array") || node.text.empty())return;
@@ -84,7 +90,7 @@ void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& encl
     if(!p.exports.empty()&&std::find(p.exports.begin(),p.exports.end(),node.text)==p.exports.end())return;
     auto local=flag(m,specs,"static"), inl=flag(m,specs,"inline");
     if(!facts_only&&local&&(!inl||!p.export_static_inline)&&p.exports.empty())return;
-    if(!facts_only&&!same_file(node.origin.file,m.filename)&&p.exports.empty())return;
+    if(!facts_only&&!same_file(physical[id],m.filename)&&p.exports.empty())return;
     if(child(m,node,"asm-name") || (&node!=&enclosing && child(m,enclosing,"asm-name")))
         throw Error("unsupported assembler symbol name on function export: "+node.text);
     Export e; e.name=node.text; e.node=id; e.definition=def; e.local=local;
@@ -130,22 +136,22 @@ void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& encl
         if(internal) { old->local=true; old->symbol="krn_export_"+old->name; }
     }
 }
-void extract(Module& m,const Parameters& p) {
+void extract(Module& m,const Parameters& p,const std::vector<std::string>& physical) {
     std::set<std::string> inline_in_input;
     auto scan=[&](bool facts_only) {
       for(auto i:m.nodes[m.root].children) {
         const auto& n=m.nodes[i]; auto spec=child(m,n,"specifiers");
         if(!spec)continue;
-        if(!facts_only&&flag(m,*spec,"inline")&&same_file(n.origin.file,m.filename)) {
+        if(!facts_only&&flag(m,*spec,"inline")&&same_file(physical[i],m.filename)) {
             if(n.kind=="function")inline_in_input.insert(n.text);
             else if(n.kind=="declaration")
                 for(auto b:n.children)if(m.nodes[b].kind=="binding")inline_in_input.insert(m.nodes[b].text);
         }
         if(n.kind=="function") {
-            if(auto d=child(m,n,"declarator"))make_export(m,p,i,n,*spec,*d,true,facts_only);
+            if(auto d=child(m,n,"declarator"))make_export(m,p,i,n,*spec,*d,true,physical,facts_only);
         } else if(n.kind=="declaration") {
             for(auto b:n.children)if(m.nodes[b].kind=="binding")
-                if(auto d=child(m,m.nodes[b],"declarator"))make_export(m,p,b,n,*spec,*d,false,facts_only);
+                if(auto d=child(m,m.nodes[b],"declarator"))make_export(m,p,b,n,*spec,*d,false,physical,facts_only);
         }
       }
     };
@@ -218,11 +224,14 @@ Module Compiler::compile(Input input) const {
         {"c_standard",201112},{"prepared_sha256",am8::kernir::sha256(m.prepared)},
         {"filter_chain",std::move(f.history)}};
     m.evidence["filtered_sha256"]=am8::kernir::sha256(f.input.bytes);
-    Capture cap{c,m,p,{}, {},0}; m.root=cap.visit(sh_root(c,SH_AST)); cap.finish();
+    Capture cap{c,m,p,{}, {},{},0}; m.root=cap.visit(sh_root(c,SH_AST)); cap.finish();
     std::set<std::string> files;
-    for(const auto& n:m.nodes)if(!n.origin.file.empty()&&!same_file(n.origin.file,m.filename))files.insert(n.origin.file);
+    for(size_t i=0;i<sh_included_file_count(c);++i) {
+        const char* file=sh_included_file(c,i);
+        if(file&&*file&&!same_file(file,m.filename))files.insert(file);
+    }
     m.dependencies.assign(files.begin(),files.end());
-    extract(m,p);
+    extract(m,p,cap.physical);
     if(p.collect_analysis) {
         analyze(m); Json digests=Json::object();
         for(const auto& dependency:m.dependencies) {

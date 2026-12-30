@@ -256,6 +256,13 @@ const void *sh_output(const sh_context *, size_t *);
 const char *sh_source(const sh_context *, size_t *);
 /* Maps a prepared-source byte offset back to its logical file and line. */
 int sh_location(const sh_context *, size_t offset, const char **file, size_t *line);
+/* Physical input containing a prepared offset, independent of #line. The
+   returned string is owned by the context, as with sh_location. */
+int sh_physical_file(const sh_context *, size_t offset, const char **file);
+/* Files actually read by the preprocessor, including headers with no AST nodes.
+   Names are context-owned and valid until the next translation. */
+size_t sh_included_file_count(const sh_context *);
+const char *sh_included_file(const sh_context *, size_t index);
 /* Map a prepared-source interval to verified original physical bytes. Zero
  * means no exact mapping is available: never use prepared offsets as edits. */
 int sh_source_span(const sh_context *, size_t begin, size_t end,

@@ -67,6 +67,7 @@ void sh_context::resetTranslation() noexcept {
     edges.clear();
     pragmas.clear();
     origins.clear();
+    includedFiles.clear();
     filenames.clear();
     logicalFile.clear();
     generatedFile.clear();
