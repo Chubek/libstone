@@ -111,3 +111,8 @@ check: all $(BUILD)/sdk-test $(BUILD)/abi-test $(BUILD)/catalog-regression $(BUI
 	"$(BUILD)/codec-regression"
 	"$(BUILD)/sdk-options-test"
 	"$(BUILD)/sdk-filters-test"
+	if command -v node >/dev/null 2>&1; then \
+	  CC="$(CC)" sh tests/lowering_branch_regression.sh "$(BUILD)/kerncc" "$(BUILD)/kernir"; \
+	else \
+	  echo "SKIP: Node not available for Wasm branch regression"; \
+	fi

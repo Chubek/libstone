@@ -120,6 +120,6 @@ difference between them.
 * Content-addressed dependency-aware caching, automatic Headstone KrnIDL import,
   cancellation and pass scheduling, fuzz campaigns, and cross-target ABI
   fixtures have not been implemented or verified by this snapshot.
-* The Makefile currently uses GNU extensions. A clean build with a genuinely
-  POSIX-only make, independent artifact replay on another host, and full
-  dependency-instrumented ASan/UBSan runs remain to be demonstrated.
+* The build and tests run on Linux with GNU Make and BSD bmake (`-r`).
+  Cross-host artifact replay and full dependency-instrumented ASan/UBSan runs
+  remain to be demonstrated.
