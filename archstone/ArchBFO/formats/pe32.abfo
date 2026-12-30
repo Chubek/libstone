@@ -4,7 +4,26 @@ format pe32 {
  let coff = u32(60)+4;
  let machine=u16(coff); let count=u16(coff+2); let symoff=u32(coff+8); let symcount=u32(coff+12);
  let optsize=u16(coff+16); let sectoff=coff+20+optsize;
- validate { count>0; count<=65535; optsize>=96; }
+ let image_base=u32(coff+48);
+ let has_tls_slot=optsize>=176 && u32(coff+112)>9;
+ let tls_directory_rva=if(has_tls_slot,u32(coff+188),0);
+ let tls_directory_size=if(has_tls_slot,u32(coff+192),0);
+ let tls_file_offset=if(tls_directory_rva!=0 && tls_directory_size>=24,pe_rva(tls_directory_rva,tls_directory_size),0);
+ let tls_callbacks_va=if(tls_directory_rva!=0 && tls_directory_size>=24,u32(tls_file_offset+12),0);
+ let tls_callback_rva=if(tls_callbacks_va!=0,tls_callbacks_va-image_base,0);
+ validate { count>0; count<=65535; optsize>=96; (tls_directory_rva==0 && tls_directory_size==0) || (tls_directory_rva!=0 && tls_directory_size>=24); }
+ record TlsDirectory 24 { start:u32@0; end:u32@4; index_va:u32@8; callbacks_va:u32@12; zero_fill:u32@16; characteristics:u32@20; }
+ record TlsCallback 4 { va:u32@0; }
+ table tls_directory TlsDirectory at tls_file_offset count tls_directory_rva!=0 stride 24 as member {
+  assert r.end>=r.start;
+  offset=r.pos; size=24; template_start_va=r.start; template_end_va=r.end;
+  template_size=r.end-r.start; index_va=r.index_va; callbacks_va=r.callbacks_va;
+  zero_fill=r.zero_fill; characteristics=r.characteristics; alignment_code=(r.characteristics>>20)&15;
+ }
+ table tls_callbacks TlsCallback at if(tls_callbacks_va!=0,pe_rva(tls_callback_rva,4),0)
+     count if(tls_callbacks_va!=0,pe_pointer_count(tls_callback_rva,4),0) stride 4 as member {
+  offset=r.pos; size=4; address=r.va;
+ }
  record Section 40 { vsize:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
  record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
  record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
@@ -12,9 +31,11 @@ format pe32 {
   assert (r.flags&0x01000000)==0;
   name=choose_str(u8(r.pos)==47,symoff+symcount*18,u32(symoff+symcount*18),decimalz(r.pos+1,7),r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=if(r.offset==0,0,r.size);
   offset=if(r.size==0 || r.offset==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
+  tls_template=u32(r.pos)==0x736c742e && (u8(r.pos+4)==0 || u8(r.pos+4)==36);
  }
  table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
    offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;
+   section_relative=(machine==0x14c && (r.type==11 || r.type==13)) || (machine==0x1c4 && r.type==15);
  }
  table symbols Symbol at symoff until symoff+symcount*18 stride 18*(1+r.aux) as symbol {
     name=choose_str(r.zero==0,symoff+symcount*18,u32(symoff+symcount*18),r.strindex,r.pos,8);

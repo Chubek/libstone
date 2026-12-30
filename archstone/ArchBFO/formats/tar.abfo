@@ -1,0 +1,14 @@
+# POSIX ustar first-header profile, not a tar archive walker.
+# POSIX.1-2017 pax interchange format: https://pubs.opengroup.org/onlinepubs/9699919799/utilities/pax.html
+# The DSL cannot decode octal fields or stop at the zero end-of-archive
+# blocks. Only the first 512-byte header is exposed; members, checksum,
+# prefix/name joining, extensions, and remaining blocks are not validated.
+# Empty archives and non-POSIX/GNU magic variants are not detected.
+format tar {
+ endian little; address_width 64;
+ probe { size>=512; u32(257)==0x61747375; u16(261)==0x0072; u16(263)==0x3030; }
+ record Header 512 { type:u8@156; }
+ table headers Header at 0 count 1 stride 512 as section {
+   name=fixed(r.pos,100); offset=r.pos; size=512; type=r.type;
+ }
+}

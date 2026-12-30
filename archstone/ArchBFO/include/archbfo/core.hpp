@@ -38,7 +38,7 @@ inline U add(U a,U b) { require(b <= UINT64_MAX-a,"addition overflow"); return a
 inline U mul(U a,U b) { require(!a || b <= UINT64_MAX/a,"multiplication overflow"); return a*b; }
 inline U sub(U a,U b) { require(a>=b,"subtraction underflow"); return a-b; }
 inline U div(U a,U b) { require(b!=0,"division by zero"); return a/b; }
-inline U align(U a,U b) { require(b && !(b&(b-1)),"invalid alignment"); return add(a,b-1)&~(b-1); }
+inline U align(U a,U b) { require(b && !(b&(b-1)),"invalid alignment"); U remainder=a&(b-1);return remainder?add(a,b-remainder):a; }
 inline View slice(View v,U off,U size) {
     require(off<=v.size() && size<=v.size()-off,"range outside file");
     return v.subspan(static_cast<std::size_t>(off),static_cast<std::size_t>(size));

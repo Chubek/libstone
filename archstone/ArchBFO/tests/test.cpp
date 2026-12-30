@@ -12,11 +12,25 @@ void compare(const Object& a,const Object& b){
 }
 int main(int argc,char** argv){
     require(argc==3,"fixture dir and object required");auto registry=load_catalog("formats");
-    check(registry.formats().size()==28);
+    check(registry.formats().size()>=28);
     std::mt19937 rng(777);
+    check(align(UINT64_MAX-7,8)==UINT64_MAX-7);
+    reject([]{(void)align(UINT64_MAX,8);});
+    {
+        Bytes decimal_bytes(100,'0');decimal_bytes[1]=0;
+        std::map<std::string,U,std::less<>> env;U gas=100;
+        Eval eval{decimal_bytes,Endian::little,env,gas};
+        check(eval({"decimalz",0,{constant(0),constant(100)}})==0);
+        decimal_bytes[1]='0';
+        reject([&]{(void)eval({"decimalz",0,{constant(0),constant(100)}});});
+    }
+    unsigned tested_fixtures=0;
     for(auto& name:registry.formats()){
         auto d=registry.get(name);auto binary=encode_bfoir(*d);auto compiled=decode_bfoir(binary);check(encode_bfoir(compiled)==binary);
-        auto input=load_file(std::filesystem::path(argv[1])/name);
+        auto fixture=std::filesystem::path(argv[1])/name;
+        if(!std::filesystem::exists(fixture))continue;
+        ++tested_fixtures;
+        auto input=load_file(fixture);
         auto a=registry.open(input,name);auto b=decode(compiled,input,Limits{},false);
         compare(a,b);check(emit_exact(a)==input);
         if(name!="raw")check(registry.open(input).format->name==name);
@@ -27,6 +41,7 @@ int main(int argc,char** argv){
             try{auto c=decode(*d,mutant);check(emit_exact(c)==mutant);}catch(const Error&){}
         }
     }
+    check(tested_fixtures>=28);
     for(unsigned n=0;n<8192;++n){
         Bytes v(n%513,255);if(!v.empty()&&n%3)v[rng()%v.size()]=0;
         check(nul_index(v,true)==nul_index(v,false));

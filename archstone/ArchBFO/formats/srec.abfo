@@ -6,7 +6,9 @@ format srec {
    assert r.marker==83 && r.kind>=48 && r.kind<=57 && r.kind!=52;
    assert line_size(r.pos)==4+2*hex(r.pos+2,2);
    assert hexsum(r.pos+2,line_size(r.pos)-2)==255;
-   assert hex(r.pos+2,2)>=if(r.kind==51 || r.kind==55,5,if(r.kind==50 || r.kind==54 || r.kind==56,4,3));
+    assert hex(r.pos+2,2)>=if(r.kind==51 || r.kind==55,5,if(r.kind==50 || r.kind==54 || r.kind==56,4,3));
+    # Count and termination records contain an address/count and checksum only.
+    assert r.kind<53 || hex(r.pos+2,2)==if(r.kind==55,5,if(r.kind==54 || r.kind==56,4,3));
    type=r.kind-48;
    address=hex(r.pos+4,if(r.kind==51 || r.kind==55,8,if(r.kind==50 || r.kind==54 || r.kind==56,6,4)));
    size=hex(r.pos+2,2)-if(r.kind==51 || r.kind==55,5,if(r.kind==50 || r.kind==54 || r.kind==56,4,3));

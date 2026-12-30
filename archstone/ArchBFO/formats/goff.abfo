@@ -2,8 +2,9 @@ format goff {
  endian big; address_width 64;
  probe { size>=80 && size%80==0; u8(0)==3; u8(2)==0; }
  record Card 80 { marker:u8@0; type_flags:u8@1; version:u8@2; }
- table records Card at 0 count size/80 stride 80 as member {
-    assert r.marker==3 && r.version==0;
-    type=r.type_flags>>4; flags=r.type_flags&15; offset=r.pos+3; size=77;
- }
+  table records Card at 0 count size/80 stride 80 as member {
+     assert r.marker==3 && r.version==0;
+     index=r.ordinal; record_offset=r.pos; version=r.version;
+     type=r.type_flags>>4; flags=r.type_flags&15; offset=r.pos+3; size=77;
+  }
 }

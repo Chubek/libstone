@@ -1,0 +1,13 @@
+# RFC 1952, sections 2.2-2.3: https://www.rfc-editor.org/rfc/rfc1952
+# Exposes only the fixed first-member header, not the compressed data.
+# Optional fields, DEFLATE, trailer CRC/ISIZE and concatenated members are
+# neither located nor validated; this is not a gzip integrity check.
+format gzip {
+ endian little; address_width 64;
+ probe { size>=18; u16(0)==0x8b1f; u8(2)==8; }
+ validate { (u8(3)&0xe0)==0; }
+ record Header 10 { method:u8@2; flags:u8@3; mtime:u32@4; xfl:u8@8; os:u8@9; }
+ table headers Header at 0 count 1 stride 10 as section {
+   offset=r.pos; size=10; method=r.method; flags=r.flags; mtime=r.mtime; xfl=r.xfl; os=r.os;
+ }
+}

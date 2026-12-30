@@ -1,9 +1,16 @@
 format ecoff_little {
  endian little; address_width 32;
  probe { u16(0)==0x0162; }
- let count=u16(2); let optsize=u16(16); let symoff=u32(8);
+ let machine=u16(0); let count=u16(2); let timestamp=u32(4); let symoff=u32(8); let symsize=u32(12);
+ let optsize=u16(16); let flags=u16(18);
  record Section 40 { paddr:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
+ # MIPS ECOFF uses packed eight-byte relocations. Preserve the raw bits;
+ # they are not COFF symbol indices and require ABI-specific decoding.
+ record Relocation 8 { address:u32@0; info:u32@4; }
  table sections Section at 20+optsize count count stride 40 as section {
-   name=fixed(r.pos,8); index=r.ordinal+1; address=r.address; offset=r.offset; size=r.size; file_size=if(r.offset==0,0,r.size); flags=r.flags;
+   name=fixed(r.pos,8); index=r.ordinal+1; address=r.address; physical_address=r.paddr; offset=r.offset; size=r.size; file_size=if(r.offset==0,0,r.size); flags=r.flags;
+ }
+ table relocs Relocation at p.reloc count p.nreloc stride 8 from sections when p.nreloc!=0 as relocation {
+   address=r.address; raw_info=r.info; section=p.ordinal+1;
  }
 }

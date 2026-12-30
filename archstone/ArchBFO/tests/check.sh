@@ -14,6 +14,13 @@ C
 "$build/test" "$tmp/fixtures" "$tmp/sample.o"
 "$build/abi-test"
 export ARCHBFO_FORMAT_PATH="$PWD/formats"
+python3 tests/tls.py "$build/archbfo" "$cc"
+python3 tests/test_te_uf2.py "$build/archbfo"
+python3 tests/aout_ecoff.py "$build/archbfo"
+python3 tests/tar_gzip.py "$build/archbfo"
+python3 tests/xcoff_goff_test.py "$build/archbfo"
+"$cxx" -std=c++20 -Wall -Wextra -Iinclude tests/omf_ihex_srec.cpp -o "$tmp/omf-ihex-srec"
+"$tmp/omf-ihex-srec"
 "$build/archbfo" sections "$tmp/sample.o" | grep 'name=.text'
 "$build/archbfo" symbols "$tmp/sample.o" | grep 'name=sample'
 "$build/archbfo" relocations "$tmp/sample.o" | grep 'symbol='

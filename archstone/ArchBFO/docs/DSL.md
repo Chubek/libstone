@@ -65,6 +65,11 @@ format demo {
   `decimalz(offset,length)`, `hex(offset,digits)`,
   `line_size(offset)`, `line_span(offset)`, `sum8(offset,count)`,
   `hexsum(offset,digits)`. ASCII line processing is bounded to 1024 bytes.
+- ABI helpers: `elf_tls_reloc(machine,type)` classifies an ELF TLS relocation.
+  `pe_rva(rva,extent)` finds a file-backed PE offset and checks the requested
+  extent. `pe_pointer_count(rva,width)` counts a PE null-terminated pointer
+  vector within one file-backed range, excluding the terminator. Both PE
+  helpers charge section searches and pointer scans to the expression budget.
 - Relocations have machine and type IDs and a full-field signed or unsigned
   encoding width. Formula terms S, A, P can each occur once, with sign.
   Overflow always fails; no implicit narrowing. Bitfield/pair fixups belong

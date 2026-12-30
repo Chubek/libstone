@@ -1,4 +1,5 @@
-format uf2 {
+ # https://microsoft.github.io/uf2/ : each block is independently described.
+ format uf2 {
  endian little; address_width 32;
  probe { u32(0)==0x0a324655; u32(4)==0x9e5d5157; }
  validate { size%512==0; }
@@ -8,7 +9,13 @@ format uf2 {
  }
  table blocks Block at 0 count size/512 stride 512 as section {
   assert r.magic0==0x0a324655 && r.magic1==0x9e5d5157 && r.endmagic==0x0ab16f30;
-  assert r.payload<=476 && r.block<r.total;
-  index=r.block; address=r.address; size=r.payload; offset=r.pos+32; flags=r.flags; family=r.family; total=r.total;
+   assert r.payload<=476 && r.block<r.total;
+   # The MD5 region occupies the final 24 bytes of the data area.
+   assert (r.flags&0x4000)==0 || r.payload<=452;
+   index=r.block; address=r.address; size=r.payload; offset=r.pos+32; flags=r.flags;
+   family=r.family; family_present=(r.flags&0x2000)!=0;
+   file_container=(r.flags&0x1000)!=0; container_size=if((r.flags&0x1000)!=0,r.family,0);
+   not_main_flash=(r.flags&0x1)!=0; md5_present=(r.flags&0x4000)!=0;
+   extension_tags_present=(r.flags&0x8000)!=0; total=r.total;
  }
 }

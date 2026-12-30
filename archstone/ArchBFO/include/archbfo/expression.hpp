@@ -1,5 +1,6 @@
 #pragma once
-#include "core.hpp"
+#include "tls.hpp"
+#include "pe.hpp"
 #include <charconv>
 #include <cctype>
 namespace archbfo {
@@ -132,7 +133,7 @@ struct Eval {
         if(op=="uleb"||op=="uleb_len"){require(e.args.size()==1,"ULEB arity");auto p=leb(bytes,a(0));return op=="uleb"?p.first:p.second;}
         if(op=="decimal"||op=="decimalz"){
             require(e.args.size()==2,"decimal arity");auto off=a(0),len=a(1);
-            if(op=="decimalz"){auto part=slice(bytes,off,len);len=static_cast<U>(std::find(part.begin(),part.end(),0)-part.begin());}
+            if(op=="decimalz"){(void)slice(bytes,off,len);auto part=slice(bytes,off,std::min<U>(len,33));len=static_cast<U>(std::find(part.begin(),part.end(),0)-part.begin());}
             require(len<=32,"decimal field limit");return decimal(bytes,off,len);
         }
         require(e.args.size()==2,"binary operator arity");
@@ -146,6 +147,13 @@ struct Eval {
         if(op=="/")return div(x,y);
         if(op=="%"){require(y,"modulo zero");return x%y;}
         if(op=="align")return align(x,y);
+        if(op=="elf_tls_reloc")return elf_tls_reloc(x,y);
+        if(op=="pe_rva"){
+            auto [offset,length]=pe_file_range(bytes,x,gas);
+            require(y<=length,"PE RVA extent is not file-backed");
+            return offset;
+        }
+        if(op=="pe_pointer_count")return pe_pointer_count(bytes,x,y,gas);
         if(op=="<<"){require(y<64&&x<=(UINT64_MAX>>y),"shift overflow");return x<<y;}
         if(op==">>"){require(y<64,"shift range");return x>>y;}
         if(op=="&")return x&y;

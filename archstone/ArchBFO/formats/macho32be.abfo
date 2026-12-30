@@ -15,6 +15,18 @@ format macho32be {
   index=r.index; name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
   file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
   alignment=1<<r.alignment; flags=r.flags;
+  assert (r.flags&255)!=19 || r.size%12==0;
+  assert (r.flags&255)<20 || (r.flags&255)>21 || r.size%4==0;
+  tls_kind=if((r.flags&255)>=17 && (r.flags&255)<=21,(r.flags&255)-16,0);
+ }
+ record Tlv 12 { thunk:u32@0; key:u32@4; template_offset:u32@8; }
+ record TlvPointer 4 { value:u32@0; }
+ table tlv_descriptors Tlv at p.offset count p.size/12 stride 12 from sections when (p.flags&255)==19 as member {
+  offset=r.pos; size=12; address=p.address+r.ordinal*12;
+  thunk=r.thunk; key=r.key; template_offset=r.template_offset;
+ }
+ table tlv_pointers TlvPointer at p.offset count p.size/4 stride 4 from sections when (p.flags&255)==20 || (p.flags&255)==21 as member {
+  offset=r.pos; size=4; address=p.address+r.ordinal*4; value=r.value; tls_kind=(p.flags&255)-16;
  }
  record SymCommand 24 { cmd:u32@0; size:u32@4; symoff:u32@8; count:u32@12; stroff:u32@16; strsize:u32@20; }
  record Nlist 12 { strx:u32@0; type:u8@4; sect:u8@5; desc:u16@6; value:u32@8; }
@@ -27,5 +39,6 @@ format macho32be {
     offset=r.address; info=r.info; scattered=(r.address>>31);
     symbol=r.info>>8; type=r.info&15; section=p.ordinal+1;
     external=(r.info>>4)&1; pcrel=(r.info>>7)&1;
+    tlv_reference=(r.address>>31)==0 && machine==7 && (r.info&15)==5;
  }
 }

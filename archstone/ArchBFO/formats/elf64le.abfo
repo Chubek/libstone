@@ -25,23 +25,36 @@ format elf64le {
     offset=if(r.type==0,0,r.offset); size=if(r.type==0,0,r.size);
     file_size=if(r.type==0 || r.type==8,0,r.size);
     alignment=r.alignment; link=r.link; info=r.info; entsize=r.entsize;
+    tls=(r.flags&0x400)!=0;
  }
  table segments Phdr at phoff count phcount stride phstride as segment {
     type=r.type; flags=r.flags; offset=r.offset; address=r.address;
     size=r.memsz; file_size=r.filesz; alignment=r.alignment;
+    assert r.type!=7 || r.filesz<=r.memsz;
+    tls=r.type==7; tls_zero_fill=if(r.type==7,r.memsz-r.filesz,0);
+ }
+ record Dynamic 16 { tag:u64@0; value:u64@8; }
+ table dynamic Dynamic at p.offset until p.offset+p.filesz stride if(r.tag==0,p.offset+p.filesz-r.pos,16) from segments when p.type==2 {
+   assert r.pos+16<=p.offset+p.filesz;
+ }
+ table tls_dynamic Dynamic at p.pos count 1 stride 16 from dynamic when (p.tag==30 && (p.value&16)!=0) || p.tag==0x6ffffef6 || p.tag==0x6ffffef7 || (machine==21 && p.tag==0x70000003 && (p.value&1)!=0) as member {
+   offset=r.pos; size=16; tag=r.tag; value=r.value;
  }
  table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
     assert p.link<shcount; assert u32(shoff+p.link*shstride+4)==3; assert p.size%p.entsize==0;
     name=str(u64(shoff + (p.link) * shstride + 24),u64(shoff + (p.link) * shstride + 32),r.name);
     value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
+    tls=(r.info&15)==6;
  }
  table rel Rel at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==9 as relocation {
      assert p.link<shcount; assert p.info<shcount; assert p.size%p.entsize==0;
      offset=r.offset; type=r.info&4294967295; symbol=r.info>>32; symbol_table=p.link; section=p.info; explicit_addend=0; addend=0; addend_bits=64;
+     tls_reloc=elf_tls_reloc(machine,if(machine==8,u8(r.pos+15),if(machine==43,r.info&255,r.info&4294967295)));
  }
  table rela Rela at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==4 as relocation {
      assert p.link<shcount; assert p.info<shcount; assert p.size%p.entsize==0;
      offset=r.offset; type=r.info&4294967295; symbol=r.info>>32; symbol_table=p.link; section=p.info; explicit_addend=1; addend=r.addend; addend_bits=64;
+     tls_reloc=elf_tls_reloc(machine,if(machine==8,u8(r.pos+15),if(machine==43,r.info&255,r.info&4294967295)));
  }
  reloc R_X86_64_64 machine 62 id 1 encoding unsigned u64 expression S + A;
  reloc R_X86_64_PC32 machine 62 id 2 encoding signed u32 expression S + A - P;

@@ -6,7 +6,11 @@ format aout_i386 {
  let textoff=if(magic==267,1024,if(magic==204,0,32));
  let dataoff=textoff+textsize; let textrel=dataoff+datasize; let datarel=textrel+u32(24); let symoff=datarel+u32(28);
  let stroff=symoff+symsize;
- validate { size>=32; stroff<=size; symsize%12==0; u32(24)%8==0; u32(28)%8==0; }
+ # This is the Linux/GNU i386 layout, not the GO32 variant.
+ # A string table is required when symbols are present; its length includes
+ # the four-byte length word. An object without symbols may omit it.
+ validate { size>=32; stroff<=size; symsize%12==0; u32(24)%8==0; u32(28)%8==0;
+            symsize==0 || (stroff+4<=size && u32(stroff)>=4 && u32(stroff)<=size-stroff); }
  record Header 32 { magic:u32@0; }
  record Symbol 12 { name:u32@0; type:u8@4; other:u8@5; desc:u16@6; value:u32@8; }
  record Relocation 8 { address:u32@0; info:u32@4; }
@@ -14,7 +18,8 @@ format aout_i386 {
  table data Header at 0 count 1 stride 32 as section { index=2; offset=dataoff; size=datasize; }
  table bss Header at 0 count 1 stride 32 as section { index=3; offset=0; size=bsssize; file_size=0; }
  table symbols Symbol at symoff count symsize/12 stride 12 as symbol {
-    name=str(stroff,u32(stroff),r.name); value=r.value; type=r.type; desc=r.desc; index=r.ordinal;
+     assert r.name==0 || r.name>=4;
+     name=str(stroff,if(r.name==0,0,u32(stroff)),r.name); value=r.value; type=r.type; other=r.other; desc=r.desc; index=r.ordinal;
  }
  table text_reloc Relocation at textrel count u32(24)/8 stride 8 as relocation {
     offset=r.address; symbol=r.info&0xffffff; pcrel=(r.info>>24)&1; width=1<<((r.info>>25)&3); external=(r.info>>27)&1; section=1;

@@ -5,8 +5,15 @@ format ihex {
  table records Line at 0 until size stride line_span(r.pos) as section {
    assert r.marker==58;
    assert line_size(r.pos)==11+2*hex(r.pos+1,2);
-   assert hexsum(r.pos+1,line_size(r.pos)-1)==0;
-   assert hex(r.pos+7,2)<=5;
+    assert hexsum(r.pos+1,line_size(r.pos)-1)==0;
+    assert hex(r.pos+7,2)<=5;
+    # Intel 1 permits an EOF transfer address; types 2-5 use address zero.
+    # BFD accepts both the two- and four-byte type-5 variants.
+    assert hex(r.pos+7,2)!=1 || hex(r.pos+1,2)==0;
+    assert hex(r.pos+7,2)<2 || hex(r.pos+3,4)==0;
+    assert (hex(r.pos+7,2)!=2 && hex(r.pos+7,2)!=4) || hex(r.pos+1,2)==2;
+    assert hex(r.pos+7,2)!=3 || hex(r.pos+1,2)==4;
+    assert hex(r.pos+7,2)!=5 || hex(r.pos+1,2)==2 || hex(r.pos+1,2)==4;
    type=hex(r.pos+7,2); address=hex(r.pos+3,4); size=hex(r.pos+1,2);
    offset=r.pos+9; file_size=2*hex(r.pos+1,2); encoding=1;
  }

@@ -2,17 +2,20 @@ format xcoff64 {
  endian big; address_width 64;
  probe { u16(0)==0x01f7; }
  let count=u16(2); let symoff=u64(8); let optsize=u16(16); let symcount=u32(20);
+ validate { symcount==0 || symoff!=0; }
  record Section 72 { paddr:u64@8; address:u64@16; size:u64@24; offset:u64@32; reloc:u64@40; nreloc:u32@56; flags:u32@64; }
  record Symbol 18 { value:u64@0; strindex:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
  record Reloc 14 { address:u64@0; symbol:u32@8; size:u8@12; type:u8@13; }
  table sections Section at 24+optsize count count stride 72 as section {
     name=fixed(r.pos,8); index=r.ordinal+1; address=r.address; size=r.size; offset=r.offset; file_size=if(r.offset==0,0,r.size); flags=r.flags;
  }
- table symbols Symbol at symoff until symoff+symcount*18 stride 18*(1+r.aux) as symbol {
-    name=str(symoff+symcount*18,u32(symoff+symcount*18),r.strindex);
-    index=(r.pos-symoff)/18; value=r.value; section=r.section; type=r.type; binding=r.storage;
- }
- table relocations Reloc at p.reloc count p.nreloc stride 14 from sections when p.nreloc!=0 as relocation {
-    offset=r.address; symbol=r.symbol; size=r.size; type=r.type; section=p.ordinal+1;
- }
+  table symbols Symbol at symoff until symoff+symcount*18 stride 18*(1+r.aux) as symbol {
+     assert r.pos+18*(1+r.aux)<=symoff+symcount*18;
+     name=str(symoff+symcount*18,u32(symoff+symcount*18),r.strindex);
+     index=(r.pos-symoff)/18; value=r.value; section=r.section; type=r.type; binding=r.storage; aux_count=r.aux;
+  }
+  table relocations Reloc at p.reloc count p.nreloc stride 14 from sections when p.nreloc!=0 as relocation {
+     assert p.reloc!=0;
+     offset=r.address; symbol=r.symbol; raw_size=r.size; bit_width=(r.size&0x3f)+1; signed=(r.size&0x80)!=0; type=r.type; section=p.ordinal+1;
+  }
 }

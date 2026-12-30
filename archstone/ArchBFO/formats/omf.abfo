@@ -5,6 +5,7 @@ format omf {
  table records Record at 0 until size stride r.length+3 as member {
    assert r.length>=1;
    assert u8(r.pos+2+r.length)==0 || sum8(r.pos,r.length+3)==0;
-   type=r.type; offset=r.pos+3; size=r.length-1;
+    type=r.type; offset=r.pos+3; size=r.length-1;
+    record_offset=r.pos; record_length=r.length; checksum=u8(r.pos+2+r.length);
  }
 }
