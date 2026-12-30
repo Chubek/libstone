@@ -7,8 +7,10 @@ CREATE_SUBDIRS         = NO
 OUTPUT_LANGUAGE        = English
 
 INPUT                  = "@PROJECT_SOURCE_DIR@/include" \
-                         "@PROJECT_SOURCE_DIR@/docs/frontpage.md" \
-                         "@PROJECT_SOURCE_DIR@/docs/manual"
+                          "@PROJECT_SOURCE_DIR@/include/TTyTk" \
+                          "@PROJECT_SOURCE_DIR@/include/TTyUtils" \
+                          "@PROJECT_SOURCE_DIR@/docs/frontpage.md" \
+                          "@PROJECT_SOURCE_DIR@/docs/manual"
 FILE_PATTERNS          = *.hpp *.md
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */build/* */generated/*
