@@ -30,6 +30,7 @@ inline std::vector<fp::Judgment> region_obligations(const fp::Context& assumptio
     for(std::size_t i=0;i<regions.size();++i)for(std::size_t j=i+1;j<regions.size();++j){
         const auto& a=regions[i];const auto& c=regions[j];auto end_a=fp::binary(fp::Op::Add,a.start,a.size),end_c=fp::binary(fp::Op::Add,c.start,c.size);
         add(fp::disjunction(fp::equal(a.size,fp::integer(0)),fp::disjunction(fp::equal(c.size,fp::integer(0)),fp::disjunction(le(end_a,c.start),le(end_c,a.start)))));
-    }return out;
+    }
+    return out;
 }
 }
