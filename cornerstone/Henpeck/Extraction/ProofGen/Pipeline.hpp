@@ -6,6 +6,7 @@
 #include "VerifiedWire.hpp"
 #include "VerifiedExample.hpp"
 #include "Targets.hpp"
+#include "LanguageSource.hpp"
 namespace Henpeck::proofgen {
 struct Compilation {
     VerifiedArtifact verified;
@@ -31,14 +32,16 @@ inline std::vector<PassPlan> parse_pass_plan(std::string_view text,Limits limits
        {"control",PassKind::Control},{"substitution",PassKind::Substitution},{"datatypes",PassKind::Datatypes},
        {"recursion",PassKind::Recursion},{"inline",PassKind::Inline}};
     std::vector<PassPlan> result;std::istringstream input{std::string(text)};std::string line;
+    input.imbue(std::locale::classic());
     while(std::getline(input,line)){
         if(auto pos=line.find('#');pos!=line.npos)line.resize(pos);
-        std::istringstream words(line);std::string name,parent,extra;if(!(words>>name))continue;
+        std::istringstream words(line);words.imbue(std::locale::classic());
+        std::string name,parent,extra;if(!(words>>name))continue;
         require(bool(words>>parent)&&!(words>>extra),"expected pass-name and parent ordinal");
         std::size_t n{};auto parsed=std::from_chars(parent.data(),parent.data()+parent.size(),n);
         auto kind=names.find(name);
         require(kind!=names.end()&&parsed.ec==std::errc{}&&parsed.ptr==parent.data()+parent.size()&&n<=result.size(),"invalid pass DAG node");
-        bounded(result.size()<64,"pass DAG limit");result.push_back({kind->second,n});
+        bounded(result.size()<compiler_limits(limits).max_passes,"pass DAG limit");result.push_back({kind->second,n});
     }
     return result;
 }
@@ -59,10 +62,11 @@ inline Compilation deserialize_compilation(std::string_view bytes,Limits l={}){
     wire_detail::Reader r(bytes,"HPGC1;",l);auto v=deserialize_verified(r.field(),compiler_limits(l));auto a=deserialize_target(r.field(),l);
     r.end();Compilation c{std::move(v),std::move(a)};require(serialize_compilation(c,l)==bytes,"noncanonical compilation wire");return c;
 }
-enum class Origin { Constructive, JointSynthesis, CheckedIR, VerifiedCompiler, HolEquation };
+enum class Origin { Constructive, JointSynthesis, CheckedIR, VerifiedCompiler, HolEquation, Language };
 inline const char* origin_name(Origin o){
     switch(o){case Origin::Constructive:return "constructive-extraction";case Origin::JointSynthesis:return "proof-directed-synthesis";
-        case Origin::CheckedIR:return "checked-IR-compilation";case Origin::VerifiedCompiler:return "checked-compiler-example";case Origin::HolEquation:return "checked-HOL-equation";}
+        case Origin::CheckedIR:return "checked-IR-compilation";case Origin::VerifiedCompiler:return "checked-compiler-example";case Origin::HolEquation:return "checked-HOL-equation";
+        case Origin::Language:return "typed-language-denotations";}
     throw Error("invalid pipeline origin");
 }
 struct PipelineArtifact {
@@ -72,9 +76,10 @@ struct PipelineArtifact {
     Compilation compilation;
 };
 inline TargetRegistry pipeline_targets(std::string_view profile={},Limits l={}){
-    auto r=standard_targets();
-    if(!profile.empty()){auto p=parse_profile(profile,l);require(describe_profile(p)==profile,"noncanonical target profile");r.add_declarative(std::move(p));}
-    return r;
+    if(profile.empty())return standard_targets();
+    auto p=parse_profile(profile,l);
+    require(describe_profile(p)==profile,"noncanonical target profile");
+    return standard_targets(p);
 }
 inline PipelineArtifact extract_pipeline(std::string_view certificate,std::string_view target,
                                          std::string_view profile={},Limits l={},const std::vector<PassPlan>* dag=nullptr){
@@ -93,6 +98,14 @@ inline PipelineArtifact synthesize_pipeline(std::string_view source,std::size_t 
 inline PipelineArtifact compile_ir_pipeline(const Program& p,std::string_view target,std::string_view profile={},Limits l={},const std::vector<PassPlan>* dag=nullptr){
     auto registry=pipeline_targets(profile,l);auto c=compile_selected(p,target,registry,l,dag);
     return {Origin::CheckedIR,serialize(p,l),{},std::string(profile),0,std::move(c)};
+}
+inline PipelineArtifact language_pipeline(std::string_view source,std::string_view target,std::string_view profile={},
+                                         Limits l={},const std::vector<PassPlan>* dag=nullptr){
+    auto frontend=lower_language(source,l);
+    auto registry=pipeline_targets(profile,l);
+    auto compilation=compile_selected(frontend.program,target,registry,l,dag);
+    return {Origin::Language,std::string(source),serialize_language_frontend(frontend.frontend,l),
+            std::string(profile),0,std::move(compilation)};
 }
 inline PipelineArtifact verified_compiler_pipeline(std::string_view target,std::string_view profile={},Limits l={},const std::vector<PassPlan>* dag=nullptr){
     auto e=compiler_example(l);
@@ -153,15 +166,25 @@ inline Program origin_program(const PipelineArtifact& a,Limits l={}){
             require(Firestone::proof::serialize_theory(theory,l)==tw,"noncanonical HOL theory");
             auto eq=equation_from_claim(proof,name,l);auto artifact=load_hol_equation(a.source_evidence,theory,eq,l);
             require(artifact.certificate==proof,"HOL source certificate mismatch");return artifact.program;}
+        case Origin::Language:{
+            auto stored=deserialize_language_frontend(a.source_evidence,l);
+            auto expected=lower_language(a.source,stored.producer);
+            require(expected.frontend==stored.files,"language frontend product mismatch");
+            return std::move(expected.program);}
     }
     throw Error("unknown origin");
 }
 // Self-contained replay checks the embedded origin. An independent caller
 // can require exact source, target or canonical profile by using the overload.
+inline void check_pipeline(const PipelineArtifact& a,Limits l={}){
+    auto p=origin_program(a,l);
+    auto r=pipeline_targets(a.profile,l);
+    require(replay_compilation(p,a.compilation,r,l),"ProofGen compilation replay failed");
+}
 inline bool replay_pipeline(const PipelineArtifact& a,Limits l={}){
     try{
-        auto p=origin_program(a,l);auto r=pipeline_targets(a.profile,l);
-        return replay_compilation(p,a.compilation,r,l);
+        check_pipeline(a,l);
+        return true;
     }catch(const std::exception&){return false;}
 }
 inline bool replay_pipeline(const PipelineArtifact& a,Origin origin,std::string_view source,std::string_view target,
@@ -175,11 +198,11 @@ inline std::string serialize_pipeline(const PipelineArtifact& a,Limits l={}){
 }
 inline PipelineArtifact deserialize_pipeline(std::string_view text,Limits l={}){
     wire_detail::Reader r(text,"HPPG1;",l);PipelineArtifact a;
-    a.origin=static_cast<Origin>(r.count(static_cast<std::size_t>(Origin::HolEquation)));
+    a.origin=static_cast<Origin>(r.count(static_cast<std::size_t>(Origin::Language)));
     a.source=r.field();a.source_evidence=r.field();a.height=r.count(l.nodes);a.profile=r.field();
     a.compilation=deserialize_compilation(r.field(),l);r.end();
     require(serialize_pipeline(a,l)==text,"noncanonical ProofGen pipeline");
-    require(replay_pipeline(a,l),"ProofGen pipeline replay failed");return a;
+    check_pipeline(a,l);return a;
 }
 // These SDK paths accept typed caller-owned contexts which cannot safely be
 // inferred from a serialized theorem alone. On replay the original theory /

@@ -11,13 +11,17 @@ int main(){
     check(evaluate_profile(text,profile,{numeric_value(Integer(40))}).number==Integer(41),"target semantics");
     auto tamper=text;auto at=tamper.find("\"succ\"");tamper.replace(at,6,"\"neg\"");
     check(!replay_profile(p,tamper,profile),"tampered custom program accepted");
-    auto registry=standard_targets();check(registry.names().size()==13,"target count");
+    auto registry=standard_targets();check(registry.names().size()==14,"target count");
     registry.add_declarative(profile);
     auto artifact=registry.emit(p,"calc");check(artifact.assurance==Assurance::ParsedModel,"wrong parsed assurance");
     check(registry.replay(p,deserialize_target(serialize_target(artifact))),"target wire replay");
     auto a=artifact;a.files["program.hp"]+=" ";check(!registry.replay(p,a),"edited source accepted");
     a=artifact;a.assurance=Assurance::CheckedMachine;check(!registry.replay(p,a),"false assurance accepted");
     a=artifact;a.files.emplace("../escape","bad");check(!registry.replay(p,a),"unsafe path accepted");
+    a=artifact;a.files.emplace("program.hp/child","bad");
+    bool conflict=false;
+    try{(void)serialize_target(a);}catch(const Error&){conflict=true;}
+    check(conflict,"file/directory path collision accepted");
     registry.add({"external","host-specified",
       [](const Program& x,Limits l){return Files{{"out",serialize(x,l)}};},
       [](const Program& x,const Files& f,Limits l){return f.size()==1&&Henpeck::proofgen::deserialize(f.at("out"),l)==x;},
@@ -30,6 +34,15 @@ int main(){
     for(auto target:{"ocaml","sml","scheme","haskell","python","cpp","c","rust"}){
         auto source=registry.emit(p,target);check(registry.replay(p,source),"standard source target replay failed");
         check(source.assurance==Assurance::CanonicalSource,"text backend falsely advertised theorem");
+    }
+    const auto word=bv64_type();
+    const Program identity{{},{{"word",{{"w",word}},word,variable("w",word)}},"word"};
+    auto bridge=registry.emit(identity,"c-bv64-interop");
+    check(bridge.assurance==Assurance::CanonicalSource&&registry.replay(identity,bridge),"interop C target replay");
+    for(const auto* name:{"proofgen_entry.h","ProofGenBridge.am8","proofgen.xbind","program.c","source.hpcw"}){
+        auto modified=bridge;
+        modified.files.at(name).clear();
+        check(!registry.replay(identity,modified),"interop file tamper passed replay");
     }
     std::cout<<"declarative target, eight source emitters and external target SDK replay passed\n";
 }

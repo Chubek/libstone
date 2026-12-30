@@ -40,6 +40,9 @@ inline void validate_files(const TargetArtifact& a,Limits l={}){
     auto remaining=l.bytes-a.contract.size();
     for(auto& [name,bytes]:a.files){
         require(safe_artifact_name(name),"unsafe target artifact path");
+        for(auto slash=name.find('/');slash!=name.npos;slash=name.find('/',slash+1))
+            require(a.files.find(std::string_view(name).substr(0,slash))==a.files.end(),
+                    "target artifact path uses a file as a directory");
         bounded(name.size()<=remaining,"target bytes limit");remaining-=name.size();
         bounded(bytes.size()<=remaining,"target bytes limit");remaining-=bytes.size();
     }
@@ -54,6 +57,7 @@ struct Target {
 };
 class TargetRegistry {
     std::map<std::string,Target,std::less<>> targets_;
+    friend TargetRegistry standard_targets(const Profile&);
     void insert(Target t){
         require(keyword_valid(t.name)&&!t.contract.empty()&&bool(t.render)&&bool(t.validate),"invalid target registration");
         require(targets_.emplace(t.name,std::move(t)).second,"duplicate target");
@@ -71,11 +75,6 @@ public:
           Assurance::ParsedModel};
         insert(std::move(t));
     }
-    // Used only by the shipped native registry builder. This is a C++ host
-    // trust boundary, never a proof rule or a user-supplied certificate tag.
-    static TargetRegistry builtins(std::vector<Target> targets){
-        TargetRegistry registry;for(auto& t:targets)registry.insert(std::move(t));return registry;
-    }
     const Target& find(std::string_view name)const{
         auto it=targets_.find(name);if(it==targets_.end())throw Error("unknown ProofGen target: "+std::string(name));return it->second;
     }
@@ -83,7 +82,9 @@ public:
         std::vector<std::string> out;for(auto& [name,t]:targets_)out.push_back(name);return out;
     }
     TargetArtifact emit(const Program& p,std::string_view name,Limits l={})const{
-        verify(p,l);auto& t=find(name);TargetArtifact a{t.name,t.contract,t.assurance,t.render(p,l)};
+        verify(p,l);auto& t=find(name);
+        bounded(t.contract.size()<=l.bytes,"target contract byte limit");
+        TargetArtifact a{t.name,t.contract,t.assurance,t.render(p,l)};
         validate_files(a,l);require(t.validate(p,a.files,l),"target validation failed");return a;
     }
     bool replay(const Program& p,const TargetArtifact& a,Limits l={})const{

@@ -28,7 +28,20 @@ with tempfile.TemporaryDirectory(prefix="proofgen-cli-") as temp:
     original=artifact.read_bytes();artifact.write_bytes(original+b"\n")
     run("replay",bundle,ok=False)
     artifact.write_bytes(original)
+    extraneous=ex/"target/empty"
+    extraneous.mkdir()
+    run("replay",bundle,ok=False)
+    extraneous.rmdir()
+    target=ex/"target"
+    parked=target.rename(ex/"parked")
+    target.symlink_to(ex/"dangling",target_is_directory=True)
+    run("replay",bundle,ok=False)
+    target.unlink()
+    parked.rename(target)
     run("replay",bundle,"--target","rust",ok=False)
+    run("replay",bundle,"--dag",fixtures/"passes.txt",ok=False)
+    run("replay",bundle,"--target","rust","--target","python",ok=False)
+    run("run",bundle,"41","--artifacts",target,ok=False)
     run("extract",proof,"--target","python","--out",ex,ok=False)
     assert artifact.read_bytes()==original
     hol=root/"hol"
@@ -60,4 +73,36 @@ with tempfile.TemporaryDirectory(prefix="proofgen-cli-") as temp:
     parsed=root/"parsed.hpir"
     run("parse-target",fixtures/"custom.profile",custom/"target/program.hp","--out",parsed)
     assert parsed.read_bytes()==(custom/"optimized.hpir").read_bytes()
-print("ProofGen CLI: actual extraction, synthesis, HOL equation, checked compiler, MLVM, native and custom target; external byte tamper rejection passed")
+    dangling=root/"dangling.hpir"
+    absent=root/"absent.hpir"
+    dangling.symlink_to(absent)
+    run("parse-target",fixtures/"custom.profile",custom/"target/program.hp","--out",dangling,ok=False)
+    assert not absent.exists()
+    prefix=root/"prefix.profile"
+    prefix.write_text(run("profile-default").replace("delimiters ()","delimiters {}"))
+    default_name=root/"default-profile-name"
+    run("extract",proof,"--target","prefix","--profile",prefix,"--out",default_name)
+    assert (default_name/"target/program.hp").read_text().startswith("{program")
+    calc=root/"calculator"
+    language=fixtures/"calculator.hen"
+    run("language",language,"--target","python","--out",calc)
+    tree="Combine(Literal(-3),-10,Literal(12))"
+    assert run("run",calc/"proofgen.hppg",tree).strip()=="42"
+    constructor=lambda n,fields: ("Expression",n,fields)
+    args=constructor("Combine",(constructor("Literal",(-3,)),-10,constructor("Literal",(12,))))
+    assert runpy.run_path(str(calc/"target/program.py"))["hp_entry"](args)==42
+    front=calc/"frontend"
+    run("replay",calc/"proofgen.hppg","--source",language,"--frontend",front)
+    rerun=root/"calculator-copy"
+    run("language",language,"--target","python","--out",rerun)
+    files=lambda out: {p.relative_to(out):p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    assert files(calc)==files(rerun)
+    grammar=front/"grammar.nt"
+    grammar.write_bytes(grammar.read_bytes()+b"\n")
+    run("replay",calc/"proofgen.hppg",ok=False)
+    interop=root/"interop"
+    run("compile",fixtures/"twice.hpir","--target","c-bv64-interop","--out",interop)
+    run("replay",interop/"proofgen.hppg")
+    assert (interop/"target/proofgen.xbind").is_file()
+    assert (interop/"target/ProofGenBridge.am8").is_file()
+print("ProofGen CLI: pipeline origins, target replay, interop products, deterministic publication and tamper rejection passed")

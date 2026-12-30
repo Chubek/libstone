@@ -4,27 +4,27 @@
 #include "Targets/Imperative.hpp"
 #include "Targets/MLVM.hpp"
 #include "Targets/CheckedWord.hpp"
+#include "Interop.hpp"
 namespace Henpeck::proofgen {
-inline Target source_target(std::string name,std::string filename,std::string contract,Render render){
+inline Target source_target(std::string name,std::string contract,Render render){
     auto validator=[render](const Program& p,const Files& files,Limits l){
         try{return render(p,l)==files;}catch(const std::exception&){return false;}
     };
-    (void)filename;
     return {std::move(name),std::move(contract),std::move(render),std::move(validator),Assurance::CanonicalSource};
 }
-inline TargetRegistry standard_targets(){
+inline TargetRegistry standard_targets(const Profile& presentation){
     std::vector<Target> targets;
     for(auto spec:std::vector<std::pair<std::string,std::string>>{{"ocaml","program.ml"},{"sml","program.sml"},{"scheme","program.scm"},{"haskell","Program.hs"}}){
         auto name=spec.first,file=spec.second;
         std::string contract="Exact computational profile for source-typed inputs; canonical source replay, not mechanized validation of the target compiler/runtime. ";
         contract+=name=="ocaml"?"OCaml Zarith arbitrary integers; ":"Exact target integers; ";
         contract+="Nat is nonnegative, erased FHI indices restrict the source domain; exported proofgen_entry.";
-        targets.push_back(source_target(name,file,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_functional(p,name,l)}};}));
+        targets.push_back(source_target(name,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_functional(p,name,l)}};}));
     }
     for(auto spec:std::vector<std::pair<std::string,std::string>>{{"python","program.py"},{"c","program.c"},{"cpp","program.cpp"},{"rust","program.rs"}}){
         auto name=spec.first,file=spec.second;
         auto contract=imperative_contract(name)+std::string("; source-typed inputs and source proof assumptions only; canonical emitted-byte replay does not prove the downstream compiler/runtime. Export hp_entry.");
-        targets.push_back(source_target(name,file,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_imperative(p,name,l)}};}));
+        targets.push_back(source_target(name,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_imperative(p,name,l)}};}));
     }
     targets.push_back({"mlvm","Verified IR BV64 scalar profile emitted as MLVM ILKERN JSON; optional linked ILKERN structural verification. Canonical source replay, not a proof of arbitrary MLVM execution.",
       [](const Program& p,Limits l){return Files{{"program.mlvm.json",emit_mlvm(p,l)}};},
@@ -41,6 +41,15 @@ inline TargetRegistry standard_targets(){
           [cpp,file](const Program& x,const Files& f,Limits l){auto c=f.find(file),e=f.find("source.hpcw");return f.size()==2&&c!=f.end()&&e!=f.end()&&checked_word::replay(x,{c->second,e->second},cpp,l);},
           Assurance::CheckedSource});
     }
-    auto r=TargetRegistry::builtins(std::move(targets));r.add_declarative(Profile{});return r;
+    targets.push_back({"c-bv64-interop",
+        "Checked BV64 C11 program plus canonical C header, Amalgam8 API wrapper source and Tourchstone XBind Rust binding spec. "
+        "The HOL equality applies to program.c; wrapper, binding generation, ABI linkage and downstream execution are not proved.",
+        interop_detail::emit,interop_detail::replay,Assurance::CanonicalSource});
+    TargetRegistry registry;
+    for(auto& t:targets)registry.insert(std::move(t));
+    registry.add_declarative(presentation);
+    if(presentation.name!="prefix")registry.add_declarative(Profile{});
+    return registry;
 }
+inline TargetRegistry standard_targets(){return standard_targets(Profile{});}
 }

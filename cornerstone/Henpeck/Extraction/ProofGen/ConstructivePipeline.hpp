@@ -8,6 +8,10 @@ inline ConstructivePipeline constructive_pipeline(std::string_view proof,std::st
 inline bool replay_constructive_pipeline(std::string_view expected,const ConstructivePipeline& a,const TargetRegistry& r,Limits l={}){
     return replay_constructive(expected,a.source,l)&&replay_compilation(a.source.program,a.compilation,r,l);
 }
+inline bool replay_constructive_pipeline(std::string_view expected,std::string_view target,const ConstructivePipeline& a,
+                                         const TargetRegistry& r,Limits l={}){
+    return a.compilation.target.target==target&&replay_constructive_pipeline(expected,a,r,l);
+}
 inline std::string serialize_constructive_pipeline(const ConstructivePipeline& a,Limits l={}){
     wire_detail::Writer w("HPCP1;",l);w.field(serialize_constructive(a.source,l));w.field(serialize_compilation(a.compilation,l));return w.take();
 }

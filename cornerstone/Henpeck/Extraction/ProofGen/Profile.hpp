@@ -1,5 +1,6 @@
 #pragma once
 #include "IR.hpp"
+#include <locale>
 #include <sstream>
 namespace Henpeck::proofgen {
 // A small declarative target-language family. Its syntax is generated from
@@ -43,11 +44,13 @@ inline void verify_profile(const Profile& p){
 inline Profile parse_profile(std::string_view source,Limits l={}){
     bounded(source.size()<=l.bytes&&source.size()<=65536,"profile size limit");
     Profile p;std::istringstream input{std::string(source)};std::string line;
+    input.imbue(std::locale::classic());
     std::set<std::string> directives;std::size_t count=0;
     while(std::getline(input,line)){
         bounded(++count<=128,"profile line limit");
         if(auto pos=line.find('#');pos!=line.npos)line.resize(pos);
-        std::istringstream words(line);std::string op,a,b,extra;
+        std::istringstream words(line);words.imbue(std::locale::classic());
+        std::string op,a,b,extra;
         if(!(words>>op))continue;
         if(op=="name"){require(bool(words>>a)&&!(words>>extra)&&directives.insert("name").second,"bad profile name declaration");p.name=a;}
         else if(op=="delimiters"){require(bool(words>>a)&&a.size()==2&&!(words>>extra)&&directives.insert("delimiters").second,"bad delimiters");p.open=a[0];p.close=a[1];}
@@ -105,7 +108,9 @@ class Parser {
     void expect(char c){require(next(c),"profile syntax: unexpected delimiter");++cursor_;}
     std::string token(){ws();auto start=cursor_;while(cursor_<text_.size()){
         char c=text_[cursor_];if(c==p_.open||c==p_.close||c==' '||c=='\n'||c=='\r'||c=='\t'||c=='"')break;++cursor_;}
-        require(cursor_>start,"profile syntax: expected keyword");auto s=std::string(text_.substr(start,cursor_-start));auto it=reverse_.find(s);require(it!=reverse_.end(),"profile syntax: unknown keyword");return it->second;
+        require(cursor_>start&&cursor_-start<=64,"profile syntax: expected keyword");
+        auto it=reverse_.find(text_.substr(start,cursor_-start));
+        require(it!=reverse_.end(),"profile syntax: unknown keyword");return it->second;
     }
     std::string open(std::size_t depth){budget_.tick();budget_.depth(depth);bounded(++nodes_<=budget_.limits().nodes&&depth<=512,"profile syntax limit");expect(p_.open);return token();}
     void open(std::string_view key,std::size_t depth){require(open(depth)==key,"profile syntax: unexpected form");}
