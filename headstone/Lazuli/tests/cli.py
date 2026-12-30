@@ -15,6 +15,7 @@ def run(*args, stdin="", ok=True):
     return result
 
 assert "lazuli" in run("--version").stdout
+assert {"matrix","json","erb","tempfile","logger","strscan"}.issubset(set(run("--features").stdout.splitlines()))
 assert run("-e", "puts 6 * 7").stdout == "42\n"
 assert run("-e", "x = 40", "-e", "puts x + 2").stdout == "42\n"
 assert run("-c", "-e", "if true\n  puts 42\nend").stdout == "Syntax OK\n"

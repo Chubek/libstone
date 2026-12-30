@@ -60,7 +60,7 @@ Important limitations:
   hosts fail explicitly. A capability is a host policy switch, not an OS
   sandbox. Pathname lexical operations do not require host filesystem access.
 - Entire absent libraries, including network clients/servers, OpenSSL, YAML/Psych,
-  Zlib, DRb, Ripper, RubyGems, ERB, native extension loading, thread/monitor,
+  Zlib, DRb, Ripper, RubyGems, native extension loading, thread/monitor,
   and other unlisted APIs remain unsupported. Unknown required features fail
   rather than silently pretending to be loaded.
 

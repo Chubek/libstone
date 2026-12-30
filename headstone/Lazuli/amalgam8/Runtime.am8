@@ -1,0 +1,5 @@
+(library LazuliRuntime
+  (native lazuli-runtime)
+  (lazuli-runtime
+    (installers install_core install_numeric install_stdlib install_services
+                install_extra_stdlib install_host_io)))

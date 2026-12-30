@@ -8,18 +8,22 @@ Amalgam8 compiler SDK, not a string-concatenation approximation:
    validates and lowers these declarations into a C++ header. The lexer and
    Pratt parser consume this generated data; it is a checked-in reproducible
    artifact for consumers who never run a generator.
-2. `LazuliCLI.am8` invokes Amalgam8's installed REPLGen native form and
+2. `Runtime.am8` declares the actual runtime installer pipeline, lowered by a
+   second native form into a type-checked composition of core, numeric, stdlib,
+   service, extra and host IO registries. `make_registry()` executes this
+   generated pipeline; installers remain independently testable.
+3. `LazuliCLI.am8` invokes Amalgam8's installed REPLGen native form and
    emits the real C++ program entrypoint. The adapter exposes parser spans,
    structural editor data, persistent interpreter state, completion and
    cooperative cancellation. The Ruby shell uses `@:` as its directive
    prefix, so `@ivar` and `@@cvar` remain Ruby syntax. For example,
    `@:help`, `@:inspect`, `@:debug locals` and `@:quit`.
-3. `make dist` runs Amalgam8's include-graph amalgamator, including the actual
+4. `make dist` runs Amalgam8's include-graph amalgamator, including the actual
    Firestone BigInt dependency, to produce `build/dist/Lazuli.hpp`. The output
    is a VM-only distribution: no Amalgam8, REPLGen, Shiba30, MLVM or MRI
    runtime linkage is required. The optional CLI/runtime adapter and native
    backend are intentionally separate headers.
-4. `make check-generated` regenerates metadata and exports AMIR in the build
+5. `make check-generated` regenerates metadata/runtime composition and exports AMIR in the build
    directory, verifies exact source identity, rejects invalid metadata and
    tests the generated REPLGen options.
 
@@ -33,6 +37,7 @@ make check
 make regen                   # update checked-in generated.hpp after spec edit
 make inventory               # enumerate vendored Ruby spec files, not execution
 
+build/lazuli --features
 build/lazuli -e 'puts 6 * 7'
 build/lazuli -c example.rb
 build/lazuli --ast -e 'x = 6 * 7'

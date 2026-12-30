@@ -86,6 +86,7 @@ inline constexpr std::string_view usage=
     "  --allow-random        opt into host randomness\n"
     "  --allow-environment   opt into environment access\n"
     "  --repl [--plain]      interactive REPLGen shell\n"
+    "  --features            list registered requireable library features\n"
     "  --version, -v         display version and compatibility target\n";
 }
 using ReplMain=int (*)(int,char**);
@@ -123,6 +124,7 @@ inline int cli_main(int argc,char** argv,ReplMain repl) {
             if(!stop&&arg=="--"){stop=true;continue;}
             if(!stop&&file.empty()&&arg!="-"&&arg.starts_with('-')) {
                 if(arg=="--help"||arg=="-h"){std::cout<<cli_detail::usage;return 0;}
+                if(arg=="--features"){for(auto& feature:make_registry().feature_names())std::cout<<feature<<'\n';return 0;}
                 if(arg=="--version"||arg=="-v"){
                     std::cout<<"lazuli "<<generated::version<<" (Ruby "<<generated::ruby_target<<" compatibility target)\n";return 0;
                 }
@@ -192,6 +194,11 @@ inline int cli_main(int argc,char** argv,ReplMain repl) {
             for(std::size_t p=0;p<std::min(source.size(),e.span.begin);++p)
                 if(source[p]=='\n'){++line;column=1;}else ++column;
             std::cerr<<(file.empty()?"-e":file)<<':'<<line<<':'<<column<<": SyntaxError: "<<e.what()<<'\n';return 1;
+        }catch(const BytecodeError& e){
+            std::size_t line=1,column=1;
+            for(std::size_t p=0;p<std::min(source.size(),e.span.begin);++p)
+                if(source[p]=='\n'){++line;column=1;}else ++column;
+            std::cerr<<(file.empty()?"-e":file)<<':'<<line<<':'<<column<<": CompileError: "<<e.what()<<'\n';return 1;
         }
     }catch(const Error& e){std::cerr<<e.ruby_class<<": "<<e.what()<<'\n';return 1;}
     catch(const std::invalid_argument& e){std::cerr<<"lazuli: "<<e.what()<<'\n'<<cli_detail::usage;return 2;}

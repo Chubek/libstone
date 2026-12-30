@@ -40,11 +40,15 @@ $(AM8): tools/amalgam8_lazuli.cpp amalgam8/Plugin.hpp $(COMPILER_HEADERS)
 # regeneration is explicit; normal builds never silently mutate source files.
 regen: $(AM8)
 	$(AM8) api amalgam8/Metadata.am8 include/lazuli/generated.hpp
+	$(AM8) api amalgam8/Runtime.am8 include/lazuli/generated_runtime.hpp
 
 check-generated: $(AM8)
 	mkdir -p $(BUILD)/generated
 	$(AM8) api amalgam8/Metadata.am8 $(BUILD)/generated/metadata-check.hpp
 	cmp include/lazuli/generated.hpp $(BUILD)/generated/metadata-check.hpp
+	$(AM8) api amalgam8/Runtime.am8 $(BUILD)/generated/runtime-check.hpp
+	cmp include/lazuli/generated_runtime.hpp $(BUILD)/generated/runtime-check.hpp
+	$(AM8) amir amalgam8/Runtime.am8 $(BUILD)/generated/Runtime.amir.json
 	$(AM8) amir amalgam8/Metadata.am8 $(BUILD)/generated/Metadata.amir.json
 	$(PYTHON) tests/generator.py $(AM8)
 

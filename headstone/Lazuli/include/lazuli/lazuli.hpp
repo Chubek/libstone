@@ -3,6 +3,7 @@
 // The VM-only consumer surface. All definitions are inline/header-only.
 // REPLGen and the optional MLVM provider are separate consumer headers.
 #include "generated.hpp"
+#include "generated_runtime.hpp"
 #include "ast.hpp"
 #include "frontend.hpp"
 #include "value.hpp"
@@ -17,14 +18,17 @@
 #include "vm.hpp"
 #include <new>
 namespace lazuli {
+struct RuntimeInstallers {
+    static void install_core(Registry& r){lazuli::install_core(r);}
+    static void install_numeric(Registry& r){lazuli::install_numeric(r);}
+    static void install_stdlib(Registry& r){lazuli::install_stdlib(r);}
+    static void install_services(Registry& r){lazuli::install_services(r);}
+    static void install_extra_stdlib(Registry& r){lazuli::install_extra_stdlib(r);}
+    static void install_host_io(Registry& r){lazuli::install_host_io(r);}
+};
 inline Registry make_registry() {
     Registry registry;
-    install_core(registry);
-    install_stdlib(registry);
-    install_services(registry);
-    install_extra_stdlib(registry);
-    install_numeric(registry);
-    install_host_io(registry);
+    generated::install_runtime(registry,RuntimeInstallers{});
     return registry;
 }
 inline std::unique_ptr<Interpreter> make_interpreter(Options options={}) {

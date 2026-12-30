@@ -9,6 +9,7 @@ tool = str(pathlib.Path(sys.argv[1]).resolve())
 base = pathlib.Path(__file__).resolve().parents[1]
 metadata = (base / "amalgam8/Metadata.am8").read_text()
 cli = (base / "amalgam8/LazuliCLI.am8").read_text()
+runtime = (base / "amalgam8/Runtime.am8").read_text()
 
 def run(source, mode="api", success=True):
     with tempfile.TemporaryDirectory() as d:
@@ -22,6 +23,11 @@ def run(source, mode="api", success=True):
             return out.read_bytes()
         assert not out.exists(), "failed native validation published output"
 
+assert run(runtime) == (base / "include/lazuli/generated_runtime.hpp").read_bytes()
+assert b"hooks.install_host_io" in run(runtime)
+run(runtime.replace("install_numeric","install_core"),success=False)
+run(runtime.replace("install_numeric","install_unknown"),success=False)
+run(runtime.replace("install_core install_numeric","install_numeric install_core"),success=False)
 assert run(metadata) == (base / "include/lazuli/generated.hpp").read_bytes()
 assert b'"defined?"' in run(metadata)
 assert b"right_associative" in run(metadata)

@@ -14,3 +14,8 @@ add_subdirectory(CCAMR)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Lapis/CMakeLists.txt")
   add_subdirectory(Lapis)
 endif()
+
+option(HEADSTONE_BUILD_LAZULI "Build Lazuli Ruby SDK" OFF)
+if(HEADSTONE_BUILD_LAZULI)
+  add_subdirectory(Lazuli)
+endif()
