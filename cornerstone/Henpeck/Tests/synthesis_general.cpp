@@ -42,6 +42,17 @@ int main(int argc,char** argv){
     auto no=g::solve(shallow,joint.problem);
     CHECK(no.evidence.infeasible);
     CHECK(g::replay_serialized(shallow,joint.problem,{},g::serialize_evidence(no.evidence)).status==p::Status::Checked);
+    auto empty=joint.domain;
+    empty.targets.back().categories.front().rules.clear();
+    g::Plan empty_plan(p::Theory{},empty,2);
+    auto empty_result=g::solve(empty_plan,joint.problem);
+    CHECK(empty_result.evidence.infeasible&&empty_result.evidence.refutations.empty());
+    CHECK(g::replay(empty_plan,joint.problem,g::Cost{},empty_result.evidence).status==p::Status::Checked);
+    CHECK(g::replay(plan,joint.problem,g::Cost{},empty_result.evidence).status==p::Status::Error);
+    auto bad_query=joint.problem;
+    bad_query.calls.back().target=empty.targets.size();
+    CHECK(g::solve(empty_plan,bad_query).diagnostic.status==p::Status::Error);
+    CHECK(g::replay(empty_plan,bad_query,g::Cost{},empty_result.evidence).status==p::Status::Error);
     // Invalid inverse-semantics hints and fake models cannot admit a term.
     g::Strategy strategy;
     strategy.witnesses.push_back([](const auto&,const auto&,const auto&){return std::vector<g::Candidate>{{p::Term::truth(true),p::Term::truth(true)}};});

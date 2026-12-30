@@ -129,37 +129,47 @@ public:
     const Domain& domain()const{return domain_;}
     const std::vector<Frontier>& frontiers()const{return frontiers_;}
     std::size_t height()const{return height_;}
-    p::Judgment goal(const Problem& q,const Candidate& candidate,p::Budget& b)const{
-        p::require(candidate.size()==frontiers_.size(),"candidate target count mismatch");
-        for(std::size_t i=0;i<candidate.size();++i){
-            b.tick();p::require(frontiers_[i].count(candidate[i])!=0,"candidate outside bounded grammar");
-        }
+    void validate_problem(const Problem& q,p::Budget& b)const{
         p::bounded(q.inputs.size()<=64&&q.calls.size()<=256,"problem size limit");
         std::set<p::Term> scope;std::set<std::string> names;
         for(const auto& v:q.inputs)add_variable(theory_,v,scope,names,b);
         theory_.validate(q.specification,b);
         for(const auto& a:q.specification.assumptions)free_in(a,scope,b);
-        p::Substitution instances;
-        std::vector<bool> used(candidate.size(),false);
+        std::vector<bool> used(domain_.targets.size(),false);
         for(const auto& call:q.calls){
-            b.tick();p::require(call.target<candidate.size(),"unknown call target");
-            const auto& body=candidate[call.target];
-            const auto& formals=domain_.targets[call.target].formals;
-            p::require(call.result.type()==body.type()&&call.arguments.size()==formals.size(),"call signature mismatch");
-            p::Substitution args;
-            for(std::size_t j=0;j<formals.size();++j){
+            b.tick();p::require(call.target<domain_.targets.size(),"unknown call target");
+            const auto& target=domain_.targets[call.target];
+            const auto start=std::find_if(target.categories.begin(),target.categories.end(),[&](const auto& category){
+                b.tick();return category.name==target.start;
+            });
+            p::require(start!=target.categories.end()&&call.result.type()==start->type&&
+                       call.arguments.size()==target.formals.size(),"call signature mismatch");
+            for(std::size_t j=0;j<target.formals.size();++j){
                 const auto& arg=call.arguments[j];
                 theory_.validate(arg,b);free_in(arg,scope,b);
-                p::require(arg.type()==formals[j].type(),"call argument type mismatch");
-                args.emplace(formals[j],p::substitute(arg,instances,b));
+                p::require(arg.type()==target.formals[j].type(),"call argument type mismatch");
             }
-            auto instance=p::substitute(body,args,b);b.depth(instance.depth());
             add_variable(theory_,call.result,scope,names,b);
-            instances.emplace(call.result,std::move(instance));
             used[call.target]=true;
         }
         p::require(std::all_of(used.begin(),used.end(),[](bool x){return x;}),"missing target application");
         free_in(q.specification.conclusion,scope,b);
+    }
+    p::Judgment goal(const Problem& q,const Candidate& candidate,p::Budget& b)const{
+        p::require(candidate.size()==frontiers_.size(),"candidate target count mismatch");
+        for(std::size_t i=0;i<candidate.size();++i){
+            b.tick();p::require(frontiers_[i].count(candidate[i])!=0,"candidate outside bounded grammar");
+        }
+        validate_problem(q,b);
+        p::Substitution instances;
+        for(const auto& call:q.calls){
+            const auto& formals=domain_.targets[call.target].formals;
+            p::Substitution args;
+            for(std::size_t j=0;j<formals.size();++j)
+                args.emplace(formals[j],p::substitute(call.arguments[j],instances,b));
+            auto instance=p::substitute(candidate[call.target],args,b);b.depth(instance.depth());
+            instances.emplace(call.result,std::move(instance));
+        }
         auto conclusion=p::substitute(q.specification.conclusion,instances,b);
         b.depth(conclusion.depth());
         p::bounded(conclusion.key().size()<=b.limits().bytes,"instantiated goal size limit");
@@ -236,9 +246,8 @@ inline p::Diagnostic replay(const Plan& plan,const Problem& q,const CostModel& c
                             const p::Policy& policy={},p::Limits limits={}){
     try{
         p::Budget b(limits);
-        p::require(std::all_of(plan.frontiers().begin(),plan.frontiers().end(),[](const auto& f){return !f.empty();}),
-                   "empty target frontier; no joint evidence");
         p::require(bool(e.candidate)==bool(e.proof)&&!(e.infeasible&&e.candidate)&&!(e.optimal&&!e.candidate),"invalid evidence flags");
+        if(e.infeasible)plan.validate_problem(q,b);
         auto status=p::Status::Checked;
         if(e.candidate){
             p::require(e.proof->claim==plan.goal(q,*e.candidate,b),"wrong candidate claim");
@@ -293,8 +302,18 @@ inline Outcome solve(const Plan& plan,const Problem& q,const CostModel& cost={},
             }
             complete=complete&&product==all.size();
         }else tuples(plan,b,admit);
-        // Empty frontier is inconclusive (no valid query can be reconstructed).
-        if(all.empty())return out;
+        if(all.empty()){
+            // A missing prepared candidate proves nothing. An empty
+            // grammar frontier, recomputed by Plan, makes the product empty.
+            if(std::any_of(plan.frontiers().begin(),plan.frontiers().end(),[](const auto& f){return f.empty();})){
+                Evidence exhaustion;
+                exhaustion.infeasible=true;
+                auto local=limits;local.steps-=b.used();
+                out.diagnostic=replay(plan,q,cost,exhaustion,policy,local);
+                if(out.diagnostic.status==p::Status::Checked)out.evidence=std::move(exhaustion);
+            }else plan.validate_problem(q,b);
+            return out;
+        }
         std::set<Candidate> hinted;
         for(const auto& witness:strategy.witnesses){
             b.tick();auto local=limits;local.steps-=b.used();
