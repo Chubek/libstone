@@ -1,0 +1,47 @@
+# DomHTTP Configuration
+# Default configuration file for DomHTTP server
+
+[server]
+address = "0.0.0.0"
+port = 8080
+threads = 4
+max_request_size = 67108864   # 64 MB
+connection_timeout = 30       # seconds
+
+[tls]
+enabled = false
+# cert = "/path/to/cert.pem"
+# key = "/path/to/key.pem"
+
+[programs]
+runtime = "lua"
+directory = "./programs"
+
+websites_directory = "./websites"
+
+[logging]
+level = "info"
+# file = "/var/log/domhttp.log"
+
+[static_files]
+enabled = true
+root = "./public"
+index = "index.html"
+enable_compression = true
+cache_control = "public, max-age=3600"
+template_directory = "./templates"
+
+[[websites]]
+name = "default"
+host = "localhost"
+
+[websites.static_files]
+enabled = true
+root = "./public"
+index = "index.html"
+enable_compression = true
+cache_control = "public, max-age=3600"
+template_directory = "./templates"
+
+[websites.error_pages]
+404 = "errors/404.html"

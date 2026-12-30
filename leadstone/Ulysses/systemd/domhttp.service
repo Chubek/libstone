@@ -1,0 +1,14 @@
+[Unit]
+Description=DomHTTP server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/domhttp --config /etc/domhttp/domhttp.toml
+ExecReload=/usr/bin/domhttpctl --config /etc/domhttp/domhttp.toml --service domhttp.service daemon reload
+ExecStop=/usr/bin/domhttpctl --config /etc/domhttp/domhttp.toml --service domhttp.service daemon kill
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
