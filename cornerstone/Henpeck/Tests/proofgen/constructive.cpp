@@ -1,0 +1,197 @@
+#include "Extraction/ProofGen/Constructive.hpp"
+#include <iostream>
+
+namespace pg=Henpeck::proofgen;
+namespace dt=Firestone::proof::dtt;
+namespace ind=Henpeck::inductive;
+
+namespace {
+using S=dt::Expr;
+using K=dt::Kind;
+std::size_t checks=0;
+void check(bool yes,const char* why){++checks;if(!yes)throw std::runtime_error(why);}
+template<class F> void rejects(F run,const char* why){
+    bool failed=false;try{run();}catch(const std::exception&){failed=true;}
+    check(failed,why);
+}
+S rec(S motive,S base,S step,S n){return S::make(K::NatRec,{motive,base,step,n});}
+S pair(S ty,S x,S y){return S::make(K::Pair,{ty,x,y});}
+S project(K k,S x){return S::make(k,{x});}
+std::string checked(const S& t,const S& a){
+    auto r=dt::Checker().check(t,a);
+    check(bool(r),"source dependent checker rejected test");
+    return dt::serialize(t,a);
+}
+std::string checked(const ind::Signature& sig,const S& t,const S& a){
+    auto r=ind::Checker(sig).check(t,a);
+    check(bool(r),"source inductive checker rejected test");
+    return ind::serialize(*r.checked);
+}
+S numeral(unsigned i){auto t=dt::zero();while(i--)t=dt::succ(t);return t;}
+unsigned source_nat(const S& t){unsigned i=0;auto x=t;while(x.kind()==K::Succ){auto next=x.args()[0];x=next;++i;}check(x.kind()==K::Zero,"source normal form is not Nat");return i;}
+pg::Value val(unsigned i){return pg::numeric_value(pg::Integer(static_cast<int>(i)));}
+void replay(const pg::ConstructiveArtifact& a){
+    pg::verify(a.program);check(pg::deserialize(pg::serialize(a.program))==a.program,"IR wire reconstruction mismatch");check(pg::replay_constructive(a),"artifact replay failed");
+    check(pg::replay_constructive(a.certificate,a),"pinned replay failed");
+    auto wire=pg::serialize_constructive(a);auto decoded=pg::deserialize_constructive(wire);
+    check(decoded.certificate==a.certificate&&decoded.program==a.program&&decoded.erasure==a.erasure,"constructive artifact wire reconstruction mismatch");
+    check(pg::serialize_constructive(decoded)==wire,"constructive artifact noncanonical encoding");
+    rejects([&]{(void)pg::deserialize_constructive(wire+"x");},"trailing artifact data accepted");
+    auto bad=a;bad.program.functions[0].body.text+="tamper";
+    check(!pg::replay_constructive(bad),"changed program replay accepted");
+    bad=a;bad.certificate+="x";
+    check(!pg::replay_constructive(bad),"changed proof replay accepted");
+    bad=a;bad.erasure.push_back({"forged","evidence"});
+    check(!pg::replay_constructive(bad),"changed erasure trace replay accepted");
+    rejects([&]{(void)pg::serialize_constructive(bad);},"tampered trace serialized as checked artifact");
+    // Make a syntactically valid but forged wire container. Public decoding
+    // must independently replay rather than accept that well-formed encoding.
+    auto forged=pg::constructive_wire_detail::encode(bad,{});
+    rejects([&]{(void)pg::deserialize_constructive(forged);},"forged artifact wire accepted");
+    check(!pg::replay_constructive("FSD1;",a),"wrong pinned proof accepted");
+}
+}
+
+int main(){
+    const auto n=dt::nat(),z=dt::zero(),one=dt::succ(z);
+    try{
+        // A constructive witness and its proof, with a genuine dependent
+        // witness type. The proof component disappears; the witness survives.
+        const auto witness=dt::sigma(n,dt::id(n,dt::var(0),dt::var(1)));
+        auto proof=checked(dt::lam(n,pair(witness,dt::var(0),dt::refl(n,dt::var(0)))),dt::pi(n,witness));
+        auto a=pg::extract_constructive(proof);replay(a);
+        check(pg::entry(a.program).params.size()==1,"witness parameter missing");
+        check(pg::entry(a.program).result==pg::nat_type(),"Sigma evidence did not collapse");
+        check(pg::entry(a.program).body.op==pg::Op::Var&&!a.erasure.empty(),"witness lost");
+        check(pg::evaluate(a.program,{val(42)}).number==pg::Integer(42),"witness execution changed");
+
+        // A proof-only domain disappears rather than imposing a runtime
+        // obligation, because it is never used to transport a value.
+        const auto eq=dt::id(n,z,z);
+        a=pg::extract_constructive(checked(dt::lam(eq,one),dt::pi(eq,n)));replay(a);
+        check(pg::entry(a.program).params.empty(),"equality parameter retained");
+        check(pg::entry(a.program).body.op==pg::Op::Prim,"relevant result lost");
+        a=pg::extract_constructive(checked(dt::refl(n,z),eq));replay(a);
+        check(pg::entry(a.program).body.op==pg::Op::Unit,"equality proof not erased");
+        a=pg::extract_constructive(checked(dt::lam(dt::universe(0),one),dt::pi(dt::universe(0),n)));replay(a);
+        check(pg::entry(a.program).params.empty(),"type binder retained");
+
+        // Both components are data: retain a real pair and projection.
+        const auto pty=dt::sigma(n,n);
+        a=pg::extract_constructive(checked(dt::lam(pty,project(K::Second,dt::var(0))),dt::pi(pty,n)));replay(a);
+        check(pg::entry(a.program).params[0].type==pg::pair_type(pg::nat_type(),pg::nat_type()),"data pair erased");
+        check(pg::entry(a.program).body.op==pg::Op::Second,"data projection erased");
+        check(pg::evaluate(a.program,{pg::pair_value(val(3),val(7))}).number==pg::Integer(7),"pair projection execution mismatch");
+        const auto leftproof=dt::sigma(eq,n);
+        a=pg::extract_constructive(checked(dt::lam(leftproof,project(K::Second,dt::var(0))),dt::pi(leftproof,n)));replay(a);
+        check(pg::entry(a.program).params[0].type==pg::nat_type(),"left-evidence Sigma not collapsed");
+        check(pg::entry(a.program).body.op==pg::Op::Var,"collapsed projection should just return its argument");
+
+        // Higher-order functions preserve their curried argument shape.
+        const auto fn=dt::pi(n,n);
+        a=pg::extract_constructive(checked(dt::lam(fn,dt::lam(n,dt::app(dt::var(1),dt::var(0)))),
+                                            dt::pi(fn,fn)));replay(a);
+        check(pg::entry(a.program).params.size()==2,"higher-order entry flattening");
+        check(pg::entry(a.program).params[0].type==pg::function_type({pg::nat_type()},pg::nat_type()),"function argument type");
+        check(pg::entry(a.program).body.op==pg::Op::Apply,"application lost");
+
+        // NatRec is emitted as bounded-by-data structural recursion, not
+        // compile-time evaluation. Its step uses a binary runtime telescope.
+        const auto motive=dt::lam(n,n),step=dt::lam(n,dt::lam(n,dt::succ(dt::var(0))));
+        a=pg::extract_constructive(checked(dt::lam(n,rec(motive,z,step,dt::var(0))),fn));replay(a);
+        check(pg::entry(a.program).body.op==pg::Op::NatRec,"NatRec did not lower");
+        check(pg::entry(a.program).body.kids[2].names.size()==2,"NatRec step telescope wrong");
+        for(unsigned i=0;i<16;++i){
+            pg::Budget source;
+            auto expected=source_nat(dt::normalize(rec(motive,z,step,numeral(i)),source));
+            check(pg::evaluate(a.program,{val(i)}).number==pg::Integer(static_cast<int>(expected)),"NatRec execution differs from source normalization");
+        }
+        // A motive whose Nat index selects between Nat and Pair cannot
+        // supply a uniform runtime representation to an open recursor.
+        const auto typ=dt::universe(0), pairnat=dt::sigma(n,n);
+        const auto tm=dt::lam(n,typ), ts=dt::lam(n,dt::lam(typ,pairnat));
+        const auto changing=dt::lam(n,rec(tm,n,ts,dt::var(0)));
+        const auto changing_step=dt::lam(n,dt::lam(dt::app(changing,dt::var(0)),pair(pairnat,z,z)));
+        const auto nonuniform=checked(rec(changing,z,changing_step,z),n);
+        rejects([&]{(void)pg::extract_constructive(nonuniform);},"nonuniform motive accepted");
+
+        // A neutral computational J is rejected, whereas a checked Refl
+        // reduction is accepted. No pretending that transport is identity.
+        const auto jmotive=dt::lam(n,dt::lam(dt::id(n,z,dt::var(0)),n));
+        auto j=[&](S p){return S::make(K::J,{n,z,jmotive,one,z,p});};
+        a=pg::extract_constructive(checked(j(dt::refl(n,z)),n));replay(a);
+        check(pg::entry(a.program).body.op==pg::Op::Prim,"checked J reduction lost");
+        auto neutral=checked(dt::lam(eq,j(dt::var(0))),dt::pi(eq,n));
+        rejects([&]{(void)pg::extract_constructive(neutral);},"neutral computational J accepted");
+
+        // Dependent polymorphism has no uniform specialized runtime
+        // representation in this profile. Prove that the source is checked
+        // before requiring extraction to fail explicitly.
+        auto poly=checked(dt::lam(dt::universe(0),dt::lam(dt::var(0),dt::var(0))),
+                          dt::pi(dt::universe(0),dt::pi(dt::var(0),dt::var(1))));
+        rejects([&]{(void)pg::extract_constructive(poly);},"unsupported dependent type accepted");
+
+        const auto sig=ind::Signature::admit({{"List",0}},
+            {{"nil",0,{},{}},{"cons",0,{ind::Field::data(n),ind::Field::recursive(0)}, {}}});
+        const auto list=ind::family(0);
+        const auto lm=dt::lam(list,n);
+        const auto consmethod=dt::lam(n,dt::lam(list,dt::lam(n,dt::succ(dt::var(0)))));
+        auto length=dt::lam(list,ind::eliminate(0,{lm},{z,consmethod},dt::var(0)));
+        const auto lengthproof=checked(sig,length,dt::pi(list,n));
+        a=pg::extract_constructive_for(sig,lengthproof);replay(a);
+        check(pg::replay_constructive(sig,a),"pinned FHI signature replay failed");
+        auto pinnedwire=pg::serialize_constructive(a);
+        check(pg::deserialize_constructive_for(sig,pinnedwire).program==a.program,"pinned FHI wire replay failed");
+        const auto other=ind::Signature::admit({{"List",0}},{{"nil",0,{},{} }});
+        check(!pg::replay_constructive(other,a),"different signature accepted");
+        rejects([&]{(void)pg::extract_constructive_for(other,lengthproof);},"wrong signature extraction accepted");
+        rejects([&]{(void)pg::deserialize_constructive_for(other,pinnedwire);},"wrong signature wire accepted");
+        check(a.program.data.size()==1&&a.program.data[0].constructors.size()==2,"ADT signature lost");
+        check(pg::entry(a.program).body.op==pg::Op::Fold,"recursive elimination did not lower");
+        check(pg::entry(a.program).body.kids[2].names.size()==3,"fold branch telescope wrong");
+        S listterm=ind::construct(0);auto listvalue=pg::data_value(pg::data_type("List"),"nil");
+        for(unsigned i=0;i<9;++i){
+            pg::Budget source;auto expected=source_nat(ind::normalize(sig,dt::app(length,listterm),source));
+            check(pg::evaluate(a.program,{listvalue}).number==pg::Integer(static_cast<int>(expected)),"Fold execution differs from source normalization");
+            listterm=ind::construct(1,{numeral(i),listterm});
+            listvalue=pg::data_value(pg::data_type("List"),"cons",{val(i),listvalue});
+        }
+        const auto two=ind::construct(1,{z,ind::construct(1,{one,ind::construct(0)})});
+        a=pg::extract_constructive(checked(sig,two,list));replay(a);
+        check(pg::entry(a.program).body.op==pg::Op::Construct,"ADT constructor did not lower");
+        check(pg::evaluate(a.program).constructor=="cons","constructor execution mismatch");
+        // Source data with equality fields: retain fields other than evidence.
+        const auto psig=ind::Signature::admit({{"Tagged",0}},{{"tag",0,{ind::Field::data(eq),ind::Field::data(n)}, {}}});
+        a=pg::extract_constructive(checked(psig,ind::construct(0,{dt::refl(n,z),one}),ind::family(0)));replay(a);
+        check(a.program.data[0].constructors[0].fields.size()==1,"proof field retained");
+        check(pg::entry(a.program).body.kids.size()==1,"constructor erasure inconsistent");
+
+        // Indexed first-order families retain data and a uniform motive.
+        const auto vsig=ind::Signature::admit({{"Vec",1}},
+            {{"vnil",0,{}, {z}},
+             {"vcons",0,{ind::Field::data(n),ind::Field::data(n),ind::Field::recursive(0,{dt::var(1)})},{dt::succ(dt::var(2))}}});
+        const auto vm=dt::lam(n,dt::lam(ind::family(0,{dt::var(0)}),n));
+        const auto vstep=dt::lam(n,dt::lam(n,dt::lam(ind::family(0,{dt::var(1)}),dt::lam(n,dt::succ(dt::var(0))))));
+        const auto vty=dt::pi(n,dt::pi(ind::family(0,{dt::var(0)}),n));
+        const auto vlen=dt::lam(n,dt::lam(ind::family(0,{dt::var(0)}),ind::eliminate(0,{vm},{z,vstep},dt::var(0))));
+        a=pg::extract_constructive(checked(vsig,vlen,vty));replay(a);
+        check(pg::entry(a.program).params.size()==2,"indexed function parameters");
+        check(pg::entry(a.program).body.op==pg::Op::Fold&&pg::entry(a.program).body.kids[2].names.size()==4,
+              "indexed fold telescope lost");
+        auto vec=pg::data_value(pg::data_type("Vec"),"vnil");
+        S vecterm=ind::construct(0);
+        for(unsigned i=0;i<6;++i){
+            pg::Budget source;
+            auto expected=source_nat(ind::normalize(vsig,dt::app(dt::app(vlen,numeral(i)),vecterm),source));
+            check(pg::evaluate(a.program,{val(i),vec}).number==pg::Integer(static_cast<int>(expected)),"indexed fold differs from source normalization");
+            vecterm=ind::construct(1,{numeral(i),one,vecterm});
+            vec=pg::data_value(pg::data_type("Vec"),"vcons",{val(i),val(1),vec});
+        }
+        // Tiny budgets and incorrect wire identities must not yield programs.
+        pg::Limits tiny;tiny.steps=1;
+        rejects([&]{(void)pg::extract_constructive(proof,tiny);},"exhausted extraction budget accepted");
+        rejects([&]{(void)pg::extract_constructive("FSP1;garbage");},"HOL accepted as constructive evidence");
+        rejects([&]{(void)pg::extract_constructive(dt::serialize(z,eq));},"unchecked certificate accepted");
+        std::cout<<"constructive extraction: "<<checks<<" checks\n";
+    }catch(const std::exception& e){std::cerr<<"constructive extraction: "<<e.what()<<"\n";return 1;}
+}
