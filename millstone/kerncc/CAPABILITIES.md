@@ -17,6 +17,10 @@ python3 millstone/kerncc/tests/integration/regression.py \
 python3 millstone/kerncc/tests/integration/benchmark.py \
   --kerncc millstone/kerncc/build/kerncc \
   --kernir millstone/kerncc/build/kernir --repeats 10
+python3 millstone/kerncc/tests/integration/headstone.py \
+  --kerncc millstone/kerncc/build/kerncc \
+  --kernir millstone/kerncc/build/kernir \
+  --neotmg cornerstone/NeoTMG/bin/neotmg
 ```
 
 The regression reports unavailable optional compilers and Node as skips. A
@@ -36,7 +40,7 @@ SDK, catalog, loader and error-path coverage.
 | AMIR, C11, reports | Existing `check.sh` emits AMIR, prepared C, analysis, Markdown and obligations; it rejects pointer-heavy ring AMIR. | Emission alone is not independent execution or semantic equivalence. |
 | NeoTMG and Millstone | Existing `check.sh` generates WIT/proto from the arithmetic interface and exercises ring allocation, FIFO, full/empty and free through native calls. | Ring's four pointer-bearing functions are excluded from the portable interface. IDL generation is not RPC execution. |
 | C/C++ SDK | Existing `check.sh` exercises C ABI ownership and filters and C++ presets, framing, rejection and 40,401 native calls. | Tests do not establish thread safety or complete ABI compatibility. |
-| Headstone / proofs | The obligations target emits pending items; no Headstone pipeline was exercised here. | No proof certificates, automatic discharge, or Headstone integration claimed. |
+| Headstone / proofs | The separate Headstone integration test imports a Lua adapter using CCAMR `meta.load_library` and calls the trusted compiled shared kernel through an explicitly typed host function. It compares 441 calls with an independently compiled C oracle and checks three incompatible metadata fixtures. The obligations target emits pending items. | This is not automatic KrnIDL import or a generic FFI: the host adapter is manually written, linked to the inspected artifact and gated for one signature. No proof certificates or automatic discharge. |
 | Other platforms and targets | No PE/Mach-O native build, non-Linux execution, other architecture, or cross-target run was performed. | Unsupported by this evidence; do not infer portability from ELF results. |
 
 ## Recorded run
@@ -48,6 +52,17 @@ It also passed all 13 checks with the coordinator's separately built
 above with those two paths substituted.
 The existing `make check` passed with the real local dependencies. Its SDK
 loop made 40,401 calls; its Wasm loop made 40,401 `add` and 1,000 `sq` calls.
+
+The standalone Headstone test also passed with the integrated binaries above
+and `cornerstone/NeoTMG/bin/neotmg` on Linux x86_64. It requires the CCAMR
+headers, a C++20 compiler for this checkout, a C compiler and a working native
+shared-library linker. Its signature gate checks the observed KrnIDL/1
+metadata, including C `int` width, and the compiled adapter checks the host
+width. Pointer-parameter, variadic and 16-bit-int mutations of that metadata
+are rejected by the test gate, not by a general-purpose loader. Metadata
+inspection and linking are not an atomic security boundary; all native code
+and the local build tools are trusted. Other ABI layouts and platforms are not
+validated by these cases.
 
 For these runs Shiba30 was built with C23 enabled but Lua, Tcl and native
 plugins disabled. The local DynLOAD CMake build produced `libtdynload.so`;
@@ -102,7 +117,7 @@ difference between them.
 * KrnIDL/1 lacks floating representation and aggregate layout evidence;
   safe typed calls and portable projection for those types require versioned,
   verified ABI metadata. Native replay is trusted code, not a sandbox.
-* Content-addressed dependency-aware caching, a Headstone import workflow,
+* Content-addressed dependency-aware caching, automatic Headstone KrnIDL import,
   cancellation and pass scheduling, fuzz campaigns, and cross-target ABI
   fixtures have not been implemented or verified by this snapshot.
 * The Makefile currently uses GNU extensions. A clean build with a genuinely
