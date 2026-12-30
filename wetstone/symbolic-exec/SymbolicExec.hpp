@@ -1,6 +1,6 @@
 #pragma once
 #include "Solver.hpp"
-#include "../utils/IR.hpp"
+#include "../utils/SSAValidation.hpp"
 #include <queue>
 namespace wetstone::symbolic {
 struct State {
@@ -10,9 +10,13 @@ struct State {
     PathCondition constraints;
     std::vector<ir::BlockId> trace;
     std::optional<Expr> returned;
+    bool approximate=false;
 };
+struct AssertionSite { ir::BlockId block; std::size_t instruction; PathCondition violation; bool approximate; };
 struct ExecutorResult {
     std::vector<State> completed;
+    std::vector<AssertionSite> assertions;
+    bool approximate=false;
     std::size_t explored=0;bool truncated=false;
 };
 inline Expr operand(const State& s,const ir::Operand& a){
@@ -42,7 +46,7 @@ inline Expr lift(const ir::Instruction& i,const State& s){
 inline Expr as_boolean(Expr e){if(e.sort==Sort::Boolean)return e;return Expr::binary(Kind::Ne,std::move(e),Expr::integer(0));}
 inline ExecutorResult execute(const ir::Function& f,Solver* solver=nullptr,
                              std::size_t state_budget=1000,std::size_t depth_limit=48){
-    f.validate();ExecutorResult r;State entry;entry.block=f.entry;
+    ir::verify_ssa(f);ExecutorResult r;State entry;entry.block=f.entry;
     for(auto p:f.parameters)entry.values.emplace(p,Expr::variable("arg"+std::to_string(p)));
     std::queue<State> pending;pending.push(std::move(entry));
     auto feasible=[&](const PathCondition& constraints){
@@ -55,8 +59,33 @@ inline ExecutorResult execute(const ir::Function& f,Solver* solver=nullptr,
         if(s.trace.size()>=depth_limit){r.truncated=true;continue;}
         auto b=s.block;s.trace.push_back(b);
         bool terminated=false,returned=false;
+        const State incoming=s; // Phi operands are read in parallel on the incoming edge.
+        std::size_t position=0;
         for(const auto& i:f.block(b).instructions){
-            if(i.result)s.values.insert_or_assign(*i.result,lift(i,s));
+            if(!feasible(s.constraints)){terminated=true;break;}
+            if(i.result){
+                using ir::Opcode;
+                auto fresh=[&](){return Expr::variable("havoc"+std::to_string(*i.result)+"_"+std::to_string(s.trace.size()));};
+                auto value=fresh();
+                try { value=lift(i,i.opcode==Opcode::Phi?incoming:s); }
+                catch(const std::invalid_argument&) { s.approximate=true;r.approximate=true; }
+                if(i.opcode==Opcode::Input) value=Expr::variable("input"+std::to_string(*i.result)+"_"+std::to_string(s.trace.size()));
+                switch(i.opcode){
+                    case Opcode::Constant: case Opcode::Copy: case Opcode::Phi: case Opcode::Input:
+                    case Opcode::Neg: case Opcode::Add: case Opcode::Sub: case Opcode::Mul:
+                    case Opcode::Eq: case Opcode::Ne: case Opcode::Lt: case Opcode::Le: case Opcode::Gt: case Opcode::Ge: break;
+                    default: s.approximate=true;r.approximate=true;
+                        value=fresh(); break;
+                }
+                s.values.insert_or_assign(*i.result,std::move(value));
+            }
+            if(i.opcode==ir::Opcode::Store||i.opcode==ir::Opcode::Free||i.opcode==ir::Opcode::Call){s.approximate=true;r.approximate=true;}
+            if(i.opcode==ir::Opcode::Assert&&!i.arguments.empty()){
+                auto violation=s.constraints;
+                violation.push_back(logical_not(as_boolean(operand(s,i.arguments[0]))));
+                r.assertions.push_back({b,position,std::move(violation),s.approximate});
+            }
+            ++position;
             if((i.opcode==ir::Opcode::Assume||i.opcode==ir::Opcode::Assert)&&!i.arguments.empty()){
                 if(i.opcode==ir::Opcode::Assume)s.constraints.push_back(as_boolean(operand(s,i.arguments[0])));
             }

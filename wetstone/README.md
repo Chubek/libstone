@@ -75,3 +75,11 @@ if (!result.converged) { /* budget exhausted: result is not a fixpoint */ }
 7. **Portability:** the arithmetic implementations use the GCC/Clang `__int128` extension to avoid intermediate signed overflow. They require an implementation that supports that extension.
 
 See `docs/ARCHITECTURE.md`, `docs/DOMAINS.md`, `docs/SOLVERS.md`, `docs/INTEGRATION.md`, and `docs/TESTING.md` for details.
+
+## Extended Wetstone
+
+See [docs/EXPANSION.md](docs/EXPANSION.md) for the new analysis SDK, semantic
+metadata and memory SSA, bounded assertion correction, lifetime and
+interprocedural reasoning, finite proof and relational checks, resource,
+termination, protocol and concurrency analyses, Datalog queries, CLI and C ABI.
+That document defines the actual supported profiles and remaining limitations.

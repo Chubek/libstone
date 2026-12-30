@@ -16,8 +16,14 @@ public:
     static Registry portable_defaults(){Registry r;
         r.add({"malloc",{false,true,true,false,false},false,false});
         r.add({"free",{false,true,false,true,false},false,false});
-        r.add({"memcpy",{true,true,false,false,false},true,false});
+        r.add({"memcpy",{true,true,false,false,false},true,true});
         r.add({"read",{true,true,false,false,false},false,true});
+        // Coarse effects, conservatively including library-maintained state.
+        for(auto name:{"calloc","aligned_alloc"})r.add({name,{true,true,true,false,false},false,false});
+        r.add({"realloc",{true,true,true,true,false},false,true});
+        for(auto name:{"memmove","memset","strcpy","strncpy","strcat"})r.add({name,{true,true,false,false,false},true,true});
+        for(auto name:{"memcmp","strlen","strcmp","strncmp","strchr","strstr"})r.add({name,{true,false,false,false,false},false,true});
+        for(auto name:{"open","close","write","pread","pwrite","fopen","fclose","fread","fwrite","pthread_create","pthread_join","pthread_mutex_lock","pthread_mutex_unlock"})r.add({name,{true,true,true,true,true},false,true});
         return r;
     }
 };
