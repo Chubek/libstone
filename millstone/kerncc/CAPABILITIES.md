@@ -20,7 +20,8 @@ python3 millstone/kerncc/tests/integration/benchmark.py \
 python3 millstone/kerncc/tests/integration/headstone.py \
   --kerncc millstone/kerncc/build/kerncc \
   --kernir millstone/kerncc/build/kernir \
-  --neotmg cornerstone/NeoTMG/bin/neotmg
+  --neotmg cornerstone/NeoTMG/bin/neotmg \
+  --dynload /path/to/libtdynload.so
 ```
 
 The regression reports unavailable optional compilers and Node as skips. A
@@ -40,8 +41,8 @@ SDK, catalog, loader and error-path coverage.
 | AMIR, C11, reports | Existing `check.sh` emits AMIR, prepared C, analysis, Markdown and obligations; it rejects pointer-heavy ring AMIR. | Emission alone is not independent execution or semantic equivalence. |
 | NeoTMG and Millstone | Existing `check.sh` generates WIT/proto from the arithmetic interface and exercises ring allocation, FIFO, full/empty and free through native calls. | Ring's four pointer-bearing functions are excluded from the portable interface. IDL generation is not RPC execution. |
 | C/C++ SDK | Existing `check.sh` exercises C ABI ownership and filters and C++ presets, framing, rejection and 40,401 native calls. | Tests do not establish thread safety or complete ABI compatibility. |
-| Headstone / proofs | The separate Headstone integration test imports a Lua adapter using CCAMR `meta.load_library` and calls the trusted compiled shared kernel through an explicitly typed host function. It compares 441 calls with an independently compiled C oracle and checks three incompatible metadata fixtures. The obligations target emits pending items. | This is not automatic KrnIDL import or a generic FFI: the host adapter is manually written, linked to the inspected artifact and gated for one signature. No proof certificates or automatic discharge. |
-| Other platforms and targets | No PE/Mach-O native build, non-Linux execution, other architecture, or cross-target run was performed. | Unsupported by this evidence; do not infer portability from ELF results. |
+| Headstone / proofs | The CCAMR bridge imports functions from KrnIDL using DynIDL and DynLOAD. The test compares 441 calls with an independent C oracle and checks trust, lifetime, ABI mismatch, and unsupported signatures. The obligations target emits pending items. | Four C-default signatures are supported. Each chunk needs the generated prelude and trusts the native library. No proof certificates or automatic discharge. |
+| Other platforms and targets | AArch64 ELF objects were generated and inspected offline. Runtime tests used Linux x86_64. | No AArch64 runtime, non-Linux execution, or PE/Mach-O native build was verified. |
 
 ## Recorded run
 
@@ -53,16 +54,12 @@ above with those two paths substituted.
 The existing `make check` passed with the real local dependencies. Its SDK
 loop made 40,401 calls; its Wasm loop made 40,401 `add` and 1,000 `sq` calls.
 
-The standalone Headstone test also passed with the integrated binaries above
-and `cornerstone/NeoTMG/bin/neotmg` on Linux x86_64. It requires the CCAMR
-headers, a C++20 compiler for this checkout, a C compiler and a working native
-shared-library linker. Its signature gate checks the observed KrnIDL/1
-metadata, including C `int` width, and the compiled adapter checks the host
-width. Pointer-parameter, variadic and 16-bit-int mutations of that metadata
-are rejected by the test gate, not by a general-purpose loader. Metadata
-inspection and linking are not an atomic security boundary; all native code
-and the local build tools are trusted. Other ABI layouts and platforms are not
-validated by these cases.
+The standalone Headstone test requires the CCAMR headers, a C++20 compiler,
+a C compiler, a native shared-library linker and a built DynLOAD library.
+The bridge supports `int(void)`, `int(int)`, `int(int,int)` and
+`unsigned int(unsigned int)`. The test rejects pointer, floating-point and
+three-argument signatures. See [the bridge documentation](../../tourchstone/dynidl/headstone.md)
+for the lifetime and trust contracts.
 
 For these runs Shiba30 was built with C23 enabled but Lua, Tcl and native
 plugins disabled. The local DynLOAD CMake build produced `libtdynload.so`;
