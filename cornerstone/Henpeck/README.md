@@ -275,7 +275,7 @@ The new algorithm layer supplies bounded, explicit implementations of
 superposition, pattern unification, well-founded ranked induction,
 Presburger/Gröbner, CDCL, DPLL(T), IC3/PDR and grammar-guided synthesis.
 Unrestricted higher-order unification, arbitrary dependent inductive
-families, well-founded general recursion, coinduction, complete FOL/SMT,
+families, unrestricted recursion without accessibility evidence, coinduction, complete FOL/SMT,
 unbounded synthesis, and full SML '97 execution remain outside the
 implemented profiles. The separate algebraic and transition-system
 certificate formats are not automatically HOL theorem formats. Unsupported

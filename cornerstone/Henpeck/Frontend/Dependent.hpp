@@ -81,7 +81,7 @@ class DependentParser {
                          std::vector<std::string> locals,std::size_t depth){
         if(eat(":"))return expression(locals,depth);
         const auto& fields=signature_->constructors()[cid].fields;
-        const auto recursive=std::count_if(fields.begin(),fields.end(),[](const ind::Field& f){return !f.ordinary;});
+        std::size_t recursive=0;for(const auto& f:fields)recursive+=ind::hypotheses(f);
         const auto count=fields.size()+static_cast<std::size_t>(recursive);
         case_binders(locals,count);
         auto telescope=ind::detail::branch_type(*signature_,cid,motives,budget_);
@@ -189,6 +189,7 @@ class DependentParser {
                 auto field=name();if(reserved(field)||std::find(locals.begin(),locals.end(),field)!=locals.end())fail("duplicate or reserved constructor parameter");
                 expect(":");auto t=expression(locals);
                 if(t.kind()==dt::Kind::Family)fields.push_back(ind::Field::recursive(t.index(),t.args()));
+                else if((t.kind()==dt::Kind::Sigma||t.kind()==dt::Kind::Pi)&&ind::positive_leaves(t))fields.push_back(ind::Field::positive(t));
                 else fields.push_back(ind::Field::data(t));
                 locals.push_back(field);
                 lp::bounded(fields.size()<=16,"constructor field limit");

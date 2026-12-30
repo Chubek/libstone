@@ -11,7 +11,7 @@ int main(){
     check(evaluate_profile(text,profile,{numeric_value(Integer(40))}).number==Integer(41),"target semantics");
     auto tamper=text;auto at=tamper.find("\"succ\"");tamper.replace(at,6,"\"neg\"");
     check(!replay_profile(p,tamper,profile),"tampered custom program accepted");
-    auto registry=standard_targets();check(registry.names().size()==14,"target count");
+    auto registry=standard_targets();check(registry.names().size()==15,"target count");
     registry.add_declarative(profile);
     auto artifact=registry.emit(p,"calc");check(artifact.assurance==Assurance::ParsedModel,"wrong parsed assurance");
     check(registry.replay(p,deserialize_target(serialize_target(artifact))),"target wire replay");

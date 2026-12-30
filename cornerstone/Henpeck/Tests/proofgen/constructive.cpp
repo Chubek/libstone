@@ -346,7 +346,9 @@ int main(){
             {dt::lam(even,n),dt::lam(odd,n)},
             {dt::var(1),dt::lam(odd,dt::lam(n,dt::var(0))),dt::lam(even,dt::lam(n,dt::var(0)))},dt::var(0))));
         const auto open_mutual_proof=checked(msig,open_mutual,dt::pi(n,dt::pi(even,n)));
-        rejects([&]{(void)pg::extract_constructive_for(msig,open_mutual_proof);},"open mutual representation accepted");
+        a=pg::extract_constructive_for(msig,open_mutual_proof);replay(a);
+        auto ev=pg::data_value(pg::data_type("Even"),"evenStep",{pg::data_value(pg::data_type("Odd"),"oddStep",{pg::data_value(pg::data_type("Even"),"evenZero")})});
+        check(pg::evaluate(a.program,{val(42),ev}).number==pg::Integer(42),"open mutual fold lost capture");
 
         const auto bsig=ind::Signature::admit({{"Box",0}},{{"box",0,{ind::Field::data(pairnat)}, {}}});
         const auto box=ind::family(0);
@@ -357,7 +359,8 @@ int main(){
         a=pg::extract_constructive_for(bsig,checked(bsig,local_box,fn));replay(a);
         check(pg::evaluate(a.program,{val(23)}).number==pg::Integer(23),"composite local field did not specialize");
         const auto open_box_proof=checked(bsig,dt::lam(box,unbox(dt::var(0))),dt::pi(box,n));
-        rejects([&]{(void)pg::extract_constructive_for(bsig,open_box_proof);},"open composite field accepted");
+        a=pg::extract_constructive_for(bsig,open_box_proof);replay(a);
+        check(pg::evaluate(a.program,{pg::data_value(pg::data_type("Box"),"box",{pg::pair_value(val(3),val(9))})}).number==pg::Integer(9),"open composite field lost");
         rejects([&]{
             (void)ind::Signature::admit({{"Nested",0}},
                 {{"nested",0,{ind::Field::data(dt::sigma(n,ind::family(0)))},{}}});

@@ -1,6 +1,7 @@
 #pragma once
 #include "IR.hpp"
 #include "../../Inductives/Inductive.hpp"
+#include "../../Inductives/WellFounded.hpp"
 
 namespace Henpeck::proofgen {
 
@@ -104,8 +105,7 @@ class Lower {
         }
     }
     Representation field_rep(const ind::Field& f){
-        if(f.ordinary)return rep(*f.ordinary);
-        return {family_type(f.recursive_family)};
+        return rep(ind::field_shape(f));
     }
     void declare_family(std::size_t fid){
         if(!declared_.insert(fid).second)return;
@@ -115,12 +115,8 @@ class Lower {
             if(c.family!=fid)continue;
             Constructor ctor{c.name,{}};
             for(const auto& field:c.fields){
-                if(!field.ordinary&&field.recursive_family!=fid)
-                    throw NeedsSpecialization("cross-family recursive extraction is unsupported");
                 auto r=field_rep(field);
                 if(r.erased)continue;
-                if(r.type.kind==Ty::Pair||r.type.kind==Ty::Function)
-                    throw NeedsSpecialization("only first-order inductive fields are supported");
                 ctor.fields.push_back(r.type);
             }
             d.constructors.push_back(std::move(ctor));
@@ -171,33 +167,63 @@ class Lower {
         }
         return {Op::Construct,result.type,c.name,std::move(fields)};
     }
+    void collect_families(const S& t,std::set<std::size_t>& families){
+        budget_.tick();budget_.depth(t.depth());
+        if(t.kind()==K::Family&&families.insert(t.index()).second){
+            for(const auto& c:sig_->constructors())if(c.family==t.index())
+                for(const auto& f:c.fields)if(!f.ordinary)collect_families(ind::field_shape(f),families);
+        }
+        // Family indices are Nat, so no additional dependencies live there.
+        if(t.kind()!=K::Family)for(const auto& a:t.args())collect_families(a,families);
+    }
+    Representation motive_rep(const S& motive,std::size_t arity){
+        S x=dt::lift(motive,static_cast<std::ptrdiff_t>(arity),0,budget_);
+        for(std::size_t i=0;i<arity;++i)x=dt::app(x,dt::var(arity-i-1));
+        return rep(x);
+    }
+    static std::string hypothesis_family(const Type& t,const std::vector<unsigned>& path){
+        const Type* at=&t;
+        for(auto step:path)at=step<2?&at->args.at(step):&at->args.back();
+        require(at->kind==Ty::Data,"invalid runtime hypothesis path");return at->name;
+    }
     Expr eliminate(const S& t,const Representation& result,std::size_t depth){
         const auto& a=t.args();const auto fid=t.index();
         const auto& fs=sig_->families();const auto& cs=sig_->constructors();
         check_uniform(result,a[fid],fs[fid].index_count+1);
-        std::vector<Expr> kids={lower(a.back(),depth+1)};
-        bool recursive=false;
-        for(std::size_t cid=0;cid<cs.size();++cid){
-            const auto& c=cs[cid];if(c.family!=fid)continue;
-            // Each method may itself compute a function; only consume its
-            // constructor-field and IH telescope, leaving that result intact.
-            auto method=lower(a[fs.size()+cid],depth+1);
-            std::vector<std::string> names;
-            for(const auto& f:c.fields){
-                auto r=field_rep(f);
-                if(r.erased)continue;
-                auto n=fresh();names.push_back(n);
-                method=apply(std::move(method),variable(n,r.type));
-            }
-            for(const auto& f:c.fields)if(!f.ordinary){
-                require(f.recursive_family==fid,"mutual inductive elimination is unsupported");
-                recursive=true;auto n=fresh();names.push_back(n);
-                method=apply(std::move(method),variable(n,result.type));
-            }
-            require(method.type==result.type,"elimination method runtime result mismatch");
-            kids.push_back({Op::Branch,result.type,c.name,{std::move(method)},std::move(names)});
+        std::set<std::size_t> selected;collect_families(ind::family(fid),selected);
+        bool grouped=selected.size()>1;
+        for(const auto& c:cs)if(selected.count(c.family))for(const auto& f:c.fields)if(f.nested&&ind::hypotheses(f))grouped=true;
+        // Preserve the original single-family wire encoding for its original
+        // profile, and use grouped folds only when they are required.
+        auto subject=lower(a.back(),depth+1);
+        FoldResults results;std::set<std::string> erased_families;
+        for(auto id:selected){
+            auto r=motive_rep(a[id],fs[id].index_count+1);
+            auto name=family_type(id).name;results.emplace(name,r.type);
+            if(r.erased)erased_families.insert(name);
         }
-        return {recursive?Op::Fold:Op::Match,result.type,{},std::move(kids)};
+        std::vector<Expr> kids={std::move(subject)};bool recursive=false;
+        for(auto id:selected){
+            auto family=fs[id].name;auto r=results.at(family);bool live=!erased_families.count(family);
+            std::vector<Expr> branches;
+            for(std::size_t cid=0;cid<cs.size();++cid){
+                const auto& c=cs[cid];if(c.family!=id)continue;
+                auto method=lower(a[fs.size()+cid],depth+1);
+                std::vector<std::string> names;std::vector<Type> fields;
+                for(const auto& f:c.fields){auto fr=field_rep(f);if(fr.erased)continue;
+                    auto n=fresh();names.push_back(n);fields.push_back(fr.type);
+                    if(live)method=apply(std::move(method),variable(n,fr.type));}
+                for(const auto& f:fields)for(const auto& h:fold_hypotheses(f,results,budget_)){
+                    recursive=true;auto n=fresh();names.push_back(n);
+                    if(live&&!erased_families.count(hypothesis_family(f,h.path)))method=apply(std::move(method),variable(n,h.type));
+                }
+                require(method.type==r,"elimination method runtime result mismatch");
+                branches.push_back({Op::Branch,r,c.name,{std::move(method)},std::move(names)});
+            }
+            if(grouped)kids.push_back({Op::Branch,r,family,std::move(branches),{}});
+            else kids.insert(kids.end(),std::make_move_iterator(branches.begin()),std::make_move_iterator(branches.end()));
+        }
+        return {grouped?Op::GroupFold:recursive?Op::Fold:Op::Match,result.type,{},std::move(kids)};
     }
     Expr lower(const S& t,std::size_t depth){
         node(depth);

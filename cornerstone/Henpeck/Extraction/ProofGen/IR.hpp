@@ -36,7 +36,7 @@ inline std::string type_name(Ty t){
 }
 enum class Op {
     Unit,Bool,Number,Var,Let,Lambda,Apply,Call,Pair,First,Second,If,Prim,
-    NatRec,Construct,Match,Branch,Fold
+    NatRec,Construct,Match,Branch,Fold,GroupFold
 };
 struct Expr {
     Op op{Op::Unit};
@@ -91,6 +91,44 @@ inline Integer literal(std::string_view s,const Type& t,const Limits& limits={})
     if(t.kind==Ty::BV64)require(n.bit_length()<=64,"BV64 literal out of range");
     return n;
 }
+// A GroupFold has a scrutinee followed by family groups (Branch nodes whose
+// text is the datatype, type is its result, and children are constructor
+// branches). All methods capture the surrounding environment. Paths are
+// derived from the declared positive field types, not supplied by an artifact.
+using FoldResults=std::map<std::string,Type,std::less<>>;
+struct FoldHypothesis {Type type;std::vector<unsigned> path;};
+inline bool contains_data(const Type& t){
+    if(t.kind==Ty::Data)return true;
+    for(const auto& a:t.args)if(contains_data(a))return true;
+    return false;
+}
+inline std::vector<FoldHypothesis> fold_hypotheses(const Type& field,const FoldResults& results,Budget& b,std::size_t depth=0){
+    b.tick();b.depth(depth);
+    if(field.kind==Ty::Data){auto it=results.find(field.name);if(it!=results.end())return {{it->second,{}}};return {};}
+    std::vector<FoldHypothesis> out;
+    if(field.kind==Ty::Pair){
+        require(field.args.size()==2,"malformed positive pair field");
+        for(unsigned i=0;i<2;++i){auto hs=fold_hypotheses(field.args[i],results,b,depth+1);
+            for(auto& h:hs){h.path.insert(h.path.begin(),i);out.push_back(std::move(h));}}
+    }else if(field.kind==Ty::Function){
+        require(!field.args.empty(),"malformed positive function field");
+        auto hs=fold_hypotheses(field.args.back(),results,b,depth+1);
+        std::vector<Type> domains(field.args.begin(),field.args.end()-1);
+        for(auto& h:hs){h.path.insert(h.path.begin(),2);h.type=function_type(domains,h.type);out.push_back(std::move(h));}
+    }
+    return out;
+}
+inline FoldResults fold_results(const Expr& e){
+    FoldResults results;
+    for(std::size_t i=1;i<e.kids.size();++i)require(results.emplace(e.kids[i].text,e.kids[i].type).second,"duplicate group fold family");
+    return results;
+}
+inline bool has_group_fold(const Expr& e){
+    if(e.op==Op::GroupFold)return true;
+    for(const auto& x:e.kids)if(has_group_fold(x))return true;
+    return false;
+}
+inline bool has_group_fold(const Program& p){for(const auto& f:p.functions)if(has_group_fold(f.body))return true;return false;}
 namespace ir_detail {
 using Env=std::map<std::string,Type,std::less<>>;
 inline bool equality_type(const Type& t){return t.kind==Ty::Unit||t.kind==Ty::Bool||numeric(t);}
@@ -118,6 +156,13 @@ class Checker {
             default:throw Error("bad type tag");
         }
         for(const auto& a:t.args)type(a,depth+1);
+    }
+    void positive_field(const Type& t){
+        budget_.tick();
+        if(t.kind==Ty::Function){
+            for(std::size_t i=0;i+1<t.args.size();++i)require(!contains_data(t.args[i]),"negative datatype occurrence in field");
+            positive_field(t.args.back());
+        }else if(t.kind==Ty::Pair)for(const auto& a:t.args)positive_field(a);
     }
     void shape(const Expr& e,std::size_t k,std::size_t n=0,bool text=false){
         require(e.kids.size()==k&&e.names.size()==n&&(text||e.text.empty()),"malformed IR expression");
@@ -197,6 +242,24 @@ class Checker {
                     Env nested=env;std::set<std::string> seen;for(std::size_t j=0;j<params.size();++j)binder(nested,branch.names[j],params[j],seen);
                     expr(branch.kids[0],nested,depth+2);require(branch.kids[0].type==e.type,"branch result mismatch");
                 }break;}
+            case Op::GroupFold:{
+                require(e.text.empty()&&e.names.empty()&&e.kids.size()>1,"malformed grouped fold");child(0,env);
+                auto results=fold_results(e);const auto& t=e.kids[0].type;
+                require(t.kind==Ty::Data&&results.count(t.name)&&results.at(t.name)==e.type,"group fold scrutinee/result mismatch");
+                for(std::size_t i=1;i<e.kids.size();++i){
+                    const auto& g=e.kids[i];expression_node(g,depth+1);require(g.op==Op::Branch&&g.names.empty(),"bad group fold family");
+                    const auto& d=datatype(p_,g.text);require(g.kids.size()==d.constructors.size(),"nonexhaustive group fold family");
+                    for(std::size_t j=0;j<g.kids.size();++j){
+                        const auto& c=d.constructors[j];const auto& branch=g.kids[j];expression_node(branch,depth+2);
+                        require(branch.op==Op::Branch&&branch.text==c.name&&branch.type==g.type&&branch.kids.size()==1,"invalid group fold method");
+                        auto params=c.fields;
+                        for(const auto& f:c.fields)for(const auto& h:fold_hypotheses(f,results,budget_))params.push_back(h.type);
+                        require(params.size()==branch.names.size(),"group fold binder count mismatch");
+                        Env nested=env;std::set<std::string> seen;
+                        for(std::size_t k=0;k<params.size();++k)binder(nested,branch.names[k],params[k],seen);
+                        expr(branch.kids[0],nested,depth+3);require(branch.kids[0].type==g.type,"group fold result mismatch");
+                    }
+                }break;}
             case Op::Branch:throw Error("branch outside match/fold");
             default:throw Error("bad opcode");
         }
@@ -207,15 +270,22 @@ public:
         string_limit(p_.entry);
         std::set<std::string> data_names,fn_names;bounded(!p_.functions.empty()&&p_.functions.size()<=budget_.limits().nodes,"function count limit");
         for(auto& d:p_.data){node(0);string_limit(d.name);valid_name(d.name);require(data_names.insert(d.name).second,"duplicate datatype");require(!d.constructors.empty(),"empty datatype");
-            // First-order, directly recursive positive families. No nested or
-            // mutually recursive representation is admitted by this profile.
-            std::set<std::string> ctor_names;bool base=false;
+            std::set<std::string> ctor_names;
             for(auto& c:d.constructors){node(0);string_limit(c.name);valid_name(c.name);require(ctor_names.insert(c.name).second,"duplicate constructor");
-                bool recursive=false;for(auto& t:c.fields){type(t);if(t.kind==Ty::Data){require(t.name==d.name,"cross-family fields not supported");recursive=true;}
-                    else require(t.kind!=Ty::Function&&t.kind!=Ty::Pair,"non-first-order field type");}
-                if(!recursive)base=true;}
-            require(base,"datatype has no finite inhabitant");
+                for(auto& t:c.fields){type(t);positive_field(t);}}
         }
+        // Least fixed point of first-order constructor inhabitation. Function
+        // fields are values (closures); their body is checked separately and
+        // never invoked just to construct a datatype. No recursive raw value
+        // is admitted through the external argument interface.
+        std::set<std::string> inhabited;
+        std::function<bool(const Type&)> can_build=[&](const Type& t){budget_.tick();if(t.kind==Ty::Data)return inhabited.count(t.name)!=0;
+            if(t.kind==Ty::Pair)return can_build(t.args[0])&&can_build(t.args[1]);
+            return true;};
+        for(bool changed=true;changed;){changed=false;for(const auto& d:p_.data)if(!inhabited.count(d.name)){
+            for(const auto& c:d.constructors){bool possible=true;for(const auto& t:c.fields)if(!can_build(t)){possible=false;break;}
+                if(possible){inhabited.insert(d.name);changed=true;break;}}}}
+        require(inhabited.size()==p_.data.size(),"datatype has no finite inhabitant");
         for(auto& f:p_.functions){node(0);string_limit(f.name);valid_name(f.name);require(fn_names.insert(f.name).second,"duplicate function");type(f.result);}
         (void)entry(p_);
         for(auto& f:p_.functions){

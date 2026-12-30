@@ -70,7 +70,7 @@ The typed verifier rejects recursive named calls, effectful operations, partial
 primitives, nonexhaustive matches, and malformed binder scopes. It supports
 mathematical Int and Nat (saturating natural subtraction), 64-bit wrapping
 unsigned words, scalar equality, pairs, first-class functions, conditionals,
-natural recursion, and direct strictly positive datatypes.
+natural recursion, and strictly positive nested and mutual datatypes.
 
 The replay checker implements a fixed set of semantic rules:
 
@@ -244,7 +244,8 @@ The accumulator is an explicit value, independent of any heap or I/O model.
 | Typed rewrite DAG replay and sequential proof composition | IMPLEMENTED; C++ checker and rule argument above |
 | Scalar CFG/SSA lowering, graph replay, and composition with rewrites | IMPLEMENTED; C++ checker and invariant above |
 | General CFG/SSA lowering for all HPIR1 | PARTIAL; scalar profile only |
-| Mutable memory, external effects, and target machine preservation in this profile | NOT IMPLEMENTED |
+| Static-offset word memory effects and native preservation (separate HPMEM1 profile) | CHECKED-MACHINE, see [ADVANCED.md](ADVANCED.md) |
+| General mutable memory, external effects and arbitrary machine programs | NOT IMPLEMENTED |
 
 The trusted implementation for the rewrite/SSA claims is the HPIR1 typing
 and scope checker, canonical literal representation and integer arithmetic,

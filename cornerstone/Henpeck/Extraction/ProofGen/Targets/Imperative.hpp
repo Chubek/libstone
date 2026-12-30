@@ -182,6 +182,28 @@ def _hp_fold(b, value, branches, rec_fields):
     return branches[value[1]](b, *(fields + results))
 
 )PY";
+inline constexpr const char* python_group_runtime=R"PY(
+@_hp_frame
+def _hp_group_ih(b, value, typ, path, branches):
+    b.tick()
+    if not path:
+        return _hp_group(b, value, branches)
+    if path[0] < 2:
+        return _hp_group_ih(b, value[path[0]], typ, path[1:], branches)
+    @_hp_frame
+    def apply(b, *args):
+        return _hp_group_ih(b, _hp_apply(b, value, args), typ[-1], path[1:], branches)
+    return _HPClosure(typ, apply)
+
+@_hp_frame
+def _hp_group(b, value, branches):
+    b.tick()
+    method, paths = branches[value[0]][value[1]]
+    fields = value[2]
+    results = tuple(_hp_group_ih(b, fields[i], typ, path, branches) for i, typ, path in paths)
+    return method(b, *(fields + results))
+
+)PY";
 class PythonEmitter {
     const Program& p_;Code c_;
     std::string bind(std::string expr){auto v=c_.temp();c_.line(v+" = "+expr);return v;}
@@ -213,13 +235,23 @@ class PythonEmitter {
             for(std::size_t i=0;i<dt.constructors.size();++i){auto& b=e.kids[i+1];auto f=lambda(b.kids[0],b.names,env);branches.push_back(quote(b.text)+": "+f);
                 std::vector<std::string> ids;auto& fields=dt.constructors[i].fields;for(std::size_t j=0;j<fields.size();++j)if(fields[j]==e.kids[0].type)ids.push_back(std::to_string(j));rec.push_back(quote(b.text)+": "+py_tuple(ids));}
             auto bs="{"+join(branches)+"}";return bind(e.op==Op::Match?"_hp_match(b, "+v+", "+bs+")":"_hp_fold(b, "+v+", "+bs+", {"+join(rec)+"})");}
+        case Op::GroupFold:{
+            auto v=emit(e.kids[0],env);auto results=fold_results(e);Budget budget;std::vector<std::string> groups;
+            for(std::size_t i=1;i<e.kids.size();++i){const auto& g=e.kids[i];const auto& d=datatype(p_,g.text);std::vector<std::string> methods;
+                for(std::size_t j=0;j<g.kids.size();++j){const auto& m=g.kids[j];auto f=lambda(m.kids[0],m.names,env);std::vector<std::string> hs;
+                    for(std::size_t k=0;k<d.constructors[j].fields.size();++k)for(const auto& h:fold_hypotheses(d.constructors[j].fields[k],results,budget)){
+                        std::vector<std::string> path;for(auto step:h.path)path.push_back(std::to_string(step));
+                        hs.push_back(py_tuple({std::to_string(k),py_type(h.type),py_tuple(path)}));}
+                    methods.push_back(quote(m.text)+": "+py_tuple({f,py_tuple(hs)}));}
+                groups.push_back(quote(g.text)+": {"+join(methods)+"}");}
+            return bind("_hp_group(b, "+v+", {"+join(groups)+"})");}
         default:throw Error("unsupported Python expression");
         }
     }
 public:
     PythonEmitter(const Program& p,Limits limits):p_(p),c_(limits,80){}
     std::string run(){
-        c_.raw(python_runtime);c_.line("_HP_SCHEMAS = {");c_.in();for(auto& d:p_.data){c_.line(quote(d.name)+": {");c_.in();for(auto& k:d.constructors){std::vector<std::string> fields;for(auto& t:k.fields)fields.push_back(py_type(t));c_.line(quote(k.name)+": "+py_tuple(fields)+",");}c_.out();c_.line("},");}c_.out();c_.line("}");
+        c_.raw(python_runtime);if(has_group_fold(p_))c_.raw(python_group_runtime);c_.line("_HP_SCHEMAS = {");c_.in();for(auto& d:p_.data){c_.line(quote(d.name)+": {");c_.in();for(auto& k:d.constructors){std::vector<std::string> fields;for(auto& t:k.fields)fields.push_back(py_type(t));c_.line(quote(k.name)+": "+py_tuple(fields)+",");}c_.out();c_.line("},");}c_.out();c_.line("}");
         for(auto& f:p_.functions){Env env;std::vector<std::string> args{"b"};for(auto& p:f.params){auto v=c_.temp();env[p.name]=v;args.push_back(v);}c_.line("@_hp_frame");c_.line("def "+fn(f.name)+"("+join(args)+"):");c_.in();auto r=emit(f.body,env);c_.line("return "+r);c_.out();c_.line("");}
         auto& f=entry(p_);c_.line("def hp_entry(*args, fuel=2000000, bits=4096):");c_.in();c_.line("b = _HPBudget(fuel, bits)");c_.line("_hp_arity(args, "+std::to_string(f.params.size())+")");
         for(std::size_t i=0;i<f.params.size();++i)c_.line("_hp_guard(b, "+py_type(f.params[i].type)+", args["+std::to_string(i)+"])");
@@ -373,6 +405,27 @@ inline Value fold(Context& b,const Value& v,const Branches& bs,const RecFields& 
 }
 }
 )CPP";
+inline constexpr const char* cpp_group_runtime=R"CPP(
+namespace hp {
+struct GroupPath {std::size_t field;Type type;std::vector<unsigned> path;};
+struct GroupMethod {Code method;std::vector<GroupPath> paths;};
+using Groups=std::map<std::string,std::map<std::string,GroupMethod>>;
+inline Value group_fold(Context&,const Value&,std::shared_ptr<const Groups>);
+inline Value group_ih(Context& b,const Value& value,const Type& type,const std::vector<unsigned>& path,std::size_t at,std::shared_ptr<const Groups> groups){
+    Frame frame(b);b.tick();
+    if(at==path.size())return group_fold(b,value,std::move(groups));
+    if(path[at]<2)return group_ih(b,value.fields->at(path[at]),type,path,at+1,std::move(groups));
+    return Value::function(type,[value,type,path,at,groups=std::move(groups)](Context& context,const Vec& args){
+        return group_ih(context,apply(context,value,args),type.args.back(),path,at+1,groups);
+    });
+}
+inline Value group_fold(Context& b,const Value& value,std::shared_ptr<const Groups> groups){
+    Frame frame(b);b.tick();const auto& m=groups->at(value.datatype).at(value.ctor);auto args=*value.fields;
+    for(const auto& h:m.paths)args.push_back(group_ih(b,value.fields->at(h.field),h.type,h.path,0,groups));
+    return m.method(b,args);
+}
+}
+)CPP";
 class CppEmitter {
     const Program& p_;Code c_;
     std::string bind(std::string expr){auto v=c_.temp();c_.line("[[maybe_unused]] auto "+v+" = "+expr+";");return v;}
@@ -403,12 +456,22 @@ class CppEmitter {
             for(std::size_t i=0;i<dt.constructors.size();++i){auto& b=e.kids[i+1];auto f=lambda(b.kids[0],b.names,env);bs.push_back("{"+quote(b.text)+", "+f+"}");
                 std::vector<std::string> ids;auto& fields=dt.constructors[i].fields;for(std::size_t j=0;j<fields.size();++j)if(fields[j]==e.kids[0].type)ids.push_back(std::to_string(j));rf.push_back("{"+quote(b.text)+", {"+join(ids)+"}}");}
             auto branches="hp::Branches{"+join(bs)+"}";return bind(e.op==Op::Match?"hp::match(b, "+v+", "+branches+")":"hp::fold(b, "+v+", "+branches+", hp::RecFields{"+join(rf)+"})");}
+        case Op::GroupFold:{
+            auto v=emit(e.kids[0],env);auto results=fold_results(e);Budget budget;std::vector<std::string> groups;
+            for(std::size_t i=1;i<e.kids.size();++i){const auto& g=e.kids[i];const auto& d=datatype(p_,g.text);std::vector<std::string> methods;
+                for(std::size_t j=0;j<g.kids.size();++j){const auto& m=g.kids[j];auto f=lambda(m.kids[0],m.names,env);std::vector<std::string> hs;
+                    for(std::size_t k=0;k<d.constructors[j].fields.size();++k)for(const auto& h:fold_hypotheses(d.constructors[j].fields[k],results,budget)){
+                        std::vector<std::string> path;for(auto step:h.path)path.push_back(std::to_string(step));
+                        hs.push_back("{"+std::to_string(k)+", "+cpp_type(h.type)+", {"+join(path)+"}}");}
+                    methods.push_back("{"+quote(m.text)+", {"+f+", {"+join(hs)+"}}}");}
+                groups.push_back("{"+quote(g.text)+", {"+join(methods)+"}}");}
+            return bind("hp::group_fold(b, "+v+", std::make_shared<const hp::Groups>(hp::Groups{"+join(groups)+"}))");}
         default:throw Error("unsupported C++ expression");}
     }
 public:
     CppEmitter(const Program& p,Limits limits):p_(p),c_(limits,512){}
     std::string run(){
-        c_.raw(cpp_runtime);c_.line("inline const hp::Schema& hp::schemas(){");c_.in();c_.line("static const hp::Schema value = {");c_.in();
+        c_.raw(cpp_runtime);if(has_group_fold(p_))c_.raw(cpp_group_runtime);c_.line("inline const hp::Schema& hp::schemas(){");c_.in();c_.line("static const hp::Schema value = {");c_.in();
         for(auto& d:p_.data){c_.line("{"+quote(d.name)+", {");c_.in();for(auto& k:d.constructors){std::vector<std::string> ts;for(auto& t:k.fields)ts.push_back(cpp_type(t));c_.line("{"+quote(k.name)+", {"+join(ts)+"}},");}c_.out();c_.line("}},");}
         c_.out();c_.line("};");c_.line("return value;");c_.out();c_.line("}");
         for(auto& f:p_.functions)c_.line("[[maybe_unused]] static inline hp::Value "+fn(f.name)+"(hp::Context&, const hp::Vec&);");

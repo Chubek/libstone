@@ -120,15 +120,20 @@ not confer kernel proof authority. See `Targets/Functional.md`,
 `Targets/IMPERATIVE.md`, `Targets/MLVM.md` and `VERIFIED.md` for emitted
 interfaces and execution examples.
 
+## Advanced profiles
+
+See [ADVANCED.md](ADVANCED.md) for positive nested and mutual folds, source
+accessibility recursion, the `python-bv64` checked target, and independent
+native memory effect replay (`memory-native` / `memory-replay`). Memory effects
+use the separate HPMEM1 calculus rather than pure HPIR transformations.
+
 ## Assurance boundary
 
-The checker accepts pure typed terms, acyclic named calls, direct structural
-recursion, supported inductive data, higher-order closures on supported targets,
+The checker accepts pure typed terms, acyclic named calls, structural
+recursion over regular positive nested and mutual inductive families, higher-order closures on supported targets,
 and explicit arithmetic. FHI1 source proofs are replayed in the exact original
 signature; erased indices and proofs still constrain source-typed inputs.
-Nonuniform dependent computational motives, neutral computational J, nested
-or mutual recursive runtime data and unrestricted general recursion are
-rejected. Local uses of otherwise unsupported representations can be
+Nonuniform dependent computational motives, neutral computational J and unrestricted named recursion remain rejected. The accessibility recursor admits arbitrary FSD1-definable well-founded relations on Nat-coded states with kernel-checked evidence. Local uses of otherwise unsupported representations can be
 specialized by definitional reduction in the original kernel before lowering.
 Each target has explicit additional restrictions. The C/Rust checked bounded arithmetic ABI is not mathematical
 unbounded arithmetic. Neither target resource consumption nor compiler timing is

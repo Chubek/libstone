@@ -81,7 +81,7 @@ target_link_libraries(henpeck_embedding PUBLIC Henpeck::henpeck PRIVATE Henpeck:
 hp_warnings(henpeck_embedding)
 
 if(BUILD_TESTING)
-  foreach(suite IN ITEMS ir constructive synthesis inductive_synthesis hol_equations verified functional imperative target_sdk pipeline sdk checked_word)
+  foreach(suite IN ITEMS ir constructive synthesis inductive_synthesis hol_equations verified functional imperative target_sdk pipeline sdk checked_word advanced)
     add_executable(hp_proofgen_${suite} Tests/proofgen/${suite}.cpp)
     target_link_libraries(hp_proofgen_${suite} PRIVATE Henpeck::proofgen)
     hp_warnings(hp_proofgen_${suite})
@@ -133,6 +133,10 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/Tests/proofgen/functional_exec.py" "$<TARGET_FILE:hp_proofgen_functional>" ${_proofgen_tools_flag})
     add_test(NAME henpeck.proofgen.imperative_exec COMMAND Python3::Interpreter
       "${CMAKE_CURRENT_SOURCE_DIR}/Tests/proofgen/imperative_targets.py" "$<TARGET_FILE:hp_proofgen_imperative>" "${LIBSTONE_DIR}/firestone")
+    add_test(NAME henpeck.proofgen.advanced_exec COMMAND Python3::Interpreter
+      "${CMAKE_CURRENT_SOURCE_DIR}/Tests/proofgen/advanced_exec.py" "$<TARGET_FILE:hp_proofgen_advanced>"
+      "${CMAKE_CXX_COMPILER}" "${LIBSTONE_DIR}/firestone" "$<TARGET_FILE:henpeck-proofgen>")
+    set_tests_properties(henpeck.proofgen.advanced_exec PROPERTIES TIMEOUT 300)
     add_test(NAME henpeck.proofgen.checked_word_exec COMMAND Python3::Interpreter
       "${CMAKE_CURRENT_SOURCE_DIR}/Tests/proofgen/checked_word_exec.py" "$<TARGET_FILE:hp_proofgen_checked_word>")
     add_test(NAME henpeck.proofgen.cli COMMAND Python3::Interpreter

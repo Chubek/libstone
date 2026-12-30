@@ -57,8 +57,9 @@ calling convention.
 The emitter implements named acyclic calls, closures and applications, let
 binding, scalar primitives, pairs and projections, conditional branches,
 natural recursion (zero-based step index), first-order inductive constructors,
-exhaustive matching, and direct structural folds. Fold handlers bind fields in
-order, followed by folded results for each direct recursive field in order.
+exhaustive matching, direct structural folds, and grouped folds over positive
+mutual/nested data. Fold handlers bind fields in order, followed by induction
+results for recursive leaves (functions for positive function fields).
 
 Expressions use lexical scope and strict left-to-right argument evaluation.
 This includes both operands of `and`, `or`, and `imp`, even when the first
@@ -70,11 +71,9 @@ at those bindings in Haskell. This does not evaluate lambda bodies before
 application. Target compiler optimization, exceptions and other behavior of
 partial or effectful host callbacks are outside the contract.
 
-The verified IR profile admits scalar equality only, first-order datatype
-fields that are scalars or direct recursion back to the same datatype, and
-requires every datatype to have a finite base constructor. It rejects nested
-and mutually recursive datatype fields, pair and function fields, and recursive
-named calls. It contains no unrestricted recursion, foreign calls, floating
+The verified IR admits scalar equality only, mutually recursive positive
+datatype fields with nested pairs and function codomains, and rejects negative
+datatype occurrences in function domains and recursive named calls. It contains no unrestricted recursion, foreign calls, floating
 point, or opaque axiom operation.
 
 The SML target uses the ordinary Standard ML grammar so it can also serve as a

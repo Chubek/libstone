@@ -12,7 +12,12 @@ struct Value {
     std::vector<Value> fields{};
     std::shared_ptr<const Closure> closure{};
 };
-struct Closure { Expr lambda; std::map<std::string,Value,std::less<>> environment; };
+namespace eval_detail { class Evaluator; }
+struct Closure {
+    Expr lambda;
+    std::map<std::string,Value,std::less<>> environment;
+    std::function<Value(eval_detail::Evaluator&,std::vector<Value>,std::size_t)> positive_fold{};
+};
 inline Value numeric_value(Integer n,Type t=nat_type()){Value v;v.type=std::move(t);v.number=std::move(n);return v;}
 inline Value boolean_value(bool b){Value v;v.type=bool_type();v.boolean=b;return v;}
 inline Value unit_value(){return {};}
@@ -109,6 +114,8 @@ class Evaluator {
     }
     Value apply(const Value& v,std::vector<Value> args,std::size_t d){
         check_depth(d);require(v.closure&&v.type.kind==Ty::Function,"not an executable closure");
+        require(args.size()+1==v.type.args.size(),"application arity");
+        if(v.closure->positive_fold)return v.closure->positive_fold(*this,std::move(args),d+1);
         const auto& e=v.closure->lambda;require(args.size()==e.names.size(),"application arity");
         Env env=copy_environment(v.closure->environment);
         for(std::size_t i=0;i<args.size();++i)env[e.names[i]]=std::move(args[i]);
@@ -124,6 +131,34 @@ class Evaluator {
         if(e.op==Op::Fold)for(std::size_t i=0;i<ctor.fields.size();++i)if(ctor.fields[i]==v.type){
             local[branch.names[at++]]=fold(e,v.fields[i],env,d+1);
         }
+        return eval(branch.kids[0],local,d+1);
+    }
+    Value hypothesis(std::shared_ptr<const Expr> e,const Value& field,const Type& result,
+            const std::vector<unsigned>& path,std::size_t at,const Env& env,std::size_t d){
+        check_depth(d);
+        if(at==path.size())return group_fold(std::move(e),field,env,d+1);
+        auto step=path[at];
+        if(step<2)return hypothesis(std::move(e),field.fields.at(step),result,path,at+1,env,d+1);
+        require(step==2&&field.type.kind==Ty::Function&&result.kind==Ty::Function,"bad positive fold path");
+        auto captured=copy_environment(env);auto callable=copy_value(field);
+        auto callback=[e,callable=std::move(callable),result,path,at,captured=std::move(captured)]
+                (Evaluator& self,std::vector<Value> args,std::size_t next){
+            auto value=self.apply(callable,std::move(args),next+1);
+            return self.hypothesis(e,value,result.args.back(),path,at+1,captured,next+1);
+        };
+        Value v;v.type=result;v.closure=std::make_shared<const Closure>(Closure{{},{},std::move(callback)});return v;
+    }
+    Value group_fold(std::shared_ptr<const Expr> e,const Value& v,const Env& env,std::size_t d){
+        check_depth(d);const auto& data=datatype(p_,v.type.name);
+        const Expr* group=nullptr;for(std::size_t i=1;i<e->kids.size();++i){budget_.tick();if(e->kids[i].text==v.type.name)group=&e->kids[i];}
+        require(group,"group fold family missing");std::size_t idx=0;
+        while(idx<data.constructors.size()&&data.constructors[idx].name!=v.constructor){budget_.tick();++idx;}
+        require(idx<data.constructors.size(),"unknown group fold constructor");
+        const auto& branch=group->kids[idx];const auto& ctor=data.constructors[idx];auto results=fold_results(*e);
+        auto local=copy_environment(env);std::size_t at=0;
+        for(const auto& f:v.fields)local[branch.names[at++]]=copy_value(f);
+        for(std::size_t i=0;i<ctor.fields.size();++i)for(const auto& h:fold_hypotheses(ctor.fields[i],results,budget_))
+            local[branch.names[at++]]=hypothesis(e,v.fields[i],h.type,h.path,0,env,d+1);
         return eval(branch.kids[0],local,d+1);
     }
     Value call(const Function& f,std::vector<Value> args,std::size_t d){
@@ -162,6 +197,7 @@ class Evaluator {
                 return result;}
             case Op::Construct:return data_value(e.type,e.text,each());
             case Op::Match:case Op::Fold:return fold(e,at(0),env,d+1);
+            case Op::GroupFold:{charge_code(e,0);auto subject=at(0);return group_fold(std::make_shared<const Expr>(e),subject,env,d+1);}
             default:throw Error("nonexecutable opcode");
         }
     }

@@ -4,6 +4,8 @@
 #include "Targets/Imperative.hpp"
 #include "Targets/MLVM.hpp"
 #include "Targets/CheckedWord.hpp"
+#include "Targets/NativeMemory.hpp"
+#include "Targets/CheckedPython.hpp"
 #include "Interop.hpp"
 namespace Henpeck::proofgen {
 inline Target source_target(std::string name,std::string /*filename*/,std::string contract,Render render){
@@ -41,6 +43,9 @@ inline TargetRegistry standard_targets_with_profile(const Profile& presentation)
           [cpp,file](const Program& x,const Files& f,Limits l){auto c=f.find(file),e=f.find("source.hpcw");return f.size()==2&&c!=f.end()&&e!=f.end()&&checked_word::replay(x,{c->second,e->second},cpp,l);},
           Assurance::CheckedSource});
     }
+    targets.push_back({"python-bv64","Independent restricted Python source decoder with per-operation 64-bit wrapping and exact unconditional HOL equality. Assumes ordinary Python integer semantics and the declared ABI.",
+        [](const Program& x,Limits l){auto a=checked_python::emit(x,l);return Files{{"program.py",std::move(a.code)},{"source.hppy",std::move(a.evidence)}};},
+        [](const Program& x,const Files& f,Limits l){auto c=f.find("program.py"),e=f.find("source.hppy");return f.size()==2&&c!=f.end()&&e!=f.end()&&checked_python::replay(x,{c->second,e->second},l);},Assurance::CheckedSource});
     targets.push_back({"c-bv64-interop",
         "Checked BV64 C11 program plus canonical C header, Amalgam8 API wrapper source and Tourchstone XBind Rust binding spec. "
         "The HOL equality applies to program.c; wrapper, binding generation, ABI linkage and downstream execution are not proved.",

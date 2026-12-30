@@ -183,9 +183,10 @@ inline Grammar constructor_grammar(const i::Signature& signature,std::size_t sta
         std::vector<dt::Expr> args,field_types;std::vector<std::string> children;
         for(std::size_t k=0;k<ctor.fields.size();++k){
             const auto& field=ctor.fields[k];args.push_back(dt::var(ctor.fields.size()-k-1));
-            if(field.ordinary){
-                auto it=types.find(field.ordinary->key());p::require(it!=types.end(),"missing ordinary field category");
-                field_types.push_back(*field.ordinary);children.push_back(it->second);
+            if(field.ordinary||field.nested){
+                auto field_type=i::field_shape(field);
+                auto it=types.find(field_type.key());p::require(it!=types.end(),"missing ordinary field category");
+                field_types.push_back(field_type);children.push_back(it->second);
             }else{
                 field_types.push_back(i::family(field.recursive_family));children.push_back(family_name(field.recursive_family));
             }

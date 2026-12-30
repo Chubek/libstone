@@ -9,31 +9,29 @@ the signature and rechecks every term, rather than trusting serialized handles.
 
 ## Profile and trust boundary
 
-The implemented inductive declaration package supports mutually recursive,
-first-order, directly strictly positive families at universe 0. Families have
-zero to eight natural-number indices (zero gives an ordinary algebraic
-datatype). Constructor fields are arbitrary *closed* FSD1 types inhabiting
-Type 0, or direct recursive family applications. Index expressions consist of
-zero, successor, and de Bruijn references to earlier Nat fields. Positivity is
-enforced by construction: the original closed DTT checker excludes every
-new family tag from ordinary fields, including negative occurrences in
-function domains. Recursors are not user-provided axioms: their motive types,
-branch types, inductive hypotheses and result are constructed and checked
-by the kernel from the admitted signature. Iota reduction calls only on
-immediate recursive constructor fields, including calls between families
-in a mutual block. Recursor branch arguments are all constructor fields in
-declaration order followed by one induction hypothesis per recursive field.
+The inductive declaration package supports mutually recursive strictly
+positive families at universe 0, indexed by zero to eight natural numbers.
+Ordinary fields are closed FSD1 Type0 types. Direct recursive fields and
+`Field::positive(type)` admit nested dependent products and positive function
+codomains. Function domains and ordinary leaves of positive fields must be
+family-free FSD1 Type0 expressions with free variables restricted to earlier
+Nat telescope slots. Recursive family indices use zero, successor and prior
+Nat slots, including Nat binders within positive fields. Every recursive
+occurrence in a function domain is rejected.
 
-The layer supports dependent motives into predicative universes, arbitrary
-closed base types, empty families, multiple recursive fields, mutual blocks
-and indexed families such as vectors and parity. It does not claim nested
-inductives, higher-order positive recursive fields, universe-polymorphic
-parameters, fully general dependent indices, coinduction, unrestricted
-fixpoints, quotient types, or arbitrary well-founded recursion. Those need
-new checked admission/elimination rules. LibProof's size-change preflight
-is not itself a termination theorem and is never used to bypass structural
-recursors. This is a new bounded foundation implementation, not a proof of
-its own C++ implementation.
+The kernel derives the method telescope and iota rule. Branches receive
+constructor fields followed by one induction hypothesis per recursive leaf,
+left to right. Product paths project the child; a positive function binder
+creates a lambda, with induction carried into its eventual family result.
+This supports regular nested mutual containers and W-type-style branching.
+`WellFounded.hpp` builds a recursor from checked indexed accessibility
+witnesses for arbitrary FSD1-definable relations on Nat-coded states.
+See [ProofGen advanced profiles](../Extraction/ProofGen/ADVANCED.md).
+
+Universe-polymorphic and non-regular parameter-changing families, arbitrary
+non-Nat dependent indices, coinduction, unrestricted fixpoints, and quotient
+types remain outside the admitted profile. This is a bounded implementation,
+not a formal proof of its own C++ kernel.
 
     #include "Inductives/Inductive.hpp"
     using namespace Henpeck::inductive;
@@ -88,8 +86,9 @@ theory Vectors:DTT {
 
 In a motive, name each Nat index in declaration order, then the scrutinee.
 In a branch, name each constructor field in declaration order, then each
-recursive field's induction hypothesis in the same order. For a recursive
-field `x : F(i)`, that hypothesis has type `P_F(i, x)`, including any
+recursive leaf's induction hypothesis in the same order, curried over
+positive function binders. For a direct recursive field `x : F(i)`, that
+hypothesis has type `P_F(i, x)`, including any
 dependency on earlier fields and the surrounding context. An empty
 constructor telescope uses `Name() => body`; an empty signature constructor
 list uses `branches()`. Binder names must be distinct within their list

@@ -51,7 +51,7 @@ inline p::Tactic natural(p::Tactic base_solver=p::auto_tactic(),p::Tactic step_s
 
 // The motive/method elaboration is separate from the trusted FHI1 kernel.
 // These types are derived from the admitted signature, including index
-// references to preceding Nat fields and one IH per direct recursive field.
+// references to preceding Nat fields and induction hypotheses per positive recursive leaf.
 struct StructuralPlan {
     std::vector<dt::Expr> motive_types;
     std::vector<dt::Expr> method_types;
@@ -66,31 +66,7 @@ inline dt::Expr motive_type(const ind::Signature& sig,std::size_t fid,dt::Level 
 }
 inline dt::Expr method_type(const ind::Signature& sig,std::size_t cid,
                             const std::vector<dt::Expr>& motives,p::Budget& b){
-    const auto& c=sig.constructors().at(cid);
-    const auto n=c.fields.size();
-    std::vector<dt::Expr> field_types,ih_types;
-    for(const auto& f:c.fields){
-        b.tick();field_types.push_back(f.ordinary?*f.ordinary:ind::family(f.recursive_family,f.indices));
-    }
-    for(std::size_t i=0;i<n;++i){
-        b.tick();
-        const auto& f=c.fields[i];if(f.ordinary)continue;
-        auto depth=n+ih_types.size();
-        std::vector<dt::Expr> prior;
-        for(std::size_t j=0;j<i;++j)prior.push_back(dt::var(depth-j-1));
-        auto is=ind::substitute_indices(f.indices,prior,b);
-        auto motive=dt::lift(motives.at(f.recursive_family),static_cast<std::ptrdiff_t>(depth),0,b);
-        ih_types.push_back(dt::app(ind::apply_all(motive,is),dt::var(depth-i-1)));
-    }
-    auto depth=n+ih_types.size();
-    std::vector<dt::Expr> args;
-    for(std::size_t i=0;i<n;++i)args.push_back(dt::var(depth-i-1));
-    auto is=ind::substitute_indices(c.result_indices,args,b);
-    auto motive=dt::lift(motives.at(c.family),static_cast<std::ptrdiff_t>(depth),0,b);
-    auto result=dt::app(ind::apply_all(motive,is),ind::construct(cid,args));
-    for(auto i=ih_types.rbegin();i!=ih_types.rend();++i)result=dt::pi(*i,result);
-    for(auto i=field_types.rbegin();i!=field_types.rend();++i)result=dt::pi(*i,result);
-    return ind::normalize(sig,result,b);
+    return ind::normalize(sig,ind::detail::branch_type(sig,cid,motives,b),b);
 }
 inline StructuralPlan structural_plan(const ind::Signature& sig,const std::vector<dt::Expr>& motives,
                                        p::Limits limits={}){

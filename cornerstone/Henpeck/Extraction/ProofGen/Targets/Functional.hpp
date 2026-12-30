@@ -217,7 +217,24 @@ class Emitter {
         if(hs())return ctor+" "+join(vars," ");
         return ctor+" "+par(join(vars,", "));
     }
-    std::string case_expr(const Expr& e,const Env& env,const std::string& subject,const std::string& rec){
+    std::string hypothesis_expr(const Type& field,const FoldHypothesis& h,std::size_t at,const std::string& value,
+            const std::map<std::string,std::string>& group){
+        if(at==h.path.size())return app(group.at(field.name),{value});
+        auto step=h.path[at];
+        if(step<2){auto projection=operation(Expr{step==0?Op::First:Op::Second},{value});
+            return hypothesis_expr(field.args[step],h,at+1,projection,group);}
+        std::vector<std::string> vars,binders;
+        for(std::size_t i=0;i+1<field.args.size();++i){auto n=fresh();vars.push_back(n);binders.push_back(ml()?par(n+" : "+type(field.args[i])):n);}
+        auto applied=app(value,vars);auto v=fresh();
+        auto body=let(v,applied,hypothesis_expr(field.args.back(),h,at+1,v,group));
+        if(scheme())return "(lambda ("+join(binders," ")+") "+body+")";
+        if(binders.empty())binders.push_back("()");
+        if(ocaml())return "(fun "+join(binders," ")+" -> "+body+")";
+        if(hs())return "(\\"+join(binders," ")+" -> "+body+")";
+        for(auto i=binders.rbegin();i!=binders.rend();++i)body="(fn "+*i+" => "+body+")";
+        return body;
+    }
+    std::string case_expr(const Expr& e,const Env& env,const std::string& subject,const std::string& rec,const std::map<std::string,std::string>* group=nullptr,const FoldResults* results=nullptr){
         auto t=e.kids[0].type;
         auto& datatype=proofgen::datatype(p_,t.name);
         std::vector<std::string> arms;
@@ -229,7 +246,11 @@ class Emitter {
                 if(scheme())lets.emplace_back(n,app("vector-ref",{subject,std::to_string(j+1)}));
                 binders.push_back(std::move(n));
             }
-            if(!rec.empty()){
+            if(group){
+                Budget budget(limits_);std::size_t ro=ctor.fields.size();
+                for(std::size_t j=0;j<ctor.fields.size();++j)for(const auto& h:fold_hypotheses(ctor.fields[j],*results,budget)){
+                    auto n=fresh();scope[b.names[ro++]]=n;lets.emplace_back(n,hypothesis_expr(ctor.fields[j],h,0,binders[j],*group));}
+            }else if(!rec.empty()){
                 std::size_t ro=ctor.fields.size();
                 for(std::size_t j=0;j<ctor.fields.size();++j)if(ctor.fields[j]==t){
                     auto n=fresh();scope[b.names[ro++]]=n;lets.emplace_back(n,app(rec,{binders[j]}));
@@ -261,6 +282,23 @@ class Emitter {
         if(hs())return "(let "+rec+" "+subject+" = "+body+" in "+call+")";
         return "(let fun "+rec+" ("+subject+" : "+type(e.kids[0].type)+") : "+type(e.type)+" = "+body+" in "+call+" end)";
     }
+    std::string grouped(const Expr& e,const Env& env){
+        auto results=fold_results(e);std::map<std::string,std::string> group;
+        for(const auto& x:results)group.emplace(x.first,fresh("fold"));
+        std::vector<std::string> methods;
+        for(std::size_t i=1;i<e.kids.size();++i){const auto& g=e.kids[i];auto subject=fresh("x");auto rec=group.at(g.text);
+            auto t=data_type(g.text);Expr branch{Op::Fold,g.type,{}, {variable(subject,t)}};
+            branch.kids.insert(branch.kids.end(),g.kids.begin(),g.kids.end());
+            auto body=case_expr(branch,env,subject,{},&group,&results);
+            if(scheme())methods.push_back("("+rec+" (lambda ("+subject+") "+body+"))");
+            else if(hs())methods.push_back(rec+" "+subject+" = "+body);
+            else methods.push_back(rec+" ("+subject+" : "+type(t)+") : "+type(g.type)+" = "+body);
+        }
+        auto subject=fresh("subject"),value=expression(e.kids[0],env);auto call=app(group.at(e.kids[0].type.name),{subject});
+        if(scheme())return let(subject,value,"(letrec ("+join(methods," ")+") "+call+")");
+        if(hs())return let(subject,value,"(let { "+join(methods,"; ")+" } in "+call+")");
+        return let(subject,value,"(let "+std::string(ocaml()?"rec ":"fun ")+join(methods," and ")+" in "+call+(ocaml()?")":" end)"));
+    }
     std::string expression(const Expr& e,const Env& env){
         switch(e.op){
         case Op::Unit:return unit_expr();
@@ -272,6 +310,7 @@ class Emitter {
             return let(n,init,expression(e.kids[1],scope));}
         case Op::Lambda:return lambda(e,env);
         case Op::Match:case Op::Fold:return match(e,env);
+        case Op::GroupFold:return grouped(e,env);
         case Op::If:{
             auto condition=expression(e.kids[0],env);
             auto yes=expression(e.kids[1],env);
@@ -313,6 +352,9 @@ class Emitter {
     std::string declarations() const {
         std::string out;
         if(scheme())return out;
+        bool mutual=false;
+        for(const auto& d:p_.data){std::function<void(const Type&)> visit=[&](const Type& t){if(t.kind==Ty::Data&&t.name!=d.name)mutual=true;for(const auto& a:t.args)visit(a);};
+            for(const auto& c:d.constructors)for(const auto& t:c.fields)visit(t);}
         for(std::size_t n=0;n<p_.data.size();++n){
             auto& dt=p_.data[n];
             std::vector<std::string> ctors;
@@ -326,7 +368,7 @@ class Emitter {
                 }
                 ctors.push_back(std::move(name));
             }
-            out+=(hs()?"data ":ocaml()?"type ":"datatype ")+data_name(dt.name)+" = "+join(ctors," | ")+"\n";
+            out+=(hs()?"data ":mutual&&n?"and ":ocaml()?"type ":"datatype ")+data_name(dt.name)+" = "+join(ctors," | ")+"\n";
         }
         return out;
     }

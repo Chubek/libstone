@@ -12,14 +12,14 @@ inline std::string op_name(Op op){
 #define HP_OP(x) case Op::x:return #x
         HP_OP(Unit);HP_OP(Bool);HP_OP(Number);HP_OP(Var);HP_OP(Let);HP_OP(Lambda);HP_OP(Apply);HP_OP(Call);
         HP_OP(Pair);HP_OP(First);HP_OP(Second);HP_OP(If);HP_OP(Prim);HP_OP(NatRec);HP_OP(Construct);
-        HP_OP(Match);HP_OP(Branch);HP_OP(Fold);
+        HP_OP(Match);HP_OP(Branch);HP_OP(Fold);HP_OP(GroupFold);
 #undef HP_OP
     }throw Error("invalid opcode");
 }
 inline std::set<std::string,std::less<>> profile_keys(){
     std::set<std::string,std::less<>> names{"program","datatypes","functions","data","constructor","function","params","param","names","args"};
     for(unsigned i=0;i<=static_cast<unsigned>(Ty::Data);++i)names.insert("T-"+type_name(static_cast<Ty>(i)));
-    for(unsigned i=0;i<=static_cast<unsigned>(Op::Fold);++i)names.insert("E-"+op_name(static_cast<Op>(i)));
+    for(unsigned i=0;i<=static_cast<unsigned>(Op::GroupFold);++i)names.insert("E-"+op_name(static_cast<Op>(i)));
     return names;
 }
 struct Profile {
@@ -132,7 +132,7 @@ class Parser {
     }
     Expr expr(std::size_t d){
         auto tag=open(d);Expr e;bool found=false;
-        for(unsigned i=0;i<=static_cast<unsigned>(Op::Fold);++i)if(tag=="E-"+op_name(static_cast<Op>(i))){e.op=static_cast<Op>(i);found=true;break;}
+        for(unsigned i=0;i<=static_cast<unsigned>(Op::GroupFold);++i)if(tag=="E-"+op_name(static_cast<Op>(i))){e.op=static_cast<Op>(i);found=true;break;}
         require(found,"expected target expression");e.type=type(d+1);e.text=quoted();
         open("names",d+1);while(!done()){bounded(e.names.size()<budget_.limits().nodes,"profile name count limit");e.names.push_back(quoted());}end();
         open("args",d+1);while(!done())e.kids.push_back(expr(d+2));end();end();return e;

@@ -172,7 +172,7 @@ class Substitution {
         }else if(e.op==Op::Lambda||e.op==Op::Branch){
             auto nested=renames;
             for(std::size_t i=0;i<e.names.size();++i){o.names[i]=fresh();nested[e.names[i]]=o.names[i];}
-            o.kids.push_back(walk(e.kids[0],bindings,nested,d+1));
+            for(const auto& k:e.kids)o.kids.push_back(walk(k,bindings,nested,d+1));
         }else for(auto& k:e.kids)o.kids.push_back(walk(k,bindings,renames,d+1));
         return o;
     }

@@ -61,8 +61,8 @@ remain distinct from implementation stubs:
 
 - Mechanized soundness/completeness meta-theorems of the C++ kernel,
   normalization, focused calculus, translation and verification algorithms.
-- General positive inductive families beyond the FHI1 profile, unrestricted
-  well-founded recursive-term admission with accessibility proofs, and
+- General positive inductive families beyond the extended FHI1 profile,
+  accessibility recursion over arbitrary non-Nat-indexed carriers, and
   full polarized LJF. General termination decision is impossible.
 - Complete unrestricted quantified reasoning including Skolemization and
   ordered superposition; arbitrary SMT theories, complete unbounded

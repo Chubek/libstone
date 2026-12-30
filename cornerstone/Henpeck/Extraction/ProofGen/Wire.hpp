@@ -60,7 +60,7 @@ inline void expr_write(Writer& w,const Expr& e){w.count(static_cast<std::size_t>
     w.count(e.kids.size());for(auto& c:e.kids)expr_write(w,c);
 }
 inline Expr expr_read(Reader& r,std::size_t depth){r.node(depth);Expr e;
-    e.op=static_cast<Op>(r.count(static_cast<std::size_t>(Op::Fold)));e.type=type_read(r,depth+1);e.text=r.field();
+    e.op=static_cast<Op>(r.count(static_cast<std::size_t>(Op::GroupFold)));e.type=type_read(r,depth+1);e.text=r.field();
     auto names=r.count(r.limits().nodes);for(std::size_t i=0;i<names;++i)e.names.push_back(r.field());
     auto kids=r.count(r.limits().nodes);for(std::size_t i=0;i<kids;++i)e.kids.push_back(expr_read(r,depth+1));return e;
 }

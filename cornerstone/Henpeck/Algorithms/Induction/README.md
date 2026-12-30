@@ -1,7 +1,7 @@
 # Structural and well-founded induction
 
 The shared LibProof kernel already verifies the natural induction rule; the
-Henpeck FHI1 dependent checker already admits direct strictly positive indexed
+Henpeck FHI1 dependent checker already admits strictly positive indexed
 families and verifies constructor elimination. This package stratifies those
 mechanisms into obligation planning, proof construction and independent
 admission. It adds finite well-founded induction and symbolic rank evidence.
@@ -20,8 +20,8 @@ the admission of a general recursive function.
   proof. `natural(base_solver, step_solver)` is a Firestone tactic provider.
 - `structural_plan(signature, motives)` elaborates each motive and derives every
   constructor method type: constructor fields, one induction hypothesis for
-  each immediate recursive field, and a result specialized to the constructor
-  and its indices. Supports the existing level-zero direct strictly positive
+  each recursive positive leaf, and a result specialized to the constructor
+  and its indices. Supports the existing level-zero strictly positive
   mutually recursive, Nat-indexed FHI1 families.
 - `structural(signature, family, motives, methods)` builds a reusable
   dependent eliminator function over indices and scrutinees, using the checked
@@ -110,13 +110,13 @@ obligations must retain those inputs.
 ## Boundaries
 
 The FHI1 checker supports closed, explicitly annotated motives in this
-public planning API; nested or higher-order recursive fields, arbitrary
-indexed expressions, universe-polymorphic families, coinduction and
+public planning API; arbitrary indexed expressions, universe-polymorphic
+families, coinduction and
 impredicative elimination remain outside the admitted profile. The rank
 checker is proof-based for symbolic nonnegativity/decrease, but does not
 automatically find measures or prove that a call graph is complete. Finite
-well-founded induction does not claim general infinite accessibility or
-arbitrary well-founded recursion. As with all LibProof tactics, budget
+well-founded HOL induction is separate from the accessibility-based source
+recursor in `Inductives/WellFounded.hpp`. As with all LibProof tactics, budget
 exhaustion or a missing branch proof does not admit a theorem.
 
 | Feature | Status |
@@ -126,7 +126,7 @@ exhaustion or a missing branch proof does not admit a theorem.
 | Guarded lexicographic decrease evidence for declared transitions | IMPLEMENTED |
 | Finite ranked induction and serialized HOL replay | IMPLEMENTED |
 | Automatic loop rank discovery and exact loop coverage | IMPLEMENTED in SymbolicExecution/Termination.hpp |
-| General well-founded recursive-term admission | NOT IMPLEMENTED |
+| Accessibility-based source recursion over Nat-coded states | IMPLEMENTED in `Inductives/WellFounded.hpp` (explicit witnesses) |
 
 The regression suite covers mutual indexed computation, lexicographic
 decrease, malformed certificates and nondecreasing edges. The ranked replay

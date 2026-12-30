@@ -107,6 +107,8 @@ void external(const pg::Files& files,const fs::path& dir,pg::Limits l={}){
 }
 void usage(){
     std::cout<<"henpeck proofgen targets [--profile FILE]\n"
+        "henpeck proofgen memory-native PROGRAM.hpmem --out NEW-DIR\n"
+        "henpeck proofgen memory-replay PROGRAM.hpmem ARTIFACT-DIR\n"
         "henpeck proofgen extract PROOF.fsd|PROOF.fhi --target NAME --out NEW-DIR [--profile FILE]\n"
         "henpeck proofgen synth QUERY.sl --height N --target NAME --out NEW-DIR [--profile FILE]\n"
         "henpeck proofgen hol THEORY.fst PROOF.fsp SYMBOL --target NAME --out NEW-DIR\n"
@@ -124,6 +126,21 @@ int proofgen(int argc,char** argv){
     try{
         if(argc<2||std::string_view(argv[1])=="--help"){usage();return argc<2?2:0;}
         std::string command=argv[1];
+        if(command=="memory-native"){
+            pg::require(argc==5&&std::string_view(argv[3])=="--out","memory-native requires PROGRAM.hpmem --out NEW-DIR");
+            auto program=pg::native_memory::deserialize(read(argv[2]));auto a=pg::native_memory::emit(program);
+            pg::require(pg::native_memory::replay(program,a),"native memory validation failed");
+            fs::path out=argv[4];pg::require(fs::create_directory(out),"output directory already exists");
+            try{write(out/"machine.bin",a.code);write(out/"memory.hpmn",a.evidence);write(out/"source.hpmem",pg::native_memory::serialize(program));write(out/"contract.txt",pg::native_memory::contract);}
+            catch(...){fs::remove_all(out);throw;}
+            std::cout<<"checked-machine memory effects\n";return 0;
+        }
+        if(command=="memory-replay"){
+            pg::require(argc==4,"memory-replay requires PROGRAM.hpmem ARTIFACT-DIR");
+            auto program=pg::native_memory::deserialize(read(argv[2]));fs::path out=argv[3];
+            pg::require(pg::native_memory::replay(program,{read(out/"machine.bin"),read(out/"memory.hpmn")}),"native memory replay rejected");
+            std::cout<<"checked-machine memory effects\n";return 0;
+        }
         const std::set<std::string,std::less<>> generators{"extract","synth","hol","language","compile","compiler-demo"};
         const bool generate=generators.count(command)!=0;
         if(!generate&&command!="targets"&&command!="profile-default"&&command!="parse-target"&&command!="run"&&command!="replay"){
