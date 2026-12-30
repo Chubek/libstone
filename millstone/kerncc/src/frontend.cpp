@@ -75,14 +75,16 @@ bool same_file(std::string_view a,std::string_view b) {
 // Only direct function declarators are automatically exposed. Function-pointer
 // objects and complex declarators remain in the full AST, not as false callables.
 void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& enclosing,
-                 const Node& specs,const Node& decl,bool def) {
+                 const Node& specs,const Node& decl,bool def,bool facts_only=false) {
     auto& node=m.nodes[id];
     auto params=child(m,decl,"parameters");
     if(!params || child(m,decl,"declarator") || child(m,decl,"array") || node.text.empty())return;
+    auto old=std::find_if(m.exports.begin(),m.exports.end(),[&](const Export& v){return v.name==node.text;});
+    if(facts_only && old==m.exports.end())return;
     if(!p.exports.empty()&&std::find(p.exports.begin(),p.exports.end(),node.text)==p.exports.end())return;
     auto local=flag(m,specs,"static"), inl=flag(m,specs,"inline");
-    if(local&&(!inl||!p.export_static_inline)&&p.exports.empty())return;
-    if(!same_file(node.origin.file,m.filename)&&p.exports.empty())return;
+    if(!facts_only&&local&&(!inl||!p.export_static_inline)&&p.exports.empty())return;
+    if(!facts_only&&!same_file(node.origin.file,m.filename)&&p.exports.empty())return;
     if(child(m,node,"asm-name") || (&node!=&enclosing && child(m,enclosing,"asm-name")))
         throw Error("unsupported assembler symbol name on function export: "+node.text);
     Export e; e.name=node.text; e.node=id; e.definition=def; e.local=local;
@@ -117,27 +119,44 @@ void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& encl
         e.parameters.push_back(Parameter{n.text,spelling,n.type});
     }
     if(params->children.empty()) e.variadic=true; // old-style non-prototype, not a checked FFI signature
-    auto old=std::find_if(m.exports.begin(),m.exports.end(),[&](const Export& v){return v.name==e.name;});
     if(old==m.exports.end())m.exports.push_back(std::move(e));
     else {
         // A calling convention attribute on any redeclaration can affect the
         // function even when the chosen definition does not repeat it.
         bool unknown=old->call_abi=="unknown"||e.call_abi=="unknown";
-        if(def&&!old->definition)*old=std::move(e);
+        bool internal=old->local||e.local;
+        if(!facts_only&&def&&!old->definition)*old=std::move(e);
         if(unknown)old->call_abi="unknown";
+        if(internal) { old->local=true; old->symbol="krn_export_"+old->name; }
     }
 }
 void extract(Module& m,const Parameters& p) {
-    for(auto i:m.nodes[m.root].children) {
+    std::set<std::string> inline_in_input;
+    auto scan=[&](bool facts_only) {
+      for(auto i:m.nodes[m.root].children) {
         const auto& n=m.nodes[i]; auto spec=child(m,n,"specifiers");
         if(!spec)continue;
+        if(!facts_only&&flag(m,*spec,"inline")&&same_file(n.origin.file,m.filename)) {
+            if(n.kind=="function")inline_in_input.insert(n.text);
+            else if(n.kind=="declaration")
+                for(auto b:n.children)if(m.nodes[b].kind=="binding")inline_in_input.insert(m.nodes[b].text);
+        }
         if(n.kind=="function") {
-            if(auto d=child(m,n,"declarator"))make_export(m,p,i,n,*spec,*d,true);
+            if(auto d=child(m,n,"declarator"))make_export(m,p,i,n,*spec,*d,true,facts_only);
         } else if(n.kind=="declaration") {
             for(auto b:n.children)if(m.nodes[b].kind=="binding")
-                if(auto d=child(m,m.nodes[b],"declarator"))make_export(m,p,b,n,*spec,*d,false);
+                if(auto d=child(m,m.nodes[b],"declarator"))make_export(m,p,b,n,*spec,*d,false,facts_only);
         }
-    }
+      }
+    };
+    scan(false);
+    // Included declarations are not automatic exports, but their ABI attributes,
+    // assembler names and linkage still apply to a selected redeclaration.
+    scan(true);
+    if(p.exports.empty())
+        std::erase_if(m.exports,[&](const Export& e) {
+            return e.local&&(!p.export_static_inline||!inline_in_input.contains(e.name));
+        });
     for(const auto& name:p.exports)if(std::none_of(m.exports.begin(),m.exports.end(),[&](const Export& e){return e.name==name;}))
         throw Error("requested function export not found: "+name);
 }

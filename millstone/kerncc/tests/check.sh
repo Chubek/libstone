@@ -83,4 +83,5 @@ fi
 if "$KIR" emit "$D/ring.krnir" --target amir -o "$D/no.amir"; then
     echo "accepted unsupported pointer-heavy semantic transpilation" >&2; exit 1
 fi
+python3 "$MILLSTONE/kerncc/tests/frontend_includes.py" "$KCC" "$KIR"
 echo "KernCC end-to-end checks passed"
