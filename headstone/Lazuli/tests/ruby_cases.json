@@ -1,0 +1,242 @@
+[
+  {
+    "name": "precedence",
+    "source": "p(2 + 3 * 4); p((2 + 3) * 4)",
+    "stdout": "14\n20\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "integer-divmod",
+    "source": "p([-7 / 3, 7 / -3, -7 % 3, 7 % -3])",
+    "stdout": "[-3, -3, 2, -2]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "integer-power",
+    "source": "p(2 ** 100); p(10 ** 30 + 1)",
+    "stdout": "1267650600228229401496703205376\n1000000000000000000000000000001\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "integer-prefix",
+    "source": "p([0xFF, 0b1010, 0o17, 1_000])",
+    "stdout": "[255, 10, 15, 1000]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "integer-shift",
+    "source": "p(1 << 100); p((-9) >> 2)",
+    "stdout": "1267650600228229401496703205376\n-3\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "numeric-equality",
+    "source": "p([1 == 1.0, 1.eql?(1.0), 9007199254740993 == 9007199254740992.0])",
+    "stdout": "[true, false, false]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "truthiness",
+    "source": "p([nil || 2, false && 3, 0 && 4, '' || 5])",
+    "stdout": "[2, false, 4, \"\"]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "if",
+    "source": "x = 0\nif 0\n x = 7\nelse\n x = 8\nend\np(x)",
+    "stdout": "7\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "while",
+    "source": "x = 1\ns = 0\nwhile x <= 10\n s += x\n x += 1\nend\np(s)",
+    "stdout": "55\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "until",
+    "source": "x = 3\nuntil x == 0\n x -= 1\nend\np(x)",
+    "stdout": "0\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "method",
+    "source": "def square(x)\n x * x\nend\np(square(9))",
+    "stdout": "81\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "recursive",
+    "source": "def fact(n)\n if n < 2\n  1\n else\n  n * fact(n - 1)\n end\nend\np(fact(12))",
+    "stdout": "479001600\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "explicit-return",
+    "source": "def f(a)\n return 9 if a == 0\n a + 1\nend\np(f(0)); p(f(4))",
+    "stdout": "9\n5\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "array-map",
+    "source": "p([1, 2, 3].map { |x| x * 3 })",
+    "stdout": "[3, 6, 9]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "array-select",
+    "source": "p([1, 2, 3, 4].select { |x| x % 2 == 0 })",
+    "stdout": "[2, 4]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "block-capture",
+    "source": "sum = 0\n[1, 2, 3].each { |x| sum += x }\np(sum)",
+    "stdout": "6\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "block-yield",
+    "source": "def combine(x)\n yield(x) + 1\nend\np(combine(3) { |x| x * 5 })",
+    "stdout": "16\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "lambda",
+    "source": "f = ->(x) { x + 3 }\np(f.call(5))",
+    "stdout": "8\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "method-local",
+    "source": "x = 123\ndef m(x)\n x + 2\nend\np(m(5)); p(x)",
+    "stdout": "7\n123\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "class-instance",
+    "source": "class Counter\n def initialize(x)\n  @x = x\n end\n def inc\n  @x += 1\n end\nend\nc = Counter.new(7)\np(c.inc); p(c.inc)",
+    "stdout": "8\n9\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "inheritance",
+    "source": "class A\n def f\n  10\n end\nend\nclass B < A\n def f\n  super + 2\n end\nend\np(B.new.f)",
+    "stdout": "12\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "module-include",
+    "source": "module M\n def answer\n  42\n end\nend\nclass C\n include M\nend\np(C.new.answer)",
+    "stdout": "42\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "hash",
+    "source": "h = {a: 1, 'b' => 2}\nh[:a] += 3\np([h[:a], h['b'], h[:missing]])",
+    "stdout": "[4, 2, nil]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "array-mutation",
+    "source": "a = [1, 2]; b = a; b << 3; p(a)",
+    "stdout": "[1, 2, 3]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "string",
+    "source": "s = 'abc'; p(s.upcase); p(s.reverse); p(s.length)",
+    "stdout": "\"ABC\"\n\"cba\"\n3\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "interpolation",
+    "source": "a = 3; p(\"a=#{a * 2}\")",
+    "stdout": "\"a=6\"\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "range",
+    "source": "p((1..4).to_a); p((1...4).to_a)",
+    "stdout": "[1, 2, 3, 4]\n[1, 2, 3]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "case",
+    "source": "x = 2\np(case x\nwhen 1\n 'one'\nwhen 2, 3\n 'two or three'\nelse\n 'other'\nend)",
+    "stdout": "\"two or three\"\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "rescue-ensure",
+    "source": "begin\n 1 / 0\nrescue ZeroDivisionError\n puts('saved')\nensure\n puts('done')\nend",
+    "stdout": "saved\ndone\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "short-circuit",
+    "source": "a = 0; false && (a = 5); true || (a = 8); p(a)",
+    "stdout": "0\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "loop-break",
+    "source": "i = 0\nwhile true\n i += 1\n break if i == 3\nend\np(i)",
+    "stdout": "3\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "block-next",
+    "source": "p([1, 2, 3].map { |x| next 0 if x == 2; x * 2 })",
+    "stdout": "[2, 0, 6]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "hash-eql",
+    "source": "h = {1 => 'int', 1.0 => 'float'}; p([h[1], h[1.0]])",
+    "stdout": "[\"int\", \"float\"]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "stdlib-base64",
+    "source": "require 'base64'; p(Base64.strict_encode64('hello')); p(Base64.strict_decode64('aGVsbG8='))",
+    "stdout": "\"aGVsbG8=\"\n\"hello\"\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "stdlib-csv",
+    "source": "require 'csv'; p(CSV.parse(\"a,b\\nc,\\\"d,e\\\"\\n\"))",
+    "stdout": "[[\"a\", \"b\"], [\"c\", \"d,e\"]]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "stdlib-shellwords",
+    "source": "require 'shellwords'; p(Shellwords.split(\"one 'two three' four\"))",
+    "stdout": "[\"one\", \"two three\", \"four\"]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "stdlib-set",
+    "source": "require 'set'; s = Set.new([1, 2, 2]); p(s.to_a.sort); p(s.include?(2))",
+    "stdout": "[1, 2]\ntrue\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "stdlib-stringio",
+    "source": "require 'stringio'; io = StringIO.new('abcdef'); p(io.read(2)); p(io.read(3))",
+    "stdout": "\"ab\"\n\"cde\"\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "stdlib-json",
+    "source": "require 'json'; p(JSON.parse('{\"a\":[1,true,null]}')); puts(JSON.generate([1,2]))",
+    "stdout": "{\"a\"=>[1, true, nil]}\n[1,2]\n",
+    "oracle": "MRI 3.3.8"
+  },
+  {
+    "name": "stdlib-digest",
+    "source": "require 'digest'; puts(Digest::SHA256.hexdigest('abc'))",
+    "stdout": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n",
+    "oracle": "MRI 3.3.8"
+  }
+]
