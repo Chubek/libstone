@@ -507,6 +507,16 @@ if(MULIB_BUILD_TESTS)
   add_executable(mulib_exchange_headers tests/exchange-headers.c)
   mulib_test_executable(mulib_exchange_headers)
   mulib_register_test(mulib_exchange_headers)
+  # Native Linux loader interoperability with a compiler-produced shared object.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING
+      AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_library(mulib_loader_fixture SHARED tests/fixtures/assembler-loader-fixture.c)
+    target_link_options(mulib_loader_fixture PRIVATE "-Wl,--hash-style=both")
+    add_executable(mulib_elf_loader_interop tests/elf-loader-interop.c)
+    mulib_test_executable(mulib_elf_loader_interop)
+    add_test(NAME mulib_elf_loader_interop COMMAND mulib_elf_loader_interop
+      $<TARGET_FILE:mulib_loader_fixture>)
+  endif()
   file(GLOB focused_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/media-*-test.c")

@@ -130,3 +130,5 @@ Run `make check-binary-toolchain` or compile `tests/test-binary-toolchain.c` wit
 | `mulib-linkplugin.h` | Versioned synchronous link extension callback | objmodel |
 
 The ELF32/ELF64 writers accept a common object model and emit little-endian ET_REL with section headers, PROGBITS/NOBITS, symbols and RELA records. They reject mixed initialized and uninitialized bytes in one section, extended indexes, unsupported targets and out-of-range fields. Section flags are raw ELF flags; no format translation or executable generation is implied.
+
+For the complementary assembler-source, runtime ELF and static/dynamic thread storage kernels, see [Assembler, linker and loader kernels](assembler-linker-loader.md).

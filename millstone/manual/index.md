@@ -2477,3 +2477,31 @@ canonical entry points and compatibility behavior.
 | [zoneindex](mulib-zoneindex.md) | Capacity-checked zone-map range pruning over finite per-block numeric min/max | [header](../kernels/mulib-zoneindex.h) · [example](../examples/modules/zoneindex.c) |
 | [zorder](mulib-zorder.md) | Morton Z-order encoding/decoding for 2D unsigned 32-bit coordinates | [header](../kernels/mulib-zorder.h) · [example](../examples/modules/zorder.c) |
 | [zstd](mulib-zstd.md) | Dependency-free Zstandard LZ/FSE/Huffman codec and raw/RLE helpers. | [header](../kernels/mulib-zstd.h) · [example](../examples/modules/zstd.c) |
+
+## Assembler, linker and loader additions
+
+| Kernel | Purpose | Source and example |
+| --- | --- | --- |
+| [asmlex](assembler-linker-loader.md) | Bounded assembly source tokenization with configurable comment markers. | [header](../kernels/mulib-asmlex.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [asmexpr](assembler-linker-loader.md) | Parse checked integer literals and affine symbol plus addend expressions. | [header](../kernels/mulib-asmexpr.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [asmstring](assembler-linker-loader.md) | Decode assembly quoted byte strings with checked escapes. | [header](../kernels/mulib-asmstring.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [asmlocal](assembler-linker-loader.md) | Resolve nearest forward/backward numeric assembly labels. | [header](../kernels/mulib-asmlocal.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [asmdata](assembler-linker-loader.md) | Checked repeated data directive emission and origin padding. | [header](../kernels/mulib-asmdata.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [asmbranchplan](assembler-linker-loader.md) | Monotonic short-to-long branch relaxation with aligned fragments. | [header](../kernels/mulib-asmbranchplan.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [linkinitorder](assembler-linker-loader.md) | Deterministic iterative dependency-first ordering with cycle reporting. | [header](../kernels/mulib-linkinitorder.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [linkcommon](assembler-linker-loader.md) | Coalesce and allocate ELF common symbol declarations. | [header](../kernels/mulib-linkcommon.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfdyntab](assembler-linker-loader.md) | Read bounded ELF32/ELF64 PT_DYNAMIC entries and strings. | [header](../kernels/mulib-elfdyntab.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfdynsymview](assembler-linker-loader.md) | Decode dynamic symbols without ELF section headers. | [header](../kernels/mulib-elfdynsymview.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfhashlookup](assembler-linker-loader.md) | Bounded SysV and GNU dynamic symbol hash lookup with candidate filtering. | [header](../kernels/mulib-elfhashlookup.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfloadplan](assembler-linker-loader.md) | Plan ELF PT_LOAD file/zero extents and address translations. | [header](../kernels/mulib-elfloadplan.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfloadimage](assembler-linker-loader.md) | Materialize ELF load segments into caller-owned memory. | [header](../kernels/mulib-elfloadimage.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfauxv](assembler-linker-loader.md) | Parse bounded native-word Linux startup stack and auxiliary vector. | [header](../kernels/mulib-elfauxv.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfrela](assembler-linker-loader.md) | Decode ELF32/ELF64 REL and RELA records in either byte order. | [header](../kernels/mulib-elfrela.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfloadreloc](assembler-linker-loader.md) | Apply selected ELF64 dynamic RELA relocations with resolved symbol/TLS values. | [header](../kernels/mulib-elfloadreloc.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfrelrapply](assembler-linker-loader.md) | Apply decoded RELR targets to a bounded runtime image. | [header](../kernels/mulib-elfrelrapply.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfscope](assembler-linker-loader.md) | Build ordered breadth-first lookup scopes for ELF dependency graphs. | [header](../kernels/mulib-elfscope.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfsymlookup](assembler-linker-loader.md) | Resolve eligible ELF symbol definitions within caller-ordered scope. | [header](../kernels/mulib-elfsymlookup.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [linktlslayout](assembler-linker-loader.md) | Plan ELF static thread storage for TP-before and TP-after layouts. | [header](../kernels/mulib-linktlslayout.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [linktlsimage](assembler-linker-loader.md) | Initialize caller-owned static TLS images from module templates. | [header](../kernels/mulib-linktlsimage.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [linkdtv](assembler-linker-loader.md) | Manage caller-owned dynamic TLS slots with module identity checks. | [header](../kernels/mulib-linkdtv.h) · [example](../examples/mulib-assembler-linker-loader.c) |
+| [elfexecwrite](assembler-linker-loader.md) | Serialize ELF32/ELF64 executable and shared-image program headers. | [header](../kernels/mulib-elfexecwrite.h) · [example](../examples/mulib-assembler-linker-loader.c) |

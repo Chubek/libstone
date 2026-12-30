@@ -306,6 +306,31 @@ check-binary-toolchain: build/test-binary-toolchain build/mulib-binary-toolchain
 	./build/test-binary-toolchain
 	./build/mulib-binary-toolchain
 
+.PHONY: check-assembler-linker-loader check-elf-loader-native
+check-binary-toolchain: check-assembler-linker-loader
+check-assembler-linker-loader: build/test-assembler-linker-loader build/mulib-assembler-linker-loader
+	./build/test-assembler-linker-loader
+	./build/mulib-assembler-linker-loader
+ifeq ($(shell uname -s),Linux)
+check-assembler-linker-loader: check-elf-loader-native
+check-elf-loader-native: build/elf-loader-interop build/assembler-loader-fixture.so
+	./build/elf-loader-interop ./build/assembler-loader-fixture.so
+ifeq ($(shell uname -m),x86_64)
+check-elf-loader-native: check-elf-exec-native
+.PHONY: check-elf-exec-native
+check-elf-exec-native: build/elfexecwrite
+	./build/elfexecwrite ./build/stone-elf-fixture
+	chmod +x ./build/stone-elf-fixture
+	@status=0; ./build/stone-elf-fixture || status=$$?; test "$$status" -eq 42
+endif
+build/elf-loader-interop: tests/elf-loader-interop.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
+build/assembler-loader-fixture.so: tests/fixtures/assembler-loader-fixture.c | build
+	$(CC) $(CFLAGS) -fPIC -shared -Wl,--hash-style=both $< -o $@
+build/elfexecwrite: examples/elfexecwrite.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
+endif
+
 # Focused exchange-format gate; independent of the full monorepo build.
 EXCHANGE_TESTS = build/test-exchange-core build/test-exchange-binary \
   build/test-exchange-binary-formats build/test-exchange-schema-wire \

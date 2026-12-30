@@ -7,9 +7,9 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2801
+module_count: 2824
 implemented_module_count: 1716
-bounded_module_count: 1085
+bounded_module_count: 1108
 modules:
 - name: affine
   header: kernels/mulib-affine.h
@@ -22559,7 +22559,220 @@ modules:
   dependencies: []
   status: implemented
   test: tests/test-remotecc-kernels.c
+- name: asmlex
+  header: kernels/mulib-asmlex.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Bounded assembly source tokenization with configurable comment markers"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: asmexpr
+  header: kernels/mulib-asmexpr.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Parse checked integer literals and affine symbol plus addend expressions"
+  dependencies: [asmlex]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: asmstring
+  header: kernels/mulib-asmstring.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Decode assembly quoted byte strings with checked escapes"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: asmlocal
+  header: kernels/mulib-asmlocal.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Resolve nearest forward/backward numeric assembly labels"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: asmdata
+  header: kernels/mulib-asmdata.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Checked repeated data directive emission and origin padding"
+  dependencies: [reloccheck]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: asmbranchplan
+  header: kernels/mulib-asmbranchplan.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Monotonic short-to-long branch relaxation with aligned fragments"
+  dependencies: [binalign, branchrange]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: linkinitorder
+  header: kernels/mulib-linkinitorder.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Deterministic iterative dependency-first ordering with cycle reporting"
+  dependencies: [objgraph]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: linkcommon
+  header: kernels/mulib-linkcommon.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Coalesce and allocate ELF common symbol declarations"
+  dependencies: [binalign]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfdyntab
+  header: kernels/mulib-elfdyntab.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Read bounded ELF32/ELF64 PT_DYNAMIC entries and strings"
+  dependencies: [bincursor]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfdynsymview
+  header: kernels/mulib-elfdynsymview.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Decode dynamic symbols without ELF section headers"
+  dependencies: [elfdyntab, elf]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfhashlookup
+  header: kernels/mulib-elfhashlookup.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Bounded SysV and GNU dynamic symbol hash lookup with candidate filtering"
+  dependencies: [elfhash, gnuhash, bincursor]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfloadplan
+  header: kernels/mulib-elfloadplan.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Plan ELF PT_LOAD file/zero extents and address translations"
+  dependencies: [elf, binalign]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfloadimage
+  header: kernels/mulib-elfloadimage.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Materialize ELF load segments into caller-owned memory"
+  dependencies: [elfloadplan]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfauxv
+  header: kernels/mulib-elfauxv.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Parse bounded native-word Linux startup stack and auxiliary vector"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfrela
+  header: kernels/mulib-elfrela.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Decode ELF32/ELF64 REL and RELA records in either byte order"
+  dependencies: [bincursor]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfloadreloc
+  header: kernels/mulib-elfloadreloc.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Apply selected ELF64 dynamic RELA relocations with resolved symbol/TLS values"
+  dependencies: [elfrela, relocfield]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfrelrapply
+  header: kernels/mulib-elfrelrapply.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Apply decoded RELR targets to a bounded runtime image"
+  dependencies: [elfrelr, bincursor]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfscope
+  header: kernels/mulib-elfscope.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Build ordered breadth-first lookup scopes for ELF dependency graphs"
+  dependencies: [objgraph]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfsymlookup
+  header: kernels/mulib-elfsymlookup.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Resolve eligible ELF symbol definitions within caller-ordered scope"
+  dependencies: [symversion]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: linktlslayout
+  header: kernels/mulib-linktlslayout.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Plan ELF static thread storage for TP-before and TP-after layouts"
+  dependencies: [binalign]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: linktlsimage
+  header: kernels/mulib-linktlsimage.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Initialize caller-owned static TLS images from module templates"
+  dependencies: [linktlslayout]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: linkdtv
+  header: kernels/mulib-linkdtv.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Manage caller-owned dynamic TLS slots with module identity checks"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
+- name: elfexecwrite
+  header: kernels/mulib-elfexecwrite.h
+  manual: manual/assembler-linker-loader.md
+  implementation: static-inline
+  purpose: "Serialize ELF32/ELF64 executable and shared-image program headers"
+  dependencies: [elfloadplan]
+  status: bounded
+  example: examples/mulib-assembler-linker-loader.c
+  test: tests/test-assembler-linker-loader.c
 project_files:
+- file: tests/fixtures/assembler-loader-fixture.c
+  purpose: Native compiler-produced ELF shared object with dynamic hashes and TLS.
+- file: tests/elf-loader-interop.c
+  purpose: Section-independent dynamic loader interoperability check.
+- file: examples/elfexecwrite.c
+  purpose: Emit a minimal runnable x86-64 ELF image with no section headers.
 - file: kernels/detail/mulib-remote-core.h
   purpose: Canonical wire encoding and relative path helpers shared by RemoteCC kernels.
 - file: tests/check-remotecc-link.sh
