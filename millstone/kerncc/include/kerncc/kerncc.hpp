@@ -43,6 +43,8 @@ public:
     const Parameters& parameters() const noexcept { return parameters_; }
     void parameters(Parameters p) { parameters_=std::move(p); }
     void add_filter(Filter f);
+    // Discards registered callbacks; does not change parameters.
+    void clear_filters() noexcept { filters_.clear(); }
     Module compile(Input input) const;
     Module compile_file(const std::filesystem::path&, std::string name = {}) const;
 };

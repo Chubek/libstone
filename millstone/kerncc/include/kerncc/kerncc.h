@@ -28,10 +28,15 @@ kerncc_context* kerncc_create(kerncc_preset);
 void kerncc_destroy(kerncc_context*);
 const char* kerncc_error(const kerncc_context*);
 int kerncc_configure(kerncc_context*,const kerncc_parameters*);
+/* Copies scalar configuration; include paths, defines, exports and filters
+ * remain context-owned and are not represented in kerncc_parameters. */
+int kerncc_get_parameters(kerncc_context*,kerncc_parameters*);
 int kerncc_include(kerncc_context*,const char*);
 int kerncc_define(kerncc_context*,const char*);
 int kerncc_export(kerncc_context*,const char*);
 int kerncc_add_filter(kerncc_context*,const char*,kerncc_filter,void*);
+/* Removes all callbacks; their user data is borrowed and never freed. */
+int kerncc_clear_filters(kerncc_context*);
 /* Returns nonzero on success; clears *out on failure. Result owns its bytes,
  * which survive destruction of the context. JSON is not NUL terminated by
  * contract; use kerncc_result_size. Contexts are not concurrently mutable. */

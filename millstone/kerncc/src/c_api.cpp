@@ -16,6 +16,12 @@ Parameters preset(kerncc_preset p) {
     if(p==KERNCC_EVER_LASTING)return Parameters::ever_lasting();
     throw Error("invalid KernCC preset");
 }
+kerncc_parameters export_parameters(const Parameters& p) {
+    auto k=p.preset==Preset::EverLasting?KERNCC_EVER_LASTING:KERNCC_ONE_AND_DONE;
+    return {KERNCC_ABI_VERSION,sizeof(kerncc_parameters),k,p.limits.bytes,p.limits.nodes,
+        p.limits.edges,p.limits.depth,p.collect_analysis,p.retain_filter_history,p.allow_system_includes,
+        p.allow_incomplete_semantics,p.export_static_inline,p.native_optimization};
+}
 template<class F> int protect(kerncc_context* c,F fn) noexcept {
     if(!c||c->running)return 0;
     try{fn();c->error.clear();return 1;}
@@ -34,9 +40,7 @@ extern "C" {
 uint32_t kerncc_abi_version(void){return KERNCC_ABI_VERSION;}
 int kerncc_preset_parameters(kerncc_preset k,kerncc_parameters* out) {
     if(!out)return 0;
-    try{auto p=preset(k);*out={KERNCC_ABI_VERSION,sizeof(*out),k,p.limits.bytes,p.limits.nodes,
-        p.limits.edges,p.limits.depth,p.collect_analysis,p.retain_filter_history,p.allow_system_includes,
-        p.allow_incomplete_semantics,p.export_static_inline,p.native_optimization};return 1;}
+    try{*out=export_parameters(preset(k));return 1;}
     catch(...){return 0;}
 }
 kerncc_context* kerncc_create(kerncc_preset p) {
@@ -58,6 +62,12 @@ int kerncc_configure(kerncc_context* c,const kerncc_parameters* p) {
         c->p=std::move(next);
     });
 }
+int kerncc_get_parameters(kerncc_context* c,kerncc_parameters* out) {
+    return protect(c,[&]{
+        if(!out)throw Error("null KernCC parameters output");
+        *out=export_parameters(c->p);
+    });
+}
 int kerncc_include(kerncc_context* c,const char* x){return protect(c,[&]{if(!x||!*x)throw Error("empty include");c->p.includes.emplace_back(x);});}
 int kerncc_define(kerncc_context* c,const char* x){return protect(c,[&]{if(!x||!*x)throw Error("empty define");c->p.defines.emplace_back(x);});}
 int kerncc_export(kerncc_context* c,const char* x){return protect(c,[&]{if(!x||!am8::kernir::identifier(x))throw Error("invalid export");c->p.exports.emplace_back(x);});}
@@ -72,6 +82,9 @@ int kerncc_add_filter(kerncc_context* c,const char* name,kerncc_filter fn,void* 
             return std::move(b.bytes);
         }});
     });
+}
+int kerncc_clear_filters(kerncc_context* c) {
+    return protect(c,[&]{c->filters.clear();});
 }
 int kerncc_compile(kerncc_context* c,const char* name,const char* filename,const void* source,size_t size,int binary,kerncc_result** out) {
     if(out)*out=nullptr;
