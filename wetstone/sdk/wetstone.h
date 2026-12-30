@@ -4,7 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Version 1 ABI. Input is a complete WIR1 function. Returned text belongs to
+/* Version 1 ABI. Input is a complete WIR1 or WIR2 function. Returned text belongs to
    the caller and must be released with wetstone_free. No C++ exceptions cross. */
 unsigned wetstone_abi_version(void);
 int wetstone_analyze(const char *input,size_t length,unsigned long budget,char **output);

@@ -106,3 +106,62 @@ if(WETSTONE_BUILD_TESTS)
     endif()
     add_test(NAME wetstone.expansion COMMAND wetstone-expansion-test)
 endif()
+
+# Advanced profile uses exact GMP rationals. The legacy SDK remains usable
+# without GMP; only consumers of Polyhedron.hpp must link its libraries.
+find_path(WETSTONE_GMP_INCLUDE gmpxx.h)
+find_library(WETSTONE_GMPXX_LIBRARY gmpxx)
+find_library(WETSTONE_GMP_LIBRARY gmp)
+if(WETSTONE_GMP_INCLUDE AND WETSTONE_GMPXX_LIBRARY AND WETSTONE_GMP_LIBRARY)
+    add_library(wetstone_polyhedron INTERFACE)
+    add_library(Wetstone::polyhedron ALIAS wetstone_polyhedron)
+    target_link_libraries(wetstone_polyhedron INTERFACE wetstone
+        "${WETSTONE_GMPXX_LIBRARY}" "${WETSTONE_GMP_LIBRARY}")
+    target_include_directories(wetstone_polyhedron INTERFACE "${WETSTONE_GMP_INCLUDE}")
+    set_target_properties(wetstone_polyhedron PROPERTIES EXPORT_NAME polyhedron)
+    install(TARGETS wetstone_polyhedron EXPORT WetstoneTargets)
+endif()
+target_link_libraries(wetstone_cli PRIVATE ${CMAKE_DL_LIBS})
+install(FILES sdk/plugin.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/wetstone/sdk")
+if(WETSTONE_BUILD_TESTS AND UNIX AND TARGET wetstone_polyhedron)
+    find_package(Threads REQUIRED)
+    # Enable C just for the native ABI fixture.
+    enable_language(C)
+    add_library(wetstone-test-plugin MODULE tests/plugin_fixture.c)
+    add_executable(wetstone-advanced-test tests/test_advanced.cpp)
+    target_link_libraries(wetstone-advanced-test PRIVATE wetstone_polyhedron Threads::Threads ${CMAKE_DL_LIBS})
+    target_compile_options(wetstone-advanced-test PRIVATE -UNDEBUG)
+    add_test(NAME wetstone.advanced COMMAND wetstone-advanced-test
+        $<TARGET_FILE:wetstone-test-plugin> "${CMAKE_CURRENT_BINARY_DIR}/wetstone-advanced-cache")
+endif()
+option(WETSTONE_BUILD_CONSUMER_TESTS "Build native compiler and Henpeck integration tests" OFF)
+if(WETSTONE_BUILD_TESTS AND WETSTONE_BUILD_CONSUMER_TESTS)
+    add_executable(wetstone-henpeck-test tests/test_henpeck.cpp)
+    target_link_libraries(wetstone-henpeck-test PRIVATE wetstone)
+    if(TARGET wetstone_polyhedron)
+        target_link_libraries(wetstone-henpeck-test PRIVATE wetstone_polyhedron)
+        target_compile_definitions(wetstone-henpeck-test PRIVATE WETSTONE_TEST_POLY_PROOF)
+    endif()
+    target_include_directories(wetstone-henpeck-test PRIVATE
+        "${LIBSTONE_ROOT}/firestone" "${LIBSTONE_ROOT}/headstone/SMTLIB2/include")
+    add_executable(wetstone-adapters-test tests/test_adapters.cpp
+        "${LIBSTONE_ROOT}/cornerstone/Amalgam8/KernIR/src/model.cpp")
+    target_link_libraries(wetstone-adapters-test PRIVATE wetstone)
+    target_include_directories(wetstone-adapters-test PRIVATE
+        "${LIBSTONE_ROOT}/firestone"
+        "${LIBSTONE_ROOT}/cornerstone/Shiba30/include"
+        "${LIBSTONE_ROOT}/cornerstone/Shiba30/sdk/include"
+        "${LIBSTONE_ROOT}/cornerstone/Dynamo/host/include"
+        "${LIBSTONE_ROOT}/cornerstone/Amalgam8/KernIR/include"
+        "${LIBSTONE_ROOT}/novostone/SequentIR/include"
+        "${LIBSTONE_ROOT}/third_party/libshell/third_party/taskflow/3rd-party")
+    if(MSVC)
+        target_compile_options(wetstone-henpeck-test PRIVATE /UNDEBUG)
+        target_compile_options(wetstone-adapters-test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(wetstone-henpeck-test PRIVATE -UNDEBUG)
+        target_compile_options(wetstone-adapters-test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME wetstone.henpeck COMMAND wetstone-henpeck-test)
+    add_test(NAME wetstone.adapters COMMAND wetstone-adapters-test)
+endif()

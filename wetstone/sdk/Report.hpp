@@ -1,10 +1,9 @@
 #pragma once
 #include "Standard.hpp"
-#include "../semantic-ir/Wire.hpp"
+#include "../semantic-ir/TypedWire.hpp"
 #include <sstream>
 namespace wetstone::sdk {
-inline std::string analyze_text(std::istream& in,std::size_t budget=100000){
-    auto f=semantic::lift(semantic::read(in));
+inline std::pair<std::string,bool> analyze_report(const semantic::Function& f,std::size_t budget=100000){
     auto report=standard_registry().analyze(f,{"resources","cfg","reachability","lifetime","assertions"},budget);
     std::ostringstream s;
     for(const auto& [n,e]:report.results)s<<n<<": "<<(e.complete?"complete":"incomplete")<<" ("<<e.explanation<<")\n";
@@ -19,6 +18,10 @@ inline std::string analyze_text(std::istream& in,std::size_t budget=100000){
         const auto& a=report.facts.get<verification::AssertionReport>("assertions");
         s<<"assertion warnings: "<<a.definite_failures.size()+a.possible_failures.size()<<'\n';
     }
-    return s.str();
+    bool complete=true;for(const auto& [n,e]:report.results)complete&=e.complete;
+    return {s.str(),complete};
+}
+inline std::string analyze_text(std::istream& in,std::size_t budget=100000){
+    return analyze_report(semantic::read_any(in),budget).first;
 }
 }

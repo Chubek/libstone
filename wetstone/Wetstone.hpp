@@ -116,3 +116,17 @@
 #include "semantic-ir/MemorySSA.hpp"
 #include "queries/Parser.hpp"
 #include "integration/AnalysisBridge.hpp"
+#include "interprocedural/Tabulation.hpp"
+#include "symbolic-exec/HeapExec.hpp"
+#include "concurrency/MemoryModel.hpp"
+#include "semantic-ir/TypedWire.hpp"
+#include "sdk/Parallel.hpp"
+#if __has_include(<gmpxx.h>)
+#include "abstract-interp/Polyhedron.hpp"
+#include "abstract-interp/PolyhedralAnalysis.hpp"
+#endif
+#if defined(__unix__) || defined(__APPLE__)
+#include "sdk/PersistentCache.hpp"
+#include "sdk/Incremental.hpp"
+#include "sdk/DynamicPlugin.hpp"
+#endif

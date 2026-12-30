@@ -83,3 +83,8 @@ metadata and memory SSA, bounded assertion correction, lifetime and
 interprocedural reasoning, finite proof and relational checks, resource,
 termination, protocol and concurrency analyses, Datalog queries, CLI and C ABI.
 That document defines the actual supported profiles and remaining limitations.
+
+The follow-up [advanced profiles](docs/ADVANCED.md) add exact rational
+polyhedral dataflow, recursive IFDS/IDE summaries, symbolic heaps, a finite
+axiomatic atomic memory model, checked Henpeck interchange, native plugins,
+persistent incremental products and compiler-specific SDK adapters.
