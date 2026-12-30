@@ -5,7 +5,6 @@ import copy
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
@@ -39,6 +38,8 @@ def main():
     parser.add_argument("--kerncc", required=True, type=Path)
     parser.add_argument("--kernir", required=True, type=Path)
     parser.add_argument("--neotmg", required=True, type=Path)
+    parser.add_argument("--dynload", required=True, type=Path,
+                        help="built libtdynload shared library")
     args = parser.parse_args()
     kcc, kir, neo = (p.resolve(strict=True) for p in (args.kerncc, args.kernir, args.neotmg))
     here = Path(__file__).resolve().parent
@@ -70,17 +71,37 @@ def main():
                 pass
             else:
                 raise AssertionError(f"accepted incompatible {field} fixture")
-        shutil.copyfile(here / "millstone_arithmetic.lua", d / "millstone_arithmetic.lua")
-        # Link the same inspected object; the build and execution are not a security boundary.
+        dynload = args.dynload.resolve(strict=True)
+        kerncc_lib = kir.parent / "libkerncc.so"
+        # The adapter is not linked to the artifact: DynIDL inspects and opens it.
         run(os.environ.get("CXX", "c++"), "-std=c++20", "-O0", "-I", include,
-            here / "headstone_adapter.cpp", shared, "-Wl,-rpath," + str(d), "-o", d / "headstone")
+            "-I", root / "tourchstone/dynidl/include",
+            "-I", root / "tourchstone/dynload",
+            "-I", root / "millstone/kerncc/include",
+            "-I", root / "cornerstone/Amalgam8/KernIR/include",
+            "-I", root / "third_party/openaipp/third_party/nlohmann-json/include",
+            here / "headstone_adapter.cpp", dynload, kerncc_lib,
+            "-Wl,-rpath," + str(dynload.parent),
+            "-Wl,-rpath," + str(kerncc_lib.parent), "-o", d / "headstone")
         run(os.environ.get("CC", "cc"), "-std=c11", here / "headstone_oracle.c", "-o", d / "oracle")
         expected = run(d / "oracle")
-        actual = run(d / "headstone", d)
+        actual = run(d / "headstone", shared, "arithmetic")
         if actual != expected:
             raise AssertionError("CCAMR results differ from the independent C oracle")
-        print("PASS CCAMR module import and 441 native add calls match independent C oracle; "
-              "3 incompatible metadata fixtures rejected")
+        for name, source, mode in (
+            ("extra", "int answer(void) { return 42; }\nint negate(int a) { return -a; }\n", "extra"),
+            ("pointer", "int *identity(int *p) { return p; }\n", "reject"),
+            ("three", "int triple(int a, int b, int c) { return a+b+c; }\n", "reject"),
+            ("floating", "double half(double x) { return x/2; }\n", "reject"),
+        ):
+            header, item_ir, item_so = d / (name + ".h"), d / (name + ".json"), d / (name + ".so")
+            header.write_text(source)
+            run(kcc, header, "-o", item_ir)
+            run(kir, "emit", item_ir, "--target", "shared", "--trusted-native", "--neotmg", neo, "-o", item_so)
+            run(d / "headstone", item_so, mode)
+        print("PASS 441 oracle add calls, unsigned unary, signed zero/unary, "
+              "argument/trust/lifetime checks, ABI mismatch, and 3 real unsupported signatures; "
+              "3 fixture metadata checks")
 
 
 if __name__ == "__main__":

@@ -1,52 +1,65 @@
-// Test-only, explicitly typed CCAMR host adapter. It is not a generic IDL loader.
-#include <ccamr/ccamr.hpp>
-#include <climits>
-#include <cstdint>
+// Real trusted DynIDL/CCAMR integration regression.
+#include <dynidl/ccamr.hpp>
 #include <iostream>
-#include <limits>
-#include <string>
-
-extern "C" int add(int, int);
-static_assert(CHAR_BIT == 8 && sizeof(int) * CHAR_BIT == 32,
-              "fixture requires an 8-bit byte and 32-bit C int");
-
-static ccamr::Value kernel_add(ccamr::State&, std::span<const ccamr::Value> args,
-                               ccamr::Span where) {
-    if (args.size() != 2 || !args[0].as_integer() || !args[1].as_integer())
-        throw ccamr::Error(where, "kernel_add requires two integers");
-    const auto a = *args[0].as_integer(), b = *args[1].as_integer();
-    // Restrict both operands and the sum before converting or calling C.
-    constexpr auto lo = std::numeric_limits<int>::min();
-    constexpr auto hi = std::numeric_limits<int>::max();
-    if (a < lo || a > hi || b < lo || b > hi || a + b < lo || a + b > hi)
-        throw ccamr::Error(where, "kernel_add integer out of range");
-    return ccamr::Value(static_cast<std::int64_t>(add(static_cast<int>(a), static_cast<int>(b))));
-}
 
 int main(int argc, char** argv) {
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
     try {
         ccamr::State state;
-        ccamr::stdlib::meta::register_library(state);
-        ccamr::stdlib::install_host_policy(state, ccamr::stdlib::HostPolicy::development(argv[1]));
-        if (!state.register_function("kernel_add", &kernel_add) ||
-            !state.register_value("__ccamr.meta.path", ccamr::Value(std::string(argv[1]))))
-            return 2;
-        const auto result = ccamr::run(state, R"(
-local m = meta.load_library('millstone_arithmetic')
+        try { ccamr::krnidl::Import denied(state, argv[1], false); return 3; }
+        catch (const std::exception&) {}
+        if (std::string(argv[2]) == "reject") {
+            try { ccamr::krnidl::Import bad(state, argv[1], true); return 5; }
+            catch (const std::exception& e) {
+                if (std::string(e.what()).find("unsupported CCAMR KrnIDL signature") == std::string::npos)
+                    throw;
+            }
+            return 0;
+        }
+        auto inspected = tourchstone::dynidl::inspect(argv[1]);
+        auto bad = inspected.data();
+        bad["target"]["int_bits"] = 1;
+        bad.erase("interface_sha256");
+        bad["interface_sha256"] = am8::kernir::sha256(bad.dump());
+        try {
+            tourchstone::dynidl::Interface altered(bad.dump());
+            altered.check_host();
+            return 6;
+        } catch (const am8::kernir::Error&) {}
+        {
+            ccamr::krnidl::Import import(state, argv[1], true);
+            try { ccamr::krnidl::Import duplicate(state, argv[1], true); return 7; }
+            catch (const am8::kernir::Error&) {}
+            if (std::string(argv[2]) == "extra") {
+                ccamr::run(state, import.prelude() +
+                    "assert(krnidl.answer() == 42); assert(krnidl.negate(7) == -7); "
+                    "assert(not pcall(krnidl.answer, 1)); assert(not pcall(krnidl.negate, 'x'))");
+                return 0;
+            }
+            auto result = ccamr::run(state, import.prelude() + R"(
 local out = ''
 for a = -10, 10 do
   for b = -10, 10 do
-    out = out .. tostring(m.add(a,b)) .. '\n'
+    out = out .. tostring(krnidl.add(a,b)) .. '\n'
   end
 end
-assert(not pcall(m.add, 'bad', 1))
-assert(not pcall(m.add, 2147483647, 1))
+assert(not pcall(krnidl.add, 'bad', 1))
+assert(not pcall(krnidl.add, 2147483648, 1))
+assert(not pcall(krnidl.add, 1))
+assert(not pcall(krnidl.add, 1, 2, 3))
+assert(krnidl.sq(12) == 144)
+assert(krnidl.sq(65536) == 0)
+assert(not pcall(krnidl.sq, -1))
+assert(not pcall(krnidl.sq, 4294967296))
 return out
 )");
-        const auto* text = result.as_string();
-        if (!text) return 2;
-        std::cout << *text;
+            auto* text = result.as_string();
+            if (!text) return 4;
+            std::cout << *text;
+        }
+        ccamr::run(state, "assert(not pcall(__krnidl_call, 'add', 1, 2))");
+        ccamr::krnidl::Import again(state, argv[1], true);
+        ccamr::run(state, again.prelude() + "assert(krnidl.add(2, 3) == 5)");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
