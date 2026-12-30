@@ -1072,9 +1072,11 @@ subsystems:
   - Bounded DSL generation, canonicalization and finite safety evidence replay
   - ProofGen constructive extraction, proof-directed synthesis and certificate-checked compilation profiles
   - Algorithm SDK and CLI catalog of proof tactics and structured evidence
+  - Headstone SMTLIB2 search with independent LibProof certificate replay
   - Local theory project locks and native-checker LSP diagnostics
   depends_on:
   - firestone/libproof
+  - headstone/SMTLIB2
   docs:
   - cornerstone/Henpeck/README.md
   - cornerstone/Henpeck/SDK/README.md
