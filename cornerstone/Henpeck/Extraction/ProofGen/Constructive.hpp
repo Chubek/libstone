@@ -318,6 +318,65 @@ inline void check_lowering(const ConstructiveArtifact& actual,const Constructive
     require(actual.program==expected.program&&actual.erasure==expected.erasure,
             "constructive artifact replay failed");
 }
+
+inline void count_source_nodes(const S& term,std::size_t depth,std::size_t& remaining,Budget& budget){
+    budget.tick();budget.depth(depth);
+    bounded(remaining>0,"source application node limit");--remaining;
+    for(const auto& child:term.args())count_source_nodes(child,depth+1,remaining,budget);
+}
+
+inline std::string application_certificate(const dt::CheckedTerm& application,Limits limits){
+    return dt::serialize(application.term(),application.type(),limits);
+}
+inline std::string application_certificate(const ind::CheckedTerm& application,Limits limits){
+    return ind::serialize(application,limits);
+}
+
+template<class Checker,class Checked>
+ConstructiveArtifact apply_checked(const Checker& checker,const Checked& original,std::size_t proof_bytes,
+                                   const std::vector<S>& arguments,Budget& budget,
+                                   const ind::Signature* sig=nullptr){
+    auto term=original.term();
+    auto type=original.type();
+    bounded(proof_bytes<=budget.limits().bytes,"source certificate exceeds byte limit");
+    auto remaining_bytes=budget.limits().bytes-proof_bytes;
+    auto remaining_nodes=budget.limits().nodes;
+    count_source_nodes(term,1,remaining_nodes,budget);
+    for(const auto& argument:arguments){
+        bounded(argument.key().size()<=remaining_bytes,"source arguments exceed byte limit");
+        remaining_bytes-=argument.key().size();
+        bounded(remaining_nodes>0,"source application node limit");--remaining_nodes; // Apply node
+        count_source_nodes(argument,1,remaining_nodes,budget);
+
+        auto pi=sig?ind::normalize(*sig,type,budget):dt::normalize(type,budget);
+        require(pi.kind()==K::Pi,"too many source arguments");
+        // Check the exact argument as a closed term, even if its entire
+        // representation will later be erased.
+        const auto checked_argument=checker.check_with_budget(argument,pi.args()[0],budget);
+        if(!checked_argument)throw Error(checked_argument.diagnostic.message,checked_argument.diagnostic.status);
+        budget.depth(std::max(term.depth(),argument.depth())+1);
+        term=dt::app(term,argument);
+        type=dt::subst(pi.args()[1],argument,0,budget);
+    }
+
+    count_source_nodes(type,1,remaining_nodes,budget);
+    const auto application=checker.check_with_budget(term,type,budget);
+    if(!application)throw Error(application.diagnostic.message,application.diagnostic.status);
+    const auto evidence=application_certificate(*application.checked,budget.limits());
+    return lower_checked(evidence,application.checked->term(),application.checked->type(),budget,sig);
+}
+
+inline ConstructiveArtifact apply_source(const dt::Result& original,std::size_t proof_bytes,
+                                         const std::vector<S>& arguments,Budget& budget){
+    if(!original)throw Error(original.diagnostic.message,original.diagnostic.status);
+    return apply_checked(dt::Checker(),*original.checked,proof_bytes,arguments,budget);
+}
+inline ConstructiveArtifact apply_source(const ind::Result& original,std::size_t proof_bytes,
+                                         const std::vector<S>& arguments,Budget& budget){
+    if(!original)throw Error(original.diagnostic.message,original.diagnostic.status);
+    const auto& sig=original.checked->signature();
+    return apply_checked(ind::Checker(sig),*original.checked,proof_bytes,arguments,budget,&sig);
+}
 }
 
 inline ConstructiveArtifact extract_constructive(std::string_view proof,Limits limits={}){
@@ -338,12 +397,44 @@ inline ConstructiveArtifact extract_constructive(std::string_view proof,Limits l
 // Pin the caller's expected FHI1 theory; the self-contained signature in
 // a certificate is not a substitute for application-level signature identity.
 inline ConstructiveArtifact extract_constructive_for(const Henpeck::inductive::Signature& expected,
-                                                       std::string_view proof,Limits limits={}){
+                                                        std::string_view proof,Limits limits={}){
     Budget b(limits);
     auto checked=constructive_detail::ind::check_serialized_for_with_budget(expected,proof,b);
     if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
     return constructive_detail::lower_checked(proof,checked.checked->term(),checked.checked->type(),b,&checked.checked->signature());
 }
+
+// Specialize the exact supplied FSD1/FHI1 certificate by a prefix of its
+// source arguments, including any erased Pi binders. Each argument must be a
+// closed term in that foundation. Use apply_constructive_for when the
+// FHI1 theory is independently pinned.
+//
+// The returned certificate checks the newly constructed closed application;
+// it is independently replayable and is not evidence that an already emitted
+// program for the original certificate was run. Any unapplied runtime
+// parameters retain the ordinary IR input contract.
+inline ConstructiveArtifact apply_constructive(std::string_view original_certificate,
+    const std::vector<Firestone::proof::dtt::Expr>& arguments,Limits limits={}){
+    namespace cd=constructive_detail;
+    Budget budget(limits);
+    if(original_certificate.substr(0,5)=="FSD1;"){
+        const auto original=cd::dt::check_serialized_with_budget(original_certificate,budget);
+        return cd::apply_source(original,original_certificate.size(),arguments,budget);
+    }
+    if(original_certificate.substr(0,5)=="FHI1;"){
+        const auto original=cd::ind::check_serialized_with_budget(original_certificate,budget);
+        return cd::apply_source(original,original_certificate.size(),arguments,budget);
+    }
+    throw Error("source application requires independently checked FSD1 or FHI1 evidence");
+}
+
+inline ConstructiveArtifact apply_constructive_for(const Henpeck::inductive::Signature& expected,
+    std::string_view original_certificate,const std::vector<Firestone::proof::dtt::Expr>& arguments,Limits limits={}){
+    Budget budget(limits);
+    const auto original=constructive_detail::ind::check_serialized_for_with_budget(expected,original_certificate,budget);
+    return constructive_detail::apply_source(original,original_certificate.size(),arguments,budget);
+}
+
 inline bool replay_constructive(const ConstructiveArtifact& artifact,Limits limits={}){
     try{
         constructive_detail::check_lowering(artifact,extract_constructive(artifact.certificate,limits));

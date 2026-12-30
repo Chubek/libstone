@@ -144,6 +144,18 @@ int main(){
         check(pg::entry(a.program).body.op==pg::Op::Prim,"checked J reduction lost");
         auto neutral=checked(dt::lam(eq,j(dt::var(0))),dt::pi(eq,n));
         rejects([&]{(void)pg::extract_constructive(neutral);},"neutral computational J accepted");
+        auto applied_j=pg::apply_constructive(neutral,{dt::refl(n,z)});
+        replay(applied_j);
+        auto applied_term=dt::check_serialized(applied_j.certificate);
+        check(applied_term&&applied_term.checked->term()==dt::app(dt::lam(eq,j(dt::var(0))),dt::refl(n,z)),
+              "application certificate replaced the exact source argument");
+        check(!pg::replay_constructive(neutral,applied_j),"application replay claimed to be the original program");
+        check(pg::entry(applied_j.program).params.empty()&&pg::evaluate(applied_j.program).number==pg::Integer(1),
+              "source application did not specialize transport");
+        rejects([&]{(void)pg::apply_constructive(neutral,{z});},"wrong erased proof argument accepted");
+        rejects([&]{(void)pg::apply_constructive(neutral,{dt::var(0)});},"open source argument accepted");
+        rejects([&]{(void)pg::apply_constructive(neutral,{dt::refl(n,z),z});},"too many source arguments accepted");
+        rejects([&]{(void)pg::apply_constructive(neutral+"x",{dt::refl(n,z)});},"invalid original certificate accepted");
 
         // A genuine Refl can be hidden behind a local binder. Its reduction
         // must preserve de Bruijn references to surrounding runtime data.
@@ -166,6 +178,11 @@ int main(){
         const auto poly_id=dt::lam(typ,dt::lam(dt::var(0),dt::var(0)));
         auto poly=checked(poly_id,dt::pi(typ,dt::pi(dt::var(0),dt::var(1))));
         rejects([&]{(void)pg::extract_constructive(poly);},"unsupported dependent type accepted");
+        auto partial=pg::apply_constructive(poly,{n});
+        check(pg::entry(partial.program).params.size()==1&&pg::evaluate(partial.program,{val(2)}).number==pg::Integer(2),
+              "partial source application lost the remaining runtime parameter");
+        check(pg::evaluate(pg::apply_constructive(poly,{n,one}).program).number==pg::Integer(1),
+              "source type argument was not substituted into the next domain");
         auto specialized=dt::lam(n,dt::app(dt::app(poly_id,n),dt::var(0)));
         a=pg::extract_constructive(checked(specialized,fn));replay(a);
         check(pg::evaluate(a.program,{val(3)}).number==pg::Integer(3),"local polymorphism did not specialize");
@@ -217,7 +234,8 @@ int main(){
         const auto vstep=dt::lam(n,dt::lam(n,dt::lam(ind::family(0,{dt::var(1)}),dt::lam(n,dt::succ(dt::var(0))))));
         const auto vty=dt::pi(n,dt::pi(ind::family(0,{dt::var(0)}),n));
         const auto vlen=dt::lam(n,dt::lam(ind::family(0,{dt::var(0)}),ind::eliminate(0,{vm},{z,vstep},dt::var(0))));
-        a=pg::extract_constructive(checked(vsig,vlen,vty));replay(a);
+        const auto vlen_proof=checked(vsig,vlen,vty);
+        a=pg::extract_constructive(vlen_proof);replay(a);
         check(pg::entry(a.program).params.size()==2,"indexed function parameters");
         check(pg::entry(a.program).body.op==pg::Op::Fold&&pg::entry(a.program).body.kids[2].names.size()==4,
               "indexed fold telescope lost");
@@ -236,6 +254,36 @@ int main(){
         check(!ind::Checker(vsig).check(wrong_index,n),"source accepted Vec(0) as Vec(1)");
         check(pg::evaluate(a.program,{val(1),pg::data_value(pg::data_type("Vec"),"vnil")}).number==pg::Integer(0),
               "plain HPIR input was unexpectedly treated as a checked source argument");
+        const auto vec_one=ind::construct(1,{z,one,ind::construct(0)});
+        auto vec_application=pg::apply_constructive_for(vsig,vlen_proof,{one,vec_one});
+        replay(vec_application);
+        check(pg::replay_constructive(vsig,vec_application)&&pg::entry(vec_application.program).params.empty(),
+              "pinned Vec application did not replay as a closed program");
+        const auto vec_evidence=ind::check_serialized_for(vsig,vec_application.certificate);
+        check(vec_evidence&&vec_evidence.checked->term()==dt::app(dt::app(vlen,one),vec_one),
+              "Vec application evidence did not retain the exact arguments");
+        check(pg::evaluate(vec_application.program).number==pg::Integer(1),"matching indexed application computed the wrong result");
+        check(pg::apply_constructive(vlen_proof,{one,vec_one}).certificate==vec_application.certificate,
+              "self-contained FHI1 application did not produce the same evidence");
+        rejects([&]{(void)pg::apply_constructive_for(vsig,vlen_proof,{one,ind::construct(0)});},
+                "Vec(0) source argument passed a Vec(1) domain");
+        rejects([&]{(void)pg::apply_constructive_for(vsig,vlen_proof,{z,vec_one});},
+                "Vec(1) source argument passed a Vec(0) domain");
+        rejects([&]{(void)pg::apply_constructive_for(sig,vlen_proof,{one,vec_one});},
+                "Vec application checked in a different signature");
+        auto limits=pg::Limits{};
+        limits.bytes=vlen_proof.size();
+        bool application_limited=false;
+        try{(void)pg::apply_constructive_for(vsig,vlen_proof,{one,vec_one},limits);}
+        catch(const pg::Error& e){application_limited=e.status()==pg::Status::ResourceLimit;}
+        check(application_limited,"source application did not account for aggregate input bytes");
+        pg::Budget source_replay_cost;
+        check(bool(ind::check_serialized_for_with_budget(vsig,vlen_proof,source_replay_cost)),"cannot measure original replay");
+        limits=pg::Limits{};limits.steps=source_replay_cost.used();
+        application_limited=false;
+        try{(void)pg::apply_constructive_for(vsig,vlen_proof,{one,vec_one},limits);}
+        catch(const pg::Error& e){application_limited=e.status()==pg::Status::ResourceLimit;}
+        check(application_limited,"source application reset fuel after original proof replay");
 
         // The motive genuinely depends on the index, but only its proof
         // component varies. The method telescope must instantiate that
