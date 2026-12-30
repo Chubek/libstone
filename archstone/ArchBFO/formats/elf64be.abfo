@@ -1,0 +1,50 @@
+format elf64be {
+ endian big; address_width 64;
+ probe { size >= 16; u8(0)==0x7f; u8(1)==69; u8(2)==76; u8(3)==70; u8(4)==2; u8(5)==2; }
+ let machine = u16(18);
+ let type = u16(16);
+ let entry = u64(24);
+ let shoff = u64(40);
+ let shstride = u16(58);
+ let shcount = if(shoff==0,0,if(u16(60)==0,u64(shoff+32),u16(60)));
+ let shstr = if(u16(62)==65535,u32(shoff+40),u16(62));
+ let phoff = u64(32);
+ let phstride = u16(54);
+ let phcount = if(u16(56)==65535,u32(shoff+44),u16(56));
+ validate { size >= 64; u8(6)==1; u32(20)==1; u16(52)>=64; shcount==0 || shstride>=64; phcount==0 || phstride>=56; shstr==0 || shstr<shcount; }
+ record Header 64 { type:u16@16; machine:u16@18; entry:u64@24; phoff:u64@32; shoff:u64@40; ehsize:u16@52; phentsize:u16@54; phnum:u16@56; shentsize:u16@58; shnum:u16@60; shstr:u16@62; }
+ record Shdr 64 { name:u32@0; type:u32@4; flags:u64@8; address:u64@16; offset:u64@24; size:u64@32; link:u32@40; info:u32@44; alignment:u64@48; entsize:u64@56; }
+ record Phdr 56 { type:u32@0; flags:u32@4; offset:u64@8; address:u64@16; filesz:u64@32; memsz:u64@40; alignment:u64@48; }
+ record Sym 24 { name:u32@0; value:u64@8; size:u64@16; info:u8@4; other:u8@5; shndx:u16@6; }
+ record Rel 16 { offset:u64@0; info:u64@8; }
+ record Rela 24 { offset:u64@0; info:u64@8; addend:u64@16; }
+ table header Header at 0 count 1 stride 64 {}
+ table sections Shdr at shoff count shcount stride shstride as section {
+    name = str(if(shstr==0,0,u64(shoff + (shstr) * shstride + 24)),if(shstr==0,0,u64(shoff + (shstr) * shstride + 32)),if(shstr==0,0,r.name));
+    index=r.ordinal; type=r.type; flags=r.flags; address=r.address;
+    offset=if(r.type==0,0,r.offset); size=if(r.type==0,0,r.size);
+    file_size=if(r.type==0 || r.type==8,0,r.size);
+    alignment=r.alignment; link=r.link; info=r.info; entsize=r.entsize;
+ }
+ table segments Phdr at phoff count phcount stride phstride as segment {
+    type=r.type; flags=r.flags; offset=r.offset; address=r.address;
+    size=r.memsz; file_size=r.filesz; alignment=r.alignment;
+ }
+ table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
+    name=str(u64(shoff + (p.link) * shstride + 24),u64(shoff + (p.link) * shstride + 32),r.name);
+    value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
+ }
+ table rel Rel at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==9 as relocation {
+     offset=r.offset; type=r.info&4294967295; symbol=r.info>>32; symbol_table=p.link; section=p.info; explicit_addend=0; addend=0; addend_bits=64;
+ }
+ table rela Rela at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==4 as relocation {
+     offset=r.offset; type=r.info&4294967295; symbol=r.info>>32; symbol_table=p.link; section=p.info; explicit_addend=1; addend=r.addend; addend_bits=64;
+ }
+ reloc R_X86_64_64 machine 62 id 1 encoding unsigned u64 expression S + A;
+ reloc R_X86_64_PC32 machine 62 id 2 encoding signed u32 expression S + A - P;
+ reloc R_X86_64_32 machine 62 id 10 encoding unsigned u32 expression S + A;
+ reloc R_X86_64_32S machine 62 id 11 encoding signed u32 expression S + A;
+ reloc R_AARCH64_ABS64 machine 183 id 257 encoding unsigned u64 expression S + A;
+ reloc R_AARCH64_PREL32 machine 183 id 261 encoding signed u32 expression S + A - P;
+ reloc R_RISCV_64 machine 243 id 2 encoding unsigned u64 expression S + A;
+}

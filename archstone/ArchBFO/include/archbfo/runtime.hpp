@@ -53,6 +53,7 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
                     for(auto& m:t.maps){
                         if(m.string){
                             U start=eval(m.args[0]),length=eval(m.args[1]),index=eval(m.args[2]);
+                            if(!length && !index){e.strings.emplace(m.key,"");continue;}
                             auto base=slice(v,start,length);require(index<length,"string offset outside table");
                             auto str=base.subspan(index);auto n=nul_index(str,simd);
                             require(n<str.size()&&n<=string_left,"unterminated string or string budget");
