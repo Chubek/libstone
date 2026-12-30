@@ -1,0 +1,20 @@
+(library LazuliMetadata
+  (native lazuli-metadata)
+  (lazuli-metadata
+    (release "0.1.0" "3.3")
+    (keywords "BEGIN" "END" "__ENCODING__" "__FILE__" "__LINE__"
+      "alias" "and" "begin" "break" "case" "class" "def" "defined?" "do"
+      "else" "elsif" "end" "ensure" "false" "for" "if" "in" "module"
+      "next" "nil" "not" "or" "redo" "rescue" "retry" "return" "self"
+      "super" "then" "true" "undef" "unless" "until" "when" "while" "yield")
+    (operators
+      ("or" 1 left) ("and" 1 left) ("=" 3 right) ("+=" 3 right)
+      ("-=" 3 right) ("*=" 3 right) ("/=" 3 right) ("%=" 3 right)
+      ("**=" 3 right) ("<<=" 3 right) (">>=" 3 right) ("&=" 3 right) ("|=" 3 right) ("^=" 3 right)
+      ("||=" 3 right) ("&&=" 3 right) (".." 4 left) ("..." 4 left)
+      ("||" 5 left) ("&&" 6 left) ("<=>" 7 left)
+      ("==" 7 left) ("===" 7 left) ("!=" 7 left) ("=~" 7 left) ("!~" 7 left)
+      ("<" 8 left) ("<=" 8 left) (">" 8 left) (">=" 8 left)
+      ("|" 9 left) ("^" 9 left) ("&" 10 left) ("<<" 11 left) (">>" 11 left)
+      ("+" 12 left) ("-" 12 left) ("*" 13 left) ("/" 13 left) ("%" 13 left)
+      ("**" 15 right))))

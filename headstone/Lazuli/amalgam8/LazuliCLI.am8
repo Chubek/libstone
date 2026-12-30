@@ -1,0 +1,6 @@
+(library LazuliCLI
+  (native replgen)
+  (replgen LazuliConsole "lazuli/repl.hpp" lazuli::make_repl_language
+    "lazuli> " "......> " lazuli::configure_repl "@:")
+  (cpp "#include <lazuli/cli.hpp>")
+  (cli "return lazuli::cli_main(argc, argv, LazuliConsole::run);"))
