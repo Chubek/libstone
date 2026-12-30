@@ -1,0 +1,4 @@
+(library IXtl
+  (native replgen)
+  (replgen ixtl "adapter.hpp" ixtl_shell::make "ixtl> " "... " ixtl_shell::configure)
+  (cli "ixtl_shell::initialize(argc, argv); return ixtl::run(argc, argv);"))

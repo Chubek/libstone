@@ -93,6 +93,10 @@ They use bounded standard-input reading: Firestone's
 `firestone/libdsl/LibDSL.hpp` currently requires C++20, while this project is
 C++17, so it cannot be used in the consumer path.
 
+`-DCCAMR_BUILD_ICCAMR=ON` separately enables `iccamr`, the POSIX Amalgam8
+REPLGen console in `repl/`. Its generator and C++20 dependencies are private
+to the development executable. See `repl/README.md` for the console contract.
+
 ## Completion phases
 
 1. **Specify and test Lua 5.4.** Pin an exact upstream version, supported

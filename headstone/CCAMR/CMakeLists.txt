@@ -41,6 +41,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/CCAMR.pc DESTINATION ${CMAKE_INSTALL_L
 option(CCAMR_BUILD_EXAMPLES "Build CCAMR examples" ON)
 option(CCAMR_BUILD_CLI "Build the optional CCAMR command-line tool" OFF)
 option(CCAMR_BUILD_REPL "Build the optional CCAMR linewise REPL" OFF)
+option(CCAMR_BUILD_ICCAMR "Build the optional CCAMR REPLGen console" OFF)
 option(CCAMR_STRICT "Enable -Wall -Wextra -Wpedantic -Werror for first-party targets" OFF)
 set(CCAMR_SANITIZE "" CACHE STRING "Sanitizer list for first-party targets, e.g. address,undefined")
 option(CCAMR_BUILD_FUZZERS "Build clang libFuzzer targets (development only)" OFF)
@@ -111,6 +112,10 @@ if(CCAMR_BUILD_REPL)
   add_executable(ccamr_repl tools/repl.cpp)
   target_link_libraries(ccamr_repl PRIVATE Headstone::CCAMR)
   ccamr_quality_flags(ccamr_repl)
+endif()
+
+if(CCAMR_BUILD_ICCAMR)
+  add_subdirectory(repl)
 endif()
 
 # Differential-conformance driver: development-only, but built by the default

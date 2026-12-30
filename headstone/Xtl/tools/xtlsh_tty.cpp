@@ -1,6 +1,7 @@
 #include "tcl.h"
 #include "xtlsh_input.hpp"
 #include "xtlsh_ipc.hpp"
+#include "xtlsh_capture.hpp"
 #include "xtlsh_syntax.hpp"
 
 #include <TTyUtils/TTyUtils-App.hpp>
@@ -14,9 +15,6 @@
 #include <cstdio>
 #include <pwd.h>
 #include <set>
-
-extern "C" int xtlsh_set_startup_vars(Xtl_Interp*, const char*, int, char* const*, int);
-extern "C" void xtlsh_flush_standard_output();
 
 namespace xtlsh {
 namespace ui = ttyutils::ui;
@@ -82,75 +80,6 @@ fs::path config_directory() {
         return fs::path(account->pw_dir) / ".config" / "xtlsh";
     return {};
 }
-
-// Keep stdout/stderr semantics of the runtime's puts and of native commands.
-// Back the capture with an anonymous file so large synchronous writes cannot
-// deadlock waiting for the UI thread to drain a pipe.
-class Capture {
-public:
-    Capture() : file_(std::tmpfile()) {
-        xtlsh_flush_standard_output();
-        if (!file_) throw std::runtime_error("cannot open an output capture file");
-        const int fd = fileno(file_.get());
-        if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
-            (out_ = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3)) < 0 ||
-            (err_ = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3)) < 0 ||
-            replace(fd, STDOUT_FILENO) < 0 || replace(fd, STDERR_FILENO) < 0) {
-            restore();
-            throw std::runtime_error("cannot redirect terminal output");
-        }
-    }
-
-    ~Capture() { restore(); }
-    Capture(const Capture&) = delete;
-    Capture& operator=(const Capture&) = delete;
-
-    std::string finish() {
-        restore();
-        const int fd = fileno(file_.get());
-        struct stat st {};
-        if (fstat(fd, &st) < 0 || !st.st_size) return {};
-        std::string output(static_cast<std::size_t>(std::min<off_t>(st.st_size, max_output)), '\0');
-        std::size_t used = 0;
-        while (used < output.size()) {
-            const auto count = pread(fd, output.data() + used, output.size() - used, static_cast<off_t>(used));
-            if (count < 0 && errno == EINTR) continue;
-            if (count <= 0) break;
-            used += static_cast<std::size_t>(count);
-        }
-        output.resize(used);
-        if (st.st_size > static_cast<off_t>(used))
-            output += "\n[output truncated]\n";
-        return output;
-    }
-
-private:
-    static int replace(int from, int to) {
-        int rc;
-        do { rc = dup2(from, to); } while (rc < 0 && errno == EINTR);
-        return rc;
-    }
-
-    void restore() noexcept {
-        if (out_ < 0 && err_ < 0) return;
-        xtlsh_flush_standard_output();
-        if (out_ >= 0) {
-            (void)replace(out_, STDOUT_FILENO);
-            close(std::exchange(out_, -1));
-            std::clearerr(stdout);
-        }
-        if (err_ >= 0) {
-            (void)replace(err_, STDERR_FILENO);
-            close(std::exchange(err_, -1));
-            std::clearerr(stderr);
-        }
-    }
-
-    struct CloseFile { void operator()(FILE* file) const { std::fclose(file); } };
-    std::unique_ptr<FILE, CloseFile> file_;
-    int out_{-1};
-    int err_{-1};
-};
 
 struct Evaluation {
     int status;
@@ -530,7 +459,7 @@ private:
 
     template<class Script>
     Evaluation capture(Script evaluate) {
-        Capture capture;
+        Capture capture(max_output);
         const int code = evaluate();
         const auto value = text(Xtl_GetObjResult(ip_.get()));
         auto display = std::string(value.substr(0, max_output));
@@ -809,7 +738,7 @@ public:
         }
         // Xtl queues events per thread, not per interpreter. Keep evaluation
         // on this thread and label output that can originate from any pane.
-        Capture capture;
+        Capture capture(max_output);
         for (int i = 0; i < 4 && Tcl_DoOneEvent(TCL_DONT_WAIT); ++i) {}
         const auto output = capture.finish();
         if (!output.empty()) {

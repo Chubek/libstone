@@ -163,9 +163,9 @@ uninstrumented "sanitizer" gate. `CCAMR_SANITIZE` with a non-GCC/Clang compiler
 is a configure-time error.
 
 
-## Optional CLI and REPL
+## Optional CLI and REPLs
 
-Both are development tools, `OFF` by default and outside the installed consumer
+These are development tools, `OFF` by default and outside the installed consumer
 interface:
 
 ```sh
@@ -184,6 +184,10 @@ The REPL uses a small bounded `std::getline` loop rather than Firestone's
 C++20-only (lambda template arguments, concepts, `std::remove_cvref_t`) and
 does not compile under this project's required `-std=c++17`, so depending on it
 would break the header-only/toolchain guarantee.
+
+The separate [`iccamr`](../repl/README.md) console uses Amalgam8 REPLGen on
+POSIX with private C++20 dependencies. Build it with
+`-DCCAMR_BUILD_ICCAMR=ON` and `cmake --build build-tools --target iccamr`.
 
 ## Lua 5.4 differential conformance (default gate)
 

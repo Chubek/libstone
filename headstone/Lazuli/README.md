@@ -62,7 +62,14 @@ make regen                   # regenerate checked-in metadata/runtime declaratio
 build/lazuli --features
 build/lazuli -e 'puts 2**100'
 build/lazuli --repl
+make ilazuli                 # build the standalone interactive console
+build/ilazuli
 ```
+
+The standalone [`ilazuli` console](repl/README.md) adds Lazuli-specific
+inspection, compilation and pane-management directives to REPLGen. It can
+also be built and installed with the independent CMake option
+`-DLAZULI_BUILD_ILAZULI=ON`.
 
 The standalone CMake SDK is also available:
 

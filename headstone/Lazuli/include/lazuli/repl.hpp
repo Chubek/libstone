@@ -12,11 +12,14 @@
 namespace lazuli {
 namespace repl_detail {
 inline replgen::Range range(Span span){return {span.begin,span.end};}
-inline std::string diagnostic(std::string_view source,const ParseError& e){
+inline std::string diagnostic(std::string_view source,Span span,std::string_view type,std::string_view message){
     std::size_t line=1,column=1;
-    for(std::size_t p=0;p<std::min(source.size(),e.span.begin);++p)
+    for(std::size_t p=0;p<std::min(source.size(),span.begin);++p)
         if(source[p]=='\n'){++line;column=1;}else ++column;
-    return "SyntaxError at "+std::to_string(line)+":"+std::to_string(column)+": "+e.what();
+    return std::string(type)+" at "+std::to_string(line)+":"+std::to_string(column)+": "+std::string(message);
+}
+inline std::string diagnostic(std::string_view source,const ParseError& e){
+    return diagnostic(source,e.span,"SyntaxError",e.what());
 }
 using KeywordIndex=std::map<std::size_t,const Token*>;
 inline void node_ranges(replgen::Analysis& out,const Node& n,const KeywordIndex& starts,const KeywordIndex& ends,std::size_t depth=0){
@@ -57,11 +60,11 @@ inline char closing(std::string_view token) {
     if(token=="{")return '}';
     return 0;
 }
-inline replgen::Analysis analyze(std::string_view source) {
+inline replgen::Analysis analyze(std::string_view source,const std::vector<std::string>& locals={}) {
     replgen::Analysis out;
     if(source.size()>replgen::max_input) {out.diagnostic="REPL input size limit exceeded";return out;}
     try {
-        auto tokens=lex(source);
+        auto tokens=lex(source,locals);
         std::vector<std::pair<char,replgen::Range>> stack;
         KeywordIndex starts,ends;
         for(const auto& token:tokens) {
@@ -81,7 +84,7 @@ inline replgen::Analysis analyze(std::string_view source) {
             }
         }
         out.indent=static_cast<unsigned>(std::min<std::size_t>(stack.size()*2,64));
-        auto program=parse(source);
+        auto program=parse(source,"(eval)",locals);
         node_ranges(out,program,starts,ends);
         out.state=replgen::ParseState::complete;
     } catch(const ParseError& e) {
@@ -104,9 +107,15 @@ inline replgen::Range word(std::string_view source,std::size_t cursor) {
     return {begin,end};
 }
 }
-class ReplLanguage final : public replgen::Language {
+class ReplLanguage : public replgen::Language {
     std::unique_ptr<Interpreter> vm_;
     std::string last_{"nil"};
+protected:
+    Interpreter& interpreter() noexcept { return *vm_; }
+    void reset_interpreter() {
+        vm_ = make_interpreter();
+        last_ = "nil";
+    }
 public:
     explicit ReplLanguage(Options options={}):vm_(make_interpreter(std::move(options))) {}
     bool background_safe()const noexcept override{return true;}

@@ -1,0 +1,4 @@
+(library iccamr
+  (native replgen)
+  (replgen iccamr "console.hpp" ccamr_console::make "ccamr> " "... " ccamr_console::configure)
+  (cli "return iccamr::run(argc, argv);"))

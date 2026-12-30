@@ -81,6 +81,17 @@ try:
     assert "lazuli> value" not in pasted and "[running" not in pasted, pasted
     send(b"\r")
     wait_for(lambda s: any(line.strip()=="77" for line in s.splitlines()))
+    if "--ilazuli" in sys.argv[2:]:
+        send(b"@:ruby-v\t")
+        wait_for(lambda s: "@:ruby-version" in s)
+        send(b"\r\r")
+        wait_for(lambda s: "compatibility target" in s)
+        send(b"require('jso\t")
+        wait_for(lambda s: "json" in s)
+        send(b"\r')\r")
+        wait_for(lambda s: any(line.strip()=="true" for line in s.splitlines()))
+        send(b"@:locals\r")
+        wait_for(lambda s: any(line.strip()=="value = 77" for line in s.splitlines()))
     send(b"@:quit\r")
     proc.wait(timeout=5)
     assert proc.returncode == 0

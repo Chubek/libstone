@@ -21,6 +21,8 @@ CMAKE = cmake
 AM8 = $(BUILD)/lazuli-am8
 CLI_CPP = $(BUILD)/generated/LazuliCLI.cpp
 CLI = $(BUILD)/lazuli
+ILAZULI_CPP = $(BUILD)/generated/ILazuli.cpp
+ILAZULI = $(BUILD)/ilazuli
 DIST = $(BUILD)/dist/Lazuli.hpp
 HEADERS = $(wildcard include/lazuli/*.hpp)
 SDK_HEADER = SDK/include/lazuli/sdk.hpp
@@ -30,7 +32,7 @@ REPL_HEADERS = $(wildcard $(ROOT)/cornerstone/Amalgam8/REPLGen/include/replgen/*
 TEST_SOURCES = $(filter-out tests/native.cpp tests/repl.cpp,$(wildcard tests/*.cpp))
 TEST_PROGRAMS = $(patsubst tests/%.cpp,$(BUILD)/tests/%, $(TEST_SOURCES))
 
-.PHONY: all regen check-generated dist native mlvm check check-c-abi check-cli check-native check-repl check-cpp check-sdk check-standalone check-differential inventory
+.PHONY: all regen check-generated dist ilazuli native mlvm check check-c-abi check-cli check-ilazuli check-native check-repl check-cpp check-sdk check-standalone check-differential inventory
 all: $(CLI) $(DIST)
 dist: $(DIST)
 
@@ -60,6 +62,15 @@ $(CLI_CPP): $(AM8) amalgam8/LazuliCLI.am8
 
 $(CLI): $(CLI_CPP) $(HEADERS) $(REPL_HEADERS)
 	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) $(CLI_CPP) $(REPL_LIBS) -o $@
+
+$(ILAZULI_CPP): $(AM8) repl/ILazuli.am8
+	mkdir -p $(BUILD)/generated
+	$(AM8) cli repl/ILazuli.am8 $@
+
+$(ILAZULI): $(ILAZULI_CPP) repl/interactive.hpp $(HEADERS) $(REPL_HEADERS)
+	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) -Irepl $(ILAZULI_CPP) $(REPL_LIBS) -o $@
+
+ilazuli: $(ILAZULI)
 
 $(DIST): $(AM8) $(HEADERS) $(SDK_HEADER) $(ROOT)/firestone/libbignum/BigInt.hpp
 	mkdir -p $(BUILD)/dist
@@ -119,6 +130,10 @@ check-repl: $(BUILD)/tests/repl
 check-cli: $(CLI)
 	$(PYTHON) tests/cli.py $(CLI)
 	$(PYTHON) tests/repl_pty.py $(CLI)
+
+check-ilazuli: $(ILAZULI)
+	$(PYTHON) tests/ilazuli.py $(ILAZULI)
+	$(PYTHON) tests/repl_pty.py $(ILAZULI) --ilazuli
 
 check-standalone: $(DIST)
 	$(PYTHON) tests/standalone.py $(DIST) "$(CXX)"

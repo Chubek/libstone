@@ -6,6 +6,8 @@ stdin and stdout are both terminals and `TERM` is not `dumb`, starting it
 without a script opens the TTyPack shell. Builds with `XTL_USE_TTYPACK=OFF`
 can use the optional isocline editor instead.
 
+See [`ixtl`](../repl/README.md) for the separate Amalgam8 REPLGen console.
+
 ## Terminal editor
 
 - **Enter** evaluates a complete script. Incomplete input gets a new,

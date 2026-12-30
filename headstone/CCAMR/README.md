@@ -188,6 +188,10 @@ cmake --build build-tools -j
 ctest --test-dir build-tools --output-on-failure   # adds the Lua differential corpus
 ```
 
+For the optional terminal console with persistent sessions, multiplexing and
+CCAMR inspection commands, enable `-DCCAMR_BUILD_ICCAMR=ON`. See the
+[`iccamr` guide](repl/README.md).
+
 Sanitizers and fuzzing:
 
 ```sh

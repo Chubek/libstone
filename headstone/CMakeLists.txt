@@ -16,6 +16,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Lapis/CMakeLists.txt")
 endif()
 
 option(HEADSTONE_BUILD_LAZULI "Build Lazuli Ruby SDK" OFF)
-if(HEADSTONE_BUILD_LAZULI)
+option(LAZULI_BUILD_ILAZULI "Build the Lazuli REPLGen shell" OFF)
+if(HEADSTONE_BUILD_LAZULI OR LAZULI_BUILD_ILAZULI)
   add_subdirectory(Lazuli)
+endif()
+
+option(XTL_BUILD_IXTL "Build the Xtl REPLGen shell" OFF)
+if(XTL_BUILD_IXTL)
+  add_subdirectory(Xtl)
 endif()

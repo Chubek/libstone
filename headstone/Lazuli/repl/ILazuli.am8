@@ -1,0 +1,5 @@
+(library ILazuli
+  (native replgen)
+  (replgen ilazuli "interactive.hpp" lazuli::make_interactive_language
+    "lazuli> " "......> " lazuli::configure_interactive "@:")
+  (cli "return ilazuli::run(argc, argv);"))
