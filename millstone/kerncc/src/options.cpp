@@ -46,3 +46,21 @@ std::string read_file(const std::filesystem::path& path,std::size_t limit) {
     return s;
 }
 } // namespace millstone::kerncc
+
+#include <cstdio>
+#include <unistd.h>
+namespace millstone::kerncc {
+void write_file(const std::filesystem::path& path,std::string_view bytes) {
+    auto absolute=std::filesystem::absolute(path);
+    auto pattern=(absolute.parent_path()/".kerncc-XXXXXX").string();
+    std::vector<char> temp(pattern.begin(),pattern.end());temp.push_back(0);
+    int fd=mkstemp(temp.data());if(fd<0)throw Error("cannot create temporary output");
+    FILE* file=fdopen(fd,"wb");
+    if(!file){close(fd);unlink(temp.data());throw Error("cannot open temporary output");}
+    bool ok=fwrite(bytes.data(),1,bytes.size(),file)==bytes.size();
+    if(fclose(file)!=0)ok=false;
+    if(!ok||std::rename(temp.data(),absolute.string().c_str())!=0) {
+        unlink(temp.data());throw Error("failed to publish output");
+    }
+}
+}
