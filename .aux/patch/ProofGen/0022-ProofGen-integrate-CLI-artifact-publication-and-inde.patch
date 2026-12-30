@@ -1,0 +1,292 @@
+From e9693a8da6eabb6933ecdc1e6028a7715765808c Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:57:12 +0200
+Subject: [PATCH 22/24] ProofGen: integrate CLI, artifact publication, and
+ independent replay
+
+---
+ cornerstone/Henpeck/CLI/Main.cpp          |   3 +
+ cornerstone/Henpeck/CLI/ProofGen.cpp      | 153 ++++++++++++++++++++++
+ cornerstone/Henpeck/CLI/ProofGen.hpp      |   4 +
+ cornerstone/Henpeck/CLI/ProofGenMain.cpp  |   2 +
+ cornerstone/Henpeck/Tests/proofgen/cli.py |  63 +++++++++
+ 5 files changed, 225 insertions(+)
+ create mode 100644 cornerstone/Henpeck/CLI/ProofGen.cpp
+ create mode 100644 cornerstone/Henpeck/CLI/ProofGen.hpp
+ create mode 100644 cornerstone/Henpeck/CLI/ProofGenMain.cpp
+ create mode 100644 cornerstone/Henpeck/Tests/proofgen/cli.py
+
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+index 667155b..afe603e 100644
+--- a/cornerstone/Henpeck/CLI/Main.cpp
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -1,6 +1,7 @@
+ #include "Frontend/Frontend.hpp"
+ #include "Synthesis.hpp"
+ #include "Normalize.hpp"
++#include "ProofGen.hpp"
+ #include "Algorithms/Tactics.hpp"
+ #include "Frontend/Dependent.hpp"
+ #include "Frontend/Language.hpp"
+@@ -46,6 +47,7 @@ void help(){
+                  "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
+                  "                    --chicken NAME RUNTIME PARSER SOURCE | --chicken-plan NAME FILE\n"
+                  "henpeck algorithms\n"
++                 "henpeck proofgen --help\n"
+                  "henpeck synth [--height N] [--out NEW-DIRECTORY] FILE.sl\n"
+                  "henpeck synth-joint [--height N] [--out NEW-DIRECTORY] FILE.sl\n"
+                  "henpeck synth-replay FILE.sl EXHAUSTION.hse\n"
+@@ -69,6 +71,7 @@ int main(int argc,char** argv){
+     if(argc==1||std::string(argv[1])=="--help"){help();return argc==1?2:0;}
+     try{
+         std::string command=argv[1];
++        if(command=="proofgen")return henpeck::cli::proofgen(argc-1,argv+1);
+         lp::Limits limits;
+         lp::Policy policy;
+         lp::Logic logic=lp::Logic::ClassicalHOL;
+diff --git a/cornerstone/Henpeck/CLI/ProofGen.cpp b/cornerstone/Henpeck/CLI/ProofGen.cpp
+new file mode 100644
+index 0000000..7b6dcec
+--- /dev/null
++++ b/cornerstone/Henpeck/CLI/ProofGen.cpp
+@@ -0,0 +1,153 @@
++#include "ProofGen.hpp"
++#include "../Extraction/ProofGen/Pipeline.hpp"
++#include "../Extraction/ProofGen/Arguments.hpp"
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++
++namespace henpeck::cli {
++namespace {
++namespace pg=Henpeck::proofgen;
++namespace fs=std::filesystem;
++std::string read(const fs::path& path,pg::Limits l={}){
++    std::ifstream in(path,std::ios::binary);if(!in)throw pg::Error("cannot open "+path.string());
++    std::string out;char buf[8192];
++    while(in){in.read(buf,sizeof buf);auto n=static_cast<std::size_t>(in.gcount());
++        pg::bounded(n<=l.bytes-out.size(),"input byte limit");out.append(buf,n);}
++    pg::require(in.eof()&&!in.bad(),"file read failed");return out;
++}
++void write(const fs::path& path,std::string_view data){
++    std::ofstream out(path,std::ios::binary|std::ios::trunc);if(!out)throw pg::Error("cannot create "+path.string());
++    out.write(data.data(),static_cast<std::streamsize>(data.size()));out.close();pg::require(bool(out),"file write failed");
++}
++std::string type_text(const pg::Type& t){
++    std::string out=pg::type_name(t.kind);
++    if(!t.name.empty())out+=" "+t.name;
++    if(!t.args.empty()){out+="(";for(std::size_t i=0;i<t.args.size();++i){if(i)out+=", ";out+=type_text(t.args[i]);}out+=")";}
++    return out;
++}
++void report(const pg::PipelineArtifact& a){
++    auto& e=pg::entry(a.compilation.verified.output);
++    std::cout<<"CHECKED "<<pg::origin_name(a.origin)<<" + IR transformations; target "
++             <<a.compilation.target.target<<" assurance "<<pg::assurance_name(a.compilation.target.assurance)<<"\n";
++    std::cout<<"entry "<<e.name<<" (";
++    for(std::size_t i=0;i<e.params.size();++i){if(i)std::cout<<", ";std::cout<<e.params[i].name<<": "<<type_text(e.params[i].type);}
++    std::cout<<") -> "<<type_text(e.result)<<"\n"
++             <<"passes "<<a.compilation.verified.passes.size()<<", rewrites "<<a.compilation.verified.steps.size()<<"\n"
++             <<a.compilation.target.contract<<"\n";
++}
++void publish(const pg::PipelineArtifact& a,const fs::path& out){
++    pg::require(pg::replay_pipeline(a),"pipeline replay disagrees before publication");
++    pg::require(fs::create_directory(out),"output directory already exists");
++    try{
++        fs::permissions(out,fs::perms::owner_all,fs::perm_options::replace);
++        write(out/"proofgen.hppg",pg::serialize_pipeline(a));
++        write(out/"source.hpir",pg::serialize(a.compilation.verified.input));
++        write(out/"optimized.hpir",pg::serialize(a.compilation.verified.output));
++        write(out/"passes.hpv",pg::serialize_verified(a.compilation.verified));
++        write(out/"target.hpgt",pg::serialize_target(a.compilation.target));
++        write(out/"source.original",a.source);
++        if(!a.source_evidence.empty())write(out/"source.evidence",a.source_evidence);
++        if(!a.profile.empty())write(out/"profile.txt",a.profile);
++        std::string names;for(auto& f:a.compilation.verified.output.functions){names+=f.name+" (";for(std::size_t i=0;i<f.params.size();++i){if(i)names+=", ";names+=type_text(f.params[i].type);}names+=") -> "+type_text(f.result)+"\n";}
++        write(out/"interface.txt",names);
++        write(out/"assurance.txt",std::string(pg::origin_name(a.origin))+"\n"+pg::assurance_name(a.compilation.target.assurance)+"\n"+a.compilation.target.contract+"\n");
++        fs::create_directory(out/"target");
++        for(auto& [name,bytes]:a.compilation.target.files){pg::require(pg::safe_artifact_name(name),"unsafe file");auto file=out/"target"/fs::path(name);fs::create_directories(file.parent_path());write(file,bytes);}
++    }catch(...){std::error_code ec;fs::remove_all(out,ec);throw;}
++}
++void external(const pg::PipelineArtifact& a,const fs::path& dir,pg::Limits l={}){
++    pg::require(fs::is_directory(fs::symlink_status(dir)),"artifact directory missing or symlinked");
++    std::set<std::string> seen;
++    std::size_t visited=0;
++    for(auto it=fs::recursive_directory_iterator(dir);it!=fs::recursive_directory_iterator();++it){
++        pg::bounded(++visited<=l.nodes&&static_cast<std::size_t>(it.depth())<=l.depth,"external artifact directory limit");
++        auto& item=*it;
++        pg::require(!item.is_symlink(),"symlink in external artifacts");
++        if(item.is_directory())continue;
++        pg::require(item.is_regular_file(),"nonregular external artifact");
++        auto name=item.path().lexically_relative(dir).generic_string();
++        auto f=a.compilation.target.files.find(name);
++        pg::require(f!=a.compilation.target.files.end()&&read(item.path(),l)==f->second,"external artifact bytes mismatch");
++        seen.insert(name);
++    }
++    pg::require(seen.size()==a.compilation.target.files.size(),"missing external artifacts");
++}
++void usage(){
++    std::cout<<"henpeck proofgen targets\n"
++        "henpeck proofgen extract PROOF.fsd|PROOF.fhi --target NAME --out NEW-DIR [--profile FILE]\n"
++        "henpeck proofgen synth QUERY.sl --height N --target NAME --out NEW-DIR [--profile FILE]\n"
++        "henpeck proofgen hol THEORY.fst PROOF.fsp SYMBOL --target NAME --out NEW-DIR\n"
++        "  generation commands accept --dag FILE (pass-name parent-ordinal per line)\n"
++        "henpeck proofgen compile PROGRAM.hpir --target NAME --out NEW-DIR [--profile FILE]\n"
++        "henpeck proofgen compiler-demo --target NAME --out NEW-DIR [--profile FILE]\n"
++        "henpeck proofgen replay BUNDLE.hppg [--source FILE] [--target NAME] [--artifacts DIR]\n"
++        "henpeck proofgen run BUNDLE.hppg [--entry FUNCTION] [ARG ...]\n"
++        "henpeck proofgen profile-default\n"
++        "henpeck proofgen parse-target PROFILE SOURCE --out NEW-FILE\n";
++}
++}
++int proofgen(int argc,char** argv){
++    try{
++        if(argc<2||std::string_view(argv[1])=="--help"){usage();return argc<2?2:0;}
++        std::string command=argv[1],target,profile,source,artifact_dir,selected_entry;fs::path output;
++        std::vector<std::string> positional;std::size_t height=3;std::optional<std::vector<pg::PassPlan>> dag;
++        for(int i=2;i<argc;++i){
++            std::string arg=argv[i];
++            auto next=[&](){if(++i>=argc)throw pg::Error("missing argument for "+arg);return std::string(argv[i]);};
++            if(arg=="--target")target=next();
++            else if(arg=="--profile")profile=pg::describe_profile(pg::parse_profile(read(next())));
++            else if(arg=="--out")output=next();
++            else if(arg=="--source")source=next();
++            else if(arg=="--artifacts")artifact_dir=next();
++            else if(arg=="--entry")selected_entry=next();
++            else if(arg=="--dag")dag=pg::parse_pass_plan(read(next()));
++            else if(arg=="--height"){
++                auto value=next();auto r=std::from_chars(value.data(),value.data()+value.size(),height);
++                pg::require(r.ec==std::errc{}&&r.ptr==value.data()+value.size()&&height>0&&height<=64,"invalid synthesis height");
++            }else if(arg=="--"){for(++i;i<argc;++i)positional.emplace_back(argv[i]);break;}
++            else if(arg.rfind("--",0)==0)throw pg::Error("unknown option "+arg);
++            else positional.push_back(std::move(arg));
++        }
++        if(command=="targets"&&positional.empty()){
++            auto registry=pg::pipeline_targets(profile);for(auto& n:registry.names()){
++                auto& t=registry.find(n);std::cout<<n<<"\t"<<pg::assurance_name(t.assurance)<<"\t"<<t.contract<<"\n";}
++            return 0;
++        }
++        if(command=="profile-default"&&positional.empty()){std::cout<<pg::describe_profile(pg::Profile{});return 0;}
++        if(command=="parse-target"&&positional.size()==2&&!output.empty()){
++            pg::require(!fs::exists(output),"output file exists");
++            auto p=pg::parse_profile_program(read(positional[1]),pg::parse_profile(read(positional[0])));
++            write(output,pg::serialize(p));return 0;
++        }
++        if((command=="replay"||command=="run")&&!positional.empty()){
++            auto bundle=fs::path(positional[0]);auto a=pg::deserialize_pipeline(read(bundle));
++            if(!source.empty())pg::require(read(source)==a.source,"expected original source mismatch");
++            if(!target.empty())pg::require(target==a.compilation.target.target,"expected target mismatch");
++            if(!profile.empty())pg::require(profile==a.profile,"expected target profile mismatch");
++            if(command=="replay"){
++                pg::require(positional.size()==1,"unexpected replay argument");
++                if(!artifact_dir.empty())external(a,artifact_dir);
++                else {auto sibling=bundle.parent_path()/"target";if(fs::exists(sibling))external(a,sibling);}
++                report(a);return 0;
++            }
++            std::vector<std::string> args(positional.begin()+1,positional.end());
++            auto p=a.compilation.verified.output;
++            if(!selected_entry.empty()){(void)pg::function(p,selected_entry);p.entry=selected_entry;}
++            std::cout<<pg::show(pg::evaluate(p,pg::parse_arguments(p,args)))<<"\n";return 0;
++        }
++        if(!target.empty()&&!output.empty()){
++            std::optional<pg::PipelineArtifact> a;
++            if(command=="extract"&&positional.size()==1)a=pg::extract_pipeline(read(positional[0]),target,profile,{},dag?&*dag:nullptr);
++            else if(command=="synth"&&positional.size()==1)a=pg::synthesize_pipeline(read(positional[0]),height,target,profile,{},dag?&*dag:nullptr);
++            else if(command=="compile"&&positional.size()==1)a=pg::compile_ir_pipeline(pg::deserialize(read(positional[0])),target,profile,{},dag?&*dag:nullptr);
++            else if(command=="compiler-demo"&&positional.empty())a=pg::verified_compiler_pipeline(target,profile,{},dag?&*dag:nullptr);
++            else if(command=="hol"&&positional.size()==3)a=pg::hol_pipeline(read(positional[0]),read(positional[1]),positional[2],target,profile,{},dag?&*dag:nullptr);
++            if(a){publish(*a,output);report(*a);return 0;}
++        }
++        usage();return 2;
++    }catch(const pg::Error& e){
++        std::cerr<<"ProofGen: "<<e.what()<<"\n";return e.status()==pg::Status::Unknown||e.status()==pg::Status::ResourceLimit?3:1;
++    }catch(const std::exception& e){std::cerr<<"ProofGen: "<<e.what()<<"\n";return 1;}
++}
++}
+diff --git a/cornerstone/Henpeck/CLI/ProofGen.hpp b/cornerstone/Henpeck/CLI/ProofGen.hpp
+new file mode 100644
+index 0000000..ac1b931
+--- /dev/null
++++ b/cornerstone/Henpeck/CLI/ProofGen.hpp
+@@ -0,0 +1,4 @@
++#pragma once
++namespace henpeck::cli {
++int proofgen(int argc,char** argv);
++}
+diff --git a/cornerstone/Henpeck/CLI/ProofGenMain.cpp b/cornerstone/Henpeck/CLI/ProofGenMain.cpp
+new file mode 100644
+index 0000000..e5af77e
+--- /dev/null
++++ b/cornerstone/Henpeck/CLI/ProofGenMain.cpp
+@@ -0,0 +1,2 @@
++#include "ProofGen.hpp"
++int main(int argc,char** argv){return henpeck::cli::proofgen(argc,argv);}
+diff --git a/cornerstone/Henpeck/Tests/proofgen/cli.py b/cornerstone/Henpeck/Tests/proofgen/cli.py
+new file mode 100644
+index 0000000..3119291
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/proofgen/cli.py
+@@ -0,0 +1,63 @@
++#!/usr/bin/env python3
++"""Exercise all ProofGen origins through the actual CLI and generated program."""
++import pathlib
++import runpy
++import subprocess
++import sys
++import tempfile
++
++tool, henpeck, fixtures = [pathlib.Path(x).resolve() for x in sys.argv[1:]]
++def run(*args, ok=True, executable=tool):
++    result = subprocess.run([str(executable), *map(str,args)], text=True, capture_output=True, timeout=60)
++    if (result.returncode == 0) != ok:
++        raise AssertionError((args,result.returncode,result.stdout,result.stderr))
++    return result.stdout
++
++assert "proofgen" in run("proofgen","--help",executable=henpeck)
++assert "x86-64" in run("targets")
++with tempfile.TemporaryDirectory(prefix="proofgen-cli-") as temp:
++    root=pathlib.Path(temp)
++    ex=root/"extract"
++    proof=fixtures/"successor.fsd"
++    run("extract",proof,"--target","python","--out",ex,"--dag",fixtures/"passes.txt")
++    bundle=ex/"proofgen.hppg"
++    run("replay",bundle,"--source",proof,"--target","python","--artifacts",ex/"target")
++    assert run("run",bundle,"41").strip()=="42"
++    assert runpy.run_path(str(ex/"target/program.py"))["hp_entry"](41)==42
++    artifact=ex/"target/program.py"
++    original=artifact.read_bytes();artifact.write_bytes(original+b"\n")
++    run("replay",bundle,ok=False)
++    artifact.write_bytes(original)
++    run("replay",bundle,"--target","rust",ok=False)
++    run("extract",proof,"--target","python","--out",ex,ok=False)
++    assert artifact.read_bytes()==original
++    hol=root/"hol"
++    run("hol",fixtures/"increment.fst",fixtures/"increment.fsp","increment","--target","python","--out",hol)
++    assert run("run",hol/"proofgen.hppg","-3").strip()=="-2"
++    assert runpy.run_path(str(hol/"target/program.py"))["hp_entry"](-3)==-2
++    run("hol",fixtures/"increment.fst",fixtures/"increment.fsp","different","--target","python","--out",root/"bad-hol",ok=False)
++    synth=root/"synth"
++    run("synth",fixtures/"joint.sl","--height","2","--target","python","--out",synth)
++    assert run("run",synth/"proofgen.hppg","true").strip()=="false"
++    run("replay",synth/"proofgen.hppg","--source",fixtures/"joint.sl")
++    demo=root/"demo"
++    run("compiler-demo","--target","python","--out",demo)
++    assert run("run",demo/"proofgen.hppg","PGSucc(PGSucc(PGZero()))").strip()=="PGAddOne(PGAddOne(PGHalt()))"
++    src=("PGSource","PGSucc",(("PGSource","PGZero",()),))
++    assert runpy.run_path(str(demo/"target/program.py"))["hp_entry"](src)==("PGCode","PGAddOne",(("PGCode","PGHalt",()),))
++    machine=root/"machine"
++    run("compile",fixtures/"twice.hpir","--target","x86-64","--out",machine)
++    run("replay",machine/"proofgen.hppg","--artifacts",machine/"target")
++    binary=machine/"target/machine.bin"; assert binary.stat().st_size>0
++    data=binary.read_bytes();binary.write_bytes(bytes([data[0]^1])+data[1:]);run("replay",machine/"proofgen.hppg",ok=False)
++    mlvm=root/"mlvm"
++    run("compile",fixtures/"twice.hpir","--target","mlvm","--out",mlvm)
++    assert (mlvm/"target/program.mlvm.json").stat().st_size>0
++    custom=root/"custom"
++    run("extract",proof,"--target","mylang","--profile",fixtures/"custom.profile","--out",custom)
++    run("replay",custom/"proofgen.hppg","--profile",fixtures/"custom.profile")
++    assert run("run",custom/"proofgen.hppg","41").strip()=="42"
++    parsed=root/"parsed.hpir"
++    run("parse-target",fixtures/"custom.profile",custom/"target/program.hp","--out",parsed)
++    assert parsed.read_bytes()==(custom/"optimized.hpir").read_bytes()
++print("ProofGen CLI: actual extraction, synthesis, HOL equation, checked compiler, MLVM, native and custom target; external byte tamper rejection passed")

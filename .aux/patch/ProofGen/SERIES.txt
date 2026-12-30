@@ -1,0 +1,24 @@
+49ee6f9 ProofGen: define typed computational IR and verification
+b9763ef ProofGen: implement bounded canonical HPIR1 serialization
+f97c978 ProofGen: interpret typed programs and parse runtime arguments
+e91d6b0 LibProof: expose bounded shared DTT inference and replay
+71d3c3d ProofGen: lower checked dependent and inductive computational terms
+063496a ProofGen: preserve constructive provenance in HPCG1 certificates
+0bfb6c0 ProofGen: synthesize typed programs from checked HOL and SyGuS plans
+2628c1a ProofGen: synthesize and independently replay inductive programs
+025b9ca ProofGen: extract exact checked unconditional HOL equations
+9502260 ProofGen: implement typed local rewriting with hygienic substitution
+bf250f5 ProofGen: schedule and replay certificate-checked compiler passes
+d6edf86 ProofGen: serialize verified compilation DAG and witnesses
+a0cb380 ProofGen: construct a compiler with universal FHI1 preservation proof
+8a362b7 ProofGen: generate OCaml, Standard ML, Scheme, and Haskell
+81f08f8 ProofGen: generate Python, C, C++, and Rust with explicit arithmetic
+300d4b4 ProofGen: lower typed MLVM and replay actual AMD64 machine code
+49d62c2 ProofGen: parse and prove emitted fixed-width C and C++ source
+a6a475f ProofGen: define reversible declarative target-language profiles
+e4ccc4f ProofGen: expose extensible target registry and artifact contracts
+4f1a0aa ProofGen: compose extraction, synthesis, and verified compilation pipelines
+411b445 ProofGen: expose public staged compilation and embedding SDK
+e9693a8 ProofGen: integrate CLI, artifact publication, and independent replay
+0261f22 ProofGen: register build, installed package, and regression suites
+4628681 ProofGen: document pipelines, language contracts, and proof boundaries

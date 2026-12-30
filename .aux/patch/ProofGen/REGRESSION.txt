@@ -1,0 +1,16 @@
+Internal ctest changing into directory: /tmp/proofgen-build
+Test project /tmp/proofgen-build
+    Start 26: henpeck.dependent
+    Start 29: henpeck.malformed
+    Start 38: henpeck.normal_form
+1/5 Test #38: henpeck.normal_form ..............   Passed    0.01 sec
+    Start 42: henpeck.inductive
+2/5 Test #26: henpeck.dependent ................   Passed    0.01 sec
+    Start 47: henpeck.cli
+3/5 Test #42: henpeck.inductive ................   Passed    0.01 sec
+4/5 Test #29: henpeck.malformed ................   Passed    0.05 sec
+5/5 Test #47: henpeck.cli ......................   Passed    0.10 sec
+
+100% tests passed, 0 tests failed out of 5
+
+Total Test time (real) =   0.11 sec

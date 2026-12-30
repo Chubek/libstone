@@ -1,0 +1,406 @@
+From 300d4b47f8cae4132e1d2b3b80d9c8ef8bff50e8 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:57:06 +0200
+Subject: [PATCH 16/24] ProofGen: lower typed MLVM and replay actual AMD64
+ machine code
+
+---
+ .../Extraction/ProofGen/Targets/MLVM.hpp      | 236 ++++++++++++++++++
+ .../Extraction/ProofGen/Targets/MLVM.md       |  63 +++++
+ .../Extraction/ProofGen/tests/MLVM.cpp        |  74 ++++++
+ 3 files changed, 373 insertions(+)
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/Targets/MLVM.hpp
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/Targets/MLVM.md
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/tests/MLVM.cpp
+
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/Targets/MLVM.hpp b/cornerstone/Henpeck/Extraction/ProofGen/Targets/MLVM.hpp
+new file mode 100644
+index 0000000..51730f4
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/Targets/MLVM.hpp
+@@ -0,0 +1,236 @@
++#pragma once
++#include "../IR.hpp"
++#include "../../../Algorithms/Synthesis/X86Backend.hpp"
++#ifdef HENPECK_PROOFGEN_WITH_MLVM
++#include <MLVM/ilkern/ilkern.h>
++#endif
++
++namespace Henpeck::proofgen {
++namespace word_target {
++namespace p=Firestone::proof;
++namespace x86=henpeck::algorithms::synthesis::general::x86;
++
++struct WordFunction {
++    std::vector<p::Term> formals;
++    p::Term body;
++};
++using Env=std::map<std::string,p::Term>;
++class Lower {
++    const Program& program_;
++    Budget budget_;
++    p::Term checked(p::Term t) {
++        budget_.depth(t.depth());
++        bounded(t.key().size()<=budget_.limits().bytes,"word target term limit");
++        return t;
++    }
++    p::Term lower(const Expr& e,const Env& env,std::size_t depth) {
++        budget_.tick();budget_.depth(depth);
++        require(e.type==bv64_type(),"word target supports BV64 only");
++        switch(e.op) {
++        case Op::Number:return checked(p::Term::number(literal(e.text,e.type,budget_.limits()),x86::word()));
++        case Op::Var:return env.at(e.text);
++        case Op::Let:{
++            auto value=lower(e.kids[0],env,depth+1);
++            auto inner=env;inner.insert_or_assign(e.text,std::move(value));
++            return lower(e.kids[1],inner,depth+1);
++        }
++        case Op::Call:{
++            const auto& f=function(program_,e.text);
++            Env inner;
++            for(std::size_t i=0;i<f.params.size();++i)
++                inner.emplace(f.params[i].name,lower(e.kids[i],env,depth+1));
++            return lower(f.body,inner,depth+1);
++        }
++        case Op::Prim:{
++            auto a=lower(e.kids[0],env,depth+1);
++            if(e.text=="neg")return checked(p::unary(p::Op::Neg,a));
++            if(e.text=="bitnot")return checked(p::unary(p::Op::BvNot,a));
++            require(e.kids.size()==2,"unsupported word target primitive");
++            auto b=lower(e.kids[1],env,depth+1);
++            static const std::map<std::string,p::Op> ops={
++                {"add",p::Op::Add},{"sub",p::Op::Sub},{"mul",p::Op::Mul},
++                {"bitand",p::Op::BvAnd},{"bitor",p::Op::BvOr},{"xor",p::Op::BvXor},
++                {"shl",p::Op::BvShl},{"shr",p::Op::BvLShr}};
++            auto it=ops.find(e.text);require(it!=ops.end(),"unsupported word target primitive");
++            // Do not assume the machine's masked count matches source semantics.
++            if(it->second==p::Op::BvShl||it->second==p::Op::BvLShr)
++                require(b.op()==p::Op::Number&&Integer(b.symbol())<Integer(64),
++                        "word target shift requires literal count 0..63");
++            return checked(p::binary(it->second,a,b));
++        }
++        default:throw Error("unsupported word target expression");
++        }
++    }
++public:
++    Lower(const Program& program,Limits limits):program_(program),budget_(limits){}
++    WordFunction run() {
++        verify(program_,budget_.limits());
++        const auto& f=entry(program_);
++        require(f.result==bv64_type(),"word target requires BV64 result");
++        Env env;std::vector<p::Term> formals;
++        for(std::size_t i=0;i<f.params.size();++i) {
++            require(f.params[i].type==bv64_type(),"word target requires BV64 parameters");
++            // Generated names avoid source-name collisions or target-language injection.
++            auto t=p::Term::free("a"+std::to_string(i),x86::word());
++            env.emplace(f.params[i].name,t);formals.push_back(t);
++        }
++        return {std::move(formals),lower(f.body,env,0)};
++    }
++};
++struct Instruction {
++    std::string op, result;
++    std::vector<std::string> operands;
++    std::optional<std::int64_t> immediate;
++};
++struct Module {
++    std::size_t arity;
++    std::vector<Instruction> instructions;
++    std::string result;
++};
++class SSA {
++    Budget budget_;
++    Module module_;
++    std::map<p::Term,std::string> emitted_;
++    std::string append(Instruction ins) {
++        bounded(module_.instructions.size()<budget_.limits().nodes,"MLVM instruction limit");
++        auto result="v"+std::to_string(module_.instructions.size());
++        ins.result=result;module_.instructions.push_back(std::move(ins));
++        return result;
++    }
++    std::string value(const p::Term& t) {
++        budget_.tick();budget_.depth(t.depth());
++        if(t.op()==p::Op::Free)return t.symbol();
++        auto prior=emitted_.find(t);if(prior!=emitted_.end())return prior->second;
++        Instruction ins{};
++        if(t.op()==p::Op::Number) {
++            Integer n(t.symbol());
++            if(n>=(Integer(1)<<63))n=n-(Integer(1)<<64);
++            ins.op="const";ins.immediate=n.to_int64();
++        } else {
++            static const std::map<p::Op,std::string> names={
++                {p::Op::Add,"add"},{p::Op::Sub,"sub"},{p::Op::Mul,"mul"},
++                {p::Op::Neg,"neg"},{p::Op::BvNot,"not"},
++                {p::Op::BvAnd,"and"},{p::Op::BvOr,"or"},{p::Op::BvXor,"xor"},
++                {p::Op::BvShl,"shl"},{p::Op::BvLShr,"shr"}};
++            auto pos=names.find(t.op());require(pos!=names.end(),"unsupported MLVM operator");
++            ins.op=pos->second;
++            for(const auto& a:t.args())ins.operands.push_back(value(a));
++        }
++        auto result=append(std::move(ins));
++        // MLVM's optimization kernel folds "shr" as arithmetic right shift.
++        // A mask makes logical BV64 semantics independent of sign extension.
++        if(t.op()==p::Op::BvLShr) {
++            auto count=static_cast<unsigned>(Integer(t.args()[1].symbol()).to_int64());
++            if(count!=0) {
++                auto mask=p::Term::number((Integer(1)<<(64-count))-Integer(1),x86::word());
++                auto m=value(mask);
++                result=append(Instruction{"and","",{result,m},{}});
++            }
++        }
++        emitted_.emplace(t,result);return result;
++    }
++public:
++    SSA(const WordFunction& f,Limits limits):budget_(limits),module_{f.formals.size(),{},""}{
++        module_.result=value(f.body);
++    }
++    Module take(){return std::move(module_);}
++};
++inline std::string json(const Module& m,Limits l) {
++    std::string out="{\"schema\":\"proofgen.word/1\",\"functions\":[{\"name\":\"proofgen_entry\",\"entry\":\"entry\",\"return_type\":\"i64\",\"params\":[";
++    auto append=[&](const std::string& s){
++        bounded(s.size()<=l.bytes&&out.size()<=l.bytes-s.size(),"MLVM output limit");out+=s;
++    };
++    for(std::size_t i=0;i<m.arity;++i) {
++        if(i)append(",");
++        append("{\"name\":\"a"+std::to_string(i)+"\",\"type\":\"i64\"}");
++    }
++    append("],\"blocks\":[{\"name\":\"entry\",\"successors\":[],\"instructions\":[");
++    for(std::size_t i=0;i<m.instructions.size();++i) {
++        const auto& ins=m.instructions[i];if(i)append(",");
++        append("{\"op\":\""+ins.op+"\",\"result\":\""+ins.result+"\",\"type\":\"i64\",\"operands\":[");
++        for(std::size_t j=0;j<ins.operands.size();++j){if(j)append(",");append("\""+ins.operands[j]+"\"");}
++        append("]");if(ins.immediate)append(",\"value\":"+std::to_string(*ins.immediate));append("}");
++    }
++    append("],\"terminator\":{\"op\":\"ret\",\"value\":\""+m.result+"\",\"type\":\"i64\"}}]}]}\n");
++    return out;
++}
++#ifdef HENPECK_PROOFGEN_WITH_MLVM
++struct TreeDelete {void operator()(mlvm_k_value* v)const noexcept {mlvm_k_free(v);}};
++using Tree=std::unique_ptr<mlvm_k_value,TreeDelete>;
++inline Tree tree(mlvm_k_value* v){if(!v)throw std::bad_alloc();return Tree(v);}
++inline Tree object(){return tree(mlvm_k_new(MLVM_K_OBJECT));}
++inline Tree array(){return tree(mlvm_k_new(MLVM_K_ARRAY));}
++inline Tree str(const std::string& s){return tree(mlvm_k_string(s.c_str()));}
++inline void put(Tree& t,const char* k,Tree v){if(!mlvm_k_put(t.get(),k,v.release()))throw std::bad_alloc();}
++inline void push(Tree& t,Tree v){if(!mlvm_k_push(t.get(),v.release()))throw std::bad_alloc();}
++inline void linked_verify(const Module& m) {
++    auto root=object(), funcs=array(), f=object(), params=array(), blocks=array(), block=object(), instructions=array();
++    put(f,"name",str("proofgen_entry"));put(f,"entry",str("entry"));put(f,"return_type",str("i64"));
++    for(std::size_t i=0;i<m.arity;++i){auto p=object();put(p,"name",str("a"+std::to_string(i)));put(p,"type",str("i64"));push(params,std::move(p));}
++    put(f,"params",std::move(params));put(block,"name",str("entry"));put(block,"successors",array());
++    for(const auto& i:m.instructions) {
++        auto ins=object(),operands=array();
++        put(ins,"op",str(i.op));put(ins,"type",str("i64"));put(ins,"result",str(i.result));
++        for(const auto& arg:i.operands)push(operands,str(arg));
++        put(ins,"operands",std::move(operands));
++        if(i.immediate)put(ins,"value",tree(mlvm_k_integer(*i.immediate)));
++        push(instructions,std::move(ins));
++    }
++    put(block,"instructions",std::move(instructions));auto term=object();
++    put(term,"op",str("ret"));put(term,"value",str(m.result));put(term,"type",str("i64"));
++    put(block,"terminator",std::move(term));push(blocks,std::move(block));
++    put(f,"blocks",std::move(blocks));push(funcs,std::move(f));put(root,"functions",std::move(funcs));
++    auto options=object();put(options,"operation",str("verify_module"));
++    auto response=tree(mlvm_ilkern_run("ilkern.verify.ir_verifier",root.get(),options.get()));
++    auto result=mlvm_k_get(response.get(),"result");
++    auto status=mlvm_k_get(result,"status");
++    auto valid=mlvm_k_get(mlvm_k_get(result,"value"),"valid");
++    require(status&&status->kind==MLVM_K_STRING&&std::string(status->as.string)=="ok"&&
++            valid&&valid->kind==MLVM_K_BOOL&&valid->as.boolean,"MLVM ILKERN rejected module");
++}
++#endif
++}
++inline bool mlvm_linked_verifier_available() noexcept {
++#ifdef HENPECK_PROOFGEN_WITH_MLVM
++    return true;
++#else
++    return false;
++#endif
++}
++inline std::string emit_mlvm(const Program& program,Limits limits={}) {
++    auto word=word_target::Lower(program,limits).run();
++    auto module=word_target::SSA(word,limits).take();
++#ifdef HENPECK_PROOFGEN_WITH_MLVM
++    word_target::linked_verify(module);
++#endif
++    return word_target::json(module,limits);
++}
++inline bool replay_mlvm(const Program& program,const std::string& ir,Limits limits={}) {
++    try{return ir.size()<=limits.bytes&&ir==emit_mlvm(program,limits);}
++    catch(const std::exception&){return false;}
++}
++struct NativeArtifact {std::string code,evidence;};
++inline NativeArtifact emit_native(const Program& program,Limits limits={}) {
++    namespace p=Firestone::proof;
++    namespace x86=word_target::x86;
++    auto word=word_target::Lower(program,limits).run();
++    p::Theory theory;
++    auto art=x86::compile(theory,word.body,word.formals,{},limits);
++    require(x86::verify_bytes(theory,word.body,word.formals,art,{},limits).status==Status::Checked,
++            "native machine equality replay failed");
++    return {std::string(art.code.begin(),art.code.end()),x86::serialize(art,limits)};
++}
++inline bool replay_native(const Program& program,const NativeArtifact& native,Limits limits={}) {
++    namespace p=Firestone::proof;
++    namespace x86=word_target::x86;
++    try {
++        auto word=word_target::Lower(program,limits).run();
++        bounded(native.code.size()<=limits.bytes,"machine code limit");
++        auto artifact=x86::deserialize(native.evidence,limits);
++        if(native.code!=std::string(artifact.code.begin(),artifact.code.end()))return false;
++        if(native.evidence!=x86::serialize(artifact,limits))return false;
++        p::Theory theory;
++        return x86::verify_bytes(theory,word.body,word.formals,artifact,{},limits).status==Status::Checked;
++    } catch(const std::exception&) {return false;}
++}
++}
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/Targets/MLVM.md b/cornerstone/Henpeck/Extraction/ProofGen/Targets/MLVM.md
+new file mode 100644
+index 0000000..0f54a2a
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/Targets/MLVM.md
+@@ -0,0 +1,63 @@
++# ProofGen word backends
++
++`Targets/MLVM.hpp` implements two distinct targets over the checked ProofGen
++IR. Both first validate the entire source program and then lower its reachable
++word-valued entry expression. Their shared lowering is deliberately restricted
++to total BV64 expressions, rather than silently truncating Nat and Int.
++
++| Source construct | Support |
++| --- | --- |
++| Canonical BV64 literal or entry parameter | yes |
++| Lexical let and acyclic direct calls | yes (bounded inlining) |
++| addition, subtraction, multiplication, negation | wrapping modulo 2^64 |
++| bitnot, bitand, bitor, xor | 64-bit |
++| left and logical right shift | literal count 0 through 63 |
++| Other numeric types, data, general recursion, branch or closure | rejected |
++
++The MLVM entry symbol is `proofgen_entry`, with generated `a0`, `a1`,
++etc. formal names and ordered `i64` fields. SSA names are generated, never
++copied from untrusted input. Its JSON module uses the ILKERN convention
++(`functions`, `params`, `blocks`, `instructions`, `terminator`). Constants
++use the signed spelling of their 64-bit pattern, including -1 for all ones.
++Because the existing ILKERN constant-folder can interpret `shr` as signed,
++logical right shift is lowered to `shr` followed (for nonzero counts) by an
++appropriate mask. The source verifier does not infer a runtime range for shift
++counts; variable and out-of-range counts are rejected here.
++
++`emit_mlvm(program, limits)` produces canonical MLVM JSON.
++`replay_mlvm(program, json, limits)` checks exact canonical reproduction; it
++is not a machine-level equality proof. Defining
++`HENPECK_PROOFGEN_WITH_MLVM` and linking against MLVM::ilkern enables the
++actual `ilkern.verify.ir_verifier` with operation `verify_module`.
++`mlvm_linked_verifier_available()` distinguishes the SDK-enabled build from
++the dependency-free emitter. The linked verifier checks SSA, phi consistency
++and reachability. It does not by itself establish compilation correctness.
++
++`emit_native(program, limits)` produces a `NativeArtifact` containing raw
++native machine bytes and an HXM1 certificate (binary strings, not text).
++It is a separate verified target, not a purported verification of the full
++MLVM backend. The target uses the existing Henpeck x86 synthesis backend.
++It translates the restricted source expression to a typed Firestone BV64
++term, emits native SysV x86-64 register-only instructions, and independently
++decodes the bytes to a BV64 term. LibProof checks a closed equality judgment
++with no axioms; source terms and formals are reconstructed from the IR rather
++than trusted from the artifact. More than six arguments, excessive register
++pressure, unsupported constructs or budget exhaustion fail rather than
++falling back to source output. The caller must provide the SysV x86-64 ABI
++with 64-bit words; this is not Windows x64, AArch64, executable-file packaging,
++or a dynamic linker.
++
++`replay_native(program, artifact, limits)` verifies matching raw bytes,
++canonical HXM1, the exact machine equality claim and the kernel verdict.
++Rewriting the certificate's embedded bytes to match altered code is not
++sufficient to bypass symbolic decoding. Replayed machine code is not
++automatically executed. The native equality proof operates over the modeled
++register-only instruction subset; the source-to-HOL translation and model's
++correspondence to processor behavior remain trusted implementation boundaries,
++not metatheorems proved inside Henpeck.
++
++The test `tests/MLVM.cpp` exercises both emitters, signed literal spelling,
++canonical replay, forged code/evidence, wrong source, unsupported types,
++argument counts and shifts. On Linux x86-64 the test maps only its own verified
++bytes W^X and compares 4096 executions with an independent unsigned C++ oracle.
++The linked configuration also invokes real MLVM ILKERN rather than a mock.
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/tests/MLVM.cpp b/cornerstone/Henpeck/Extraction/ProofGen/tests/MLVM.cpp
+new file mode 100644
+index 0000000..4dfa4e8
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/tests/MLVM.cpp
+@@ -0,0 +1,74 @@
++#include "../Targets/MLVM.hpp"
++#include <cassert>
++#include <iostream>
++#if defined(__linux__) && defined(__x86_64__)
++#include <sys/mman.h>
++#include <cstring>
++#endif
++using namespace Henpeck::proofgen;
++static Program sample() {
++    auto w=bv64_type();auto x=variable("x",w),y=variable("y",w);
++    auto mul=primitive("mul",w,{x,number(Integer(3),w)});
++    auto call=Expr{Op::Call,w,"triple",{y}};
++    auto sub=primitive("sub",w,{call,x});
++    auto not_=primitive("bitnot",w,{sub});
++    auto shift=primitive("shr",w,{not_,number(Integer(7),w)});
++    auto body=primitive("xor",w,{shift,number((Integer(1)<<64)-Integer(1),w)});
++    return {{},{{"triple",{{"x",w}},w,mul},{"public_entry",{{"x",w},{"y",w}},w,body}},"public_entry"};
++}
++int main() {
++    auto program=sample();
++    auto ir=emit_mlvm(program);
++    assert(replay_mlvm(program,ir));
++    assert(ir.find("\"value\":-1")!=std::string::npos);
++    assert(ir.find("\"op\":\"shr\"")!=std::string::npos);
++    assert(!replay_mlvm(program,ir+" "));
++    auto native=emit_native(program);
++    assert(!native.code.empty()&&replay_native(program,native));
++    auto invalid=native;invalid.code.push_back('\0');assert(!replay_native(program,invalid));
++    invalid=native;invalid.evidence.back()^=1;assert(!replay_native(program,invalid));
++    // A forged matching byte field still fails independent decoding/replay.
++    auto evidence=word_target::x86::deserialize(native.evidence);
++    evidence.code.push_back(0);
++    invalid={std::string(evidence.code.begin(),evidence.code.end()),word_target::x86::serialize(evidence)};
++    assert(!replay_native(program,invalid));
++#if defined(__linux__) && defined(__x86_64__)
++    // Execute only the artifact produced and replayed above (never rejected bytes).
++    auto code=mmap(nullptr,native.code.size(),PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
++    assert(code!=MAP_FAILED);
++    std::memcpy(code,native.code.data(),native.code.size());
++    assert(mprotect(code,native.code.size(),PROT_READ|PROT_EXEC)==0);
++    using Fn=std::uint64_t(*)(std::uint64_t,std::uint64_t);
++    auto fn=reinterpret_cast<Fn>(code);
++    std::uint64_t x=1,y=5;
++    for(unsigned i=0;i<4096;++i) {
++        x=x*6364136223846793005ULL+1;y=y*1442695040888963407ULL+13;
++        assert(fn(x,y)==((~(y*3-x)>>7)^UINT64_MAX));
++    }
++    assert(munmap(code,native.code.size())==0);
++#endif
++    auto changed=program;changed.functions.back().body.kids[1]=number(Integer(0),bv64_type());
++    assert(!replay_native(changed,native));assert(!replay_mlvm(changed,ir));
++    auto w=bv64_type();
++    Program many{{},{{"main",{},w,number(Integer(1),w)}},"main"};
++    for(int i=0;i<7;++i)many.functions[0].params.push_back({"x"+std::to_string(i),w});
++    assert(replay_mlvm(many,emit_mlvm(many)));
++    bool rejected=false;try{(void)emit_native(many);}catch(const Error&){rejected=true;}assert(rejected);
++    Program shifts{{},{{"main",{{"x",w},{"n",w}},w,primitive("shl",w,{variable("x",w),variable("n",w)})}},"main"};
++    rejected=false;try{(void)emit_mlvm(shifts);}catch(const Error&){rejected=true;}assert(rejected);
++    shifts.functions[0].body.kids[1]=number(Integer(64),w);
++    rejected=false;try{(void)emit_native(shifts);}catch(const Error&){rejected=true;}assert(rejected);
++    Program nat{{},{{"main",{},nat_type(),number(Integer(0))}},"main"};
++    rejected=false;try{(void)emit_native(nat);}catch(const Error&){rejected=true;}assert(rejected);
++#ifdef HENPECK_PROOFGEN_WITH_MLVM
++    assert(mlvm_linked_verifier_available());
++    // Direct call into real ILKERN: an undefined return use is rejected.
++    auto malformed=word_target::SSA(word_target::Lower(program,{}).run(),{}).take();
++    malformed.result="undefined_ssa_name";
++    rejected=false;try{word_target::linked_verify(malformed);}catch(const Error&){rejected=true;}
++    assert(rejected);
++#else
++    assert(!mlvm_linked_verifier_available());
++#endif
++    std::cout<<"MLVM/native target replay passed\n";
++}

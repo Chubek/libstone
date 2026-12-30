@@ -1,0 +1,408 @@
+From a0cb38028d59120588468d1768a252f48cbb00be Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:57:03 +0200
+Subject: [PATCH 13/24] ProofGen: construct a compiler with universal FHI1
+ preservation proof
+
+---
+ .../Henpeck/Extraction/ProofGen/VERIFIED.md   | 140 +++++++++++++++
+ .../Extraction/ProofGen/VerifiedExample.hpp   |  66 +++++++
+ .../Henpeck/Tests/proofgen/verified.cpp       | 169 ++++++++++++++++++
+ 3 files changed, 375 insertions(+)
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/VERIFIED.md
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/VerifiedExample.hpp
+ create mode 100644 cornerstone/Henpeck/Tests/proofgen/verified.cpp
+
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/VERIFIED.md b/cornerstone/Henpeck/Extraction/ProofGen/VERIFIED.md
+new file mode 100644
+index 0000000..f54695c
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/VERIFIED.md
+@@ -0,0 +1,140 @@
++# Verified compilation and compiler synthesis
++
++ProofGen addresses two distinct obligations.
++
++1. **Proof-producing optimization:** a checked, pure, typed HPIR1 program is
++   rewritten by local semantic rules. Every step has an explicit replay witness
++   `(function index, expression path, rewrite rule)`. A replay verifier starts
++   from the caller's *expected* program, derives the replacement itself, checks
++   the whole resulting program, and compares the final program exactly.
++2. **Constructive verified compilers:** a compiler can itself be a checked
++   logical term together with a semantic-preservation theorem. It can be
++   extracted as an ordinary executable program using the constructive extractor.
++
++Neither obligation is satisfied merely by a test run.
++
++## Pass SDK
++
++```cpp
++#include "Extraction/ProofGen/Verified.hpp"
++using namespace Henpeck::proofgen;
++
++// p is a checked HPIR1 Program.
++auto artifact = compile_verified(p);
++auto wire = serialize_verified(artifact);      // HPV1
++auto imported = deserialize_verified(wire);
++if (!replay_verified(p, imported))
++    throw Error("untrusted optimization evidence");
++auto optimized = imported.output;
++```
++
++The optimizer's default pipeline runs scalar folding/algebraic identities,
++product projection, control reduction, beta/let substitution, constructor
++destruction, and structural recursion unfolding. It repeats up to the
++configured round bound. Named-call inlining is opt-in:
++
++```cpp
++auto result = compile_verified(p, {},
++    {PassKind::Inline, PassKind::Substitution, PassKind::Scalars});
++```
++
++The pass DAG API accepts explicitly topologically ordered, single-parent stages.
++The input is node 0, stage at index *i* produces node *i+1*, and the final stage
++is the selected result. Earlier outputs may be reused:
++
++```cpp
++auto alternatives = compile_verified_dag(p, {
++    {PassKind::Scalars, 0},       // node 1 takes the original input
++    {PassKind::Control, 0},       // node 2 branches from the same input
++    {PassKind::Scalars, 2},       // node 3 optimizes branch 2, selected result
++});
++```
++
++Even a branch that is not selected must replay successfully. A parent must
++precede its stage; there is no unchecked multi-parent merge. Earlier snapshots
++are retained only for consumers, with a byte cap. Limits also bound pass and
++rewrite counts, recursion unrolling, expression/type size, wire size, and work.
++If a cap is exhausted during compilation, no successful artifact is returned.
++Reaching the configured number of algorithmic rounds, or declining to unroll a
++large known natural, can leave further optimizations unapplied; the certificate
++establishes equivalence, not optimality.
++
++## Rewrite semantics and trust
++
++The typed verifier rejects recursive named calls, effectful operations, partial
++primitives, nonexhaustive matches, and malformed binder scopes. It supports
++mathematical Int and Nat (saturating natural subtraction), 64-bit wrapping
++unsigned words, scalar equality, pairs, first-class functions, conditionals,
++natural recursion, and direct strictly positive datatypes.
++
++The replay checker implements a fixed set of semantic rules:
++
++- Exact closed primitive folding using arbitrary-precision integers and explicit
++  unsigned 64-bit modular arithmetic. Shifts of at least 64 produce zero.
++- Projection from a pair; selection from a known conditional; equal branches.
++- Capture-avoiding simultaneous substitution for lets, full beta reduction,
++  and inlining acyclic calls. Locally bound variables are freshened, including
++  branch and lambda binders; replacement free variables are never captured.
++- Type-appropriate identities for exact arithmetic, word and Boolean operators.
++- Case selection on a known constructor and structural fold reduction,
++  constructing induction-result expressions for direct recursive fields.
++- Natural recursion at zero and bounded known successors, preserving the
++  predecessor index passed to the step function.
++
++The scheduler selects locations and rule labels, but the checker independently
++reconstructs the exact replacement and verifies typing. It never trusts a
++supplied replacement, intermediate hash, success flag, or sampled equivalence.
++The wire includes both full input and full output, ordered pass parent/ranges,
++and each local witness. The caller must pin the expected source; replay alone
++is not an authenticity signature. Alternative valid proofs of the same
++equivalence may differ in bytes.
++
++The semantic rules are trusted code in the replay checker. Their general
++soundness and the C++ implementation have not been mechanized in the logical
++kernel. The intended equivalence is pure denotation under mathematical
++arithmetic and structural recursion; resource consumption, allocation,
++evaluation fuel, and compiler running time need not be preserved. In particular,
++a resource-limited interpretation may fail before or after a valid rewrite.
++Backends and foreign code require their own correctness argument; accepting a
++transformation certificate is not a theorem about arbitrary native code.
++
++## A compiler checked by the FHI1 kernel
++
++`VerifiedExample.hpp` constructs a two-language compiler and verifies it as an
++actual dependent function, not an external C++ callback:
++
++- Source: `PGZero | PGSucc PGSource`.
++- Target: `PGHalt | PGAddOne PGCode`.
++- Compiler: map zero to halt and every source successor to target add-one.
++- Source/target semantics: the number of increments.
++
++The FHI1 signature contains both direct inductive families. The compiler is a
++structural eliminator. Its theorem is the universal identity
++
++```
++Pi s : PGSource.
++    Id Nat (evalCode (compile s)) (evalSource s)
++```
++
++The proof uses structural induction and based identity elimination (J) to
++transport equality through natural successor. The theorem type and compiler
++term are pinned separately. Both serialized certificates originate from the
++actual inductive checker and are checked again by
++`replay_compiler_example`.
++
++```cpp
++#include "Extraction/ProofGen/VerifiedExample.hpp"
++#include "Extraction/ProofGen/Constructive.hpp"
++using namespace Henpeck::proofgen;
++
++auto example = compiler_example();
++if (!replay_compiler_example(example))
++    throw Error("compiler theorem rejected");
++auto extracted = extract_constructive(example.compiler);
++auto optimized = compile_verified(extracted.program);
++```
++
++This proves preservation for every finite source term in that specific
++language, not merely an enumerated set of trees. It exemplifies the
++proof-directed compiler development workflow; it does not claim that all of
++Henpeck or any external compiler is verified.
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/VerifiedExample.hpp b/cornerstone/Henpeck/Extraction/ProofGen/VerifiedExample.hpp
+new file mode 100644
+index 0000000..0824e10
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/VerifiedExample.hpp
+@@ -0,0 +1,66 @@
++#pragma once
++#include "../../Inductives/Inductive.hpp"
++
++namespace Henpeck::proofgen {
++struct CompilerExample { std::string compiler, preservation; };
++namespace example_detail {
++namespace i=Henpeck::inductive;
++namespace dt=i::dt;
++struct Model {
++    i::Signature signature;
++    dt::Expr compiler,compiler_type,proof,law;
++};
++inline Model model(Firestone::proof::Limits limits){
++    using dt::var;using dt::app;using dt::lam;using dt::pi;
++    using dt::id;using dt::nat;using dt::succ;using dt::zero;using dt::refl;
++    using i::construct;using i::eliminate;
++    auto signature=i::Signature::admit({{"PGSource",0},{"PGCode",0}},
++        {{"PGZero",0,{},{}},{"PGSucc",0,{i::Field::recursive(0)},{}},
++         {"PGHalt",1,{},{}},{"PGAddOne",1,{i::Field::recursive(1)},{}}},limits);
++    auto src=i::family(0),code=i::family(1);
++    auto halt=construct(2);
++    auto compiler=lam(src,eliminate(0,{lam(src,code),lam(code,code)},
++        {halt,lam(src,lam(code,construct(3,{var(0)}))),
++         halt,lam(code,lam(code,construct(3,{var(0)})))},var(0)));
++    auto compiler_type=pi(src,code);
++    auto motives=std::vector<dt::Expr>{lam(src,nat()),lam(code,nat())};
++    auto methods=std::vector<dt::Expr>{zero(),lam(src,lam(nat(),succ(var(0)))),
++                                      zero(),lam(code,lam(nat(),succ(var(0))))};
++    auto eval_src=lam(src,eliminate(0,motives,methods,var(0)));
++    auto eval_code=lam(code,eliminate(1,motives,methods,var(0)));
++    auto P0=lam(src,id(nat(),app(eval_code,app(compiler,var(0))),app(eval_src,var(0))));
++    auto P1=lam(code,id(nat(),app(eval_code,var(0)),app(eval_code,var(0))));
++    // In the successor method context, var(1) is the source predecessor
++    // and var(0) is its induction hypothesis. Based J proves succ congruence.
++    auto x=app(eval_code,app(compiler,var(1))),y=app(eval_src,var(1));
++    Firestone::proof::Budget b(limits);
++    auto x1=dt::lift(x,1,0,b),x2=dt::lift(x,2,0,b);
++    auto Q=lam(nat(),lam(id(nat(),x1,var(0)),id(nat(),succ(x2),succ(var(1)))));
++    auto congruence=dt::Expr::make(dt::Kind::J,{nat(),x,Q,refl(nat(),succ(x)),y,var(0)});
++    auto proof=lam(src,eliminate(0,{P0,P1},
++        {refl(nat(),zero()),lam(src,lam(app(P0,var(0)),congruence)),
++         refl(nat(),zero()),lam(code,lam(app(P1,var(0)),refl(nat(),succ(app(eval_code,var(1))))))},var(0)));
++    auto law=pi(src,id(nat(),app(eval_code,app(compiler,var(0))),app(eval_src,var(0))));
++    return {std::move(signature),compiler,compiler_type,proof,law};
++}
++}
++// A tiny verified compiler, not a proof about arbitrary C++ source or the
++// entirety of Henpeck: unary increment trees map to distinct target code trees.
++inline CompilerExample compiler_example(Firestone::proof::Limits l={}){
++    auto m=example_detail::model(l);inductive::Checker checker(m.signature);
++    auto compiler=checker.check(m.compiler,m.compiler_type,l);
++    if(!compiler)throw Firestone::proof::Error("compiler example: "+compiler.diagnostic.message);
++    auto proof=checker.check(m.proof,m.law,l);
++    if(!proof)throw Firestone::proof::Error("compiler example preservation: "+proof.diagnostic.message);
++    return {inductive::serialize(*compiler.checked),inductive::serialize(*proof.checked)};
++}
++inline bool replay_compiler_example(const CompilerExample& e,Firestone::proof::Limits l={}){
++    try{
++        auto m=example_detail::model(l);
++        auto compiler=inductive::check_serialized_for(m.signature,e.compiler,l);
++        auto proof=inductive::check_serialized_for(m.signature,e.preservation,l);
++        return compiler&&proof&&compiler.checked->term()==m.compiler&&compiler.checked->type()==m.compiler_type
++            &&proof.checked->type()==m.law;
++    }catch(const std::exception&){return false;}
++}
++}
+diff --git a/cornerstone/Henpeck/Tests/proofgen/verified.cpp b/cornerstone/Henpeck/Tests/proofgen/verified.cpp
+new file mode 100644
+index 0000000..5dc3703
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/proofgen/verified.cpp
+@@ -0,0 +1,169 @@
++#include "Extraction/ProofGen/VerifiedExample.hpp"
++#include "Extraction/ProofGen/Constructive.hpp"
++#include "Extraction/ProofGen/Verified.hpp"
++#include <iostream>
++
++namespace pg=Henpeck::proofgen;
++using pg::Expr;using pg::Op;using pg::Ty;using pg::Integer;using pg::Program;
++using pg::RewriteRule;using pg::PassKind;
++static std::size_t checks=0;
++static void check(bool b,const char* why){++checks;if(!b)throw std::runtime_error(why);}
++template<typename Fn> static void rejects(Fn f,const char* why){
++    bool bad=false;try{f();}catch(const std::exception&){bad=true;}check(bad,why);
++}
++static const auto N=pg::nat_type(),I=pg::int_type(),B=pg::bool_type(),W=pg::bv64_type();
++static Expr n(long long x){return pg::number(Integer(static_cast<std::int64_t>(x)));}
++static Expr v(std::string x){return pg::variable(std::move(x),N);}
++static Expr add(Expr a,Expr b){return pg::primitive("add",N,{std::move(a),std::move(b)});}
++static Program one(Expr e,std::vector<pg::Param> params={}){
++    return {{},{{"main",std::move(params),e.type,std::move(e)}},"main"};
++}
++static pg::VerifiedArtifact roundtrip(const Program& p,const std::vector<pg::Value>& args={},
++                const std::vector<PassKind>& pipeline=pg::default_verified_pipeline()){
++    auto a=pg::compile_verified(p,{},pipeline);
++    check(pg::replay_verified(p,a),"certificate replay failed");
++    auto wire=pg::serialize_verified(a);auto decoded=pg::deserialize_verified(wire);
++    check(pg::replay_verified(p,decoded),"decoded certificate replay failed");
++    check(pg::serialize_verified(decoded)==wire,"certificate wire not canonical");
++    check(pg::show(pg::evaluate(p,args))==pg::show(pg::evaluate(a.output,args)),"rewrite semantics mismatch");
++    return a;
++}
++static void scalar(){
++    for(long long x=-4;x<=4;++x)for(long long y=-4;y<=4;++y){
++        for(auto op:{"add","sub","mul","eq","lt","le"}){
++            auto t=(std::string(op)=="eq"||std::string(op)=="lt"||std::string(op)=="le")?B:I;
++            auto a=roundtrip(one(pg::primitive(op,t,{pg::number(Integer(x),I),pg::number(Integer(y),I)})));
++            check(pg::entry(a.output).body.op!=Op::Prim,"integer constant not folded");
++        }
++    }
++    for(long long x=0;x<=4;++x)for(long long y=0;y<=4;++y){
++        for(auto op:{"add","sub","mul","eq","lt","le"}){
++            auto t=(std::string(op)=="eq"||std::string(op)=="lt"||std::string(op)=="le")?B:N;
++            auto a=roundtrip(one(pg::primitive(op,t,{n(x),n(y)})));
++            check(pg::entry(a.output).body.op!=Op::Prim,"natural constant not folded");
++        }
++    }
++    for(auto x:{"0","1","63","64","18446744073709551615"})for(auto y:{"0","1","63","64","18446744073709551615"}){
++        for(auto op:{"add","sub","mul","eq","lt","le","bitand","bitor","xor","shl","shr"}){
++            auto t=(std::string(op)=="eq"||std::string(op)=="lt"||std::string(op)=="le")?B:W;
++            auto a=roundtrip(one(pg::primitive(op,t,{pg::number(Integer(x),W),pg::number(Integer(y),W)})));
++            check(pg::entry(a.output).body.op!=Op::Prim,"word constant not folded");
++        }
++        for(auto op:{"neg","bitnot"})roundtrip(one(pg::primitive(op,W,{pg::number(Integer(x),W)})));
++    }
++    for(bool x:{false,true})for(bool y:{false,true})for(auto op:{"and","or","imp","eq"})
++        roundtrip(one(pg::primitive(op,B,{pg::boolean(x),pg::boolean(y)})));
++    auto x=pg::number(Integer("340282366920938463463374607431768211456"),I);
++    roundtrip(one(pg::primitive("mul",I,{x,x})));
++    roundtrip(one(pg::primitive("not",B,{pg::boolean(true)})));
++    roundtrip(one(pg::primitive("neg",I,{pg::number(Integer(-42),I)})));
++    roundtrip(one(pg::primitive("succ",N,{n(42)})));
++}
++static void transformations(){
++    auto unary=pg::function_type({N},N);
++    // Outer y must remain free in substituted x, despite a lambda y binder.
++    auto lam=Expr{Op::Lambda,unary,"",{add(v("x"),v("y"))},{"y"}};
++    auto let=Expr{Op::Let,unary,"x",{v("y"),lam}};
++    auto p=one({Op::Apply,N,"",{let,n(3)}},{{"y",N}});
++    auto a=roundtrip(p,{pg::numeric_value(Integer(40))});
++    check(pg::show(pg::evaluate(a.output,{pg::numeric_value(Integer(40))}))=="43","capture-avoiding beta/let failed");
++    auto pair=Expr{Op::Pair,pg::pair_type(N,N),"",{n(7),n(3)}};
++    auto projection=Expr{Op::First,N,"",{pair}};
++    auto cond=Expr{Op::If,N,"",{pg::boolean(true),projection,n(8)}};
++    a=roundtrip(one(cond));check(pg::entry(a.output).body==n(7),"projection/branch reduction");
++    auto equal=Expr{Op::If,N,"",{pg::variable("b",B),v("x"),v("x")}};
++    a=roundtrip(one(equal,{{"b",B},{"x",N}}),{pg::boolean_value(false),pg::numeric_value(Integer(19))});
++    check(pg::entry(a.output).body==v("x"),"equal-branch collapse");
++    a=roundtrip(one(add(v("x"),n(0)),{{"x",N}}),{pg::numeric_value(Integer(19))});
++    check(pg::entry(a.output).body==v("x"),"identity simplification");
++    auto step=Expr{Op::Lambda,pg::function_type({N,N},N),"",{add(v("i"),v("acc"))},{"i","acc"}};
++    a=roundtrip(one({Op::NatRec,N,"",{n(5),n(0),step}}));
++    check(pg::show(pg::evaluate(a.output))=="10","NatRec reduction");
++    check(std::any_of(a.steps.begin(),a.steps.end(),[](auto& s){return s.rule==RewriteRule::NatSuccessor;}),"NatRec step absent");
++    auto t=pg::data_type("Tree");pg::Datatype tree{"Tree",{{"Leaf",{N}},{"Node",{t,t}}}};
++    auto leaf=[&](Expr x){return Expr{Op::Construct,t,"Leaf",{std::move(x)}};};
++    auto node=Expr{Op::Construct,t,"Node",{leaf(v("outer")),leaf(n(3))}};
++    auto leaf_branch=Expr{Op::Branch,N,"Leaf",{add(v("a"),v("outer"))},{"a"}};
++    // The branch field called outer shadows an outer variable but copied
++    // recursive folds still need the old outer value.
++    auto node_branch=Expr{Op::Branch,N,"Node",{add(v("lval"),v("rval"))},{"outer","r","lval","rval"}};
++    p=one({Op::Fold,N,"",{node,leaf_branch,node_branch}},{{"outer",N}});p.data={tree};
++    a=roundtrip(p,{pg::numeric_value(Integer(10))});
++    check(pg::show(pg::evaluate(a.output,{pg::numeric_value(Integer(10))}))=="33","fold capture safety");
++    p=one({Op::Match,N,"",{leaf(v("outer")),leaf_branch,{Op::Branch,N,"Node",{n(0)},{"l","r"}}}},{{"outer",N}});p.data={tree};
++    a=roundtrip(p,{pg::numeric_value(Integer(2))});
++    check(pg::show(pg::evaluate(a.output,{pg::numeric_value(Integer(2))}))=="4","match reduction");
++    p=one({Op::Call,N,"plus",{v("y")}},{{"y",N}});
++    p.functions.push_back({"plus",{{"x",N}},N,add(v("x"),n(4))});
++    a=roundtrip(p,{pg::numeric_value(Integer(5))},{PassKind::Inline,PassKind::Scalars});
++    check(pg::entry(a.output).body.op==Op::Prim,"call did not inline");
++}
++static void adversarial(){
++    auto p=one(add(n(2),n(3)));auto a=pg::compile_verified(p);
++    auto bad=a;bad.output.functions[0].body=n(6);
++    check(!pg::replay_verified(p,bad),"forged output accepted");
++    bad=a;bad.steps[0].path={100};
++    check(!pg::replay_verified(p,bad),"invalid path accepted");
++    bad=a;bad.steps[0].rule=RewriteRule::Inline;
++    check(!pg::replay_verified(p,bad),"wrong rule accepted");
++    bad=a;bad.steps[0].function=100;
++    check(!pg::replay_verified(p,bad),"wrong function accepted");
++    bad=a;bad.passes[0].parent=1;
++    check(!pg::replay_verified(p,bad),"pass parent cycle accepted");
++    bad=a;bad.passes[0].end=0;
++    check(!pg::replay_verified(p,bad),"pass range tamper accepted");
++    bad=a;bad.steps.push_back(bad.steps.front());
++    check(!pg::replay_verified(p,bad),"unclaimed proof step accepted");
++    bad=a;bad.input=one(n(5));
++    check(!pg::replay_verified(p,bad),"wrong source accepted");
++    check(!pg::replay_verified(one(n(5)),a),"untrusted embedded source trusted");
++    auto wire=pg::serialize_verified(a);
++    rejects([&]{(void)pg::deserialize_verified(wire+"x");},"trailing wire data");
++    rejects([&]{(void)pg::deserialize_verified("HPV1;01:a");},"noncanonical length");
++    rejects([&]{(void)pg::deserialize_verified("HPV1;9999999999999999999999999:a");},"overflow length");
++    for(std::size_t k=0;k<wire.size();++k)rejects([&]{(void)pg::deserialize_verified(std::string_view(wire).substr(0,k));},"truncated certificate accepted");
++    pg::VerifiedLimits tiny;tiny.max_rewrites=0;
++    check(!pg::replay_verified(p,a,tiny),"replay rewrite cap ignored");
++    rejects([&]{(void)pg::compile_verified(p,tiny);},"compiler rewrite cap ignored");
++    tiny={};tiny.ir.bytes=10;
++    rejects([&]{(void)pg::deserialize_verified(wire,tiny);},"wire byte cap ignored");
++    tiny={};tiny.ir.steps=1;
++    check(!pg::replay_verified(p,a,tiny),"replay work cap ignored");
++}
++static void branching_pipeline(){
++    auto p=one({Op::If,N,"",{pg::boolean(true),add(n(2),n(3)),n(7)}});
++    const std::vector<pg::PassPlan> plans{{PassKind::Scalars,0},{PassKind::Control,0},{PassKind::Scalars,2}};
++    auto a=pg::compile_verified_dag(p,plans);
++    check(pg::entry(a.output).body==n(5),"branching pipeline selected wrong output");
++    check(pg::replay_verified(p,a),"branching pipeline replay");
++    check(pg::replay_verified(p,pg::deserialize_verified(pg::serialize_verified(a))),"branching wire replay");
++    auto bad=a;bad.passes[2].parent=1;
++    check(!pg::replay_verified(p,bad),"forged branch parent accepted");
++    bad=a;bad.steps[0].path={100};
++    check(!pg::replay_verified(p,bad),"unused forged branch accepted");
++    pg::VerifiedLimits tiny;tiny.max_snapshot_bytes=0;
++    rejects([&]{(void)pg::compile_verified_dag(p,plans,tiny);},"snapshot budget ignored");
++    check(!pg::replay_verified(p,a,tiny),"replay snapshot budget ignored");
++    rejects([&]{(void)pg::compile_verified_dag(p,{{PassKind::Control,1}});},"cyclic stage accepted");
++}
++static void compiler_model(){
++    auto e=pg::compiler_example();check(pg::replay_compiler_example(e),"FHI1 compiler preservation proof replay");
++    auto bad=e;bad.compiler=e.preservation;check(!pg::replay_compiler_example(bad),"wrong compiler proof accepted");
++    bad=e;bad.preservation=e.compiler;check(!pg::replay_compiler_example(bad),"compiler substituted for preservation law");
++    bad=e;bad.preservation+="x";check(!pg::replay_compiler_example(bad),"trailing theorem certificate accepted");
++    auto a=pg::extract_constructive(e.compiler);
++    check(pg::replay_constructive(e.compiler,a),"verified compiler extraction failed");
++    auto source=pg::data_value(pg::entry(a.program).params[0].type,"PGZero");
++    auto target=pg::data_value(pg::entry(a.program).result,"PGHalt");
++    for(unsigned i=0;i<8;++i){
++        auto compiled=roundtrip(a.program,{source});
++        check(pg::show(pg::evaluate(compiled.output,{source}))==pg::show(target),"extracted compiler differs from target constructor tree");
++        source=pg::data_value(source.type,"PGSucc",{source});
++        target=pg::data_value(target.type,"PGAddOne",{target});
++    }
++}
++int main(){
++    try{scalar();transformations();adversarial();branching_pipeline();compiler_model();
++        std::cout<<"verified compilation: "<<checks<<" checks\n";return 0;
++    }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
++}

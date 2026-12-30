@@ -1,0 +1,172 @@
+From 025b9ca59c005f4ddeb8c6b51f3b66237dff0150 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:56:59 +0200
+Subject: [PATCH 09/24] ProofGen: extract exact checked unconditional HOL
+ equations
+
+---
+ .../Extraction/ProofGen/HOLEquations.hpp      | 103 ++++++++++++++++++
+ .../Henpeck/Tests/proofgen/hol_equations.cpp  |  44 ++++++++
+ 2 files changed, 147 insertions(+)
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/HOLEquations.hpp
+ create mode 100644 cornerstone/Henpeck/Tests/proofgen/hol_equations.cpp
+
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/HOLEquations.hpp b/cornerstone/Henpeck/Extraction/ProofGen/HOLEquations.hpp
+new file mode 100644
+index 0000000..cc42eb5
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/HOLEquations.hpp
+@@ -0,0 +1,103 @@
++#pragma once
++#include "Synthesis.hpp"
++namespace Henpeck::proofgen {
++namespace hol_equation_detail {
++namespace p=Firestone::proof;
++}
++struct HOLEquation {
++    std::string name;
++    std::vector<Firestone::proof::Term> formals;
++    Firestone::proof::Term rhs;
++};
++struct HOLEquationArtifact {
++    std::string theory, specification, certificate;
++    Program program;
++};
++namespace hol_equation_detail {
++// The theorem must assert this explicitly named function's equation for
++// all formal arguments. An existential theorem or an arbitrary theorem
++// about the function cannot supply executable code.
++inline p::Judgment goal(const p::Theory& theory,const HOLEquation& eq,p::Budget& b) {
++    auto constant=theory.constants().find(eq.name);
++    p::require(constant!=theory.constants().end(),"undefined HOL target symbol");
++    p::bounded(eq.formals.size()<=64,"HOL equation arity limit");
++    auto lhs=p::Term::constant(eq.name,constant->second);
++    std::set<p::Term> scope;std::set<std::string> names;
++    for(const auto& formal:eq.formals) {
++        synthesis_detail::g::add_variable(theory,formal,scope,names,b);
++        (void)synthesis_detail::scalar_type(formal.type());
++        lhs=p::Term::apply(p::Op::Apply,{lhs,formal});
++    }
++    theory.validate(eq.rhs,b);
++    synthesis_detail::g::free_in(eq.rhs,scope,b);
++    (void)synthesis_detail::scalar_type(eq.rhs.type());
++    auto claim=p::Term::apply(p::Op::Equal,{lhs,eq.rhs});
++    for(auto formal=eq.formals.rbegin();formal!=eq.formals.rend();++formal)
++        claim=p::forall(*formal,claim,b);
++    return {{},std::move(claim)};
++}
++inline std::string specification_wire(const HOLEquation& eq,p::Limits limits) {
++    std::string out="HEQ1;";
++    p::field(out,eq.name);p::wire::num(out,eq.formals.size());
++    for(const auto& formal:eq.formals)p::wire::emit_term(out,formal);
++    p::wire::emit_term(out,eq.rhs);p::wire::check_size(out,limits);return out;
++}
++inline Program checked_program(const p::Theory& theory,const HOLEquation& eq,std::string_view proof,p::Limits limits) {
++    p::Budget b(limits);
++    auto expected=goal(theory,eq,b);auto certificate=p::deserialize(proof,limits);
++    p::require(certificate.claim==expected,"HOL proof is not the requested universal function equation");
++    auto checked=p::Kernel().check(theory,certificate,{},limits);
++    if(checked.diagnostic.status!=p::Status::Checked||!checked)
++        throw p::Error(checked.diagnostic.message,checked.diagnostic.status);
++    p::require(p::serialize(certificate,limits)==proof,"noncanonical HOL certificate");
++    std::vector<Param> params;std::map<p::Term,std::string> formals;
++    for(const auto& formal:eq.formals) {
++        const auto name="p"+std::to_string(params.size());
++        params.push_back({name,synthesis_detail::scalar_type(formal.type())});
++        formals.emplace(formal,name);
++    }
++    const auto body=p::normalize(theory,eq.rhs,b);
++    auto expr=synthesis_detail::lower(body,formals,b);
++    auto name=synthesis_detail::identifier(eq.name);
++    Program program{{},{{name,std::move(params),synthesis_detail::scalar_type(eq.rhs.type()),std::move(expr)}},name};
++    verify(program,limits);return program;
++}
++}
++inline HOLEquationArtifact extract_hol_equation(const Firestone::proof::Theory& theory,const HOLEquation& eq,
++                                    std::string_view certificate,Limits limits={}) {
++    return {Firestone::proof::serialize_theory(theory,limits),hol_equation_detail::specification_wire(eq,limits),
++            std::string(certificate),hol_equation_detail::checked_program(theory,eq,certificate,limits)};
++}
++inline bool replay_hol_equation(const Firestone::proof::Theory& theory,const HOLEquation& eq,
++                               const HOLEquationArtifact& artifact,Limits limits={}) {
++    try {
++        if(artifact.theory!=Firestone::proof::serialize_theory(theory,limits)||
++           artifact.specification!=hol_equation_detail::specification_wire(eq,limits))return false;
++        verify(artifact.program,limits);
++        return artifact.program==hol_equation_detail::checked_program(theory,eq,artifact.certificate,limits);
++    } catch(const Error&){return false;}
++      catch(const std::bad_alloc&){return false;}
++}
++inline std::string serialize_hol_equation(const HOLEquationArtifact& artifact,Limits limits={}) {
++    namespace p=Firestone::proof;
++    std::string out="HPE1;";p::wire::check_size(out,limits);
++    for(const auto* part:{&artifact.theory,&artifact.specification,&artifact.certificate}) {
++        p::bounded(part->size()<=limits.bytes-out.size(),"HOL equation bundle byte limit");
++        p::field(out,*part);p::wire::check_size(out,limits);
++    }
++    return out;
++}
++inline HOLEquationArtifact load_hol_equation(std::string_view wire,const Firestone::proof::Theory& theory,
++                                           const HOLEquation& eq,Limits limits={}) {
++    namespace p=Firestone::proof;
++    p::require(wire.substr(0,5)=="HPE1;","invalid HOL equation bundle");
++    p::bounded(wire.size()<=limits.bytes,"HOL equation bundle byte limit");
++    p::Budget b(limits);p::wire::Reader reader(wire.substr(5),b);
++    const auto tw=reader.str(),spec=reader.str(),cert=reader.str();reader.end();
++    p::require(tw==p::serialize_theory(theory,limits)&&spec==hol_equation_detail::specification_wire(eq,limits),
++               "HOL equation theory/specification mismatch");
++    auto artifact=extract_hol_equation(theory,eq,cert,limits);
++    p::require(serialize_hol_equation(artifact,limits)==wire,"noncanonical HOL equation bundle");
++    return artifact;
++}
++}
+diff --git a/cornerstone/Henpeck/Tests/proofgen/hol_equations.cpp b/cornerstone/Henpeck/Tests/proofgen/hol_equations.cpp
+new file mode 100644
+index 0000000..2177d8a
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/proofgen/hol_equations.cpp
+@@ -0,0 +1,44 @@
++#include "../../Extraction/ProofGen/HOLEquations.hpp"
++#include <iostream>
++using namespace Henpeck::proofgen;
++namespace p=Firestone::proof;
++namespace s=henpeck::algorithms::synthesis;
++int main() {
++    p::Budget budget;
++    auto I=p::Type::integer();
++    auto x=p::Term::free("x",I),body=p::binary(p::Op::Add,x,p::integer(1));
++    auto theory=p::Theory{}.with_definition("increment",p::lambda(x,body,budget));
++    HOLEquation eq{"increment",{x},body};
++    auto goal=hol_equation_detail::goal(theory,eq,budget);
++    auto proof=s::default_verifier()(theory,goal,{},{});
++    require(proof.has_value(),"unable to prove definitional equation");
++    auto cert=p::serialize(*proof);
++    auto a=extract_hol_equation(theory,eq,cert);
++    require(replay_hol_equation(theory,eq,a),"valid equation not replayed");
++    require(a.program.functions.front().body==primitive("add",int_type(),{variable("p0",int_type()),number(Integer(1),int_type())}),"wrong equation body");
++    auto wire=serialize_hol_equation(a);
++    require(load_hol_equation(wire,theory,eq).program==a.program,"equation roundtrip mismatch");
++    auto bad=a;bad.certificate+="x";
++    require(!replay_hol_equation(theory,eq,bad),"forged certificate accepted");
++    bad=a;bad.program.functions.front().body=number(Integer(9),int_type());
++    require(!replay_hol_equation(theory,eq,bad),"tampered executable accepted");
++    auto changed=eq;changed.rhs=x;
++    require(!replay_hol_equation(theory,changed,a),"wrong equation accepted");
++    auto existential=p::Judgment{{},p::Term::bind(p::Op::Exists,I,p::equal(p::Term::bound(0,I),p::integer(1)))};
++    // A genuine existential introduction, not a purported executable definition.
++    auto witness=p::certificate(theory,{{p::Rule::Refl,{}, {p::integer(1)}},
++        {p::Rule::ExistsIntro,{0},{existential.conclusion,p::integer(1)}}},1,existential);
++    require(bool(p::Kernel().check(theory,witness)),"test could not construct existential proof");
++    bool rejected=false;
++    try{(void)extract_hol_equation(theory,eq,p::serialize(witness));}catch(const Error&){rejected=true;}
++    require(rejected,"existential proof incorrectly extracted");
++    // Axiom-only claim, even with an exact function equation, cannot authorize extraction.
++    auto assumed=p::Theory{}.with_constant("increment",p::Type::arrow(I,I));
++    auto ax_goal=hol_equation_detail::goal(assumed,eq,budget);
++    assumed=assumed.with_axiom("implementation",ax_goal.conclusion);
++    auto ax_cert=p::certificate(assumed,{{p::Rule::Axiom,{},{},"implementation"}},0,ax_goal);
++    rejected=false;
++    try{(void)extract_hol_equation(assumed,eq,p::serialize(ax_cert));}catch(const Error&){rejected=true;}
++    require(rejected,"axiom-based function equation accepted");
++    std::cout<<"checked universal HOL equation extraction and adversarial replay passed\n";
++}

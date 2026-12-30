@@ -1,0 +1,222 @@
+From e4ccc4f34e107eef2891273b75a49c55d2694421 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:57:09 +0200
+Subject: [PATCH 19/24] ProofGen: expose extensible target registry and
+ artifact contracts
+
+---
+ .../Henpeck/Extraction/ProofGen/Target.hpp    | 108 ++++++++++++++++++
+ .../Henpeck/Extraction/ProofGen/Targets.hpp   |  46 ++++++++
+ .../Henpeck/Tests/proofgen/target_sdk.cpp     |  35 ++++++
+ 3 files changed, 189 insertions(+)
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/Target.hpp
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/Targets.hpp
+ create mode 100644 cornerstone/Henpeck/Tests/proofgen/target_sdk.cpp
+
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/Target.hpp b/cornerstone/Henpeck/Extraction/ProofGen/Target.hpp
+new file mode 100644
+index 0000000..427463f
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/Target.hpp
+@@ -0,0 +1,108 @@
++#pragma once
++#include "Profile.hpp"
++#include <functional>
++namespace Henpeck::proofgen {
++enum class Assurance {
++    CanonicalSource, // exact canonical rendering; target implementation trusted
++    ParsedModel,     // source parsed back to the checked computation
++    CheckedMachine,  // actual machine bytes independently symbolically decoded
++    CheckedSource,   // actual textual subset decoded into a replayed HOL equality
++    HostValidator    // explicitly installed external validator, trusted host
++};
++inline const char* assurance_name(Assurance a){
++    switch(a){case Assurance::CanonicalSource:return "canonical-source";case Assurance::ParsedModel:return "parsed-model";
++        case Assurance::CheckedMachine:return "checked-machine";case Assurance::CheckedSource:return "checked-source";case Assurance::HostValidator:return "host-validator";}
++    throw Error("invalid target assurance");
++}
++using Files=std::map<std::string,std::string,std::less<>>;
++struct TargetArtifact {
++    std::string target,contract;
++    Assurance assurance{Assurance::HostValidator};
++    Files files;
++};
++inline bool operator==(const TargetArtifact& a,const TargetArtifact& b){return a.target==b.target&&a.contract==b.contract&&a.assurance==b.assurance&&a.files==b.files;}
++inline bool safe_artifact_name(std::string_view path){
++    if(path.empty()||path.size()>256||path.front()=='/'||path.back()=='/'||path.find('\\')!=path.npos||path.find('\0')!=path.npos)return false;
++    while(!path.empty()){
++        auto slash=path.find('/');auto part=path.substr(0,slash);
++        if(part.empty()||part=="."||part=="..")return false;
++        for(char c:part)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='.'||c=='-'))return false;
++        if(slash==path.npos)break;
++        path.remove_prefix(slash+1);
++    }
++    return true;
++}
++inline void validate_files(const TargetArtifact& a,Limits l={}){
++    require(keyword_valid(a.target),"invalid target name");
++    require(a.assurance>=Assurance::CanonicalSource&&a.assurance<=Assurance::HostValidator,"invalid assurance");
++    require(!a.contract.empty()&&!a.files.empty(),"empty target artifact");
++    bounded(a.contract.size()<=l.bytes&&a.files.size()<=std::min<std::size_t>(l.nodes,256),"target artifact size limit");
++    auto remaining=l.bytes-a.contract.size();
++    for(auto& [name,bytes]:a.files){
++        require(safe_artifact_name(name),"unsafe target artifact path");
++        bounded(name.size()<=remaining,"target bytes limit");remaining-=name.size();
++        bounded(bytes.size()<=remaining,"target bytes limit");remaining-=bytes.size();
++    }
++}
++using Render=std::function<Files(const Program&,Limits)>;
++using Validate=std::function<bool(const Program&,const Files&,Limits)>;
++struct Target {
++    std::string name,contract;
++    Render render;
++    Validate validate;
++    Assurance assurance{Assurance::HostValidator};
++};
++class TargetRegistry {
++    std::map<std::string,Target,std::less<>> targets_;
++    void insert(Target t){
++        require(keyword_valid(t.name)&&!t.contract.empty()&&bool(t.render)&&bool(t.validate),"invalid target registration");
++        require(targets_.emplace(t.name,std::move(t)).second,"duplicate target");
++    }
++public:
++    // Public SDK: third-party native callbacks are trusted code. They cannot
++    // assign themselves a stronger built-in assurance by setting a field.
++    void add(Target t){t.assurance=Assurance::HostValidator;insert(std::move(t));}
++    void add_declarative(Profile p){
++        verify_profile(p);
++        auto name=p.name;auto contract="Declarative typed source; exact parsed-program replay.\n"+describe_profile(p);
++        Target t{name,std::move(contract),
++          [p](const Program& x,Limits l){return Files{{"program.hp",emit_profile(x,p,l)}};},
++          [p](const Program& x,const Files& f,Limits l){auto it=f.find("program.hp");return f.size()==1&&it!=f.end()&&replay_profile(x,it->second,p,l);},
++          Assurance::ParsedModel};
++        insert(std::move(t));
++    }
++    // Used only by the shipped native registry builder. This is a C++ host
++    // trust boundary, never a proof rule or a user-supplied certificate tag.
++    static TargetRegistry builtins(std::vector<Target> targets){
++        TargetRegistry registry;for(auto& t:targets)registry.insert(std::move(t));return registry;
++    }
++    const Target& find(std::string_view name)const{
++        auto it=targets_.find(name);if(it==targets_.end())throw Error("unknown ProofGen target: "+std::string(name));return it->second;
++    }
++    std::vector<std::string> names()const{
++        std::vector<std::string> out;for(auto& [name,t]:targets_)out.push_back(name);return out;
++    }
++    TargetArtifact emit(const Program& p,std::string_view name,Limits l={})const{
++        verify(p,l);auto& t=find(name);TargetArtifact a{t.name,t.contract,t.assurance,t.render(p,l)};
++        validate_files(a,l);require(t.validate(p,a.files,l),"target validation failed");return a;
++    }
++    bool replay(const Program& p,const TargetArtifact& a,Limits l={})const{
++        try{
++            verify(p,l);validate_files(a,l);auto& t=find(a.target);
++            require(t.contract==a.contract&&t.assurance==a.assurance,"target identity/contract mismatch");
++            return t.validate(p,a.files,l);
++        }catch(const std::exception&){return false;}
++    }
++};
++inline std::string serialize_target(const TargetArtifact& a,Limits l={}){
++    validate_files(a,l);wire_detail::Writer w("HPGT1;",l);
++    w.field(a.target);w.field(a.contract);w.count(static_cast<std::size_t>(a.assurance));w.count(a.files.size());
++    for(auto& [name,bytes]:a.files){w.field(name);w.field(bytes);}return w.take();
++}
++inline TargetArtifact deserialize_target(std::string_view text,Limits l={}){
++    wire_detail::Reader r(text,"HPGT1;",l);TargetArtifact a;
++    a.target=r.field();a.contract=r.field();a.assurance=static_cast<Assurance>(r.count(static_cast<std::size_t>(Assurance::HostValidator)));
++    auto n=r.count(std::min<std::size_t>(l.nodes,256));for(std::size_t i=0;i<n;++i){auto name=r.field(),bytes=r.field();require(a.files.emplace(std::move(name),std::move(bytes)).second,"duplicate target file");}
++    r.end();validate_files(a,l);require(serialize_target(a,l)==text,"noncanonical target artifact");return a;
++}
++}
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/Targets.hpp b/cornerstone/Henpeck/Extraction/ProofGen/Targets.hpp
+new file mode 100644
+index 0000000..f5f87c6
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/Targets.hpp
+@@ -0,0 +1,46 @@
++#pragma once
++#include "Target.hpp"
++#include "Targets/Functional.hpp"
++#include "Targets/Imperative.hpp"
++#include "Targets/MLVM.hpp"
++#include "Targets/CheckedWord.hpp"
++namespace Henpeck::proofgen {
++inline Target source_target(std::string name,std::string filename,std::string contract,Render render){
++    auto validator=[render](const Program& p,const Files& files,Limits l){
++        try{return render(p,l)==files;}catch(const std::exception&){return false;}
++    };
++    (void)filename;
++    return {std::move(name),std::move(contract),std::move(render),std::move(validator),Assurance::CanonicalSource};
++}
++inline TargetRegistry standard_targets(){
++    std::vector<Target> targets;
++    for(auto spec:std::vector<std::pair<std::string,std::string>>{{"ocaml","program.ml"},{"sml","program.sml"},{"scheme","program.scm"},{"haskell","Program.hs"}}){
++        auto name=spec.first,file=spec.second;
++        std::string contract="Exact computational profile for source-typed inputs; canonical source replay, not mechanized validation of the target compiler/runtime. ";
++        contract+=name=="ocaml"?"OCaml Zarith arbitrary integers; ":"Exact target integers; ";
++        contract+="Nat is nonnegative, erased FHI indices restrict the source domain; exported proofgen_entry.";
++        targets.push_back(source_target(name,file,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_functional(p,name,l)}};}));
++    }
++    for(auto spec:std::vector<std::pair<std::string,std::string>>{{"python","program.py"},{"c","program.c"},{"cpp","program.cpp"},{"rust","program.rs"}}){
++        auto name=spec.first,file=spec.second;
++        auto contract=imperative_contract(name)+std::string("; source-typed inputs and source proof assumptions only; canonical emitted-byte replay does not prove the downstream compiler/runtime. Export hp_entry.");
++        targets.push_back(source_target(name,file,contract,[name,file](const Program& p,Limits l){return Files{{file,emit_imperative(p,name,l)}};}));
++    }
++    targets.push_back({"mlvm","Verified IR BV64 scalar profile emitted as MLVM ILKERN JSON; optional linked ILKERN structural verification. Canonical source replay, not a proof of arbitrary MLVM execution.",
++      [](const Program& p,Limits l){return Files{{"program.mlvm.json",emit_mlvm(p,l)}};},
++      [](const Program& p,const Files& f,Limits l){auto it=f.find("program.mlvm.json");return f.size()==1&&it!=f.end()&&replay_mlvm(p,it->second,l);},
++      Assurance::CanonicalSource});
++    targets.push_back({"x86-64","System V AMD64 supported straight-line BV64 profile. Independent symbolic decoding of actual machine bytes and replay of the exact source equality in Firestone LibProof. Assumes declared ABI and unobserved volatile register/flag clobbers.",
++      [](const Program& p,Limits l){auto a=emit_native(p,l);return Files{{"machine.bin",std::move(a.code)},{"machine.hxm",std::move(a.evidence)}};},
++      [](const Program& p,const Files& f,Limits l){auto b=f.find("machine.bin"),e=f.find("machine.hxm");return f.size()==2&&b!=f.end()&&e!=f.end()&&replay_native(p,{b->second,e->second},l);},
++      Assurance::CheckedMachine});
++    for(bool cpp:{false,true}){
++        auto name=cpp?std::string("cpp-bv64"):std::string("c-bv64");auto file=cpp?std::string("program.cpp"):std::string("program.c");
++        targets.push_back({name,"C11/C++17 uint64_t straight-line profile, literal shifts 0..63. Actual source expressions independently parsed and mapped to BV64 HOL; exact unconditional function-body equality replayed. Assumes declared fixed-width ABI and downstream compiler correctness.",
++          [cpp,file](const Program& x,Limits l){auto a=checked_word::emit(x,cpp,l);return Files{{file,std::move(a.code)},{"source.hpcw",std::move(a.evidence)}};},
++          [cpp,file](const Program& x,const Files& f,Limits l){auto c=f.find(file),e=f.find("source.hpcw");return f.size()==2&&c!=f.end()&&e!=f.end()&&checked_word::replay(x,{c->second,e->second},cpp,l);},
++          Assurance::CheckedSource});
++    }
++    auto r=TargetRegistry::builtins(std::move(targets));r.add_declarative(Profile{});return r;
++}
++}
+diff --git a/cornerstone/Henpeck/Tests/proofgen/target_sdk.cpp b/cornerstone/Henpeck/Tests/proofgen/target_sdk.cpp
+new file mode 100644
+index 0000000..bc298f2
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/proofgen/target_sdk.cpp
+@@ -0,0 +1,35 @@
++#include "../../Extraction/ProofGen/Targets.hpp"
++#include <iostream>
++using namespace Henpeck::proofgen;
++static void check(bool b,const char* message){if(!b)throw Error(message);}
++int main(){
++    auto p=Program{{},{{"entry",{{"a",nat_type()}},nat_type(),primitive("succ",nat_type(),{variable("a",nat_type())})}},"entry"};
++    auto profile=parse_profile("name calc\ndelimiters []\nkeyword E-Prim apply-op\nkeyword T-Nat Natural\nkeyword E-Var identifier\n");
++    auto text=emit_profile(p,profile);
++    check(text.find("apply-op")!=text.npos&&text.find("Natural")!=text.npos,"custom vocabulary missing");
++    check(parse_profile_program(text,profile)==p,"independent parse-back failed");
++    check(evaluate_profile(text,profile,{numeric_value(Integer(40))}).number==Integer(41),"target semantics");
++    auto tamper=text;auto at=tamper.find("\"succ\"");tamper.replace(at,6,"\"neg\"");
++    check(!replay_profile(p,tamper,profile),"tampered custom program accepted");
++    auto registry=standard_targets();check(registry.names().size()==13,"target count");
++    registry.add_declarative(profile);
++    auto artifact=registry.emit(p,"calc");check(artifact.assurance==Assurance::ParsedModel,"wrong parsed assurance");
++    check(registry.replay(p,deserialize_target(serialize_target(artifact))),"target wire replay");
++    auto a=artifact;a.files["program.hp"]+=" ";check(!registry.replay(p,a),"edited source accepted");
++    a=artifact;a.assurance=Assurance::CheckedMachine;check(!registry.replay(p,a),"false assurance accepted");
++    a=artifact;a.files.emplace("../escape","bad");check(!registry.replay(p,a),"unsafe path accepted");
++    registry.add({"external","host-specified",
++      [](const Program& x,Limits l){return Files{{"out",serialize(x,l)}};},
++      [](const Program& x,const Files& f,Limits l){return f.size()==1&&Henpeck::proofgen::deserialize(f.at("out"),l)==x;},
++      Assurance::CheckedMachine});
++    auto external=registry.emit(p,"external");
++    check(external.assurance==Assurance::HostValidator,"external trust escalation");
++    for(auto invalid:{"name foo\nkeyword E-Prim E-Var\n","delimiters ><\n","keyword Unknown new\n"}){
++        bool failed=false;try{(void)parse_profile(invalid);}catch(const Error&){failed=true;}check(failed,"invalid target profile accepted");
++    }
++    for(auto target:{"ocaml","sml","scheme","haskell","python","cpp","c","rust"}){
++        auto source=registry.emit(p,target);check(registry.replay(p,source),"standard source target replay failed");
++        check(source.assurance==Assurance::CanonicalSource,"text backend falsely advertised theorem");
++    }
++    std::cout<<"declarative target, eight source emitters and external target SDK replay passed\n";
++}

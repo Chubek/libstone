@@ -1,0 +1,40 @@
+Internal ctest changing into directory: /tmp/proofgen-build
+Test project /tmp/proofgen-build
+      Start 10: henpeck.proofgen.pipeline
+      Start 15: henpeck.proofgen.imperative_exec
+      Start 14: henpeck.proofgen.functional_exec
+ 1/17 Test #10: henpeck.proofgen.pipeline ..............   Passed    0.04 sec
+      Start  6: henpeck.proofgen.verified
+ 2/17 Test  #6: henpeck.proofgen.verified ..............   Passed    0.20 sec
+      Start 17: henpeck.proofgen.cli
+ 3/17 Test #17: henpeck.proofgen.cli ...................   Passed    0.13 sec
+      Start  2: henpeck.proofgen.constructive
+ 4/17 Test  #2: henpeck.proofgen.constructive ..........   Passed    0.05 sec
+      Start  1: henpeck.proofgen.ir
+ 5/17 Test  #1: henpeck.proofgen.ir ....................   Passed    0.03 sec
+      Start  3: henpeck.proofgen.synthesis
+ 6/17 Test  #3: henpeck.proofgen.synthesis .............   Passed    0.03 sec
+      Start  7: henpeck.proofgen.functional
+ 7/17 Test  #7: henpeck.proofgen.functional ............   Passed    0.01 sec
+      Start 13: henpeck.proofgen.mlvm
+ 8/17 Test #13: henpeck.proofgen.mlvm ..................   Passed    0.00 sec
+      Start  8: henpeck.proofgen.imperative
+ 9/17 Test  #8: henpeck.proofgen.imperative ............   Passed    0.00 sec
+      Start  4: henpeck.proofgen.inductive_synthesis
+10/17 Test  #4: henpeck.proofgen.inductive_synthesis ...   Passed    0.00 sec
+      Start  9: henpeck.proofgen.target_sdk
+11/17 Test  #9: henpeck.proofgen.target_sdk ............   Passed    0.00 sec
+      Start  5: henpeck.proofgen.hol_equations
+12/17 Test  #5: henpeck.proofgen.hol_equations .........   Passed    0.00 sec
+      Start 11: henpeck.proofgen.sdk
+13/17 Test #11: henpeck.proofgen.sdk ...................   Passed    0.00 sec
+      Start 12: henpeck.proofgen.checked_word
+14/17 Test #12: henpeck.proofgen.checked_word ..........   Passed    0.00 sec
+      Start 16: henpeck.proofgen.checked_word_exec
+15/17 Test #16: henpeck.proofgen.checked_word_exec .....   Passed    0.15 sec
+16/17 Test #14: henpeck.proofgen.functional_exec .......   Passed    0.89 sec
+17/17 Test #15: henpeck.proofgen.imperative_exec .......   Passed    2.39 sec
+
+100% tests passed, 0 tests failed out of 17
+
+Total Test time (real) =   2.40 sec

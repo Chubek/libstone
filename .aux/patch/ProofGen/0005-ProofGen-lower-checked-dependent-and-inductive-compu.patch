@@ -1,0 +1,349 @@
+From 71d3c3daa1db3b15901d84cc98bd8431c727c6c5 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:56:55 +0200
+Subject: [PATCH 05/24] ProofGen: lower checked dependent and inductive
+ computational terms
+
+---
+ .../Extraction/ProofGen/Constructive.hpp      | 332 ++++++++++++++++++
+ 1 file changed, 332 insertions(+)
+ create mode 100644 cornerstone/Henpeck/Extraction/ProofGen/Constructive.hpp
+
+diff --git a/cornerstone/Henpeck/Extraction/ProofGen/Constructive.hpp b/cornerstone/Henpeck/Extraction/ProofGen/Constructive.hpp
+new file mode 100644
+index 0000000..b753a4b
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/ProofGen/Constructive.hpp
+@@ -0,0 +1,332 @@
++#pragma once
++#include "IR.hpp"
++#include "../../Inductives/Inductive.hpp"
++
++namespace Henpeck::proofgen {
++
++// A trace is explanatory evidence, never authority to erase arbitrary source
++// data. Replay recomputes it and the entire program from the original proof.
++struct ErasureRecord { std::string reason, source_type; };
++inline bool operator==(const ErasureRecord& a,const ErasureRecord& b){
++    return a.reason==b.reason&&a.source_type==b.source_type;
++}
++struct ConstructiveArtifact {
++    std::string certificate;
++    Program program;
++    std::vector<ErasureRecord> erasure;
++};
++
++namespace constructive_detail {
++namespace dt=Firestone::proof::dtt;
++namespace ind=Henpeck::inductive;
++using S=dt::Expr;
++using K=dt::Kind;
++
++struct Representation { Type type; bool erased=false; };
++struct Binding { S type; Representation rep; std::string name; };
++
++// Only the checked constructive foundation is accepted. All type inference and
++// conversion are delegated to that foundation; this cursor just maintains the
++// runtime names that survived erasure.
++class Lower {
++    Budget& budget_;
++    const ind::Signature* sig_;
++    std::optional<ind::Checker> checker_;
++    std::vector<Binding> env_;
++    std::size_t next_=0, nodes_=0, trace_bytes_=0;
++    Program program_;
++    std::vector<ErasureRecord> trace_;
++    std::set<std::size_t> declared_;
++
++    void node(std::size_t depth){
++        budget_.tick();budget_.depth(depth);
++        bounded(++nodes_<=budget_.limits().nodes,"constructive extraction node limit");
++    }
++    S norm(const S& t){
++        return sig_?ind::normalize(*sig_,t,budget_):dt::normalize(t,budget_);
++    }
++    S infer(const S& t){
++        // Re-close the subterm using actual source annotations, not an
++        // independently invented type system. The inferred telescope is then
++        // opened by inspecting its Pi bodies (which retain de Bruijn indices).
++        S wrapped=t;
++        for(auto i=env_.rbegin();i!=env_.rend();++i)
++            wrapped=dt::lam(i->type,wrapped);
++        S ty=checker_?checker_->infer_closed_with_budget(wrapped,budget_):
++                       dt::Checker().infer_closed_with_budget(wrapped,budget_);
++        for(std::size_t i=0;i<env_.size();++i){
++            require(ty.kind()==K::Pi,"inferred binder telescope missing");
++            ty=ty.args()[1];
++        }
++        return norm(ty);
++    }
++    void erased(const std::string& reason,const S& source){
++        const auto n=reason.size()+source.key().size();
++        bounded(n<=budget_.limits().bytes-trace_bytes_,"constructive erasure trace limit");
++        bounded(trace_.size()<budget_.limits().nodes,"constructive erasure trace count");
++        trace_bytes_+=n;trace_.push_back({reason,source.key()});
++    }
++    std::string fresh(){budget_.tick();return "v"+std::to_string(next_++);}
++    Type family_type(std::size_t fid){
++        require(sig_&&fid<sig_->families().size(),"inductive representation requires checked signature");
++        declare_family(fid);
++        return data_type(sig_->families()[fid].name);
++    }
++    Representation rep(const S& source,std::size_t depth=1){
++        node(depth);
++        auto t=norm(source);const auto& a=t.args();
++        switch(t.kind()){
++        case K::Nat:return {nat_type()};
++        // A universe denotes types and an identity denotes equality evidence.
++        // No arbitrary proposition/type is presumed irrelevant.
++        case K::Universe:case K::Id:return {unit_type(),true};
++        case K::Pi:{
++            auto r=rep(a[1],depth+1);
++            if(r.erased)return r;
++            auto d=rep(a[0],depth+1);
++            if(d.erased)return r;
++            return {function_type({d.type},r.type)};
++        }
++        case K::Sigma:{
++            auto x=rep(a[0],depth+1),y=rep(a[1],depth+1);
++            if(x.erased)return y;
++            if(y.erased)return x;
++            return {pair_type(x.type,y.type)};
++        }
++        case K::Family:return {family_type(t.index())};
++        default:throw Error("unsupported dependent runtime representation (not uniform under open binders)");
++        }
++    }
++    Representation field_rep(const ind::Field& f){
++        if(f.ordinary)return rep(*f.ordinary);
++        return {family_type(f.recursive_family)};
++    }
++    void declare_family(std::size_t fid){
++        if(!declared_.insert(fid).second)return;
++        const auto& f=sig_->families().at(fid);
++        Datatype d{f.name,{}};
++        for(const auto& c:sig_->constructors()){
++            if(c.family!=fid)continue;
++            Constructor ctor{c.name,{}};
++            for(const auto& field:c.fields){
++                if(!field.ordinary)
++                    require(field.recursive_family==fid,"cross-family recursive extraction is unsupported");
++                auto r=field_rep(field);
++                if(r.erased)continue;
++                require(r.type.kind!=Ty::Pair&&r.type.kind!=Ty::Function,
++                        "only first-order inductive fields are supported");
++                ctor.fields.push_back(r.type);
++            }
++            d.constructors.push_back(std::move(ctor));
++        }
++        require(!d.constructors.empty(),"empty inductive family has no runtime representation");
++        program_.data.push_back(std::move(d));
++    }
++    Expr unit()const{return {Op::Unit,unit_type()};}
++    Expr apply(Expr f,Expr x){
++        require(f.type.kind==Ty::Function&&f.type.args.size()==2&&f.type.args[0]==x.type,
++                "dependent function representation is not uniform");
++        Type result=f.type.args.back();return {Op::Apply,std::move(result),{}, {std::move(f),std::move(x)}};
++    }
++    Expr under(const S& type,const Representation& r,const S& body,std::size_t depth,std::string name={}){
++        env_.push_back({type,r,std::move(name)});
++        auto result=lower(body,depth+1);
++        env_.pop_back();return result;
++    }
++    void check_uniform(const Representation& expected,const S& motive,std::size_t arity){
++        // A motive whose output type has a different runtime representation
++        // at particular indices cannot be compiled using a single fixed type.
++        S x=dt::lift(motive,static_cast<std::ptrdiff_t>(arity),0,budget_);
++        for(std::size_t i=0;i<arity;++i)x=dt::app(x,dt::var(arity-i-1));
++        auto r=rep(x);
++        require(r.erased==expected.erased&&r.type==expected.type,"nonuniform dependent elimination motive");
++    }
++    Expr natrec(const S& t,const Representation& result,std::size_t depth){
++        const auto& a=t.args();check_uniform(result,a[0],1);
++        auto n=lower(a[3],depth+1),base=lower(a[1],depth+1),step=lower(a[2],depth+1);
++        auto i=fresh(),r=fresh();
++        auto body=apply(apply(std::move(step),variable(i,nat_type())),variable(r,result.type));
++        Expr binary{Op::Lambda,function_type({nat_type(),result.type},result.type),{},
++                    {std::move(body)},{i,r}};
++        return {Op::NatRec,result.type,{}, {std::move(n),std::move(base),std::move(binary)}};
++    }
++    Expr constructor_expr(const S& t,const Representation& result,std::size_t depth){
++        const auto& c=sig_->constructors().at(t.index());
++        std::vector<Expr> fields;
++        for(std::size_t i=0;i<c.fields.size();++i){
++            const auto& f=c.fields[i];auto r=field_rep(f);
++            if(r.erased){erased("constructor evidence field",infer(t.args()[i]));continue;}
++            auto value=lower(t.args()[i],depth+1);
++            require(value.type==r.type,"inductive runtime field mismatch");fields.push_back(std::move(value));
++        }
++        return {Op::Construct,result.type,c.name,std::move(fields)};
++    }
++    Expr eliminate(const S& t,const Representation& result,std::size_t depth){
++        const auto& a=t.args();const auto fid=t.index();
++        const auto& fs=sig_->families();const auto& cs=sig_->constructors();
++        check_uniform(result,a[fid],fs[fid].index_count+1);
++        std::vector<Expr> kids={lower(a.back(),depth+1)};
++        bool recursive=false;
++        for(std::size_t cid=0;cid<cs.size();++cid){
++            const auto& c=cs[cid];if(c.family!=fid)continue;
++            // Each method may itself compute a function; only consume its
++            // constructor-field and IH telescope, leaving that result intact.
++            auto method=lower(a[fs.size()+cid],depth+1);
++            std::vector<std::string> names;
++            for(const auto& f:c.fields){
++                auto r=field_rep(f);
++                if(r.erased)continue;
++                auto n=fresh();names.push_back(n);
++                method=apply(std::move(method),variable(n,r.type));
++            }
++            for(const auto& f:c.fields)if(!f.ordinary){
++                require(f.recursive_family==fid,"mutual inductive elimination is unsupported");
++                recursive=true;auto n=fresh();names.push_back(n);
++                method=apply(std::move(method),variable(n,result.type));
++            }
++            require(method.type==result.type,"elimination method runtime result mismatch");
++            kids.push_back({Op::Branch,result.type,c.name,{std::move(method)},std::move(names)});
++        }
++        return {recursive?Op::Fold:Op::Match,result.type,{},std::move(kids)};
++    }
++    Expr lower(const S& t,std::size_t depth){
++        node(depth);
++        const auto& a=t.args();auto ty=infer(t);auto r=rep(ty);
++        if(r.erased){erased("type or equality-only computation",ty);return unit();}
++        Expr out;
++        switch(t.kind()){
++        case K::Zero:out=number(Integer(0));break;
++        case K::Succ:out=primitive("succ",nat_type(),{lower(a[0],depth+1)});break;
++        case K::Var:{
++            require(t.index()<env_.size(),"unbound extraction variable");
++            const auto& b=env_[env_.size()-t.index()-1];
++            require(!b.rep.erased&&b.rep.type==r.type,"erased variable used computationally");out=variable(b.name,r.type);break;
++        }
++        case K::Lambda:{
++            auto d=rep(a[0]);
++            if(d.erased){
++                erased("irrelevant function binder",a[0]);
++                out=under(a[0],d,a[1],depth);
++            }else{
++                auto name=fresh();auto body=under(a[0],d,a[1],depth,name);
++                out={Op::Lambda,r.type,{}, {std::move(body)},{name}};
++            }
++            break;
++        }
++        case K::Apply:{
++            auto fty=infer(a[0]);require(fty.kind()==K::Pi,"source application is not Pi");
++            auto d=rep(fty.args()[0]);auto f=lower(a[0],depth+1);
++            if(d.erased){erased("irrelevant application argument",fty.args()[0]);out=std::move(f);}
++            else out=apply(std::move(f),lower(a[1],depth+1));
++            break;
++        }
++        case K::Let:{
++            auto d=rep(a[0]);
++            if(d.erased){erased("irrelevant let binding",a[0]);out=under(a[0],d,a[2],depth);}
++            else{
++                auto v=lower(a[1],depth+1);auto n=fresh();auto body=under(a[0],d,a[2],depth,n);
++                out={Op::Let,r.type,n,{std::move(v),std::move(body)}};
++            }
++            break;
++        }
++        case K::Pair:{
++            auto s=norm(a[0]);require(s.kind()==K::Sigma,"source pair is not Sigma");
++            auto x=rep(s.args()[0]),y=rep(s.args()[1]);
++            if(x.erased){erased("irrelevant Sigma first component",s.args()[0]);out=lower(a[2],depth+1);}
++            else if(y.erased){erased("irrelevant Sigma second component",s.args()[1]);out=lower(a[1],depth+1);}
++            else out={Op::Pair,r.type,{}, {lower(a[1],depth+1),lower(a[2],depth+1)}};
++            break;
++        }
++        case K::First:case K::Second:{
++            auto s=infer(a[0]);require(s.kind()==K::Sigma,"source projection is not Sigma");
++            auto x=rep(s.args()[0]),y=rep(s.args()[1]);auto p=lower(a[0],depth+1);
++            if(x.erased||y.erased)out=std::move(p);
++            else out={t.kind()==K::First?Op::First:Op::Second,r.type,{}, {std::move(p)}};
++            break;
++        }
++        case K::NatRec:out=natrec(t,r,depth);break;
++        case K::Construct:out=constructor_expr(t,r,depth);break;
++        case K::Eliminate:out=eliminate(t,r,depth);break;
++        case K::J:{
++            // No computational equality transport is silently discarded.
++            // Admit only an actual kernel reduction of J to a non-J term.
++            auto reduced=norm(t);require(reduced.kind()!=K::J,"neutral computational equality transport is unsupported");
++            out=lower(reduced,depth+1);break;
++        }
++        default:throw Error("unsupported computational constructive term");
++        }
++        require(out.type==r.type,"source-dependent runtime representation mismatch");
++        return out;
++    }
++public:
++    Lower(Budget& budget,const ind::Signature* sig=nullptr):budget_(budget),sig_(sig){
++        if(sig_)checker_.emplace(*sig_);
++    }
++    ConstructiveArtifact run(std::string_view proof,const S& term,const S& type){
++        auto r=rep(type);auto body=lower(term,1);
++        require(body.type==r.type,"checked theorem type and extracted type disagree");
++        std::vector<Param> args;
++        while(body.type.kind==Ty::Function){
++            node(1);
++            // Flatten only the closed entry's leading curried telescope.
++            // All interior functions retain their exact curried types.
++            require(body.type.args.size()==2,"unexpected source function arity");
++            if(body.op==Op::Lambda){
++                args.push_back({body.names.at(0),body.type.args[0]});
++                Expr inside=std::move(body.kids[0]);body=std::move(inside);
++            }else{
++                auto n=fresh();auto ty=body.type.args[0];args.push_back({n,ty});
++                body=apply(std::move(body),variable(n,ty));
++            }
++        }
++        program_.entry="extracted";
++        program_.functions.push_back({program_.entry,std::move(args),body.type,std::move(body)});
++        verify(program_,budget_.limits());
++        return {std::string(proof),std::move(program_),std::move(trace_)};
++    }
++};
++}
++
++inline ConstructiveArtifact extract_constructive(std::string_view proof,Limits limits={}){
++    namespace cd=constructive_detail;
++    Budget b(limits);
++    if(proof.substr(0,5)=="FSD1;"){
++        const auto checked=cd::dt::check_serialized_with_budget(proof,b);
++        if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
++        return cd::Lower(b).run(proof,checked.checked->term(),checked.checked->type());
++    }
++    if(proof.substr(0,5)=="FHI1;"){
++        const auto checked=cd::ind::check_serialized_with_budget(proof,b);
++        if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
++        return cd::Lower(b,&checked.checked->signature()).run(proof,checked.checked->term(),checked.checked->type());
++    }
++    throw Error("constructive extraction requires independently checked FSD1 or FHI1 evidence");
++}
++// Pin the caller's expected FHI1 theory; the self-contained signature in
++// a certificate is not a substitute for application-level signature identity.
++inline ConstructiveArtifact extract_constructive_for(const Henpeck::inductive::Signature& expected,
++                                                       std::string_view proof,Limits limits={}){
++    Budget b(limits);
++    auto checked=constructive_detail::ind::check_serialized_for_with_budget(expected,proof,b);
++    if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
++    return constructive_detail::Lower(b,&checked.checked->signature()).run(proof,checked.checked->term(),checked.checked->type());
++}
++inline bool replay_constructive(const ConstructiveArtifact& artifact,Limits limits={}){
++    try{
++        const auto replay=extract_constructive(artifact.certificate,limits);
++        return replay.program==artifact.program&&replay.erasure==artifact.erasure;
++    }catch(const std::exception&){return false;}
++}
++inline bool replay_constructive(std::string_view expected,const ConstructiveArtifact& artifact,Limits limits={}){
++    return expected==artifact.certificate&&replay_constructive(artifact,limits);
++}
++inline bool replay_constructive(const Henpeck::inductive::Signature& expected,
++                                const ConstructiveArtifact& artifact,Limits limits={}){
++    try{
++        const auto replay=extract_constructive_for(expected,artifact.certificate,limits);
++        return replay.program==artifact.program&&replay.erasure==artifact.erasure;
++    }catch(const std::exception&){return false;}
++}
++}
++
++#include "ConstructiveWire.hpp"
