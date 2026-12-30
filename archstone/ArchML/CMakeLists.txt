@@ -4,11 +4,14 @@ project(ArchML LANGUAGES CXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter Development.Embed)
-option(ARCHML_BUILD_TESTS "Register the ArchML compiler unit tests" "${LIBSTONE_BUILD_TESTS}")
+option(ARCHML_BUILD_TESTS "Register the ArchML unit tests" "${LIBSTONE_BUILD_TESTS}")
 if(ARCHML_BUILD_TESTS)
     enable_testing()
     add_test(NAME archml.compiler
         COMMAND Python3::Interpreter -B -m unittest discover -s tests -p test_compiler.py
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME archml.dex
+        COMMAND Python3::Interpreter -B -m unittest stdspec.dex.test_dex
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
@@ -45,7 +48,8 @@ install(DIRECTORY archml DESTINATION "${ArchML_PYTHON_DIR}"
     FILES_MATCHING PATTERN "*.py" PATTERN "*.pl" PATTERN "*.c" PATTERN "*.h" PATTERN "*.c.in"
     PATTERN "__pycache__" EXCLUDE)
 install(DIRECTORY stdspec DESTINATION "${ArchML_PYTHON_DIR}"
-    FILES_MATCHING PATTERN "*.arch")
+    FILES_MATCHING PATTERN "*.arch" PATTERN "__pycache__" EXCLUDE)
+install(FILES stdspec/dex/payloads.py DESTINATION "${ArchML_PYTHON_DIR}/stdspec/dex")
 install(FILES ../../cornerstone/ASDL/scripts/asdl.pl DESTINATION "${ArchML_DATA_DIR}/cornerstone/ASDL/scripts")
 install(FILES ../../cornerstone/Aurocks/scripts/aurocks.pl DESTINATION "${ArchML_DATA_DIR}/cornerstone/Aurocks/scripts")
 install(FILES ../../LICENSE DESTINATION "${ArchML_DATA_DIR}")

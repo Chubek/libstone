@@ -3,6 +3,8 @@
 
 #include <stdlib.h>
 
+enum { StackProbeStep = 4096 };
+
 static ANOpcode load_opcode(ArchMLMIROpcode op)
 {
     switch (op) {
@@ -204,7 +206,7 @@ static int lower_inst(ANContext *ctx, ANOut *out, const ArchMLMIRFunction *fn, c
         an_branch(out, 1, AN_T2, AN_ZERO, f, invalid);
         an_li(out, AN_T0, UINT64_MAX - 15);
         an_emit(out, AN_AND, AN_T0, AN_T1, AN_T0, 0);
-        an_li(out, AN_T1, 4096);
+        an_li(out, AN_T1, StackProbeStep);
         an_label(out, f, loop);
         an_emit(out, AN_SLTU, AN_T2, AN_T1, AN_T0, 0);
         an_branch(out, 0, AN_T2, AN_ZERO, f, tail);
@@ -332,6 +334,38 @@ static int schedule_function(ANContext *ctx, const ArchMLMIRFunction *fn,
     return 1;
 }
 
+static void enter_frame(ANOut *out, const ANFrame *frame, size_t function, unsigned *next_label)
+{
+    unsigned sp = an_abi.stack_pointer;
+    int remaining = frame->frame_size;
+
+    if (remaining >= StackProbeStep) {
+        unsigned probe = (*next_label)++;
+        /* Bound emitted code independently of frame size. Touch each page
+         * before decrementing SP again, without clobbering ABI parameters. */
+        an_li(out, AN_T0, (uint64_t)(remaining / StackProbeStep));
+        an_li(out, AN_T1, StackProbeStep);
+        an_label(out, function, probe);
+        an_emit(out, AN_SUB, sp, sp, AN_T1, 0);
+        an_store(out, AN_ZERO, sp, 0);
+        an_emit(out, AN_ADDI, AN_T0, AN_T0, 0, -1);
+        an_branch(out, 1, AN_T0, AN_ZERO, function, probe);
+        remaining %= StackProbeStep;
+        if (remaining) {
+            an_addr(out, sp, sp, -remaining);
+            an_store(out, AN_ZERO, sp, 0);
+        }
+    } else {
+        an_addr(out, sp, sp, -remaining);
+    }
+    if (frame->return_offset >= 0)
+        an_store(out, an_abi.return_address, sp, frame->return_offset);
+    if (frame->base_save >= 0) {
+        an_store(out, AN_S0, sp, frame->base_save);
+        an_addr(out, AN_S0, sp, 0);
+    }
+}
+
 static int compile_function(ANContext *ctx, const ArchMLMIRFunction *source, ANOut *out)
 {
     const ArchMLMIRFunction *fn = source;
@@ -387,7 +421,7 @@ static int compile_function(ANContext *ctx, const ArchMLMIRFunction *source, ANO
         goto done;
     }
     an_asm_function(out, fn->name);
-    an_enter(out, &frame);
+    enter_frame(out, &frame, ctx->function, &next_label);
     if (variadic) {
         /* Save incoming unnamed register slots once, before the body can
          * clobber them. In RV64IM LP64 even floating scalars use XLEN slots. */

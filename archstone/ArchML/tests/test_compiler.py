@@ -7,6 +7,7 @@ import unittest
 
 from archml.compiler import compile_file
 from archml.diagnostics import ArchMLError
+from archml.runtime import Target
 
 
 _SETTINGS = """
@@ -241,6 +242,15 @@ class CompilerTest(unittest.TestCase):
         ):
             with self.subTest(template=template), self.assertRaisesRegex(ArchMLError, message):
                 self.compile(body.replace("set {rd}, {imm}", template))
+
+    def test_assembly_mnemonic_followed_by_punctuation(self):
+        body = _SETTINGS + _REGISTERS + _FORMAT + _INSTRUCTION
+        db = self.compile(body.replace("set {rd}, {imm}", "set/short({rd}, {imm})"))
+        target = Target(db)
+        encoded = target.assemble_program("start: set/short(x1, @start)")
+        self.assertEqual(encoded, b"\xa8")
+        self.assertEqual(target.disassemble(encoded), "set/short(x1, 0)")
+        self.assertEqual(target.encode(*target.assemble("set/short(x1, 0)")), encoded)
 
     def test_configuration_validates_disabled_instructions_but_excludes_their_conflicts(self):
         body = _SETTINGS + _REGISTERS + _FORMAT + _INSTRUCTION + "feature M;"

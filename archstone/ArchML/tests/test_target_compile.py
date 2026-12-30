@@ -7,6 +7,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+
+from archml.diagnostics import ArchMLError
+from archml.target_compile import compile_target
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +81,22 @@ class TargetCompileTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(b"nvptx: cannot run", result.stderr)
             self.assertEqual(output.read_bytes(), b"existing output")
+
+    def test_sycl_checks_each_producer_before_invoking_its_consumer(self):
+        source = SPECS / "sycl/store.cpp"
+        with patch("archml.target_compile._run") as run:
+            with self.assertRaisesRegex(ArchMLError, "'clang[+][+]' produced no output"):
+                compile_target("sycl", source)
+            self.assertEqual(run.call_count, 1)
+
+        def fake_run(target, compiler, *args):
+            output = args[args.index("-o") + 1]
+            output.write_bytes(b"bitcode" if compiler == "clang++" else b"")
+
+        with patch("archml.target_compile._run", side_effect=fake_run) as run:
+            with self.assertRaisesRegex(ArchMLError, "'llc' produced no output"):
+                compile_target("sycl", source)
+            self.assertEqual(run.call_count, 2)
 
 
 if __name__ == "__main__":

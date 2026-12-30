@@ -118,6 +118,32 @@ An assembler does not produce compiler IR. To use an LLVM or GCC LTO route,
 compile the relevant inputs with the corresponding compiler and pass them
 to the linker driver rather than trying to reconstruct IR from assembly.
 
+## Compiling GPU and device source
+
+`archml target-compile TARGET SOURCE -o OUTPUT` is a separate CLI and Python
+bridge to external compiler toolchains. It does not read an ArchDB,
+`Program.i`, or runtime MachineIR. From `archstone/ArchML`:
+
+```sh
+python3 -m archml target-compile nvptx stdspec/nvptx/integer-baseline.ll -o kernel.ptx
+python3 -m archml target-compile directx stdspec/directx/compute-ids.hlsl -o kernel.dxil
+python3 -m archml target-compile sycl stdspec/sycl/store.cpp -o kernel.spv
+```
+
+| Target | Source | Toolchain and output |
+| --- | --- | --- |
+| `nvptx` | LLVM IR or bitcode | `llc` targeting `nvptx64-nvidia-cuda`, `sm_75`, and PTX 6.3; returns PTX assembly text. |
+| `directx` | HLSL | `dxc` targeting `cs_6_0` with entry `main`; returns a DXIL container. |
+| `sycl` | C++ | SYCL-capable `clang++` for device-only LLVM bitcode, compatible `llc` for SPIR-V 1.2, and `spirv-val` with `--target-env opencl2.2`; returns a validated device module. |
+
+`--compiler` overrides the first tool, and `--llc` and `--spirv-val` override
+the second and third tools only for SYCL. Tools are resolved from `PATH` by
+default. `-o -` writes the exact output bytes to standard output. The Python
+entry point is `archml.target_compile.compile_target`, which returns `bytes`.
+The bridge checks that each compiler stage produces a nonempty output before
+passing it on, and publishes output only after the external steps succeed.
+It does not package or execute kernels or imply full ISA support in ArchDB.
+
 ## Checking rewrite obligations
 
 ```sh
@@ -197,7 +223,7 @@ Native grammar actions and schema code are not run. The current lowering
 supports straight-line functions, typed parameters, local bindings, scalar
 integer and Boolean expressions, and explicit returns. Other IR targets,
 memory, effects, and unsupported grammar declarations fail explicitly.
-See the [MiniCalc example](examples/translate/README.md) for the mapping
+See the [MiniCalc example](../examples/translate/README.md) for the mapping
 schema, grammar limits, and a C99 consumer that verifies the output.
 
 ## Running a linked program
@@ -236,7 +262,7 @@ untrusted, including when consuming it in a terminal.
 ## Integration tests
 
 Run `python3 -m unittest discover -s tests -p 'test_irgen_toolchain_integration.py'`
-from `cornerstone/ArchML`. To exercise the locally built downstream tools,
+from `archstone/ArchML`. To exercise the locally built downstream tools,
 set `ARCHML_TEST_SANDSTONE_AS` to `sandstone-as`,
 `ARCHML_TEST_SANDSTONE_BANK` to a compiled `riscv64.dsymspec` bank, and
 `ARCHML_OBJCHAIN` to the built `objchain` executable. The RV64 execution test uses Unicorn with RISC-V

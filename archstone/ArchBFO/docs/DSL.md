@@ -65,6 +65,13 @@ format demo {
   `decimalz(offset,length)`, `hex(offset,digits)`,
   `line_size(offset)`, `line_span(offset)`, `sum8(offset,count)`,
   `hexsum(offset,digits)`. ASCII line processing is bounded to 1024 bytes.
+- `scan(offset, count, byte_stride, index_stride)` returns the first offset
+  after a variable-width sequence. The stride expressions see `scan.pos`
+  and `scan.index` (initially zero) and must advance both positions by a
+  positive amount. The scan must stay within the file and consume exactly
+  `count` logical slots. Nested scans shadow both bindings in their stride
+  expressions; starts and counts use the enclosing bindings. Scans charge
+  each stride evaluation to the expression budget.
 - ABI helpers: `elf_tls_reloc(machine,type)` classifies an ELF TLS relocation.
   `pe_rva(rva,extent)` finds a file-backed PE offset and checks the requested
   extent. `pe_pointer_count(rva,width)` counts a PE null-terminated pointer

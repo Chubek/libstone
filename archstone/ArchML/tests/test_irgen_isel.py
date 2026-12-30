@@ -176,6 +176,7 @@ class IRGenISel(unittest.TestCase):
         duplicate["id"] = "instruction:ZADD"
         duplicate["name"] = "ZADD"
         duplicate["assembly"] = "zadd {rd}, {rs1}, {rs2}"
+        duplicate["value"] = (duplicate["value"] & ~0x7F) | 0x0B  # custom-0 opcode
         rv32["instructions"].append(duplicate)
 
         enabled = isel.emit({"databases": [rv32]})

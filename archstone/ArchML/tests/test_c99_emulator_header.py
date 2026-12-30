@@ -57,6 +57,9 @@ int main(void) {
     regs[1] = 0;
     assert(toy_emu_step_state(data, size, &state) == TOY_EMU_OK);
     assert(regs[0] == 0 && regs[1] == 255);
+    regs[1] = 0;
+    assert(toy_emu_run(data, size, regs, 8, NULL) == TOY_EMU_OK);
+    assert(regs[1] == 255);
 
     regs[0] = 77;
     assert(empty_emu_execute("MOVI", operands, 2, regs, 8) == EMPTY_EMU_UNKNOWN_INSTRUCTION);

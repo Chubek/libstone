@@ -113,6 +113,8 @@ class ProgramTests(unittest.TestCase):
             machine.disassemble_program(b"\xa6\x00\xa6", base_address=0x20)
         with self.assertRaisesRegex(ArchMLError, r"0x22.*unknown instruction encoding"):
             machine.disassemble_program(b"\xa6\x00\x00\x00", base_address=0x20)
+        with self.assertRaisesRegex(ArchMLError, r"0x20.*unknown instruction encoding"):
+            machine.disassemble_program(b"\x00\x00\xa6", base_address=0x20)
         with self.assertRaisesRegex(ArchMLError, r"0x20.*no executable semantics"):
             machine.execute_program(b"\xa6\x00", [0, 0, 0], base_address=0x20)
         with self.assertRaisesRegex(ArchMLError, "encoded program must be bytes"):

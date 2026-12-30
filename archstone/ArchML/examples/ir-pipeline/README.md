@@ -56,5 +56,5 @@ to adopt a nonempty directory that has no example manifest.
 
 These groups are deliberately separate. They document current stage contracts;
 the basename alone never makes two artifacts interchangeable. See
-[`../../IRArtifacts.md`](../../IRArtifacts.md) for the artifact map, inclusion
+[IR artifact contracts](../../docs/IRArtifacts.md) for the artifact map, inclusion
 rules, generated-driver controls, and current integration limits.

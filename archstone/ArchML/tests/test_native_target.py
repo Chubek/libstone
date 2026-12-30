@@ -232,7 +232,7 @@ class NativeTargetTests(unittest.TestCase):
             (replace("SLT", "semantics", instruction(self.db, "SLTU")["semantics"]),
              "SLT does not match the reviewed ArchSem"),
             (replace("MUL", "semantics", None), "MUL does not match the reviewed ArchSem"),
-            (replace("DIV", "value", 0x02005033), "DIV does not match.*encoding"),
+            (replace("DIV", "value", 0x06004033), "DIV does not match.*encoding"),
             (replace("LD", "assembly", "ld {rd}, {imm}({rs1}) # unreviewed"),
              "LD does not match.*assembly"),
             (replace("ADDI", "fields", instruction(self.db, "ADDI")["fields"][::-1]),

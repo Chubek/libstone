@@ -2,14 +2,15 @@
 
 ## Native backend
 
-The native backend defaults to verified MachineIR source order. To opt in to
+The native RV64 backend defaults to verified MachineIR source order. To opt in to
 list scheduling, pass `ARCHML_BACKEND_SCHEDULE_PURE` to
 `archml_backend_compile_ex` or `archml_backend_compile_text_ex`, or run
 `archml-backend --input PATH --schedule-pure`. Register allocation and emission
-both consume the resulting order.
+both consume the resulting order. The AMD64 and AArch64 scalar GAS providers
+reject this scheduling option.
 
 Scheduling is local to each block and can move only explicit pure, total
-operations: constants, copies, wrapping arithmetic, total division and
+operations: integer constants, typed copies, wrapping integer arithmetic, total division and
 remainder, bitwise operations, masked shifts, and integer comparisons. Every
 other opcode, including all width and pointer forms of loads and stores,
 checked arithmetic, pointer/integer casts, conversions, calls, and address
@@ -19,10 +20,11 @@ unchanged.
 
 Within each contiguous region of movable instructions, higher priority goes
 to longer local def-use chains. With
-`archml_backend_compile_text_with_schedule_hints`, the native RV64 scheduler
-can prefer a caller-marked SSA destination at equal depth. Remaining ties
-are broken by original index. Hints are local to the exact input and cannot
-alter barriers or def-use constraints. Each
+`archml_backend_compile_text_with_schedule_hints`, the scheduler can prefer a
+caller-marked SSA destination at equal depth. The facts-based entry point
+uses `ARCHML_BACKEND_FACT_OBSERVABLE_INPUT` for the same tie-break. Remaining
+ties are broken by original index. Hints are local to the exact input and
+cannot alter barriers or def-use constraints. Each
 producer ranks strictly ahead of its consumers, so stable buckets can pick
 the highest-priority ready instruction without a search loop. Each region
 uses linear time and is bounded by the native SSA and instruction limits.

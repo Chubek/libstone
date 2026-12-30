@@ -7,7 +7,7 @@ disassemble, and execute instructions without ISA-specific code in the runtime.
 ## Quick start
 
 Use Python 3.10 or newer for the core tools; they have no third-party Python
-dependencies. Run these commands from `cornerstone/ArchML` in the repository:
+dependencies. Run these commands from `archstone/ArchML` in the repository:
 
 ```sh
 python3 -m archml check stdspec/riscv/rv32i.arch
@@ -94,27 +94,22 @@ parameters and features, optional register files, named scalar state, bounded
 typed stacks, and bounded byte-addressed memory. ArchSem provides typed
 bit-vector expressions, transactional stack and memory operations, and
 sequential or simultaneous state updates. The supplied
-[standard specifications](stdspec/README.md) cover selected RISC-V,
+[standard specifications](../stdspec/README.md) cover selected RISC-V,
 AArch64, MIPS32, AMD64, PDP-11, 6502, Xtensa, AMDGPU, SPIR-V, SYCL,
-WebAssembly, JVM, and CLR instructions. External toolchain providers compile
+WebAssembly, JVM, CLR, and Android DEX instructions. External toolchain providers compile
 NVPTX, DirectX and SYCL source for their respective target formats.
-PDP-11 register-direct operations include condition-code effects; the virtual
-machine targets execute only the stack operations whose behavior is faithfully
-representable by the current straight-line semantics. None is a complete ISA
-or virtual-machine implementation.
+PDP-11 register-direct operations include condition-code effects. WebAssembly,
+JVM, and CLR model selected stack operations; DEX models selected scalar
+register operations. None is a complete ISA or virtual-machine implementation.
 The built-in assembler supports local labels in raw instruction streams,
 not object output or external relocations. The separate native backend and
 generated tool drivers provide the object and linker paths described below.
 The ArchSem emulator is not a general operating-system or machine simulator.
 
-The root `AGENTS.md` (§32) documents the phased roadmap. IR generation now
-provides standalone representation and pipeline libraries; later phases connect
-their artifact schemas into a complete compiler, extend the frontend and
-executable semantics, add ABI and linking support, and build proof, lifting, and
-timing infrastructure. The syntax and examples in that design document are not
-all accepted by the current frontend. See the
-[implemented language subset](Language.md) for a complete example and its
-rules.
+IR generation provides standalone representation and pipeline libraries.
+See the [implemented language subset](Language.md) for a complete example
+and its rules, and the [implementation guide](IMPLEMENTATION.md) for the
+pipeline's current coverage.
 
 Run the tests with:
 
@@ -137,4 +132,4 @@ The opt-in native profiles generate a C99 library and runtime driver for typed
 MachineIR. RV64I/RV64IM LP64 support GAS and [RV64 raw emission](BinaryEmission.md);
 [SysV AMD64 and AAPCS64](NativeScalarGAS.md) support scalar GAS. See
 [Embedding](Embedding.md), [MachineIR](MachineIR.md), and the
-[capability matrix](CAPABILITY_MATRIX.json).
+[capability matrix](../CAPABILITY_MATRIX.json).

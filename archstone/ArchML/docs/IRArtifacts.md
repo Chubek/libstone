@@ -12,18 +12,20 @@ working directory, ArchDB path, or output path need no wrapper-specific
 escaping:
 
 ```sh
-/checkout/cornerstone/ArchML/tools/archmlc \
-  /checkout/cornerstone/ArchML/stdspec/riscv/rv32i.arch \
+/checkout/archstone/ArchML/tools/archmlc \
+  /checkout/archstone/ArchML/stdspec/riscv/rv32i.arch \
   -o "/tmp/ArchML demo/rv32i.archdb"
 
-/checkout/cornerstone/ArchML/tools/archml-irgen \
+/checkout/archstone/ArchML/tools/archml-irgen \
   anf "/tmp/ArchML demo/rv32i.archdb" \
   -o "/tmp/ArchML demo/generated"
 ```
 
-Generation writes a sibling temporary tree and atomically installs it. An
-identical existing tree is left untouched. Replacing a different nonempty tree
-requires `--force`; input ArchDBs remain protected even with `--force`.
+Generation writes a complete sibling temporary tree before renaming it into
+place. An identical existing tree is left untouched. Replacing a different
+nonempty tree requires `--force`; input ArchDBs remain protected even with
+`--force`. Replacement moves the old tree aside first and restores it if
+installation fails, so a concurrent reader may briefly see no destination.
 `--option NAME=JSON` values are parsed as data, not as shell fragments.
 
 ## Artifact flow
@@ -166,7 +168,7 @@ inspection, while `ARCHML_EMBED_ARTIFACTS_DISCARD` removes them after success
 or failure. Neither mode removes `Program.i` or successful assembly output.
 Oracle-enabled output adds an explicit options pointer. Oracle-disabled output
 contains no Oracle header/type/function reference and links without
-`Oracle.c`. See [the embedding example](examples/ir-pipeline/embed_client.c).
+`Oracle.c`. See [the embedding example](../examples/ir-pipeline/embed_client.c).
 
 ## Generated driver: stopping, restarting, and cleanup
 
@@ -265,6 +267,7 @@ Compatibility aliases are added only at plug-in invocation. A stage that
 writes into the process working directory, returns paths instead of
 `dict[str, str]`, or rejects the shared context is an integration error and is
 reported rather than silently skipped.
+
 ## Native runtime interchange
 
 The optional native backend accepts typed `ArchMLMIRModule` views and the
@@ -272,7 +275,9 @@ independent `archml-mir 1` text grammar documented in [MachineIR.md](MachineIR.m
 The runtime never preprocesses its inputs. Native generation publishes
 `BackendManifest.json`, with a validated target identity, ArchDB fingerprint,
 ABI, and separately versioned public API and MachineIR schema. It does not
-publish `MIR.i` or any of the legacy artifacts described above.
+publish `MIR.i` or other legacy pipeline intermediates when compiling runtime
+MachineIR. `--profile native` adds sources to the generated directory; the
+legacy driver and its contracts remain available.
 
 The RV64 `--emit-physical` driver option writes `archml-physical 1`, the target name
 and ArchDB SHA-256, then functions, labels, physical instructions, symbolic
@@ -289,7 +294,8 @@ profile, starting at the entry point, not a MachineIR artifact or ELF container.
 `la` for data and function addresses. It cannot be combined with
 `--emit-physical` or `--emit-code`, whose formats do not carry external GOT
 relocations. [AMD64 and AArch64](NativeScalarGAS.md) reject both alternate
-formats; AMD64 supports GAS PIC using GOTPCREL and PLT.
+formats; each supports its ELF GAS PIC syntax (GOT address materialization
+and PLT calls where required).
 
 The generated target facts carry declared ABI v1 or v2 as JSON. The optional
 `ARCHML_TARGET_OPERAND_REGISTER_RANGE` callback reports explicitly bounded

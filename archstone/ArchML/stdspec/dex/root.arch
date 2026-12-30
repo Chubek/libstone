@@ -1,0 +1,33 @@
+architecture DEX {
+    description = "Android Dalvik Executable instructions, little-endian code units";
+    version = "039";
+    endian = little;
+    address_width = 32;
+
+    // The base encodings are shared by DEX 035 and 037. DEX 038 and 039
+    // introduced these opcode groups; later container revisions retain them.
+    feature Dex038 = enabled;
+    feature Dex039 = enabled requires Dex038;
+
+    import formats;
+    import data;
+    import control;
+    import numeric;
+
+    // Model the whole encoded register index space. An actual method has
+    // its own smaller register frame, enforced by the DEX verifier.
+    register_file Words {
+        count = 65536;
+        width = 32;
+        register v[0..65535];
+    }
+    register_class V4 { members = Words.[0..15]; }
+    register_class V8 { members = Words.[0..255]; }
+    register_class V16 { members = Words.*; }
+
+    instruction NOP {
+        encoding F10x { op = 0x00; zero = 0; }
+        assembly "nop";
+        semantics {}
+    }
+}

@@ -1,0 +1,150 @@
+module Control {
+    instruction RETURN_VOID {
+        encoding F10x { op = 0x0e; zero = 0; }
+        assembly "return-void";
+    }
+    template Read11x<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in src: V8; }
+            encoding F11x { op = Opcode; a = src; }
+            assembly "{Name} {src}";
+        }
+    }
+    def RETURN = Read11x<"return", 0x0f>;
+    def RETURN_WIDE = Read11x<"return-wide", 0x10>;
+    def RETURN_OBJECT = Read11x<"return-object", 0x11>;
+    def MONITOR_ENTER = Read11x<"monitor-enter", 0x1d>;
+    def MONITOR_EXIT = Read11x<"monitor-exit", 0x1e>;
+    def THROW = Read11x<"throw", 0x27>;
+
+    // These signed offsets are in 16-bit code units relative to the opcode.
+    template Offset31t<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in src: V8; in offset: imm<sint<32>>; }
+            encoding F31t { op = Opcode; a = src; b = offset; }
+            assembly "{Name} {src}, {offset}";
+        }
+    }
+    def FILL_ARRAY_DATA = Offset31t<"fill-array-data", 0x26>;
+    def PACKED_SWITCH = Offset31t<"packed-switch", 0x2b>;
+    def SPARSE_SWITCH = Offset31t<"sparse-switch", 0x2c>;
+    instruction GOTO {
+        operands { in offset: imm<sint<8>>; }
+        encoding F10t { op = 0x28; a = offset; }
+        assembly "goto {offset}";
+    }
+    instruction GOTO_16 {
+        operands { in offset: imm<sint<16>>; }
+        encoding F20t { op = 0x29; zero = 0; a = offset; }
+        assembly "goto/16 {offset}";
+    }
+    instruction GOTO_32 {
+        operands { in offset: imm<sint<32>>; }
+        encoding F30t { op = 0x2a; zero = 0; a = offset; }
+        assembly "goto/32 {offset}";
+    }
+    template IfTwo<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in lhs: V4; in rhs: V4; in offset: imm<sint<16>>; }
+            encoding F22t { op = Opcode; a = lhs; b = rhs; c = offset; }
+            assembly "{Name} {lhs}, {rhs}, {offset}";
+        }
+    }
+    template IfZero<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in src: V8; in offset: imm<sint<16>>; }
+            encoding F21t { op = Opcode; a = src; b = offset; }
+            assembly "{Name} {src}, {offset}";
+        }
+    }
+    def IF_EQ = IfTwo<"if-eq", 0x32>;
+    def IF_NE = IfTwo<"if-ne", 0x33>;
+    def IF_LT = IfTwo<"if-lt", 0x34>;
+    def IF_GE = IfTwo<"if-ge", 0x35>;
+    def IF_GT = IfTwo<"if-gt", 0x36>;
+    def IF_LE = IfTwo<"if-le", 0x37>;
+    def IF_EQZ = IfZero<"if-eqz", 0x38>;
+    def IF_NEZ = IfZero<"if-nez", 0x39>;
+    def IF_LTZ = IfZero<"if-ltz", 0x3a>;
+    def IF_GEZ = IfZero<"if-gez", 0x3b>;
+    def IF_GTZ = IfZero<"if-gtz", 0x3c>;
+    def IF_LEZ = IfZero<"if-lez", 0x3d>;
+
+    // Preserve all five encoded slots and the separate argument word count.
+    // A range likewise exposes its encoded first register and count.
+    template ListCall<Name: string, Opcode: bits<8>, Pool: string> {
+        instruction self {
+            operands {
+                in count: imm<uint<4>>;
+                in c: V4; in d: V4; in e: V4; in f: V4; in g: V4;
+                in index: imm<uint<16>>;
+            }
+            encoding F35c {
+                op = Opcode; a = count; b = index;
+                c = c; d = d; e = e; f = f; g = g;
+            }
+            assembly "{Name} {count}, [{c}, {d}, {e}, {f}, {g}], {Pool}@{index}";
+        }
+    }
+    template RangeCall<Name: string, Opcode: bits<8>, Pool: string> {
+        instruction self {
+            operands { in count: imm<uint<8>>; in first: V16; in index: imm<uint<16>>; }
+            encoding F3rc { op = Opcode; a = count; b = index; c = first; }
+            assembly "{Name} {count}, {first}, {Pool}@{index}";
+        }
+    }
+    def FILLED_NEW_ARRAY = ListCall<"filled-new-array", 0x24, "type">;
+    def FILLED_NEW_ARRAY_RANGE = RangeCall<"filled-new-array/range", 0x25, "type">;
+    def INVOKE_VIRTUAL = ListCall<"invoke-virtual", 0x6e, "meth">;
+    def INVOKE_SUPER = ListCall<"invoke-super", 0x6f, "meth">;
+    def INVOKE_DIRECT = ListCall<"invoke-direct", 0x70, "meth">;
+    def INVOKE_STATIC = ListCall<"invoke-static", 0x71, "meth">;
+    def INVOKE_INTERFACE = ListCall<"invoke-interface", 0x72, "meth">;
+    def INVOKE_VIRTUAL_RANGE = RangeCall<"invoke-virtual/range", 0x74, "meth">;
+    def INVOKE_SUPER_RANGE = RangeCall<"invoke-super/range", 0x75, "meth">;
+    def INVOKE_DIRECT_RANGE = RangeCall<"invoke-direct/range", 0x76, "meth">;
+    def INVOKE_STATIC_RANGE = RangeCall<"invoke-static/range", 0x77, "meth">;
+    def INVOKE_INTERFACE_RANGE = RangeCall<"invoke-interface/range", 0x78, "meth">;
+
+    instruction INVOKE_POLYMORPHIC {
+        requires feature(Dex038);
+        operands {
+            in count: imm<uint<4>>;
+            in c: V4; in d: V4; in e: V4; in f: V4; in g: V4;
+            in index: imm<uint<16>>; in proto: imm<uint<16>>;
+        }
+        encoding F45cc {
+            op = 0xfa; a = count; b = index;
+            c = c; d = d; e = e; f = f; g = g; h = proto;
+        }
+        assembly "invoke-polymorphic {count}, [{c}, {d}, {e}, {f}, {g}], meth@{index}, proto@{proto}";
+    }
+    instruction INVOKE_POLYMORPHIC_RANGE {
+        requires feature(Dex038);
+        operands {
+            in count: imm<uint<8>>; in first: V16;
+            in index: imm<uint<16>>; in proto: imm<uint<16>>;
+        }
+        encoding F4rcc { op = 0xfb; a = count; b = index; c = first; h = proto; }
+        assembly "invoke-polymorphic/range {count}, {first}, meth@{index}, proto@{proto}";
+    }
+    instruction INVOKE_CUSTOM {
+        requires feature(Dex038);
+        operands {
+            in count: imm<uint<4>>;
+            in c: V4; in d: V4; in e: V4; in f: V4; in g: V4;
+            in index: imm<uint<16>>;
+        }
+        encoding F35c {
+            op = 0xfc; a = count; b = index;
+            c = c; d = d; e = e; f = f; g = g;
+        }
+        assembly "invoke-custom {count}, [{c}, {d}, {e}, {f}, {g}], site@{index}";
+    }
+    instruction INVOKE_CUSTOM_RANGE {
+        requires feature(Dex038);
+        operands { in count: imm<uint<8>>; in first: V16; in index: imm<uint<16>>; }
+        encoding F3rc { op = 0xfd; a = count; b = index; c = first; }
+        assembly "invoke-custom/range {count}, {first}, site@{index}";
+    }
+}

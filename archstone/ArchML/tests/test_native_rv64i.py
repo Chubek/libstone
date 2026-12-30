@@ -326,6 +326,36 @@ end
         self.assertEqual((result.returncode, result.stdout), (1, b""))
         self.assertIn(b"RV64_VA_START requires RV64IM LP64", result.stderr)
 
+    def test_large_fixed_frame_probes_without_unrolling(self):
+        mir = b"""archml-mir 1
+module 1 0 0
+function large_frame i64 1 1 1 1
+types i64
+local 12288 16
+block 0 0
+params
+ret 0
+end
+"""
+        assembly = self.run_ok(self.driver, "--input", "-", data=mir)
+        self.assertIn(b"\tsub x2, x2, x6\n\tsd x0, 0(x2)\n", assembly)
+        self.assertIn(b"\taddi x5, x5, -1\n", assembly)
+        self.assertIn(b"\tauipc x28, %pcrel_hi(.Larchml0_1)\n", assembly)
+        raw = self.run_ok(self.driver, "--input", "-", "--emit-code", data=mir)
+        bigger = self.run_ok(self.driver, "--input", "-", "--emit-code",
+                             data=mir.replace(b"12288", b"28672"))
+        small = self.run_ok(self.driver, "--input", "-", "--emit-code",
+                            data=mir.replace(b"12288", b"4064"))
+        one_page = self.run_ok(self.driver, "--input", "-", "--emit-code",
+                               data=mir.replace(b"12288", b"4080"))
+        probe = (0x00013023,)  # sd zero, 0(sp)
+        self.assertNotIn(probe, struct.iter_unpack("<I", small))
+        self.assertEqual(list(struct.iter_unpack("<I", one_page)).count(probe), 1)
+        # Probe loop and final partial-page touch are present, regardless of
+        # the number of pages crossed. Only the count/epilogue constants vary.
+        self.assertEqual(list(struct.iter_unpack("<I", raw)).count(probe), 2)
+        self.assertEqual(len(raw), len(bigger))
+
     def test_base_bytes_match_linked_rv64i_assembly(self):
         clang, lld, objcopy = self.clang(), self.tool("ld.lld"), self.tool("llvm-objcopy")
         asm, obj, exe, text = (self.root / f"bytes.{ext}" for ext in ("s", "o", "elf", "bin"))

@@ -112,13 +112,35 @@ inline U line_extent(View v,U off,bool include_newline){
     return end-off;
 }
 struct Eval {
+    struct ScanCursor { U pos,index; };
     View bytes;Endian endian;const std::map<std::string,U,std::less<>>& env;U& gas;
+    const ScanCursor* scan_cursor=nullptr;
     U operator()(const Expr& e,unsigned depth=0)const {
         require(depth<128&&gas,"expression budget exhausted");--gas;
         auto& op=e.op;auto a=[&](unsigned i){return (*this)(e.args.at(i),depth+1);};
         if(op=="#")return e.literal;
-        if(op.starts_with("$")){auto i=env.find(op.substr(1));require(i!=env.end(),"unknown variable "+op);return i->second;}
+        if(op.starts_with("$")){
+            if(scan_cursor && op=="$scan.pos")return scan_cursor->pos;
+            if(scan_cursor && op=="$scan.index")return scan_cursor->index;
+            auto i=env.find(op.substr(1));require(i!=env.end(),"unknown variable "+op);return i->second;
+        }
         if(op=="if"){require(e.args.size()==3,"if arity");return a(0)?a(1):a(2);}
+        if(op=="scan"){
+            require(e.args.size()==4,"scan arity");
+            ScanCursor cursor{a(0),0};
+            U limit=a(1);
+            require(cursor.pos<=bytes.size(),"scan start outside file");
+            Eval step{bytes,endian,env,gas,&cursor};
+            while(cursor.index<limit){
+                U stride=step(e.args[2],depth+1);
+                U slots=step(e.args[3],depth+1);
+                require(stride&&stride<=bytes.size()-cursor.pos,"invalid scan byte stride");
+                require(slots&&slots<=limit-cursor.index,"invalid scan index stride");
+                cursor.pos+=stride;
+                cursor.index+=slots;
+            }
+            return cursor.pos;
+        }
         if(op=="!"){require(e.args.size()==1,"not arity");return !a(0);}
         if(op=="u8"||op=="u16"||op=="u32"||op=="u64"){require(e.args.size()==1,"read arity");return read(bytes,a(0),unsigned(number(op.substr(1)))/8,endian);}
         if(op=="line_size"||op=="line_span"){require(e.args.size()==1,"line arity");auto n=line_extent(bytes,a(0),op=="line_span");require(n<=gas,"line scan budget");gas-=n;return n;}

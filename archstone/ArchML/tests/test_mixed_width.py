@@ -1,6 +1,7 @@
 """Mixed-length and wide encodings through the public runtime and C99 APIs."""
 
 import copy
+import json
 import os
 from pathlib import Path
 import shlex
@@ -9,6 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from archml import database
 from archml.c99 import generate_codec
 from archml.c99_emulator import generate_emulator, generate_emulator_header
 from archml.compiler import compile_file
@@ -144,8 +146,25 @@ class MixedWidth(unittest.TestCase):
                 short, long = broken["instructions"][:2]
                 long["value"] = ((long["value"] & ~long["mask"])
                                  | (0x11 if endian == "little" else 0x1100))
-                with self.assertRaisesRegex(ArchMLError, "overlapping encoding prefixes"):
-                    Target(broken)
+                for load in (Target, database.dumps, lambda db: database.loads(json.dumps(db))):
+                    with self.assertRaisesRegex(ArchMLError, "overlapping encoding prefixes"):
+                        load(broken)
+
+    def test_database_checks_field_geometry_for_all_operands(self):
+        for change, message in (
+            ({"value": 0x0122}, "sets bits outside its mask"),
+            ({"fields": []}, "encoding field for every operand"),
+            ({"fields": [{"operand": "val", "width": 8, "lsb": 16}]},
+             "outside the instruction encoding"),
+            ({"fields": [{"operand": "val", "width": 8, "lsb": 0}]}, "overlaps"),
+            ({"mask": 0xFE}, "do not cover its entire encoding"),
+        ):
+            with self.subTest(change=change):
+                db = self.compile(source("little"))
+                db["instructions"][1].update(change)
+                for load in (database.dumps, lambda obj: database.loads(json.dumps(obj))):
+                    with self.assertRaisesRegex(ArchMLError, message):
+                        load(db)
 
     def test_wide_operand_is_explicitly_rejected_by_c99(self):
         db = self.compile(source("little"))

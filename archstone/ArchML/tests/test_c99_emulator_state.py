@@ -277,7 +277,6 @@ int main(void) {{
     assert(ns_emu_execute_state("NOOP", NULL, 3, &state) == NS_EMU_INVALID_ARGUMENT);
     assert(ns_emu_step_state(NULL, 0, &state) == NS_EMU_TRUNCATED_INSTRUCTION);
     assert(ns_emu_step_state(NULL, sizeof good, &state) == NS_EMU_INVALID_ARGUMENT);
-    assert(ns_emu_run_state(good, sizeof good, &state, NULL) == NS_EMU_INVALID_ARGUMENT);
     assert(ns_emu_run_state(NULL, 0, &state, &consumed) == NS_EMU_OK);
     assert(consumed == 0 && state.scalar_PC == 1 && state.scalar_Flags == 2);
 
@@ -359,6 +358,14 @@ int main(void) {{
     state.stack_Data.size = 0;
     assert(ns_emu_step_state(good, sizeof good, &state) == NS_EMU_OK);
     assert(state.scalar_PC == 3 && state.scalar_Flags == 4);
+
+    state.stack_Data.size = 0;
+    assert(ns_emu_run_state(good, sizeof good, &state, NULL) == NS_EMU_OK);
+    assert(state.stack_Data.size == 1 && stack[0] == 3);
+    state.stack_Data.size = 0;
+    assert(ns_emu_run_state(run_code, sizeof run_code, &state, NULL)
+            == NS_EMU_MEMORY_OUT_OF_BOUNDS);
+    assert(state.stack_Data.size == 1 && state.scalar_PC == 3 && memory[6] == 0);
     return 0;
 }}
 """,

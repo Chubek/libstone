@@ -16,7 +16,7 @@ provide their own C runtime APIs and do not embed Python.
 ## Python
 
 Use `archml.api` for the compiler and runtime, and `archml.irgen.api` for
-IRGen. From `cornerstone/ArchML` or with that directory on `PYTHONPATH`:
+IRGen. From `archstone/ArchML` or with that directory on `PYTHONPATH`:
 
 ```python
 from archml import api
@@ -52,7 +52,7 @@ the optional library requires CMake and CPython 3.10+ development headers and
 the embedding library for a GIL-enabled build. It is independent of the
 generated backend C library.
 
-From `cornerstone/ArchML`, build and install into a prefix you control:
+From `archstone/ArchML`, build and install into a prefix you control:
 
 ```sh
 cmake -S . -B build-embedding
@@ -127,7 +127,7 @@ build/archml-backend --input function.mir --emit-code >function.bin
 For the base RV64I profile, compile `stdspec/riscv/rv64i.arch` and select
 `--target RISCV64` instead. The ABI stays LP64; `BackendManifest.json` records
 the qualified ISA, and lists the runtime MIR operations unavailable on RV64I.
-See [native profile coverage](stdspec/riscv/README.md#rv64-native-profiles).
+See [native profile coverage](../stdspec/riscv/README.md#rv64-native-profiles).
 For AMD64 and AArch64, see the [scalar GAS profiles](NativeScalarGAS.md).
 
 The generated `archml_backend` static library exposes `Backend.h`. Link it

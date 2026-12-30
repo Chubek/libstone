@@ -5,6 +5,7 @@ import unittest
 
 from archml.database import dumps, loads
 from archml.diagnostics import ArchMLError, Location
+from archml.runtime import Target
 from archml.semantics import compile_semantics, execute_semantics
 
 
@@ -53,7 +54,11 @@ class SemanticsDatabase(unittest.TestCase):
         old = database("write(a, read(b));")
         for operand in old["instructions"][0]["operands"]:
             del operand["direction"]
-        self.assertEqual(loads(dumps(old)), old)
+        restored = loads(dumps(old))
+        self.assertEqual(restored, old)
+        target = Target(restored)
+        name, operands = target.assemble("test r1, r2")
+        self.assertEqual(target.execute(name, operands, [0, 0x11, 0xBA, 0]), [0, 0xBA, 0xBA, 0])
 
     def test_malformed_block_shape_and_nesting(self):
         for children, message in (
@@ -112,6 +117,20 @@ class SemanticsDatabase(unittest.TestCase):
         effects["reads"] = ["b"]
         instruction["operands"][0]["direction"] = "in"
         self.assert_invalid(db, "invalid operand direction for 'a'")
+
+    def test_instruction_descriptors_are_checked_without_semantics(self):
+        for change, message in (
+            ({"signed": True}, "register operand cannot be signed"),
+            ({"direction": "bad"}, "invalid direction"),
+        ):
+            with self.subTest(change=change):
+                db = database("")
+                instruction = db["instructions"][0]
+                instruction["semantics"] = None
+                instruction["operands"][0].update(change)
+                self.assert_invalid(db, message)
+                with self.assertRaisesRegex(ArchMLError, message):
+                    Target(db)
 
     def test_import_guards_block_and_expression_depth(self):
         db = database("sequence {}")

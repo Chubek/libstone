@@ -16,6 +16,7 @@ C
 export ARCHBFO_FORMAT_PATH="$PWD/formats"
 python3 tests/tls.py "$build/archbfo" "$cc"
 python3 tests/test_te_uf2.py "$build/archbfo"
+python3 tests/dex_jvm.py "$build/archbfo"
 python3 tests/aout_ecoff.py "$build/archbfo"
 python3 tests/tar_gzip.py "$build/archbfo"
 python3 tests/xcoff_goff_test.py "$build/archbfo"

@@ -1,7 +1,7 @@
 # ArchML language subset
 
-[Toy8](examples/toy8.arch) is a complete, small architecture description. To
-try it from `cornerstone/ArchML`:
+[Toy8](../examples/toy8.arch) is a complete, small architecture description. To
+try it from `archstone/ArchML`:
 
 ```sh
 python3 -m archml compile examples/toy8.arch -o toy8.archdb
@@ -131,12 +131,10 @@ writes, and memory stores, while `sequence` may contain other blocks.
 Execution is transactional: stack or memory faults and conflicting parallel
 writes expose none of that instruction's updates. Instruction-level control
 flow, implicit PC advancement, and exceptions are not modeled yet.
-The root [design document](../../AGENTS.md) describes the broader language
-and its roadmap.
 
 ## Assembly files
 
-[The Toy8 assembly example](examples/toy8.s) uses local labels as immediate
+[The Toy8 assembly example](../examples/toy8.s) uses local labels as immediate
 values. A bare `label` is its absolute byte address; `@label` is its byte
 offset from the start of the instruction using it. Labels can appear before
 or after their uses. In the example, the first `movi` loads `6` and the
@@ -208,7 +206,7 @@ declare both versions. The differences from version 1 are:
   slots go toward higher addresses for `downward` growth, or lower
   addresses for `upward` growth.
 
-For example, [SysV AMD64](stdspec/amd64/root.arch) uses `stack_align = 16`,
+For example, [SysV AMD64](../stdspec/amd64/root.arch) uses `stack_align = 16`,
 `stack_entry_remainder = 8`, `return_address = stack_slot(0, 8)`, and
 `stack_arg_offset = 8`. In JSON, `register(rsp)` in that profile becomes
 `{"kind":"register","index":4}`. A scalar `state(SP)` becomes

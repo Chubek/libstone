@@ -4,7 +4,7 @@ ArchML can turn validated encodings and SemIR into a standalone C99 translation
 unit. `gen` still emits only the codec by default; add `--emulator` for
 instruction execution and `--header` for a separately includable API.
 
-From `cornerstone/ArchML`:
+From `archstone/ArchML`:
 
 ```sh
 python3 -m archml compile examples/toy8.arch -o toy8.archdb
@@ -16,7 +16,7 @@ cc -std=c99 -Wall -Wextra -Werror -pedantic -I. \
 ./toy8-runner toy8.bin
 ```
 
-The [runner](examples/toy8_runner.c) prints `r1 = 254`, `r2 = 6`, and
+The [runner](../examples/toy8_runner.c) prints `r1 = 254`, `r2 = 6`, and
 `r3 = 4` among the final registers. Generated code needs neither Python nor an
 ArchDB at runtime.
 This runs modeled instructions, not a native ELF process. For the latter,
@@ -113,7 +113,8 @@ underflow or overflow, or an out-of-bounds memory access.
 `*_emu_run_state` commits each successful instruction separately. On failure,
 earlier instructions remain committed and `bytes_executed` reports their byte
 prefix; the failing instruction is rolled back. The legacy `*_emu_run` has the
-same prefix behavior for registers.
+same prefix behavior for registers. Pass `NULL` for `bytes_executed` in either
+runner if you do not need the byte count.
 
 Relevant statuses include:
 

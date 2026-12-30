@@ -1,0 +1,151 @@
+module Formats {
+    // Fields follow the letters in Android's instruction-format table.
+    // The first code unit occupies bits 15:0; wide fields are low-unit first.
+    format F10x: bits<16> {
+        field op: bits<8> @ [7:0];
+        field zero: bits<8> @ [15:8];
+    }
+    format F12x: bits<16> {
+        field op: bits<8> @ [7:0];
+        field a: bits<4> @ [11:8];
+        field b: bits<4> @ [15:12];
+    }
+    format F11n: bits<16> {
+        field op: bits<8> @ [7:0];
+        field a: bits<4> @ [11:8];
+        field b: sint<4> @ [15:12];
+    }
+    format F11x: bits<16> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+    }
+    format F10t: bits<16> {
+        field op: bits<8> @ [7:0];
+        field a: sint<8> @ [15:8];
+    }
+    format F20t: bits<32> {
+        field op: bits<8> @ [7:0];
+        field zero: bits<8> @ [15:8];
+        field a: sint<16> @ [31:16];
+    }
+    format F22x: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: bits<16> @ [31:16];
+    }
+    format F21t: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: sint<16> @ [31:16];
+    }
+    format F21s: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: sint<16> @ [31:16];
+    }
+    format F21h: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: sint<16> @ [31:16];
+    }
+    format F21c: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: uint<16> @ [31:16];
+    }
+    format F23x: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: bits<8> @ [23:16];
+        field c: bits<8> @ [31:24];
+    }
+    format F22b: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: bits<8> @ [23:16];
+        field c: sint<8> @ [31:24];
+    }
+    format F22t: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<4> @ [11:8];
+        field b: bits<4> @ [15:12];
+        field c: sint<16> @ [31:16];
+    }
+    format F22s: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<4> @ [11:8];
+        field b: bits<4> @ [15:12];
+        field c: sint<16> @ [31:16];
+    }
+    format F22c: bits<32> {
+        field op: bits<8> @ [7:0];
+        field a: bits<4> @ [11:8];
+        field b: bits<4> @ [15:12];
+        field c: uint<16> @ [31:16];
+    }
+    format F30t: bits<48> {
+        field op: bits<8> @ [7:0];
+        field zero: bits<8> @ [15:8];
+        field a: sint<32> @ [47:16];
+    }
+    format F32x: bits<48> {
+        field op: bits<8> @ [7:0];
+        field zero: bits<8> @ [15:8];
+        field a: bits<16> @ [31:16];
+        field b: bits<16> @ [47:32];
+    }
+    format F31i: bits<48> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: sint<32> @ [47:16];
+    }
+    format F31t: bits<48> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: sint<32> @ [47:16];
+    }
+    format F31c: bits<48> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: uint<32> @ [47:16];
+    }
+    format F35c: bits<48> {
+        field op: bits<8> @ [7:0];
+        field g: bits<4> @ [11:8];
+        field a: uint<4> @ [15:12];
+        field b: uint<16> @ [31:16];
+        field c: bits<4> @ [35:32];
+        field d: bits<4> @ [39:36];
+        field e: bits<4> @ [43:40];
+        field f: bits<4> @ [47:44];
+    }
+    format F3rc: bits<48> {
+        field op: bits<8> @ [7:0];
+        field a: uint<8> @ [15:8];
+        field b: uint<16> @ [31:16];
+        field c: bits<16> @ [47:32];
+    }
+    format F45cc: bits<64> {
+        field op: bits<8> @ [7:0];
+        field g: bits<4> @ [11:8];
+        field a: uint<4> @ [15:12];
+        field b: uint<16> @ [31:16];
+        field c: bits<4> @ [35:32];
+        field d: bits<4> @ [39:36];
+        field e: bits<4> @ [43:40];
+        field f: bits<4> @ [47:44];
+        field h: uint<16> @ [63:48];
+    }
+    format F4rcc: bits<64> {
+        field op: bits<8> @ [7:0];
+        field a: uint<8> @ [15:8];
+        field b: uint<16> @ [31:16];
+        field c: bits<16> @ [47:32];
+        field h: uint<16> @ [63:48];
+    }
+    format F51l: bits<80> {
+        field op: bits<8> @ [7:0];
+        field a: bits<8> @ [15:8];
+        field b: sint<64> @ [79:16];
+    }
+}

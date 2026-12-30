@@ -14,11 +14,12 @@ scheduling, and RV64 assembly details below apply to the RV64 provider.
 
 In a function, value IDs index `types`; value types are `i64`, `ptr` (a data
 address), `func_ptr` (a code address), `f32` (IEEE binary32), and `f64`
-(IEEE binary64). FP types require a supported hardware floating-point ABI:
-AMD64/SysVAMD64 or little-endian AArch64/AAPCS64. The RV64I and RV64IM LP64
-providers reject FP types, including FP imports; they do not lower to soft-float
-helpers or emit instructions from F or D. Function arguments define the first
-IDs. Other definitions are block parameters or
+(IEEE binary64). AMD64/SysVAMD64 and little-endian AArch64/AAPCS64 use
+hardware floating point. RV64IM LP64 uses its integer ABI for FP transport and
+lowers comparisons and negation with integer instructions; RV64I LP64 rejects
+FP types, including FP imports. See [floating-point operations](#floating-point-operations)
+for the RV64IM restrictions. Function arguments define the first IDs.
+Other definitions are block parameters or
 instruction destinations. A value may be used only after its definition, or in
 a block dominated by that definition. Entry is block zero. Each non-entry block
 parameter receives an argument on each predecessor edge; the entire assignment
@@ -33,7 +34,9 @@ transport. Arguments occupy aligned 16-byte stack slots; results travel in
 low 16 bits of the `i64` sign/exponent into `f80`. `amd64_x87_low DST SRC`
 and `amd64_x87_high DST SRC` extract them (zero-extending the latter).
 Copies and block edges preserve all 80 bits; binary32/64 arithmetic
-instructions do not take `f80` operands.
+instructions do not take `f80` operands. AMD64 provides separate x87
+operations on addresses of extended-precision objects (see
+[the scalar GAS guide](NativeScalarGAS.md#amd64-x87-operations)).
 
 `f128` is the corresponding lossless IEEE binary128 transport type for
 AAPCS64 and RV64IM LP64. `f128_pack DST LOW HIGH` consumes two `i64`
@@ -81,12 +84,13 @@ the backend cannot inspect separately compiled function implementations.
 - `frame_addr` takes an index in the current function's local table.
   `global_addr` names a defined or external data object. Global data consists
   of eight-byte words, initialized or zero-filled.
-- `stack_alloc DST SIZE` takes an `i64` byte count and returns a 16-byte-aligned
-  `ptr` to dynamic storage in the current frame. `stack_free SIZE` releases the
-  most recent allocation; the producer must supply its original count and
-  maintain LIFO order on every path. Return discards remaining allocations.
-  These ordered operations do not move fixed `frame_addr` objects. The
-  reviewed AMD64, AArch64, and RV64 providers probe dynamic stack growth.
+- `stack_alloc DST SIZE` takes a nonzero unsigned `i64` byte count and returns
+  a 16-byte-aligned `ptr` to dynamic storage in the current frame. Providers
+  round the count to 16 bytes, trap if rounding overflows, and probe in
+  4096-byte steps. `stack_free SIZE` releases the most recent allocation; the
+  producer must supply its original count and maintain LIFO order on every
+  path. Return discards remaining allocations. These ordered operations do not
+  move fixed `frame_addr` objects.
 - `call` is a direct fixed-signature LP64 call. `func_addr` materializes a
   declared code address. `call_indirect` names a declaration for the expected
   fixed signature and calls the `func_ptr` value, not the declaration symbol.
@@ -95,8 +99,14 @@ the backend cannot inspect separately compiled function implementations.
   satisfy the signature; the backend cannot verify the actual run-time address.
   Functions, imports, and calls accept up to `ARCHML_MIR_MAX_PARAMS` (128)
   scalar ABI parameters or arguments.
-   `ret -` returns void.
-   `trap` raises the target breakpoint exception.
+- `ret -` returns void. `trap` raises the target breakpoint exception.
+
+The target-specific `amd64_va_start PTR`, `aarch64_va_start PTR`, and
+`rv64_va_start PTR` initialize an ABI `va_list` in caller-supplied storage in a
+function with at least one named parameter. The RV64 form requires RV64IM.
+There is no generic `va_arg` operation or variadic signature classification.
+See [RV64](ABI.md#variadic-callees) and
+[AMD64/AArch64](NativeScalarGAS.md#variadic-calls-and-callees).
 
 ### Floating-point operations
 
@@ -112,7 +122,11 @@ the backend cannot inspect separately compiled function implementations.
 | `fptosi/fptoui DST SRC` | Truncate toward zero and convert to signed/unsigned full-width `i64`. NaN, infinity, and a truncated value out of range have no specified result. Check or narrow explicitly as required by the source language. |
 
 `copy`, branches with FP edge arguments, returns and fixed-arity calls preserve
-the FP value's type. `cbr` still requires `i64`. Hardware arithmetic and rounding
+the FP value's type. `cbr` still requires `i64`. RV64IM supports `fconst`,
+`fload`, `fstore`, `fneg`, `feq`, `flt`, and `fle` on `f32`/`f64` without F or D;
+`fadd`, `fsub`, `fmul`, `fdiv` and the arithmetic conversions are rejected.
+Producers can explicitly call typed helper imports using the soft-float ABI.
+Hardware arithmetic and rounding
 conversions use the target FP environment (assumed default for the supported C
 subset); target NaN arithmetic payloads and exception flags are not portable
 MIR results. These operations provide the scalar building blocks for C11
@@ -168,6 +182,10 @@ prefix), excluding the separately spelled terminators. New v1 operations are
 appended to the public enum so existing opcode values and text remain
 unchanged.
 
+`archml-backend --verify-input PATH` runs text decoding and MIR verification
+without lowering; use `-` for standard input. Success at this stage does not
+guarantee that later frame layout or artifact emission fits its limits.
+
 ## Lowering contract
 
 Input verification checks the typed SSA before code generation. The first
@@ -181,9 +199,30 @@ by default; `ARCHML_BACKEND_SCHEDULE_PURE` enables checked reordering inside
 pure regions only. Neither infers hardware latency. An unsupported operation
 or failed compatibility check prevents publishing an artifact.
 
-Assembly output defaults to the existing non-PIC contract (`lla` for data or
+RV64 assembly output defaults to the non-PIC contract (`lla` for data or
 function addresses). `ARCHML_BACKEND_PIC` instead emits `.option pic` and GAS
 `la`, allowing the assembler to use GOT-based address materialization for
 preemptible external symbols. It does not change MIR pointer types or call
 signatures. PIC is rejected with physical records or raw machine code because
-those modes neither represent nor apply external GOT relocations.
+those modes neither represent nor apply external GOT relocations. AMD64 and
+AArch64 offer their own [GAS PIC modes](NativeScalarGAS.md#stack-and-symbols).
+
+### Optional lowering facts
+
+`archml_backend_compile_text_with_facts` accepts a borrowed
+`ArchMLBackendFactHints` callback table. Callbacks use zero-based source MIR
+coordinates and cannot edit the input. The backend treats a positive answer
+as a candidate, checks the relevant SSA or layout condition itself, and
+otherwise uses ordinary lowering. In particular:
+
+- Observable-input facts can influence [RV64 scheduling](InstructionScheduling.md)
+  and [value homes](RegisterAllocation.md). On AMD64 and AArch64, they can
+  enable forwarding an integer result to the next instruction in its block.
+- Control-edge facts can enable an assembly fallthrough after target adjacency
+  and edge-copy handling are checked. RV64 keeps explicit transfers in physical
+  records and raw code.
+- Return-value facts on AMD64 and AArch64 can reuse a just-computed integer
+  result rather than reload it from its stack home.
+- Known-bit masks can eliminate a redundant width conversion or select an
+  immediate shift for wrapping multiplication by a power of two, after the
+  backend independently establishes the required property in MIR.

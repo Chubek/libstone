@@ -7,7 +7,7 @@ checks value IDs, SSA, symbol declarations, and exact call signatures.
 | MIR operation | Inputs | Result | Other fields |
 | --- | --- | --- | --- |
 | `CONST` | — | `i64` | `imm` is the complete 64-bit value |
-| `COPY` | `i64`, `ptr`, or `func_ptr` | Same type as input | — |
+| `COPY` | Any type enabled by the profile | Same type as input | — |
 | Integer operations (including comparisons, shifts and checked arithmetic) | `i64`, `i64` | `i64` | — |
 | `TRUNC`, `ZEXT`, `SEXT` | `i64` | `i64` | `imm` is the logical width in bits (1–64) |
 | `PTR_ADD` | `ptr`, `i64` byte offset | `ptr` | — |
@@ -25,8 +25,10 @@ checks value IDs, SSA, symbol declarations, and exact call signatures.
 | `FRAME_ADDR` | — | `ptr` | `imm` is an unsigned local index less than `local_count` |
 | `GLOBAL_ADDR` | — | `ptr` | `symbol` names a global |
 | `FUNC_ADDR` | — | `func_ptr` | `symbol` names a function |
-| `CALL` | Typed argument list | As declared: `i64`, `ptr`, `func_ptr`, or no result (`void`) | `symbol` names the callee |
-| `CALL_INDIRECT` | `func_ptr` callee in `a`, typed argument list | As declared: `i64`, `ptr`, `func_ptr`, or no result (`void`) | `symbol` names the declaration whose signature is used |
+| `CALL` | Typed argument list | Enabled value type or `void`, as declared | `symbol` names the callee |
+| `CALL_INDIRECT` | `func_ptr` callee in `a`, typed argument list | Enabled value type or `void`, as declared | `symbol` names the declaration whose signature is used |
+| `STACK_ALLOC` | `i64` byte count | `ptr` | Dynamic stack storage |
+| `STACK_FREE` | `i64` byte count | — | Releases dynamic stack storage |
 
 Unused fixed value operands must be `ARCHML_MIR_NONE`. Unused immediate fields
 must be zero; unused symbol and argument fields must be null, with an argument
@@ -78,10 +80,18 @@ traps on signed division overflow or a zero divisor. Checked signed addition
 (`ADD_CHECKED_S`), subtraction (`SUB_CHECKED_S`), and multiplication
 (`MUL_CHECKED_S`) trap on signed overflow.
 
-RV64IM implements all of these operations. RV64I lowers modular `MUL` to a
+RV64IM implements all of these integer operations. RV64I lowers modular `MUL` to a
 bounded shift-and-add sequence, but rejects `DIV_S`, `DIV_U`, `REM_S`, `REM_U`,
 `DIV_CHECKED_S`, and `MUL_CHECKED_S` at verification with
 `ARCHML_BACKEND_UNSUPPORTED`. No helper runtime is linked implicitly.
+
+RV64IM additionally accepts `f32`, `f64`, and `f128` in signatures and SSA
+values. The checked subset includes bit-pattern transport, `FLOAD`/`FSTORE`
+for `f32` or `f64`, bitwise `FNEG`, and ordered `FEQ`/`FLT`/`FLE`. `F128_PACK`
+and `F128_LOW`/`F128_HIGH` build and extract the 128-bit payload using `i64`
+words. FP arithmetic and format/integer conversions require explicit typed
+helper calls. `RV64_VA_START` requires a `ptr` operand and at least one named
+parameter, and is likewise RV64IM-only. See the [ABI guide](ABI.md).
 
 Wrong types, unexpected fields, invalid widths or frame indices, and unaligned
 displacements are invalid MIR. Unknown opcodes and aligned memory displacements

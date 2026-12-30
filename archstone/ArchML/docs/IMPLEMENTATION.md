@@ -10,22 +10,28 @@ The native path verifies the whole module before lowering it. On RV64, the defau
 keeps the input order; optional pure-region scheduling checks its permutation
 and def-use ordering before allocation. Allocation assigns block-local
 registers and stack homes; independent checks validate the homes and frame
-before ABI and CFG lowering emit physical instructions.
+before ABI and CFG lowering emit physical instructions. Large RV64 fixed frames
+and dynamic allocations probe stack growth.
 Selection uses explicit RV64 mappings, with synthesized compare and trap
 sequences for checked operations rather than assigning wrapping instructions
 to trapping generic operations. RV64I expands modular multiply and rejects
 divide, remainder and checked multiply where the implementation needs M.
-It does not run the legacy e-graph selector.
+RV64IM also supports soft-float transport, ordered scalar FP comparisons,
+and negation through integer instructions. The native backend bypasses the
+legacy e-graph selector.
 The bounded assembly sink rejects invalid operands and only publishes on
 success. A separate inspection mode records physical operands and symbolic
 transfers without parsing generated assembly. A raw encoding mode handles
 one function with no imports or globals; external relocation and ELF output
 still use the configured tools. See [MachineIR.md](MachineIR.md),
-[Embedding.md](Embedding.md), and the [capability matrix](CAPABILITY_MATRIX.json).
+[Embedding.md](Embedding.md), and the [capability matrix](../CAPABILITY_MATRIX.json).
 
 The [AMD64 and AArch64 providers](NativeScalarGAS.md) share the generic MIR
 verifier and public C ABI. They use fixed stack homes and explicit target
-instruction sequences to emit GAS, not the RV64 allocator or binary encoder.
+instruction sequences to emit GAS. They support scalar hardware FP, with x87
+operations and `f80` transport on AMD64 and `f128` transport on AArch64. Their
+target-specific variadic prologues initialize `va_list` storage; RV64IM has a
+separate LP64 implementation.
 
 ## Schema and retargeting
 
@@ -46,11 +52,15 @@ providers independently validate their ABI v2 fields and exact full-DB pins.
 The runtime text schema and backend API are versioned independently of
 ArchDB. ABI facts are also emitted in target facts for non-native consumers.
 Other standard targets do not gain native backends by declaring ABI facts.
-See [native profile coverage](stdspec/riscv/README.md#rv64-native-profiles)
+See [native profile coverage](../stdspec/riscv/README.md#rv64-native-profiles)
 for remaining physical-target gaps. Absent facts remain unknown; do not
 synthesize ABI facts or proof claims during migration.
 
 ## Integration boundaries
+
+- The [GPU/device source bridge](IRTools.md#compiling-gpu-and-device-source)
+  drives external NVPTX, DirectX, and SYCL compilers. It is separate from IR
+  generation and compiled-spec codec or emulator output.
 
 - Sandstone's C assembler consumes SymAS and produces a flat image or its JSON
   object format. An ArchDB is not a SymAS bank. The existing Sandstone dialect

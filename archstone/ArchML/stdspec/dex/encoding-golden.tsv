@@ -1,0 +1,32 @@
+# Dalvik fixed-width instruction examples, covering all ordinary formats.
+00 00	nop
+01 f2	move v2, v15
+12 8f	const/4 v15, -8
+0a ff	move-result v255
+28 80	goto -128
+29 00 00 80	goto/16 -32768
+02 ab 34 12	move/from16 v171, v4660
+38 fe fd ff	if-eqz v254, -3
+13 7b ff 7f	const/16 v123, 32767
+15 7b aa cc	const/high16 v123, -13142
+1a 03 ff ff	const-string v3, string@65535
+44 12 34 56	aget v18, v52, v86
+e1 12 34 ff	shr-int/lit8 v18, v52, -1
+33 a5 00 01	if-ne v5, v10, 256
+d1 a5 ab ff	rsub-int v5, v10, -85
+55 a5 34 12	iget-boolean v5, v10, field@4660
+2a 00 ff ff ff 7f	goto/32 2147483647
+03 00 34 12 cd ab	move/16 v4660, v43981
+14 12 78 56 34 80	const v18, -2144053640
+26 0f fe ff ff ff	fill-array-data v15, -2
+1b 12 ff ff ff ff	const-string/jumbo v18, string@4294967295
+6e 55 34 12 21 43	invoke-virtual 5, [v1, v2, v3, v4, v5], meth@4660
+71 07 00 00 21 43	invoke-static 0, [v1, v2, v3, v4, v7], meth@0
+74 1f 34 12 cd ab	invoke-virtual/range 31, v43981, meth@4660
+fa 55 34 12 21 43 cd ab	invoke-polymorphic 5, [v1, v2, v3, v4, v5], meth@4660, proto@43981
+fb 03 34 12 78 56 cd ab	invoke-polymorphic/range 3, v22136, meth@4660, proto@43981
+18 ff 00 00 00 00 00 00 00 80	const-wide v255, -9223372036854775808
+fc 55 34 12 21 43	invoke-custom 5, [v1, v2, v3, v4, v5], site@4660
+fd 02 34 12 00 01	invoke-custom/range 2, v256, site@4660
+fe 12 34 12	const-method-handle v18, method_handle@4660
+ff 12 34 12	const-method-type v18, proto@4660

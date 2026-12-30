@@ -236,8 +236,8 @@ def other_db(db):
     other["instructions"] = [
         dict(add, name="ADD", id="OTHER.ADD", semantics=None),
         dict(sub, name="MUL", id="OTHER.MUL"),
-        dict(add, name="a-b", id="OTHER.a-b", semantics=None),
-        dict(add, name="a_b", id="OTHER.a_b"),
+        dict(add, name="A_B", id="OTHER.A_B", value=add["value"] | (1 << 25), semantics=None),
+        dict(add, name="a_b", id="OTHER.a_b", value=add["value"] | (2 << 25)),
     ]
     return other
 

@@ -28,8 +28,7 @@ def _register_model(db):
 
 
 def _validated_codec(db, prefix):
-    # The database schema checks typed SemIR; the codec also checks the
-    # relationships between encoding layouts, operands, and instructions.
+    # Check typed SemIR and encoding layouts before lowering semantics.
     _validate(db)
     count, width, _ = _register_model(db)
     if count and width > 64:
@@ -405,9 +404,10 @@ enum @PREFIX@_emu_status @PREFIX@_emu_execute_state(const char *name,
 enum @PREFIX@_emu_status @PREFIX@_emu_step_state(const uint8_t *data, size_t size,
         struct @PREFIX@_emu_state *state);
 /*
- * Both run variants commit the successful prefix, report its byte count, and
- * stop at the first failure. Instruction bytes and the count output must not
- * overlap each other or mutable state. Data can be NULL when size is zero.
+ * Both run variants commit the successful prefix and stop at the first
+ * failure. If bytes_executed is non-NULL, it receives the prefix byte count.
+ * Instruction bytes and the optional count output must not overlap each
+ * other or mutable state. Data can be NULL when size is zero.
  */
 enum @PREFIX@_emu_status @PREFIX@_emu_run_state(const uint8_t *data, size_t size,
         struct @PREFIX@_emu_state *state, size_t *bytes_executed);
@@ -699,9 +699,8 @@ enum @PREFIX@_emu_status @PREFIX@_emu_run(const uint8_t *data, size_t size,
     uint64_t *scratch = NULL;
     enum @PREFIX@_emu_status status = @UPPER@_EMU_OK;
     size_t chunk_size, offset = 0;
-    if (!bytes_executed)
-        return @UPPER@_EMU_INVALID_ARGUMENT;
-    *bytes_executed = 0;
+    if (bytes_executed)
+        *bytes_executed = 0;
     if ((size && !data) || !@PREFIX@_emu_valid_registers(registers, register_count))
         return @UPPER@_EMU_INVALID_ARGUMENT;
     while (offset < size) {
@@ -714,7 +713,8 @@ enum @PREFIX@_emu_status @PREFIX@_emu_run(const uint8_t *data, size_t size,
         offset += chunk_size;
     }
     free(scratch);
-    *bytes_executed = offset;
+    if (bytes_executed)
+        *bytes_executed = offset;
     return status;
 }
 
@@ -723,9 +723,8 @@ enum @PREFIX@_emu_status @PREFIX@_emu_run_state(const uint8_t *data, size_t size
     struct @PREFIX@_emu_transaction transaction = {0};
     enum @PREFIX@_emu_status status = @UPPER@_EMU_OK;
     size_t chunk_size, offset = 0;
-    if (!bytes_executed)
-        return @UPPER@_EMU_INVALID_ARGUMENT;
-    *bytes_executed = 0;
+    if (bytes_executed)
+        *bytes_executed = 0;
     if ((size && !data) || !@PREFIX@_emu_valid_state(state))
         return @UPPER@_EMU_INVALID_ARGUMENT;
     while (offset < size) {
@@ -738,7 +737,8 @@ enum @PREFIX@_emu_status @PREFIX@_emu_run_state(const uint8_t *data, size_t size
         offset += chunk_size;
     }
     @PREFIX@_emu_transaction_release(&transaction);
-    *bytes_executed = offset;
+    if (bytes_executed)
+        *bytes_executed = offset;
     return status;
 }
 """

@@ -205,7 +205,6 @@ void an_li(ANOut *, unsigned dst, uint64_t value);
 void an_addr(ANOut *, unsigned dst, unsigned base, int offset);
 void an_load(ANOut *, unsigned dst, unsigned base, int offset);
 void an_store(ANOut *, unsigned src, unsigned base, int offset);
-void an_enter(ANOut *, const ANFrame *);
 void an_leave(ANOut *, const ANFrame *);
 void an_read(ANOut *, const ANFrame *, const ANHome *, ArchMLValue, unsigned dst);
 void an_write(ANOut *, const ANFrame *, const ANHome *, ArchMLValue, unsigned src);

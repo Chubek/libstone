@@ -83,12 +83,12 @@ ISA conformance.
 | `riscv/rv64i.arch` | `RISCV64/LP64` (RV64I) | GAS (default/PIC), physical inspection, local raw code. Modular `mul` uses a bounded shift-and-add loop. Division, remainder, `div_checked_s` and `mul_checked_s` are rejected on the input instruction. |
 | `riscv/rv64im.arch` | `RISCV64IM/LP64` (RV64IM) | Same outputs, with M instructions and checked multiply/divide expansions. |
 | `riscv/rv32i.arch` | None | ILP32 needs 32-bit pointers, frame slots and call layout; the native MIR's `i64` needs multiword or restricted lowering. |
-| `aarch64/root.arch` | [`AArch64/AAPCS64`](../../NativeScalarGAS.md) | Default or PIC scalar GAS; no raw encoding or physical inspection. |
-| `amd64/root.arch` | [`AMD64/SysVAMD64`](../../NativeScalarGAS.md) | Scalar GAS (default or PIC); no raw encoding or physical inspection. |
+| `aarch64/root.arch` | [`AArch64/AAPCS64`](../../docs/NativeScalarGAS.md) | Default or PIC scalar GAS; no raw encoding or physical inspection. |
+| `amd64/root.arch` | [`AMD64/SysVAMD64`](../../docs/NativeScalarGAS.md) | Scalar GAS (default or PIC); no raw encoding or physical inspection. |
 | `mips32/root.arch` | None | O32 non-PIC needs 32-bit legalization, the caller argument home area, MIPS delay-slot handling and target emission. |
 | `pdp11/root.arch` | None | Unix V7 word ABI needs 16-bit or multiword legalization, stack calls/returns and PDP-11 instruction/layout emission. |
 
-The RV64 profiles share the same [scalar LP64 ABI](../../ABI.md) and narrow
+The RV64 profiles share the same [scalar LP64 ABI](../../docs/ABI.md) and narrow
 memory subset (`lb`, `lbu`, `lh`, `lhu`, `lw`, `lwu`, `ld`, `sb`, `sh`, `sw`,
 `sd`). Each qualifies an independently pinned ArchDB. The RV64I ArchDB still
 describes just the base ALU subset above; its native provider gets additional
@@ -97,4 +97,4 @@ semantics. `rv64im.arch` declares selected M, comparison, immediate left
 shift, control and memory forms directly. Both profiles use manifest forms
 for stores and branches with scattered fields, which ArchDB v1 cannot
 describe. Symbol relocations still require an external assembler/linker.
-See [Embedding](../../Embedding.md) and [implementation boundaries](../../IMPLEMENTATION.md).
+See [Embedding](../../docs/Embedding.md) and [implementation boundaries](../../docs/IMPLEMENTATION.md).

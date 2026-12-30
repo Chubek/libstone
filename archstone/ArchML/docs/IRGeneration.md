@@ -23,7 +23,7 @@ positional ArchDBs. With no ArchDB arguments, ArchML discovers and compiles ever
 `architecture` entry point below `stdspec/`.
 
 **Target coverage is profile-specific.** Every
-[bundled standard specification](stdspec/README.md) can be selected for classic
+[bundled standard specification](../stdspec/README.md) can be selected for classic
 IR generation, including from a mixed set of databases. This describes
 generation of the IR and target artifacts, not support for every operation,
 assembly dialect, or ABI. A selected target can reject a program at instruction
@@ -226,9 +226,13 @@ modifying the source `Program.i`.
 ## Native runtime profile
 
 `--profile native` adds a standalone C99 backend library and runtime driver
-for a reviewed ArchDB. Optional `--abi` must match its profile (`LP64` for
+for one reviewed ArchDB. With several ArchDBs, the classic target selection
+(`--target` or the lexicographically first architecture) also determines the
+native provider. Optional `--abi` must match its profile (`LP64` for
 RV64I/RV64IM, `SysVAMD64` for AMD64, `AAPCS64` for AArch64). It does not
 replace the eight generated representations or change the default legacy
 pipeline. See [Embedding.md](Embedding.md) for the build, [MachineIR.md](MachineIR.md)
 for the runtime input contract, and [NativeScalarGAS.md](NativeScalarGAS.md)
-for AMD64/AArch64 capabilities.
+for AMD64/AArch64 capabilities. Generation with `gated` or `typed-tac`
+also adds the corresponding checked native adapter; the generic `Backend.h`
+interface works regardless of the selected representation.

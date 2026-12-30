@@ -127,17 +127,17 @@ also supports QEMU. GNU `as` was not used in this verification.
 
 ## Sandstone and ObjChain compatibility
 
-- [Sandstone's C assembler SDK](../../sandstone/assembler/assembler.h)
+- [Sandstone's C assembler SDK](../../../sandstone/assembler/assembler.h)
   provides `sandstone_asm_new`, `sandstone_asm_assemble_string`, section/symbol/
   relocation getters, and `sandstone_asm_write`. The write formats are flat
   `bin` and `obj` (Sandstone JSON), not ELF. Its flat output rejects unresolved
   instruction-field fixups, and its JSON is not an ELF linker input.
   ArchML `.insn` also does not accept symbolic relocations.
-  See the [Sandstone assembler documentation](../../sandstone/docs/assembler.md).
-- [ObjChain](../../sandstone/objchain/README.md) inspects AMD64, AArch64, and
+  See the [Sandstone assembler documentation](../../../sandstone/docs/assembler.md).
+- [ObjChain](../../../sandstone/objchain/README.md) inspects AMD64, AArch64, and
   RV64 ELF64 relocatables with `objchain dump`. Native `--linker objchain` in
   the generated driver links supported AMD64 inputs only. The optional
-  [ObjChain viewer](../../sandstone/objchain/OBJDUMP.md) documents its own
+  [ObjChain viewer](../../../sandstone/objchain/OBJDUMP.md) documents its own
   disassembly input restrictions.
 - The RV64 bridge above uses LLD for call and paired instruction-field
   relocations. Its tests cross-check the relocatable with `objchain dump`

@@ -25,6 +25,13 @@ def _run(target, compiler, *args):
         raise ArchMLError(f"{message}: {diagnostics}" if diagnostics else message)
 
 
+def _require_output(target: str, tool, output: Path) -> None:
+    if not output.is_file() or output.stat().st_size == 0:
+        raise ArchMLError(
+            f"{target}: {os.fspath(tool)!r} produced no output ({output.name})"
+        )
+
+
 def compile_target(target, source, *, compiler=None, llc=None, spirv_val=None) -> bytes:
     """Return a PTX, DXIL container, or validated OpenCL SPIR-V device module."""
     if target not in TARGETS:
@@ -38,20 +45,26 @@ def compile_target(target, source, *, compiler=None, llc=None, spirv_val=None) -
     with TemporaryDirectory(prefix="archml-target-") as directory:
         work = Path(directory)
         if target == "nvptx":
+            compiler = compiler or "llc"
             output = work / "output.ptx"
-            _run(target, compiler or "llc", "-mtriple=nvptx64-nvidia-cuda", "-mcpu=sm_75",
+            _run(target, compiler, "-mtriple=nvptx64-nvidia-cuda", "-mcpu=sm_75",
                  "-mattr=+ptx63", "-O0", "-filetype=asm", "-o", output, source)
         elif target == "directx":
+            compiler = compiler or "dxc"
             output = work / "output.dxil"
-            _run(target, compiler or "dxc", "-T", "cs_6_0", "-E", "main", "-Fo", output, source)
+            _run(target, compiler, "-T", "cs_6_0", "-E", "main", "-Fo", output, source)
         else:
+            compiler = compiler or "clang++"
+            llc = llc or "llc"
             bitcode = work / "device.bc"
             output = work / "output.spv"
-            _run(target, compiler or "clang++", "-fsycl", "-fsycl-device-only", "--no-offloadlib",
+            _run(target, compiler, "-fsycl", "-fsycl-device-only", "--no-offloadlib",
                  "-O2", "-emit-llvm", "-c", source, "-o", bitcode)
-            _run(target, llc or "llc", "-mtriple=spirv64v1.2-unknown-unknown",
+            _require_output(target, compiler, bitcode)
+            _run(target, llc, "-mtriple=spirv64v1.2-unknown-unknown",
                  "-filetype=obj", "-o", output, bitcode)
+            _require_output(target, llc, output)
             _run(target, spirv_val or "spirv-val", "--target-env", "opencl2.2", output)
-        if not output.is_file() or output.stat().st_size == 0:
-            raise ArchMLError(f"{target}: toolchain produced no output")
+            return output.read_bytes()
+        _require_output(target, compiler, output)
         return output.read_bytes()

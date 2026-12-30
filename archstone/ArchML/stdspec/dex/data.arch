@@ -1,0 +1,222 @@
+module Data {
+    instruction MOVE {
+        operands { out dst: V4; in src: V4; }
+        encoding F12x { op = 0x01; a = dst; b = src; }
+        assembly "move {dst}, {src}";
+        semantics { dst := read(src); }
+    }
+    instruction MOVE_FROM16 {
+        operands { out dst: V8; in src: V16; }
+        encoding F22x { op = 0x02; a = dst; b = src; }
+        assembly "move/from16 {dst}, {src}";
+        semantics { dst := read(src); }
+    }
+    instruction MOVE_16 {
+        operands { out dst: V16; in src: V16; }
+        encoding F32x { op = 0x03; zero = 0; a = dst; b = src; }
+        assembly "move/16 {dst}, {src}";
+        semantics { dst := read(src); }
+    }
+
+    template Write12x<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { out dst: V4; in src: V4; }
+            encoding F12x { op = Opcode; a = dst; b = src; }
+            assembly "{Name} {dst}, {src}";
+        }
+    }
+    template Write22x<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { out dst: V8; in src: V16; }
+            encoding F22x { op = Opcode; a = dst; b = src; }
+            assembly "{Name} {dst}, {src}";
+        }
+    }
+    template Write32x<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { out dst: V16; in src: V16; }
+            encoding F32x { op = Opcode; zero = 0; a = dst; b = src; }
+            assembly "{Name} {dst}, {src}";
+        }
+    }
+    template Write11x<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { out dst: V8; }
+            encoding F11x { op = Opcode; a = dst; }
+            assembly "{Name} {dst}";
+        }
+    }
+    def MOVE_WIDE = Write12x<"move-wide", 0x04>;
+    def MOVE_WIDE_FROM16 = Write22x<"move-wide/from16", 0x05>;
+    def MOVE_WIDE_16 = Write32x<"move-wide/16", 0x06>;
+    def MOVE_OBJECT = Write12x<"move-object", 0x07>;
+    def MOVE_OBJECT_FROM16 = Write22x<"move-object/from16", 0x08>;
+    def MOVE_OBJECT_16 = Write32x<"move-object/16", 0x09>;
+    def MOVE_RESULT = Write11x<"move-result", 0x0a>;
+    def MOVE_RESULT_WIDE = Write11x<"move-result-wide", 0x0b>;
+    def MOVE_RESULT_OBJECT = Write11x<"move-result-object", 0x0c>;
+    def MOVE_EXCEPTION = Write11x<"move-exception", 0x0d>;
+
+    instruction CONST_4 {
+        operands { out dst: V4; in literal: imm<sint<4>>; }
+        encoding F11n { op = 0x12; a = dst; b = literal; }
+        assembly "const/4 {dst}, {literal}";
+        semantics { dst := sext<32>(literal); }
+    }
+    instruction CONST_16 {
+        operands { out dst: V8; in literal: imm<sint<16>>; }
+        encoding F21s { op = 0x13; a = dst; b = literal; }
+        assembly "const/16 {dst}, {literal}";
+        semantics { dst := sext<32>(literal); }
+    }
+    instruction CONST {
+        operands { out dst: V8; in literal: imm<sint<32>>; }
+        encoding F31i { op = 0x14; a = dst; b = literal; }
+        assembly "const {dst}, {literal}";
+        semantics { dst := literal; }
+    }
+    // The assembly operand is the encoded signed high 16 bits.
+    instruction CONST_HIGH16 {
+        operands { out dst: V8; in high: imm<sint<16>>; }
+        encoding F21h { op = 0x15; a = dst; b = high; }
+        assembly "const/high16 {dst}, {high}";
+        semantics { dst := concat(high, trunc<16>(0)); }
+    }
+    instruction CONST_WIDE_16 {
+        operands { out dst: V8; in literal: imm<sint<16>>; }
+        encoding F21s { op = 0x16; a = dst; b = literal; }
+        assembly "const-wide/16 {dst}, {literal}";
+    }
+    instruction CONST_WIDE_32 {
+        operands { out dst: V8; in literal: imm<sint<32>>; }
+        encoding F31i { op = 0x17; a = dst; b = literal; }
+        assembly "const-wide/32 {dst}, {literal}";
+    }
+    instruction CONST_WIDE {
+        operands { out dst: V8; in literal: imm<sint<64>>; }
+        encoding F51l { op = 0x18; a = dst; b = literal; }
+        assembly "const-wide {dst}, {literal}";
+    }
+    instruction CONST_WIDE_HIGH16 {
+        operands { out dst: V8; in high: imm<sint<16>>; }
+        encoding F21h { op = 0x19; a = dst; b = high; }
+        assembly "const-wide/high16 {dst}, {high}";
+    }
+
+    template Load21c<Name: string, Opcode: bits<8>, Pool: string> {
+        instruction self {
+            operands { out dst: V8; in index: imm<uint<16>>; }
+            encoding F21c { op = Opcode; a = dst; b = index; }
+            assembly "{Name} {dst}, {Pool}@{index}";
+        }
+    }
+    def CONST_STRING = Load21c<"const-string", 0x1a, "string">;
+    instruction CONST_STRING_JUMBO {
+        operands { out dst: V8; in index: imm<uint<32>>; }
+        encoding F31c { op = 0x1b; a = dst; b = index; }
+        assembly "const-string/jumbo {dst}, string@{index}";
+    }
+    def CONST_CLASS = Load21c<"const-class", 0x1c, "type">;
+    instruction CHECK_CAST {
+        operands { in ref: V8; in index: imm<uint<16>>; }
+        encoding F21c { op = 0x1f; a = ref; b = index; }
+        assembly "check-cast {ref}, type@{index}";
+    }
+    template Load22c<Name: string, Opcode: bits<8>, Pool: string> {
+        instruction self {
+            operands { out dst: V4; in src: V4; in index: imm<uint<16>>; }
+            encoding F22c { op = Opcode; a = dst; b = src; c = index; }
+            assembly "{Name} {dst}, {src}, {Pool}@{index}";
+        }
+    }
+    def INSTANCE_OF = Load22c<"instance-of", 0x20, "type">;
+    def ARRAY_LENGTH = Write12x<"array-length", 0x21>;
+    def NEW_INSTANCE = Load21c<"new-instance", 0x22, "type">;
+    def NEW_ARRAY = Load22c<"new-array", 0x23, "type">;
+
+    template ArrayGet<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { out dst: V8; in array: V8; in subscript: V8; }
+            encoding F23x { op = Opcode; a = dst; b = array; c = subscript; }
+            assembly "{Name} {dst}, {array}, {subscript}";
+        }
+    }
+    template ArrayPut<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in src: V8; in array: V8; in subscript: V8; }
+            encoding F23x { op = Opcode; a = src; b = array; c = subscript; }
+            assembly "{Name} {src}, {array}, {subscript}";
+        }
+    }
+    def AGET = ArrayGet<"aget", 0x44>;
+    def AGET_WIDE = ArrayGet<"aget-wide", 0x45>;
+    def AGET_OBJECT = ArrayGet<"aget-object", 0x46>;
+    def AGET_BOOLEAN = ArrayGet<"aget-boolean", 0x47>;
+    def AGET_BYTE = ArrayGet<"aget-byte", 0x48>;
+    def AGET_CHAR = ArrayGet<"aget-char", 0x49>;
+    def AGET_SHORT = ArrayGet<"aget-short", 0x4a>;
+    def APUT = ArrayPut<"aput", 0x4b>;
+    def APUT_WIDE = ArrayPut<"aput-wide", 0x4c>;
+    def APUT_OBJECT = ArrayPut<"aput-object", 0x4d>;
+    def APUT_BOOLEAN = ArrayPut<"aput-boolean", 0x4e>;
+    def APUT_BYTE = ArrayPut<"aput-byte", 0x4f>;
+    def APUT_CHAR = ArrayPut<"aput-char", 0x50>;
+    def APUT_SHORT = ArrayPut<"aput-short", 0x51>;
+
+    template InstancePut<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in src: V4; in ref: V4; in index: imm<uint<16>>; }
+            encoding F22c { op = Opcode; a = src; b = ref; c = index; }
+            assembly "{Name} {src}, {ref}, field@{index}";
+        }
+    }
+    def IGET = Load22c<"iget", 0x52, "field">;
+    def IGET_WIDE = Load22c<"iget-wide", 0x53, "field">;
+    def IGET_OBJECT = Load22c<"iget-object", 0x54, "field">;
+    def IGET_BOOLEAN = Load22c<"iget-boolean", 0x55, "field">;
+    def IGET_BYTE = Load22c<"iget-byte", 0x56, "field">;
+    def IGET_CHAR = Load22c<"iget-char", 0x57, "field">;
+    def IGET_SHORT = Load22c<"iget-short", 0x58, "field">;
+    def IPUT = InstancePut<"iput", 0x59>;
+    def IPUT_WIDE = InstancePut<"iput-wide", 0x5a>;
+    def IPUT_OBJECT = InstancePut<"iput-object", 0x5b>;
+    def IPUT_BOOLEAN = InstancePut<"iput-boolean", 0x5c>;
+    def IPUT_BYTE = InstancePut<"iput-byte", 0x5d>;
+    def IPUT_CHAR = InstancePut<"iput-char", 0x5e>;
+    def IPUT_SHORT = InstancePut<"iput-short", 0x5f>;
+
+    template StaticPut<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in src: V8; in index: imm<uint<16>>; }
+            encoding F21c { op = Opcode; a = src; b = index; }
+            assembly "{Name} {src}, field@{index}";
+        }
+    }
+    def SGET = Load21c<"sget", 0x60, "field">;
+    def SGET_WIDE = Load21c<"sget-wide", 0x61, "field">;
+    def SGET_OBJECT = Load21c<"sget-object", 0x62, "field">;
+    def SGET_BOOLEAN = Load21c<"sget-boolean", 0x63, "field">;
+    def SGET_BYTE = Load21c<"sget-byte", 0x64, "field">;
+    def SGET_CHAR = Load21c<"sget-char", 0x65, "field">;
+    def SGET_SHORT = Load21c<"sget-short", 0x66, "field">;
+    def SPUT = StaticPut<"sput", 0x67>;
+    def SPUT_WIDE = StaticPut<"sput-wide", 0x68>;
+    def SPUT_OBJECT = StaticPut<"sput-object", 0x69>;
+    def SPUT_BOOLEAN = StaticPut<"sput-boolean", 0x6a>;
+    def SPUT_BYTE = StaticPut<"sput-byte", 0x6b>;
+    def SPUT_CHAR = StaticPut<"sput-char", 0x6c>;
+    def SPUT_SHORT = StaticPut<"sput-short", 0x6d>;
+
+    instruction CONST_METHOD_HANDLE {
+        requires feature(Dex039);
+        operands { out dst: V8; in index: imm<uint<16>>; }
+        encoding F21c { op = 0xfe; a = dst; b = index; }
+        assembly "const-method-handle {dst}, method_handle@{index}";
+    }
+    instruction CONST_METHOD_TYPE {
+        requires feature(Dex039);
+        operands { out dst: V8; in index: imm<uint<16>>; }
+        encoding F21c { op = 0xff; a = dst; b = index; }
+        assembly "const-method-type {dst}, proto@{index}";
+    }
+}

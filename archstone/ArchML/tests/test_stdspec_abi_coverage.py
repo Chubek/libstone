@@ -19,6 +19,7 @@ TARGETS = (
     ("amd64/root.arch", 2, "SysVAMD64", "mov rax, rbx", "4889d8"),
     ("jvm/root.arch", None, None, "iconst_m1", "02"),
     ("clr/root.arch", None, None, "ldc.i4.m1", "15"),
+    ("dex/root.arch", None, None, "nop", "0000"),
     ("pdp11/root.arch", 2, "UnixV7Scalar", "mov r1, r2", "4210"),
     ("6502/root.arch", None, None, "nop", "ea"),
     ("xtensa/root.arch", None, None, "add a2, a1, a3", "302180"),

@@ -181,18 +181,6 @@ void an_store(ANOut *out, unsigned src, unsigned base, int offset)
     an_emit(out, AN_SD, src, base, 0, offset);
 }
 
-void an_enter(ANOut *out, const ANFrame *frame)
-{
-    unsigned sp = an_abi.stack_pointer;
-    an_addr(out, sp, sp, -frame->frame_size);
-    if (frame->return_offset >= 0)
-        an_store(out, an_abi.return_address, sp, frame->return_offset);
-    if (frame->base_save >= 0) {
-        an_store(out, AN_S0, sp, frame->base_save);
-        an_addr(out, AN_S0, sp, 0);
-    }
-}
-
 void an_leave(ANOut *out, const ANFrame *frame)
 {
     unsigned sp = an_abi.stack_pointer, ra = an_abi.return_address;

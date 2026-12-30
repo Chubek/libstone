@@ -14,6 +14,8 @@ domains, not a claim of exhaustive format-standard conformance.
 | Tar (ustar) | Recognition and first physical header | Member enumeration, checksum validation, GNU/PAX extensions and complete archive validation |
 | Gzip | Recognition and first fixed header | Optional field and trailer validation, decompression, CRC, concatenated members |
 | Wasm | Version 1 section framing with bounded ULEB lengths | Linking/reloc custom sections, instruction semantics and full module validation |
+| Android DEX (`dex`, `dexbe`) | Standalone versions 035 and 037–040, both byte orders; header and map, ID tables, type lists, class definitions, and ULEB-framed class data | Experimental 041 multi-DEX containers, CompactDex, class-member delta resolution, code, annotations, debug information and encoded values |
+| JVM ClassFile (`jvm_class`) | Big-endian majors 45–70; versioned, variable-width constant pool with two-slot Long/Double entries; class header, interfaces, fields, methods and length-prefixed attributes | Constant reference resolution and type checking, modified UTF-8 validation, attribute bodies including `Code`, bytecode verification and class loading |
 | XCOFF32/64 | Section headers, ordinary symbol and relocation records | Loader section semantics, auxiliary CSECT metadata, overflow sections |
 | ECOFF MIPS LE/BE | File/section layout and raw relocation records | ECOFF symbolic header, external/local symbol and relocation semantics |
 | i386 GNU a.out | Header, text/data/bss, nlist and ordinary relocation records | Other vendor/M68k variants and relocation resolution |
@@ -27,6 +29,20 @@ Opaque bytes remain recoverable for all profiles. Unknown format-specific
 semantics are not inferred from a raw integer value. In particular,
 `verify` reports structural validation of the implemented descriptor,
 not exhaustive validation of the binary ABI.
+
+- **DEX:** `classes` names are the stored MUTF-8 descriptor bytes. The
+  `class_data` rows expose the four list counts and check the framing of
+  encoded fields and methods. String ordering, declared UTF-16 lengths,
+  checksum, signature, and full map/data cross-reference consistency are
+  outside structural verification. DEX 041 changes header and offset semantics
+  and is rejected.
+- **JVM:** `constant_pool` rows retain the tag and payload bytes in wire
+  order. The physical row numbers are zero-based; compute JVM pool indices
+  starting at one and advancing by each row's `slots`. Reference operands
+  and member/attribute name indices are checked against the declared pool
+  range. Attribute payloads are preserved independently of their names.
+  The probe distinguishes CAFEBABE class files from conventional FAT Mach-O
+  CPU headers using the version and first constant-pool header.
 
 Cross-format conversion is rejected rather than silently dropping metadata.
 Same-format exact copy, same-size edits, generic layout construction and
@@ -78,6 +94,8 @@ functions, run TLS initializers, or implement emulated TLS.
 - Microsoft PE/COFF: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format
 - IBM XCOFF: https://www.ibm.com/docs/en/aix/7.2.0?topic=formats-xcoff-object-file-format
 - UF2: https://github.com/microsoft/uf2
+- Android DEX format: https://source.android.com/docs/core/runtime/dex-format
+- JVM ClassFile, Java SE 26 JVMS chapter 4: https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html
 - UEFI TE structures: https://github.com/tianocore/edk2/blob/master/MdePkg/Include/IndustryStandard/PeImage.h
 - GOFF physical record specification: https://publibz.boulder.ibm.com/epubs/pdf/iea2b221.pdf
 - GNU a.out definitions: system GNU `a.out.h` and 32-bit on-disk fields.
@@ -94,3 +112,6 @@ C ABI provider table, and checks inspect-only DynLOAD interface extraction.
 Focused archive, legacy object, firmware and record-format regressions also run
 through the shared check script. The optional integration program exercises real GED/EDIR and ObjChain when
 linked with their libraries.
+
+Run the focused managed-format tests from the repository root with
+`python3 archstone/ArchBFO/tests/dex_jvm.py archstone/ArchBFO/build/archbfo`.

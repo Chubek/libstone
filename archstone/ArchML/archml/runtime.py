@@ -4,7 +4,9 @@ from dataclasses import dataclass
 import re
 from string import Formatter
 
-from .database import _encoding_prefix, _encodings_overlap, _operand_register_range
+from .database import (
+    _encoding_fields, _encoding_prefix, _encodings_overlap, _operand_register_range,
+)
 from .diagnostics import ArchMLError, Location
 from .semantics import (
     _KINDS, _MAX_MEMORY_BYTES, _MAX_STACK_CAPACITY,
@@ -16,7 +18,7 @@ from .semantics import (
 _MAX_WIDTH = 4096
 _MAX_REGISTERS = 65536
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_MNEMONIC = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+_MNEMONIC = re.compile(r"[A-Za-z_][A-Za-z0-9_./-]*(?=$|[ \t,()\[\]])")
 _DECIMAL = r"[0-9]+"
 _MAGNITUDE = rf"(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|{_DECIMAL})"
 _IMMEDIATE = rf"[+-]?{_MAGNITUDE}"
@@ -150,16 +152,17 @@ def _compile_assembly(template, operands, name, reg_pattern):
     template = template.strip(" \t")
     if not _assembly_line(template):
         raise _invalid(f"{name} assembly must be one line")
-    head = template.split(maxsplit=1)
-    if not head or not _MNEMONIC.fullmatch(head[0]):
+    mnemonic = _MNEMONIC.match(template)
+    if mnemonic is None:
         raise _invalid(f"{name} assembly must start with a mnemonic")
+    suffix = template[mnemonic.end():]
     try:
-        parts = list(Formatter().parse(head[1] if len(head) == 2 else ""))
+        parts = list(Formatter().parse(suffix.lstrip(" \t")))
     except ValueError:
         raise _invalid(f"{name} has an invalid assembly template") from None
 
-    pattern = [re.escape(head[0])]
-    if len(head) == 2:
+    pattern = [re.escape(mnemonic[0])]
+    if suffix.startswith((" ", "\t")):
         pattern.append(r"[ \t]+")
     placeholders = []
     immediates = []
@@ -389,11 +392,11 @@ class Target:
                 raise _invalid(f"{name} has duplicate operand {operand!r}")
             kind = raw.get("kind")
             signed = raw.get("signed")
-            if kind not in ("reg", "imm") or type(signed) is not bool or (kind == "reg" and signed):
+            if kind not in ("reg", "imm") or type(signed) is not bool:
                 raise _invalid(f"{name} operand {operand!r} has an invalid kind or signedness")
             if kind == "reg" and self._register_count == 0:
                 raise _invalid(f"{name} has a register operand but no register file")
-            direction = raw.get("direction")
+            direction = raw.get("direction", "inout" if kind == "reg" else "in")
             if direction not in ("in", "out", "inout") or (kind == "imm" and direction != "in"):
                 raise _invalid(f"{name} operand {operand!r} has an invalid direction")
             operand_width = _uint(raw.get("width"), f"{name} operand {operand!r} width",
@@ -403,27 +406,9 @@ class Target:
             )
             descriptors[operand] = (kind, operand_width, signed, bounds)
 
-        used = mask
-        fields = {}
-        for raw in _array(entry.get("fields"), f"{name} fields"):
-            raw = _object(raw, f"{name} field")
-            operand = _text(raw.get("operand"), f"{name} field operand")
-            if operand not in descriptors or operand in fields:
-                raise _invalid(f"{name} has an unknown or duplicate field for {operand!r}")
-            lsb = _uint(raw.get("lsb"), f"{name} field {operand!r} lsb", maximum=width - 1)
-            field_width = _uint(raw.get("width"), f"{name} field {operand!r} width",
-                                minimum=1, maximum=width - lsb)
-            if field_width != descriptors[operand][1]:
-                raise _invalid(f"{name} field {operand!r} width differs from its operand")
-            bits = ((1 << field_width) - 1) << lsb
-            if used & bits:
-                raise _invalid(f"{name} field {operand!r} overlaps another field or fixed bits")
-            used |= bits
-            fields[operand] = lsb
-        if fields.keys() != descriptors.keys():
-            raise _invalid(f"{name} needs an encoding field for every operand")
-        if used.bit_count() != width:
-            raise _invalid(f"{name} fields and mask do not cover its entire encoding")
+        fields = _encoding_fields(entry.get("fields"),
+                                  {op: props[1] for op, props in descriptors.items()},
+                                  width, mask, name)
         operands = {op: _Operand(op, *props, fields[op]) for op, props in descriptors.items()}
 
         template = _text(entry.get("assembly"), f"{name} assembly")
@@ -621,12 +606,13 @@ class Target:
             raise ArchMLError("target has no enabled instructions")
         size = self._fixed_size
         if size is not None:
-            if remainder := len(data) % size:
-                address = base_address + len(data) - remainder
-                raise ArchMLError(f"at byte address 0x{address:x}: truncated instruction: "
-                                  f"expected {size} bytes, got {remainder}")
-            for offset in range(0, len(data), size):
+            end = len(data) - len(data) % size
+            for offset in range(0, end, size):
                 yield base_address + offset, data[offset:offset + size]
+            if end != len(data):
+                address = base_address + end
+                raise ArchMLError(f"at byte address 0x{address:x}: truncated instruction: "
+                                  f"expected {size} bytes, got {len(data) - end}")
             return
         offset = 0
         while offset < len(data):

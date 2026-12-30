@@ -1,0 +1,99 @@
+format jvm_class {
+  endian big; address_width 32;
+  # JVMS SE 26, §4.1 and §§4.4–4.7. CAFEBABE is shared with FAT Mach-O.
+  probe {
+    size>=11; u32(0)==0xcafebabe;
+    u16(6)>=45 && u16(6)<=70; u16(8)>=2; u8(10)>=1 && u8(10)<=20;
+  }
+  let minor_version = u16(4);
+  let major_version = u16(6);
+  let constant_pool_count = u16(8);
+  # Slot zero is reserved. Long and Double consume two logical slots.
+  let constant_pool_end = scan(10,constant_pool_count-1,
+    if(u8(scan.pos)==1,3+u16(scan.pos+1),
+    if(u8(scan.pos)==5 || u8(scan.pos)==6,9,
+    if((u8(scan.pos)>=3 && u8(scan.pos)<=4) || (u8(scan.pos)>=9 && u8(scan.pos)<=12)
+       || u8(scan.pos)==17 || u8(scan.pos)==18,5,
+    if(u8(scan.pos)==15,4,3)))),
+    if(u8(scan.pos)==5 || u8(scan.pos)==6,2,1));
+  let access_flags = u16(constant_pool_end);
+  let this_class = u16(constant_pool_end+2);
+  let super_class = u16(constant_pool_end+4);
+  let interfaces_count = u16(constant_pool_end+6);
+  let fields_count_off = constant_pool_end+8+2*interfaces_count;
+  let fields_count = u16(fields_count_off);
+  # A field/method has an 8-byte prefix and a list of attribute_info records.
+  let methods_count_off = scan(fields_count_off+2,fields_count,
+    scan(scan.pos+8,u16(scan.pos+6),6+u32(scan.pos+2),1)-scan.pos,1);
+  let methods_count = u16(methods_count_off);
+  let attributes_count_off = scan(methods_count_off+2,methods_count,
+    scan(scan.pos+8,u16(scan.pos+6),6+u32(scan.pos+2),1)-scan.pos,1);
+  let attributes_count = u16(attributes_count_off);
+  validate {
+    major_version<56 || minor_version==0 || minor_version==65535;
+    this_class>0 && this_class<constant_pool_count;
+    super_class<constant_pool_count;
+    scan(attributes_count_off+2,attributes_count,6+u32(scan.pos+2),1)==size;
+  }
+
+  record Constant 1 { tag:u8@0; }
+  record Interface 2 { class_index:u16@0; }
+  record ClassMember 8 { flags:u16@0; name_index:u16@2; descriptor_index:u16@4; attributes_count:u16@6; }
+  record Attribute 6 { name_index:u16@0; length:u32@2; }
+
+  table constant_pool Constant at 10 until constant_pool_end stride
+    if(r.tag==1,3+u16(r.pos+1),
+    if(r.tag==5 || r.tag==6,9,
+    if((r.tag>=3 && r.tag<=4) || (r.tag>=9 && r.tag<=12) || r.tag==17 || r.tag==18,5,
+    if(r.tag==15,4,3)))) as section {
+    assert r.tag==1 || (r.tag>=3 && r.tag<=12) || (r.tag>=15 && r.tag<=20);
+    assert (r.tag!=15 && r.tag!=16 && r.tag!=18) || major_version>=51;
+    assert (r.tag!=19 && r.tag!=20) || major_version>=53;
+    assert r.tag!=17 || major_version>=55;
+    # Check the u2 pool references; the first operand of Dynamic and
+    # InvokeDynamic is a bootstrap table index, not a pool index.
+    assert !(r.tag==7 || r.tag==8 || (r.tag>=9 && r.tag<=12) || r.tag==16 || r.tag>=19)
+       || (u16(r.pos+1)>0 && u16(r.pos+1)<constant_pool_count);
+    assert !((r.tag>=9 && r.tag<=12) || r.tag==17 || r.tag==18)
+       || (u16(r.pos+3)>0 && u16(r.pos+3)<constant_pool_count);
+    assert r.tag!=15 || (u8(r.pos+1)>=1 && u8(r.pos+1)<=9
+       && u16(r.pos+2)>0 && u16(r.pos+2)<constant_pool_count);
+    type=r.tag; offset=r.pos+if(r.tag==1,3,1); slots=if(r.tag==5 || r.tag==6,2,1);
+    size=if(r.tag==1,u16(r.pos+1),if(r.tag==5 || r.tag==6,8,
+      if((r.tag>=3 && r.tag<=4) || (r.tag>=9 && r.tag<=12) || r.tag==17 || r.tag==18,4,
+      if(r.tag==15,3,2))));
+  }
+  table interfaces Interface at constant_pool_end+8 count interfaces_count stride 2 as symbol {
+    assert r.class_index>0 && r.class_index<constant_pool_count;
+    index=r.ordinal; class_index=r.class_index;
+  }
+  table fields ClassMember at fields_count_off+2 count fields_count
+    stride scan(r.pos+8,r.attributes_count,6+u32(scan.pos+2),1)-r.pos as symbol {
+    assert r.name_index>0 && r.name_index<constant_pool_count;
+    assert r.descriptor_index>0 && r.descriptor_index<constant_pool_count;
+    index=r.ordinal; flags=r.flags; name_index=r.name_index; descriptor_index=r.descriptor_index;
+    attributes_count=r.attributes_count;
+  }
+  table methods ClassMember at methods_count_off+2 count methods_count
+    stride scan(r.pos+8,r.attributes_count,6+u32(scan.pos+2),1)-r.pos as symbol {
+    assert r.name_index>0 && r.name_index<constant_pool_count;
+    assert r.descriptor_index>0 && r.descriptor_index<constant_pool_count;
+    index=r.ordinal; flags=r.flags; name_index=r.name_index; descriptor_index=r.descriptor_index;
+    attributes_count=r.attributes_count;
+  }
+  table field_attributes Attribute at p.pos+8 count p.attributes_count
+    stride 6+r.length from fields as section {
+    assert r.name_index>0 && r.name_index<constant_pool_count;
+    index=r.ordinal; member_index=p.ordinal; name_index=r.name_index; offset=r.pos+6; size=r.length;
+  }
+  table method_attributes Attribute at p.pos+8 count p.attributes_count
+    stride 6+r.length from methods as section {
+    assert r.name_index>0 && r.name_index<constant_pool_count;
+    index=r.ordinal; member_index=p.ordinal; name_index=r.name_index; offset=r.pos+6; size=r.length;
+  }
+  table class_attributes Attribute at attributes_count_off+2 count attributes_count
+    stride 6+r.length as section {
+    assert r.name_index>0 && r.name_index<constant_pool_count;
+    index=r.ordinal; name_index=r.name_index; offset=r.pos+6; size=r.length;
+  }
+}

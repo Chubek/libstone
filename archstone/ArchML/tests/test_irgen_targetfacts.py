@@ -25,12 +25,14 @@ TEMP_ROOT = Path("/tmp/opencode")
 
 
 def _macro_count(name, filename, index):
+    # A flat initializer avoids a deeply nested sum for large register files.
     return f"""
 enum {{
-    target_macro_{name.lower()}_{index} = 0
-#define ARCHML_TARGET_{name}(...) + 1
+    target_macro_{name.lower()}_{index} = sizeof((const unsigned char[]){{ 0
+#define ARCHML_TARGET_{name}(...) , 0
 #include "{filename}"
 #undef ARCHML_TARGET_{name}
+    }}) - 1
 }};
 """
 
@@ -288,7 +290,7 @@ int main(void) {{
                 for name in target_paths)
         )
 
-    def test_adapter_rejects_encoding_facts_the_database_does_not_cross_check(self):
+    def test_adapter_rejects_out_of_bounds_encoding_fields(self):
         malformed = compile_file(STDSPEC / "riscv" / "rv32i.arch")
         malformed["instructions"][0]["fields"][0]["lsb"] = 32
         with self.assertRaisesRegex(ArchMLError, "outside the instruction encoding"):

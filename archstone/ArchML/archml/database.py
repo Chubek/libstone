@@ -64,6 +64,35 @@ def _encodings_overlap(first, second, endian):
     return ((first_value ^ second_value) & first_mask & second_mask) == 0
 
 
+def _encoding_fields(rows, operands, width, mask, path):
+    """Validate a complete layout and return the bit offset of each operand."""
+    used = mask
+    fields = {}
+    for i, row in enumerate(_expect(rows, list, f"{path}.fields")):
+        field_path = f"{path}.fields[{i}]"
+        _expect(row, dict, field_path)
+        name = _member(row, "operand", str, field_path)
+        if name not in operands or name in fields:
+            raise ArchMLError(f"invalid ArchDB: {field_path} has an unknown or duplicate "
+                              f"field for {name!r}")
+        lsb = _member(row, "lsb", int, field_path)
+        field_width = _width(row, field_path)
+        if not 0 <= lsb <= width - field_width:
+            raise ArchMLError(f"invalid ArchDB: {field_path} is outside the instruction encoding")
+        if field_width != operands[name]:
+            raise ArchMLError(f"invalid ArchDB: {field_path} width differs from its operand")
+        bits = ((1 << field_width) - 1) << lsb
+        if used & bits:
+            raise ArchMLError(f"invalid ArchDB: {field_path} overlaps another field or fixed bits")
+        used |= bits
+        fields[name] = lsb
+    if fields.keys() != operands.keys():
+        raise ArchMLError(f"invalid ArchDB: {path} needs an encoding field for every operand")
+    if used.bit_count() != width:
+        raise ArchMLError(f"invalid ArchDB: {path} fields and mask do not cover its entire encoding")
+    return fields
+
+
 def _semantic_type(value, path):
     ty = _expect(value, dict, path)
     kind = _member(ty, "kind", str, path)
@@ -596,11 +625,19 @@ def _validate(db):
     if "abi_facts_v2" in db:
         _validate_abi_facts_v2(db["abi_facts_v2"], regs, state["scalars"], address_width)
 
+    encodings = {}
+    ids = set()
     for i, inst in enumerate(_member(db, "instructions", list)):
         path = f"instructions[{i}]"
         _expect(inst, dict, path)
-        _member(inst, "id", str, path)
-        _member(inst, "name", str, path)
+        ident = _member(inst, "id", str, path)
+        inst_name = _member(inst, "name", str, path)
+        if not ident or ident in ids:
+            raise ArchMLError(f"invalid ArchDB: {path} has an empty or duplicate id {ident!r}")
+        if not _IDENTIFIER.fullmatch(inst_name) or inst_name in encodings:
+            raise ArchMLError(f"invalid ArchDB: {path} has an invalid or duplicate "
+                              f"instruction name {inst_name!r}")
+        ids.add(ident)
         width = _width(inst, path)
         if width % 8 != 0:
             raise ArchMLError(f"invalid ArchDB: {path}.width must be a multiple of eight")
@@ -608,18 +645,25 @@ def _validate(db):
             bits = _member(inst, key, int, path)
             if bits < 0 or bits.bit_length() > width:
                 raise ArchMLError(f"invalid ArchDB: {path}.{key} must fit in {width} bits")
+        if inst["value"] & ~inst["mask"]:
+            raise ArchMLError(f"invalid ArchDB: {path}.value sets bits outside its mask")
         _member(inst, "assembly", str, path)
         operands = {}
-        scoped = set()
         for j, row in enumerate(_member(inst, "operands", list, path)):
             operand_path = f"{path}.operands[{j}]"
             _expect(row, dict, operand_path)
             name = _member(row, "name", str, operand_path)
             kind = _member(row, "kind", str, operand_path)
             _member(row, "signed", bool, operand_path)
+            # Early v1 databases omitted operand directions.
+            direction = row.get("direction", "inout" if kind == "reg" else "in")
             operand_width = _width(row, operand_path)
             if kind not in {"reg", "imm"}:
                 raise ArchMLError(f"invalid ArchDB: invalid operand kind at {operand_path}.kind")
+            if not _IDENTIFIER.fullmatch(name):
+                raise ArchMLError(f"invalid ArchDB: {operand_path}.name must be an identifier")
+            if direction not in ("in", "out", "inout") or (kind == "imm" and direction != "in"):
+                raise ArchMLError(f"invalid ArchDB: invalid direction at {operand_path}.direction")
             if kind == "reg" and regs is None:
                 raise ArchMLError(
                     f"invalid ArchDB: register operand at {operand_path} without a register file"
@@ -627,29 +671,18 @@ def _validate(db):
             if name in operands:
                 raise ArchMLError(f"invalid ArchDB: duplicate operand {name!r} at {operand_path}")
             _operand_register_range(row, count, operand_width, operand_path)
-            if "register_range" in row:
-                scoped.add(name)
             operands[name] = row
-        scoped_fields = set()
-        for j, row in enumerate(_member(inst, "fields", list, path)):
-            field_path = f"{path}.fields[{j}]"
-            _expect(row, dict, field_path)
-            name = _member(row, "operand", str, field_path)
-            lsb = _member(row, "lsb", int, field_path)
-            field_width = _width(row, field_path)
-            if name in scoped:
-                if name in scoped_fields:
-                    raise ArchMLError(f"invalid ArchDB: multiple fields for scoped operand "
-                                      f"{name!r} at {field_path}")
-                if field_width != operands[name]["width"]:
-                    raise ArchMLError(f"invalid ArchDB: {field_path} width differs from its "
-                                      "scoped register operand")
-                if not 0 <= lsb <= width - field_width:
-                    raise ArchMLError(f"invalid ArchDB: {field_path} is outside the instruction encoding")
-                scoped_fields.add(name)
-        if scoped_fields != scoped:
-            raise ArchMLError(f"invalid ArchDB: missing encoding field for scoped operand(s) "
-                              f"{', '.join(sorted(scoped - scoped_fields))} at {path}")
+        if "fields" not in inst:
+            raise ArchMLError(f"invalid ArchDB: missing {path}.fields")
+        _encoding_fields(inst["fields"], {name: row["width"] for name, row in operands.items()},
+                         width, inst["mask"], path)
+        encoding = width, inst["mask"], inst["value"]
+        for other_name, other in encodings.items():
+            if _encodings_overlap(encoding, other, db["endian"]):
+                overlap = "encodings" if width == other[0] else "encoding prefixes"
+                raise ArchMLError(f"invalid ArchDB: overlapping {overlap} for "
+                                  f"{other_name} and {inst_name}")
+        encodings[inst_name] = encoding
         if "semantics" not in inst:
             raise ArchMLError(f"invalid ArchDB: missing {path}.semantics")
         _semantics(
@@ -670,6 +703,8 @@ def _operand_register_range(row, count, width, path):
         if "register_range" in row:
             raise ArchMLError(f"invalid ArchDB: {key} is only valid on register operands")
         return None
+    if row["signed"]:
+        raise ArchMLError(f"invalid ArchDB: a register operand cannot be signed at {path}.signed")
     if "register_range" not in row:
         if (count - 1).bit_length() > width:
             raise ArchMLError(f"invalid ArchDB: {path} cannot encode the register file")
@@ -684,8 +719,6 @@ def _operand_register_range(row, count, width, path):
         raise ArchMLError(f"invalid ArchDB: {key} must be an ordered range")
     if last.bit_length() > width:
         raise ArchMLError(f"invalid ArchDB: {key} does not fit the operand's encoding width")
-    if row["signed"]:
-        raise ArchMLError(f"invalid ArchDB: a scoped register operand cannot be signed at {path}")
     return first, last
 
 

@@ -1,6 +1,11 @@
 format fat_macho {
  endian big; address_width 64;
- probe { u32(0)==0xcafebabe; }
+  probe {
+    size>=8; u32(0)==0xcafebabe;
+    # Keep in sync with jvm_class: conventional Mach CPU types do not
+    # resemble a nonempty JVM pool followed by a constant tag.
+    !(size>=11 && u16(6)>=45 && u16(6)<=70 && u16(8)>=2 && u8(10)>=1 && u8(10)<=20);
+  }
  record Member 20 { machine:u32@0; subtype:u32@4; offset:u32@8; size:u32@12; alignment:u32@16; }
  table members Member at 8 count u32(4) stride 20 as member {
   machine=r.machine; subtype=r.subtype; offset=r.offset; size=r.size; alignment=1<<r.alignment;

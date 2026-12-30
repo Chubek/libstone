@@ -8,6 +8,7 @@ from . import database
 from .archdef import elaborate_instructions
 from .diagnostics import ArchMLError, Location
 from .frontend import parse
+from .runtime import _MNEMONIC, _assembly_line
 from .semantics import _MAX_MEMORY_BYTES, _MAX_STACK_CAPACITY, compile_semantics
 
 
@@ -15,7 +16,6 @@ _IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
 _IMPORT = re.compile(rf"{_IDENTIFIER}(?:\.{_IDENTIFIER})*")
 _PLACEHOLDER = re.compile(rf"\{{({_IDENTIFIER})\}}")
 _ADJACENT_PLACEHOLDERS = re.compile(rf"\{{{_IDENTIFIER}\}}\{{{_IDENTIFIER}\}}")
-_MNEMONIC = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*(?=$|[ \t,()\[\]])")
 _MAX_WIDTH = 4096
 _MAX_REGISTERS = 65536
 _DECLARATIONS = {
@@ -382,7 +382,7 @@ def _formats(declarations, types, parameters):
 
 def _assembly(decl, operands):
     template = decl["assembly"]
-    if any(ch != "\t" and not ch.isprintable() for ch in template):
+    if not _assembly_line(template):
         _fail(decl, "assembly template must be one printable line")
     template = template.strip(" \t")
     mnemonic = _MNEMONIC.match(template)

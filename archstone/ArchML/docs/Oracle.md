@@ -71,11 +71,11 @@ The caller configures these fields explicitly:
 | `ArchMLOracleOptions` field | Meaning |
 | --- | --- |
 | `socket_path` | AF_UNIX pathname. `NULL` or empty makes the call an inactive no-op. |
-| `annotation_path` | Optional sidecar override; `NULL` derives the `.oracle.i` path. |
+| `annotation_path` | Optional sidecar override; `NULL` or an empty string derives the `.oracle.i` path. |
 | `request_options` | Optional bounded opaque text delivered as `request_options` to the callback. |
 | `max_artifact_bytes` | Input/output shm-region capacity; zero selects `ARCHML_ORACLE_MAX_ARTIFACT_BYTES`. |
 | `max_annotation_bytes` | Annotation shm-region capacity; zero selects `ARCHML_ORACLE_MAX_ANNOTATION_BYTES`. |
-| `timeout_ms` | Connect/send/receive deadline; zero selects `ARCHML_ORACLE_DEFAULT_TIMEOUT_MS`. |
+| `timeout_ms` | Timeout for each connect, send, or receive wait; zero selects `ARCHML_ORACLE_DEFAULT_TIMEOUT_MS`. |
 
 Values over the generated compile-time maxima, an overlong path, or a sidecar
 path equal to the artifact are rejected. No shell parsing, variable expansion,
@@ -114,7 +114,7 @@ valid.
 | ISel | `isel.pattern.<id>.deny` (BOOL) and `.cost` (bounded I64 adjustment); advice filters or re-costs only candidates that already passed semantic and operand checks |
 | ISched | `isched.resource.<id>.capacity` (U64), `isched.operation.<id>.latency` (U64), and `.priority` (I64), only where the generated model marks the corresponding fact known |
 | Regalloc | `regalloc.fixed_register.<value-id>` (U64 register ID), `regalloc.reserved_register.<register-id>` (BOOL), and `regalloc.spill_cost.<value-id>` (bounded U64) |
-| Emitter | `emitter.dialect` (`"gas"` or `"sandstone"`), `emitter.comment` (bounded printable STRING), and `emitter.diagnostic` (bounded printable STRING); no raw assembly text is accepted |
+| Emitter | `emitter.dialect` (`"gas"`, `"sandstone"`, or `"archml"`), `emitter.comment` (bounded printable STRING), and `emitter.diagnostic` (bounded printable STRING); no raw assembly text is accepted |
 
 Each sidecar's begin record must carry the consumer's stage. A file reused at
 another boundary is reprocessed and receives a sidecar for that new stage;
@@ -312,7 +312,8 @@ entire response and annotation stream pass validation does the client:
 
 Each rename is atomic to other filesystem users. Two independent directory
 entries cannot form one portable filesystem transaction, so the artifact and
-sidecar pair is not promised to appear simultaneously. Callers that require a
+sidecar pair is not promised to appear simultaneously. If the artifact rename
+fails after the sidecar rename, the new sidecar remains installed. Callers that require a
 cross-file snapshot must add their own directory-level generation/manifest
 protocol.
 

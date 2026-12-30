@@ -1,0 +1,336 @@
+module Numeric {
+    // ArchSem has no paired-register addressing, floating-point operations
+    // or division exceptions. Those instructions retain their encodings.
+    template Numeric23x<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { out dst: V8; in lhs: V8; in rhs: V8; }
+            encoding F23x { op = Opcode; a = dst; b = lhs; c = rhs; }
+            assembly "{Name} {dst}, {lhs}, {rhs}";
+        }
+    }
+    template Numeric2Addr<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { inout dst: V4; in rhs: V4; }
+            encoding F12x { op = Opcode; a = dst; b = rhs; }
+            assembly "{Name} {dst}, {rhs}";
+        }
+    }
+    template NumericLit16<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { out dst: V4; in src: V4; in literal: imm<sint<16>>; }
+            encoding F22s { op = Opcode; a = dst; b = src; c = literal; }
+            assembly "{Name} {dst}, {src}, {literal}";
+        }
+    }
+    template NumericLit8<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+            encoding F22b { op = Opcode; a = dst; b = src; c = literal; }
+            assembly "{Name} {dst}, {src}, {literal}";
+        }
+    }
+    def CMPL_FLOAT = Numeric23x<"cmpl-float", 0x2d>;
+    def CMPG_FLOAT = Numeric23x<"cmpg-float", 0x2e>;
+    def CMPL_DOUBLE = Numeric23x<"cmpl-double", 0x2f>;
+    def CMPG_DOUBLE = Numeric23x<"cmpg-double", 0x30>;
+    def CMP_LONG = Numeric23x<"cmp-long", 0x31>;
+
+    instruction NEG_INT {
+        operands { out dst: V4; in src: V4; }
+        encoding F12x { op = 0x7b; a = dst; b = src; }
+        assembly "neg-int {dst}, {src}";
+        semantics { dst := 0 -% read(src); }
+    }
+    instruction NOT_INT {
+        operands { out dst: V4; in src: V4; }
+        encoding F12x { op = 0x7c; a = dst; b = src; }
+        assembly "not-int {dst}, {src}";
+        semantics { dst := ~read(src); }
+    }
+    def NEG_LONG = Write12x<"neg-long", 0x7d>;
+    def NOT_LONG = Write12x<"not-long", 0x7e>;
+    def NEG_FLOAT = Write12x<"neg-float", 0x7f>;
+    def NEG_DOUBLE = Write12x<"neg-double", 0x80>;
+    def INT_TO_LONG = Write12x<"int-to-long", 0x81>;
+    def INT_TO_FLOAT = Write12x<"int-to-float", 0x82>;
+    def INT_TO_DOUBLE = Write12x<"int-to-double", 0x83>;
+    def LONG_TO_INT = Write12x<"long-to-int", 0x84>;
+    def LONG_TO_FLOAT = Write12x<"long-to-float", 0x85>;
+    def LONG_TO_DOUBLE = Write12x<"long-to-double", 0x86>;
+    def FLOAT_TO_INT = Write12x<"float-to-int", 0x87>;
+    def FLOAT_TO_LONG = Write12x<"float-to-long", 0x88>;
+    def FLOAT_TO_DOUBLE = Write12x<"float-to-double", 0x89>;
+    def DOUBLE_TO_INT = Write12x<"double-to-int", 0x8a>;
+    def DOUBLE_TO_LONG = Write12x<"double-to-long", 0x8b>;
+    def DOUBLE_TO_FLOAT = Write12x<"double-to-float", 0x8c>;
+    instruction INT_TO_BYTE {
+        operands { out dst: V4; in src: V4; }
+        encoding F12x { op = 0x8d; a = dst; b = src; }
+        assembly "int-to-byte {dst}, {src}";
+        semantics { dst := sext<32>(trunc<8>(read(src))); }
+    }
+    instruction INT_TO_CHAR {
+        operands { out dst: V4; in src: V4; }
+        encoding F12x { op = 0x8e; a = dst; b = src; }
+        assembly "int-to-char {dst}, {src}";
+        semantics { dst := zext<32>(trunc<16>(read(src))); }
+    }
+    instruction INT_TO_SHORT {
+        operands { out dst: V4; in src: V4; }
+        encoding F12x { op = 0x8f; a = dst; b = src; }
+        assembly "int-to-short {dst}, {src}";
+        semantics { dst := sext<32>(trunc<16>(read(src))); }
+    }
+
+    instruction ADD_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x90; a = dst; b = lhs; c = rhs; }
+        assembly "add-int {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) +% read(rhs); }
+    }
+    instruction SUB_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x91; a = dst; b = lhs; c = rhs; }
+        assembly "sub-int {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) -% read(rhs); }
+    }
+    instruction MUL_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x92; a = dst; b = lhs; c = rhs; }
+        assembly "mul-int {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) *% read(rhs); }
+    }
+    def DIV_INT = Numeric23x<"div-int", 0x93>;
+    def REM_INT = Numeric23x<"rem-int", 0x94>;
+    instruction AND_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x95; a = dst; b = lhs; c = rhs; }
+        assembly "and-int {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) & read(rhs); }
+    }
+    instruction OR_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x96; a = dst; b = lhs; c = rhs; }
+        assembly "or-int {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) | read(rhs); }
+    }
+    instruction XOR_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x97; a = dst; b = lhs; c = rhs; }
+        assembly "xor-int {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) ^ read(rhs); }
+    }
+    instruction SHL_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x98; a = dst; b = lhs; c = rhs; }
+        assembly "shl-int {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) << trunc<5>(read(rhs)); }
+    }
+    instruction SHR_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x99; a = dst; b = lhs; c = rhs; }
+        assembly "shr-int {dst}, {lhs}, {rhs}";
+        // Extend before the logical shift so the low 32 bits get sign fill.
+        semantics { dst := trunc<32>(sext<64>(read(lhs)) >> trunc<5>(read(rhs))); }
+    }
+    instruction USHR_INT {
+        operands { out dst: V8; in lhs: V8; in rhs: V8; }
+        encoding F23x { op = 0x9a; a = dst; b = lhs; c = rhs; }
+        assembly "ushr-int {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) >> trunc<5>(read(rhs)); }
+    }
+    def ADD_LONG = Numeric23x<"add-long", 0x9b>;
+    def SUB_LONG = Numeric23x<"sub-long", 0x9c>;
+    def MUL_LONG = Numeric23x<"mul-long", 0x9d>;
+    def DIV_LONG = Numeric23x<"div-long", 0x9e>;
+    def REM_LONG = Numeric23x<"rem-long", 0x9f>;
+    def AND_LONG = Numeric23x<"and-long", 0xa0>;
+    def OR_LONG = Numeric23x<"or-long", 0xa1>;
+    def XOR_LONG = Numeric23x<"xor-long", 0xa2>;
+    def SHL_LONG = Numeric23x<"shl-long", 0xa3>;
+    def SHR_LONG = Numeric23x<"shr-long", 0xa4>;
+    def USHR_LONG = Numeric23x<"ushr-long", 0xa5>;
+    def ADD_FLOAT = Numeric23x<"add-float", 0xa6>;
+    def SUB_FLOAT = Numeric23x<"sub-float", 0xa7>;
+    def MUL_FLOAT = Numeric23x<"mul-float", 0xa8>;
+    def DIV_FLOAT = Numeric23x<"div-float", 0xa9>;
+    def REM_FLOAT = Numeric23x<"rem-float", 0xaa>;
+    def ADD_DOUBLE = Numeric23x<"add-double", 0xab>;
+    def SUB_DOUBLE = Numeric23x<"sub-double", 0xac>;
+    def MUL_DOUBLE = Numeric23x<"mul-double", 0xad>;
+    def DIV_DOUBLE = Numeric23x<"div-double", 0xae>;
+    def REM_DOUBLE = Numeric23x<"rem-double", 0xaf>;
+
+    instruction ADD_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xb0; a = dst; b = rhs; }
+        assembly "add-int/2addr {dst}, {rhs}";
+        semantics { dst := read(dst) +% read(rhs); }
+    }
+    instruction SUB_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xb1; a = dst; b = rhs; }
+        assembly "sub-int/2addr {dst}, {rhs}";
+        semantics { dst := read(dst) -% read(rhs); }
+    }
+    instruction MUL_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xb2; a = dst; b = rhs; }
+        assembly "mul-int/2addr {dst}, {rhs}";
+        semantics { dst := read(dst) *% read(rhs); }
+    }
+    def DIV_INT_2ADDR = Numeric2Addr<"div-int/2addr", 0xb3>;
+    def REM_INT_2ADDR = Numeric2Addr<"rem-int/2addr", 0xb4>;
+    instruction AND_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xb5; a = dst; b = rhs; }
+        assembly "and-int/2addr {dst}, {rhs}";
+        semantics { dst := read(dst) & read(rhs); }
+    }
+    instruction OR_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xb6; a = dst; b = rhs; }
+        assembly "or-int/2addr {dst}, {rhs}";
+        semantics { dst := read(dst) | read(rhs); }
+    }
+    instruction XOR_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xb7; a = dst; b = rhs; }
+        assembly "xor-int/2addr {dst}, {rhs}";
+        semantics { dst := read(dst) ^ read(rhs); }
+    }
+    instruction SHL_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xb8; a = dst; b = rhs; }
+        assembly "shl-int/2addr {dst}, {rhs}";
+        semantics { dst := read(dst) << trunc<5>(read(rhs)); }
+    }
+    instruction SHR_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xb9; a = dst; b = rhs; }
+        assembly "shr-int/2addr {dst}, {rhs}";
+        semantics { dst := trunc<32>(sext<64>(read(dst)) >> trunc<5>(read(rhs))); }
+    }
+    instruction USHR_INT_2ADDR {
+        operands { inout dst: V4; in rhs: V4; }
+        encoding F12x { op = 0xba; a = dst; b = rhs; }
+        assembly "ushr-int/2addr {dst}, {rhs}";
+        semantics { dst := read(dst) >> trunc<5>(read(rhs)); }
+    }
+    def ADD_LONG_2ADDR = Numeric2Addr<"add-long/2addr", 0xbb>;
+    def SUB_LONG_2ADDR = Numeric2Addr<"sub-long/2addr", 0xbc>;
+    def MUL_LONG_2ADDR = Numeric2Addr<"mul-long/2addr", 0xbd>;
+    def DIV_LONG_2ADDR = Numeric2Addr<"div-long/2addr", 0xbe>;
+    def REM_LONG_2ADDR = Numeric2Addr<"rem-long/2addr", 0xbf>;
+    def AND_LONG_2ADDR = Numeric2Addr<"and-long/2addr", 0xc0>;
+    def OR_LONG_2ADDR = Numeric2Addr<"or-long/2addr", 0xc1>;
+    def XOR_LONG_2ADDR = Numeric2Addr<"xor-long/2addr", 0xc2>;
+    def SHL_LONG_2ADDR = Numeric2Addr<"shl-long/2addr", 0xc3>;
+    def SHR_LONG_2ADDR = Numeric2Addr<"shr-long/2addr", 0xc4>;
+    def USHR_LONG_2ADDR = Numeric2Addr<"ushr-long/2addr", 0xc5>;
+    def ADD_FLOAT_2ADDR = Numeric2Addr<"add-float/2addr", 0xc6>;
+    def SUB_FLOAT_2ADDR = Numeric2Addr<"sub-float/2addr", 0xc7>;
+    def MUL_FLOAT_2ADDR = Numeric2Addr<"mul-float/2addr", 0xc8>;
+    def DIV_FLOAT_2ADDR = Numeric2Addr<"div-float/2addr", 0xc9>;
+    def REM_FLOAT_2ADDR = Numeric2Addr<"rem-float/2addr", 0xca>;
+    def ADD_DOUBLE_2ADDR = Numeric2Addr<"add-double/2addr", 0xcb>;
+    def SUB_DOUBLE_2ADDR = Numeric2Addr<"sub-double/2addr", 0xcc>;
+    def MUL_DOUBLE_2ADDR = Numeric2Addr<"mul-double/2addr", 0xcd>;
+    def DIV_DOUBLE_2ADDR = Numeric2Addr<"div-double/2addr", 0xce>;
+    def REM_DOUBLE_2ADDR = Numeric2Addr<"rem-double/2addr", 0xcf>;
+
+    instruction ADD_INT_LIT16 {
+        operands { out dst: V4; in src: V4; in literal: imm<sint<16>>; }
+        encoding F22s { op = 0xd0; a = dst; b = src; c = literal; }
+        assembly "add-int/lit16 {dst}, {src}, {literal}";
+        semantics { dst := read(src) +% sext<32>(literal); }
+    }
+    instruction RSUB_INT {
+        operands { out dst: V4; in src: V4; in literal: imm<sint<16>>; }
+        encoding F22s { op = 0xd1; a = dst; b = src; c = literal; }
+        assembly "rsub-int {dst}, {src}, {literal}";
+        semantics { dst := sext<32>(literal) -% read(src); }
+    }
+    instruction MUL_INT_LIT16 {
+        operands { out dst: V4; in src: V4; in literal: imm<sint<16>>; }
+        encoding F22s { op = 0xd2; a = dst; b = src; c = literal; }
+        assembly "mul-int/lit16 {dst}, {src}, {literal}";
+        semantics { dst := read(src) *% sext<32>(literal); }
+    }
+    def DIV_INT_LIT16 = NumericLit16<"div-int/lit16", 0xd3>;
+    def REM_INT_LIT16 = NumericLit16<"rem-int/lit16", 0xd4>;
+    instruction AND_INT_LIT16 {
+        operands { out dst: V4; in src: V4; in literal: imm<sint<16>>; }
+        encoding F22s { op = 0xd5; a = dst; b = src; c = literal; }
+        assembly "and-int/lit16 {dst}, {src}, {literal}";
+        semantics { dst := read(src) & sext<32>(literal); }
+    }
+    instruction OR_INT_LIT16 {
+        operands { out dst: V4; in src: V4; in literal: imm<sint<16>>; }
+        encoding F22s { op = 0xd6; a = dst; b = src; c = literal; }
+        assembly "or-int/lit16 {dst}, {src}, {literal}";
+        semantics { dst := read(src) | sext<32>(literal); }
+    }
+    instruction XOR_INT_LIT16 {
+        operands { out dst: V4; in src: V4; in literal: imm<sint<16>>; }
+        encoding F22s { op = 0xd7; a = dst; b = src; c = literal; }
+        assembly "xor-int/lit16 {dst}, {src}, {literal}";
+        semantics { dst := read(src) ^ sext<32>(literal); }
+    }
+    instruction ADD_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xd8; a = dst; b = src; c = literal; }
+        assembly "add-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := read(src) +% sext<32>(literal); }
+    }
+    instruction RSUB_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xd9; a = dst; b = src; c = literal; }
+        assembly "rsub-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := sext<32>(literal) -% read(src); }
+    }
+    instruction MUL_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xda; a = dst; b = src; c = literal; }
+        assembly "mul-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := read(src) *% sext<32>(literal); }
+    }
+    def DIV_INT_LIT8 = NumericLit8<"div-int/lit8", 0xdb>;
+    def REM_INT_LIT8 = NumericLit8<"rem-int/lit8", 0xdc>;
+    instruction AND_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xdd; a = dst; b = src; c = literal; }
+        assembly "and-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := read(src) & sext<32>(literal); }
+    }
+    instruction OR_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xde; a = dst; b = src; c = literal; }
+        assembly "or-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := read(src) | sext<32>(literal); }
+    }
+    instruction XOR_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xdf; a = dst; b = src; c = literal; }
+        assembly "xor-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := read(src) ^ sext<32>(literal); }
+    }
+    instruction SHL_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xe0; a = dst; b = src; c = literal; }
+        assembly "shl-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := read(src) << extract(literal, 4, 0); }
+    }
+    instruction SHR_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xe1; a = dst; b = src; c = literal; }
+        assembly "shr-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := trunc<32>(sext<64>(read(src)) >> extract(literal, 4, 0)); }
+    }
+    instruction USHR_INT_LIT8 {
+        operands { out dst: V8; in src: V8; in literal: imm<sint<8>>; }
+        encoding F22b { op = 0xe2; a = dst; b = src; c = literal; }
+        assembly "ushr-int/lit8 {dst}, {src}, {literal}";
+        semantics { dst := read(src) >> extract(literal, 4, 0); }
+    }
+}

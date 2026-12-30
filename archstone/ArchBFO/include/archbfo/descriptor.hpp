@@ -42,6 +42,7 @@ inline void verify_expr(const Expr& e,unsigned depth=0) {
     if(op=="#"||op.starts_with("$"))n=0;
     else if(op=="!"||op=="u8"||op=="u16"||op=="u32"||op=="u64"||op=="uleb"||op=="uleb_len"||op=="line_size"||op=="line_span")n=1;
     else if(op=="if")n=3;
+    else if(op=="scan")n=4;
     else {require(Parser::precedence(op)||op=="align"||op=="decimal"||op=="decimalz"||op=="hex"||op=="sum8"||op=="hexsum"||op=="elf_tls_reloc"||op=="pe_rva"||op=="pe_pointer_count","unknown expression operator");n=2;}
     require(e.args.size()==n,"expression arity");
     for(auto& child:e.args)verify_expr(child,depth+1);
