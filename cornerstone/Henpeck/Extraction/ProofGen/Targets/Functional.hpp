@@ -1,6 +1,6 @@
 #pragma once
 #include "../IR.hpp"
-#include <sstream>
+#include <algorithm>
 
 namespace Henpeck::proofgen {
 inline bool is_functional_target(std::string_view target) {
@@ -108,10 +108,23 @@ class Emitter {
     std::string infix(std::string_view name,std::string a,std::string b)const {
         return scheme()?app(name,{a,b}):par(par(a)+" "+std::string(name)+" "+par(b));
     }
-    std::string let(std::string_view name,std::string init,std::string body)const {
-        if(scheme())return "(let (("+std::string(name)+" "+init+")) "+body+")";
-        if(ocaml()||hs())return "(let "+std::string(name)+" = "+init+" in "+body+")";
-        return "(let val "+std::string(name)+" = "+init+" in "+body+" end)";
+    std::string let_prefix(const std::string& name,const std::string& init)const {
+        if(scheme())return "(let (("+name+" "+init+")) ";
+        if(hs()){
+            // Each IR value is built from already evaluated children. Forcing
+            // the outer constructor here also evaluates its IR computation;
+            // a lambda is already a value and its body stays suspended.
+            return "(let "+name+" = "+init+" in "+name+" `seq` ";
+        }
+        if(ocaml())return "(let "+name+" = "+init+" in ";
+        return "(let val "+name+" = "+init+" in ";
+    }
+    std::string_view let_suffix()const{return d_==Dialect::SML?" end)":")";}
+    std::string let(const std::string& name,const std::string& init,const std::string& body)const {
+        auto out=let_prefix(name,init);
+        out+=body;
+        out+=let_suffix();
+        return out;
     }
     std::string conditional(std::string condition,std::string yes,std::string no)const {
         if(scheme())return "(if "+condition+" "+yes+" "+no+")";
@@ -222,8 +235,10 @@ class Emitter {
                     auto n=fresh();scope[b.names[ro++]]=n;lets.emplace_back(n,app(rec,{binders[j]}));
                 }
             }
-            auto body=expression(b.kids[0],scope);
-            for(auto j=lets.rbegin();j!=lets.rend();++j)body=let(j->first,j->second,std::move(body));
+            std::string body;
+            for(const auto& [name,init]:lets)body+=let_prefix(name,init);
+            body+=expression(b.kids[0],scope);
+            for(std::size_t n=0;n<lets.size();++n)body+=let_suffix();
             if(scheme())arms.push_back("("+app("=",{app("vector-ref",{subject,"0"}),tag(t.name,ctor.name)})+" "+body+")");
             else arms.push_back(case_pattern(t.name,ctor,binders)+(d_==Dialect::SML?" => ":" -> ")+body);
         }
@@ -254,16 +269,34 @@ class Emitter {
         case Op::Var:return env.at(e.text);
         case Op::Let:{
             auto init=expression(e.kids[0],env);auto n=fresh();Env scope=env;scope[e.text]=n;
-            return let(n,std::move(init),expression(e.kids[1],scope));}
+            return let(n,init,expression(e.kids[1],scope));}
         case Op::Lambda:return lambda(e,env);
         case Op::Match:case Op::Fold:return match(e,env);
+        case Op::If:{
+            auto condition=expression(e.kids[0],env);
+            auto yes=expression(e.kids[1],env);
+            auto no=expression(e.kids[2],env);
+            return conditional(std::move(condition),std::move(yes),std::move(no));}
         case Op::Branch:throw Error("functional branch outside match");
         default:break;
         }
-        std::vector<std::string> a;for(auto& k:e.kids)a.push_back(expression(k,env));
+        // IR evaluates operands left-to-right before the operation. Nested
+        // single bindings specify that order even in OCaml and Scheme; they
+        // also ensure Haskell evaluates operands whose value is discarded.
+        std::vector<std::string> args;
+        std::string body;
+        for(const auto& child:e.kids){
+            auto init=expression(child,env);
+            args.push_back(fresh("arg"));
+            body+=let_prefix(args.back(),init);
+        }
+        body+=operation(e,args);
+        for(std::size_t n=0;n<args.size();++n)body+=let_suffix();
+        return body;
+    }
+    std::string operation(const Expr& e,const std::vector<std::string>& a)const {
         switch(e.op){
-        case Op::Apply:{
-            auto fn=a.front();a.erase(a.begin());return app(fn,a);}
+        case Op::Apply:return app(a.front(),std::vector<std::string>(a.begin()+1,a.end()));
         case Op::Call:return app(fn_name(e.text),a);
         case Op::Pair:return scheme()?app("cons",a):par(join(a,", "));
         case Op::First:case Op::Second:{
@@ -271,7 +304,6 @@ class Emitter {
             if(scheme())return app(first?"car":"cdr",a);
             if(d_==Dialect::SML)return app(first?"#1":"#2",a,false);
             return app(first?"fst":"snd",a,false);}
-        case Op::If:return conditional(a[0],a[1],a[2]);
         case Op::Prim:return primitive(e,a);
         case Op::NatRec:return app(named_runtime("natrec"),a);
         case Op::Construct:return construct(e,a);
@@ -326,7 +358,13 @@ class Emitter {
         if(scheme())out+="(define proofgen_entry "+name+")\n";
         else if(ocaml())out+="let proofgen_entry = "+name+"\n";
         else if(d_==Dialect::SML)out+="val proofgen_entry = "+name+"\n";
-        else out+="proofgen_entry = "+name+"\n";
+        else {
+            const auto& f=entry(p_);
+            std::vector<Type> params;
+            for(const auto& arg:f.params)params.push_back(arg.type);
+            out+="proofgen_entry :: "+type(function_type(std::move(params),f.result))+"\n";
+            out+="proofgen_entry = "+name+"\n";
+        }
         return out;
     }
     std::string runtime()const;
