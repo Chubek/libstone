@@ -375,6 +375,8 @@ class Preprocessor : public Macros {
                 bool ok = live && test();
                 branches.push_back({live, ok, ok});
             } else if (one(cmd, {"elif", "elifdef", "elifndef", "else", "endif"})) {
+                require(c.cStandard != 201112 || !one(cmd, {"elifdef", "elifndef"}),
+                        "#" + cmd + " is not supported in C11 mode");
                 require(!branches.empty(), "unmatched #" + cmd);
                 auto &b = branches.back();
                 if (cmd == "else" || cmd == "endif") require(args.empty(), "tokens after #" + cmd);

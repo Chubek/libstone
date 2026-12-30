@@ -105,6 +105,11 @@ difference between them.
 * Full C11 preprocessing and semantic extraction are not established. Prove
   support with independently compiled configuration and include fixtures;
   diagnose unsupported constructs rather than approximating them.
+  The provenance regression covers physical exports across `#line` and
+  macro-only nested includes. It checks declaration spelling for nested
+  qualifiers, which the structured type summary still cannot represent.
+  Dependency digests are computed after preprocessing, not from an atomic
+  snapshot of the bytes read.
 * KernIR/1 remains a captured tree with structural checks. The separate
   `KernIR-CFG/1` verifier checks reachability, types, dominance and explicit
   loads and stores in a restricted subset. Frontend and backend integration,

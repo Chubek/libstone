@@ -99,6 +99,18 @@ def main():
                 run(exe)
                 checks += 1
         checks += 1
+        for directive in ("elifdef", "elifndef"):
+            extension = root / f"{directive}.c"
+            extension.write_text(
+                f"#if 0\n#{directive} FEATURE\n#endif\nint extension(void) {{ return 1; }}\n"
+            )
+            result = subprocess.run(
+                [str(args.kerncc), str(extension), "-o", str(output)],
+                capture_output=True, text=True,
+            )
+            assert result.returncode != 0
+            assert f"#{directive} is not supported in C11 mode" in result.stderr
+            checks += 1
     print(f"frontend C11 provenance: {checks} checks passed")
 
 
