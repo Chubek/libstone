@@ -1,4 +1,7 @@
 #pragma once
+#ifndef FIRESTONE_LIBBIGNUM_BIGINT_HPP
+#define FIRESTONE_LIBBIGNUM_BIGINT_HPP
+
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -243,3 +246,5 @@ inline BigInt lcm(const BigInt& a, const BigInt& b) {
 }
 
 } // namespace firestone::bignum
+
+#endif // FIRESTONE_LIBBIGNUM_BIGINT_HPP
