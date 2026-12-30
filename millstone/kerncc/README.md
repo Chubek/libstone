@@ -21,7 +21,7 @@ Millstone manifest + input + filters -> Shiba30 -> KernCC -> .krnir
 
 ## Build
 
-Requirements: Linux, C11/C++20 compilers, GNU Make, nlohmann/json (the existing
+Requirements: Linux, C11/C++20 compilers, POSIX make, nlohmann/json (the existing
 vendored copy is the default), Shiba30 and Tourchstone DynLOAD libraries built
 **from the patched checkout**, and Perl for NeoTMG. The standalone KernCC build
 does not compile every other Libstone project. For example, after building
@@ -44,6 +44,23 @@ headers and both commands with `make install PREFIX=/desired/prefix` and
 the same library settings. The installed SDK uses the separately provided
 nlohmann/json and dynload.h headers. Set the runtime loader's search path
 for nonstandard Shiba30 and DynLOAD installs.
+
+The Makefile uses POSIX make syntax, but its shared-library build and runtime
+paths use Linux/ELF compiler and linker options. Command-line assignments override
+its defaults; use `make -e` for environment overrides. `DESTDIR` stages an
+install without changing `PREFIX`. With the same build settings, for example:
+
+```sh
+make -C millstone/kerncc install PREFIX=/usr/local DESTDIR=/tmp/stage \
+  SHIBA_LIBDIR=/absolute/path/to/shiba/build \
+  DYNLOAD_LIBDIR=/absolute/path/to/dynload/build
+sh millstone/kerncc/tests/install_check.sh /tmp/stage/usr/local \
+  "$PWD/third_party/openaipp/third_party/nlohmann-json/single_include"
+```
+
+Rebuild clean after changing build flags, dependency paths or unlisted
+transitive headers; the Makefile tracks the listed shared headers, not a
+compiler-generated transitive dependency graph.
 
 ## Presets
 
@@ -152,6 +169,8 @@ kerncc_destroy(ctx);
 
 The C ABI owns contexts and byte buffers explicitly. The result remains valid
 after freeing its context. Error strings are borrowed until the next call.
+`kerncc_error_copy` can instead copy the current diagnostic into caller-owned
+storage, reporting the required size including the terminating NUL.
 Source callbacks use a bounded writer, with borrowed user state. No
 exceptions may cross the C boundary; contexts are not concurrently mutable.
 

@@ -48,6 +48,17 @@ kerncc_context* kerncc_create(kerncc_preset p) {
 }
 void kerncc_destroy(kerncc_context* c){if(c&&!c->running)delete c;}
 const char* kerncc_error(const kerncc_context* c){return c?c->error.c_str():"null KernCC context";}
+size_t kerncc_error_copy(const kerncc_context* c,char* dest,size_t capacity) {
+    if(capacity&&!dest)return 0;
+    const char* s=kerncc_error(c);
+    const size_t n=std::strlen(s);
+    if(capacity) {
+        const size_t copied=n<capacity-1?n:capacity-1;
+        std::memcpy(dest,s,copied);
+        dest[copied]='\0';
+    }
+    return n+1;
+}
 int kerncc_configure(kerncc_context* c,const kerncc_parameters* p) {
     return protect(c,[&]{
         if(!p||p->size!=sizeof(*p)||p->version!=KERNCC_ABI_VERSION||

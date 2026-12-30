@@ -27,6 +27,11 @@ int kerncc_preset_parameters(kerncc_preset,kerncc_parameters*);
 kerncc_context* kerncc_create(kerncc_preset);
 void kerncc_destroy(kerncc_context*);
 const char* kerncc_error(const kerncc_context*);
+/* Copy the current error without clearing it. Returns the required buffer size,
+ * including the terminating NUL. A zero capacity permits a NULL destination;
+ * otherwise dest must be non-NULL. Truncated output is always NUL terminated.
+ * Returns 0 for an invalid destination. Context access must be synchronized. */
+size_t kerncc_error_copy(const kerncc_context*,char* dest,size_t capacity);
 int kerncc_configure(kerncc_context*,const kerncc_parameters*);
 /* Copies scalar configuration; include paths, defines, exports and filters
  * remain context-owned and are not represented in kerncc_parameters. */

@@ -31,6 +31,20 @@ int main(void) {
     assert(kerncc_get_parameters(c, &before) && before.native_optimization == 2);
     p.max_nodes = 0;
     assert(!kerncc_configure(c, &p) && *kerncc_error(c));
+    {
+        char small[5], saved[128];
+        size_t needed = kerncc_error_copy(c, NULL, 0);
+        assert(needed > sizeof small && needed <= sizeof saved);
+        assert(kerncc_error_copy(c, NULL, 1) == 0);
+        assert(kerncc_error_copy(c, small, sizeof small) == needed);
+        assert(small[4] == 0);
+        assert(kerncc_error_copy(c, saved, sizeof saved) == needed);
+        assert(strcmp(saved, kerncc_error(c)) == 0);
+        assert(kerncc_get_parameters(c, &after));
+        assert(*kerncc_error(c) == 0 && *saved);
+        assert(kerncc_error_copy(NULL, saved, sizeof saved) == strlen("null KernCC context") + 1);
+        assert(strcmp(saved, "null KernCC context") == 0);
+    }
     assert(kerncc_get_parameters(c, &after));
     assert(after.max_nodes == before.max_nodes && after.native_optimization == 2);
     assert(!kerncc_get_parameters(c, NULL) && *kerncc_error(c));
