@@ -141,7 +141,8 @@ class FocusedSearch {
         case fp::Op::Exists:{
             for(const auto& v:terms(f,g))if(v.type()==g.binder_type()) {
                 if(auto p=solve(f,fp::instantiate(g,v,budget_),depth+1))return add({fp::Rule::ExistsIntro,{*p},{g,v}});
-            }break;
+            }
+            break;
         }
         default:break;
         }

@@ -148,7 +148,8 @@ inline Polynomial product(const Ring& r,const Polynomial& a,const Polynomial& c,
     validate(r,a,b);validate(r,c,b);Polynomial p;
     for(const auto& x:a.terms)for(const auto& y:c.terms){
         b.tick();accumulate(r,p,mul(r,x.first,y.first,b),times(x.second,y.second,b),b);
-    }(void)storage(p,b);return p;
+    }
+    (void)storage(p,b);return p;
 }
 using Leading=std::pair<Monomial,Rational>;
 inline Leading leading(const Ring& r,const Polynomial& a,Budget& b){
@@ -302,7 +303,8 @@ inline bool verify_basis_budget(const Ring& r,const std::vector<Polynomial>& inp
         if(!s.zero()&&!less(r,leading(r,s,b).first,pair_lcm))return false;
         auto d=reduce(r,s,basis,b);
         if(!d.remainder.zero()||!verify_division(r,s,basis,d,b))return false;
-    }return true;
+    }
+    return true;
 }
 inline bool verify_basis(const Ring& r,const std::vector<Polynomial>& inputs,const Certificate& proof,Limits l={}){
     try{Budget b(l);return verify_basis_budget(r,inputs,proof,b);}catch(const fp::Error&){return false;}
