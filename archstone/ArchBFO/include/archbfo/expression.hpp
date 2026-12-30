@@ -68,7 +68,7 @@ public:
             if(std::isdigit(static_cast<unsigned char>(t[0])))x={"#",number(t),{}};
             else {
                 require(std::isalpha(static_cast<unsigned char>(t[0]))||t[0]=='_', "invalid expression");
-                if(accept("(")){x.op=t;if(!accept(")")){do{x.args.push_back(expression(1,depth+1));require(x.args.size()<=3,"too many function arguments");}while(accept(","));expect(")");}}
+                if(accept("(")){x.op=t;if(!accept(")")){do{x.args.push_back(expression(1,depth+1));require(x.args.size()<=6,"too many function arguments");}while(accept(","));expect(")");}}
                 else x={"$"+t,0,{}};
             }
         }
@@ -80,6 +80,19 @@ public:
         return x;
     }
 };
+inline std::pair<U,U> leb(View v,U off){
+    U result=0;
+    for(unsigned i=0;i<10;++i){
+        U b=read(v,add(off,i),1,Endian::little);
+        require(i!=9 || b<=1,"ULEB overflow");result|=(b&127)<<(7*i);
+        if(!(b&128))return {result,i+1};
+    }throw Error("unterminated ULEB");
+}
+inline U decimal(View v,U off,U size){
+    auto s=slice(v,off,size);U n=0;bool digit=false,ended=false;
+    for(auto c:s){if(c==32){if(digit)ended=true;continue;}require(c>='0'&&c<='9'&&!ended,"invalid decimal");digit=true;n=add(mul(n,10),c-'0');}
+    require(digit,"empty decimal");return n;
+}
 struct Eval {
     View bytes;Endian endian;const std::map<std::string,U,std::less<>>& env;U& gas;
     U operator()(const Expr& e,unsigned depth=0)const {
@@ -90,6 +103,8 @@ struct Eval {
         if(op=="if"){require(e.args.size()==3,"if arity");return a(0)?a(1):a(2);}
         if(op=="!"){require(e.args.size()==1,"not arity");return !a(0);}
         if(op=="u8"||op=="u16"||op=="u32"||op=="u64"){require(e.args.size()==1,"read arity");return read(bytes,a(0),unsigned(number(op.substr(1)))/8,endian);}
+        if(op=="uleb"||op=="uleb_len"){require(e.args.size()==1,"ULEB arity");auto p=leb(bytes,a(0));return op=="uleb"?p.first:p.second;}
+        if(op=="decimal"){require(e.args.size()==2,"decimal arity");return decimal(bytes,a(0),a(1));}
         require(e.args.size()==2,"binary operator arity");
         U x=a(0);
         if(op=="&&")return x&&a(1);

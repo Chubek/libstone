@@ -1,0 +1,5 @@
+format raw {
+ endian little; address_width 64; fallback;
+ record Byte 1 { value:u8@0; }
+ table image Byte at 0 count if(size==0,0,1) stride size as section { offset=0; size=size; }
+}

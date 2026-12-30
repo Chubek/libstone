@@ -1,0 +1,9 @@
+format ar {
+ endian little; address_width 64;
+ probe { size>=8; u32(0)==0x72613c21; u32(4)==0x0a3e6863; }
+ record Member 60 { trailer:u16@58; }
+ table members Member at 8 until size stride align(60+decimal(r.pos+48,10),2) as member {
+   assert r.trailer==0x0a60;
+   name=fixed(r.pos,16); offset=r.pos+60; size=decimal(r.pos+48,10);
+ }
+}

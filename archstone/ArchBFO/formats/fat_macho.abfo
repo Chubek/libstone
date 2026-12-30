@@ -1,0 +1,8 @@
+format fat_macho {
+ endian big; address_width 64;
+ probe { u32(0)==0xcafebabe; }
+ record Member 20 { machine:u32@0; subtype:u32@4; offset:u32@8; size:u32@12; alignment:u32@16; }
+ table members Member at 8 count u32(4) stride 20 as member {
+  machine=r.machine; subtype=r.subtype; offset=r.offset; size=r.size; alignment=1<<r.alignment;
+ }
+}

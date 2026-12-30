@@ -6,6 +6,7 @@ struct Mapping { std::string key; unsigned string=0; std::vector<Expr> args; };
 struct Table {
     std::string name,record,parent;
     Expr offset,count,stride,when=constant(1);
+    bool until=false;std::vector<Expr> checks;
     Role role=Role::none;std::vector<Mapping> maps;
 };
 struct Reloc {
@@ -32,9 +33,9 @@ inline void verify_expr(const Expr& e,unsigned depth=0) {
     require(depth<128,"expression depth");auto op=e.op;
     unsigned n=0;
     if(op=="#"||op.starts_with("$"))n=0;
-    else if(op=="!"||op=="u8"||op=="u16"||op=="u32"||op=="u64")n=1;
+    else if(op=="!"||op=="u8"||op=="u16"||op=="u32"||op=="u64"||op=="uleb"||op=="uleb_len")n=1;
     else if(op=="if")n=3;
-    else {require(Parser::precedence(op)||op=="align","unknown expression operator");n=2;}
+    else {require(Parser::precedence(op)||op=="align"||op=="decimal","unknown expression operator");n=2;}
     require(e.args.size()==n,"expression arity");
     for(auto& child:e.args)verify_expr(child,depth+1);
 }
@@ -61,9 +62,9 @@ inline void validate(const Descriptor& d) {
         (void)d.record(t.record);
         require(t.parent.empty()||names.contains(t.parent),"table parent must precede child");
         require(names.insert(t.name).second,"duplicate table");
-        verify_expr(t.offset);verify_expr(t.count);verify_expr(t.stride);verify_expr(t.when);
+        verify_expr(t.offset);verify_expr(t.count);verify_expr(t.stride);verify_expr(t.when);for(auto& x:t.checks)verify_expr(x);
         std::set<std::string> keys;
-        for(auto& m:t.maps){require(keys.insert(m.key).second&&m.args.size()==(m.string==1?3u:m.string==2?2u:1u),"bad mapping");for(auto& e:m.args)verify_expr(e);}
+        for(auto& m:t.maps){require(keys.insert(m.key).second&&m.args.size()==(m.string==1?3u:m.string==2?2u:m.string==3?6u:1u),"bad mapping");for(auto& e:m.args)verify_expr(e);}
     }
     std::set<std::pair<U,U>> ids;
     for(auto& r:d.relocations)require(ids.emplace(r.machine,r.id).second&&(r.width==1||r.width==2||r.width==4||r.width==8)&&r.s>=-1&&r.s<=1&&r.a>=-1&&r.a<=1&&r.p>=-1&&r.p<=1,"bad relocation");
@@ -77,11 +78,13 @@ class DescriptorParser:public Parser {
         return r;
     }
     Table table(){
-        Table t;t.name=id();t.record=id();expect("at");t.offset=expression();expect("count");t.count=expression();expect("stride");t.stride=expression();
+        Table t;t.name=id();t.record=id();expect("at");t.offset=expression();if(accept("until"))t.until=true;else expect("count");t.count=expression();expect("stride");t.stride=expression();
         if(accept("from")){t.parent=id();if(accept("when"))t.when=expression();}
         if(accept("as"))t.role=role(id());
         expect("{");while(!accept("}")){
+            if(accept("assert")){t.checks.push_back(expression());expect(";");continue;}
             Mapping m;m.key=id();expect("=");if(accept("str")){m.string=true;expect("(");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(")");}
+            else if(accept("choose_str")){m.string=3;expect("(");for(unsigned i=0;i<6;++i){if(i)expect(",");m.args.push_back(expression());}expect(")");}
             else if(accept("fixed")){m.string=2;expect("(");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(")");}
             else m.args.push_back(expression());
             expect(";");t.maps.push_back(std::move(m));

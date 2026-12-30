@@ -39,21 +39,23 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
             Eval eval{v,desc.endian,env,gas};
             if(!eval(t.when))return;
             U count=eval(t.count),off=eval(t.offset);
-            require(count<=rows_left,"table row limit");
-            rows_left-=count;
-            for(U i=0;i<count;++i){
+            if(t.until)require(off<=count&&count<=v.size(),"table end limit");
+            else require(count<=rows_left,"table row limit");
+            for(U i=0;t.until?off<count:i<count;++i){
+                require(rows_left,"table row limit");--rows_left;
                 auto row=read_record(v,r,off,desc.endian);
                 row.index=dst.size();row.parent=parent?parent->index:UINT64_MAX;
                 // Record fields may themselves be called offset/index; reserved position
                 // variables are spelled r.pos and r.ordinal.
                 for(auto& [key,val]:row.values)env["r."+key]=val;
                 env["r.pos"]=off;env["r.ordinal"]=i;
+                for(auto& test:t.checks)require(eval(test),"table constraint failed: "+t.name);
                 if(t.role!=Role::none){
                     Entity e;e.role=t.role;e.table=t.name;e.row=row.index;e.parent=row.parent;e.source_offset=off;
                     for(auto& m:t.maps){
-                        if(m.string==2){auto str=slice(v,eval(m.args[0]),eval(m.args[1]));auto n=nul_index(str,simd);while(n&&str[n-1]==32)--n;require(n<=string_left,"string budget");string_left-=n;e.strings.emplace(m.key,as_text(str.first(n)));}
-                        else if(m.string==1){
-                            U start=eval(m.args[0]),length=eval(m.args[1]),index=eval(m.args[2]);
+                        if(m.string==2||(m.string==3&&!eval(m.args[0]))){unsigned j=m.string==2?0:4;auto str=slice(v,eval(m.args[j]),eval(m.args[j+1]));auto n=nul_index(str,simd);while(n&&str[n-1]==32)--n;require(n<=string_left,"string budget");string_left-=n;e.strings.emplace(m.key,as_text(str.first(n)));}
+                        else if(m.string==1||m.string==3){
+                            unsigned j=m.string==1?0:1;U start=eval(m.args[j]),length=eval(m.args[j+1]),index=eval(m.args[j+2]);
                             if(!length && !index){e.strings.emplace(m.key,"");continue;}
                             auto base=slice(v,start,length);require(index<length,"string offset outside table");
                             auto str=base.subspan(index);auto n=nul_index(str,simd);
@@ -68,6 +70,7 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
                 }
                 U stride=eval(t.stride);require(stride>=r.size,"table stride shorter than record");
                 (void)slice(v,off,stride);off=add(off,stride);
+                if(t.until)require(off<=count,"table entry exceeds extent");
                 dst.push_back(std::move(row));
             }
         };

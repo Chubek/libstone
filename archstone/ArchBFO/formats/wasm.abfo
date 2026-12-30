@@ -1,0 +1,9 @@
+format wasm {
+ endian little; address_width 32;
+ probe { u32(0)==0x6d736100; u32(4)==1; }
+ record Section 1 { id:u8@0; }
+ table sections Section at 8 until size stride 1+uleb_len(r.pos+1)+uleb(r.pos+1) as section {
+   assert uleb_len(r.pos+1)<=5; assert uleb(r.pos+1)<=0xffffffff;
+   type=r.id; offset=r.pos+1+uleb_len(r.pos+1); size=uleb(r.pos+1);
+ }
+}

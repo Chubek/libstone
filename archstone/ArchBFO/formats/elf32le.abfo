@@ -31,13 +31,16 @@ format elf32le {
     size=r.memsz; file_size=r.filesz; alignment=r.alignment;
  }
  table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
+    assert p.link<shcount; assert p.size%p.entsize==0;
     name=str(u32(shoff + (p.link) * shstride + 16),u32(shoff + (p.link) * shstride + 20),r.name);
     value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
  }
  table rel Rel at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==9 as relocation {
+     assert p.link<shcount; assert p.info<shcount; assert p.size%p.entsize==0;
      offset=r.offset; type=r.info&255; symbol=r.info>>8; symbol_table=p.link; section=p.info; explicit_addend=0; addend=0; addend_bits=32;
  }
  table rela Rela at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==4 as relocation {
+     assert p.link<shcount; assert p.info<shcount; assert p.size%p.entsize==0;
      offset=r.offset; type=r.info&255; symbol=r.info>>8; symbol_table=p.link; section=p.info; explicit_addend=1; addend=r.addend; addend_bits=32;
  }
  reloc R_386_32 machine 3 id 1 encoding unsigned u32 expression S + A;
