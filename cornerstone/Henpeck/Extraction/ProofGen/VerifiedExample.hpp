@@ -76,10 +76,12 @@ inline Model accumulating_model(Firestone::proof::Limits limits){
 inline CompilerExample issue(const Model& m,Firestone::proof::Limits l){
     i::Checker checker(m.signature);
     auto compiler=checker.check(m.compiler,m.compiler_type,l);
-    if(!compiler)throw Firestone::proof::Error("compiler example: "+compiler.diagnostic.message);
+    if(!compiler)throw Firestone::proof::Error("compiler example: "+compiler.diagnostic.message,
+                                              compiler.diagnostic.status);
     auto proof=checker.check(m.proof,m.law,l);
-    if(!proof)throw Firestone::proof::Error("compiler example preservation: "+proof.diagnostic.message);
-    return {i::serialize(*compiler.checked),i::serialize(*proof.checked)};
+    if(!proof)throw Firestone::proof::Error("compiler example preservation: "+proof.diagnostic.message,
+                                           proof.diagnostic.status);
+    return {i::serialize(*compiler.checked,l),i::serialize(*proof.checked,l)};
 }
 inline bool replay(const CompilerExample& e,Model (*model_for)(Firestone::proof::Limits),
                    Firestone::proof::Limits l){

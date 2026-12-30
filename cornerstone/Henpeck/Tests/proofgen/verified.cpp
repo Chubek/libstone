@@ -292,6 +292,14 @@ static void scalar_ssa(){
 }
 static void compiler_model(){
     auto e=pg::compiler_example();check(pg::replay_compiler_example(e),"FHI1 compiler preservation proof replay");
+    pg::Limits small_certificate;
+    small_certificate.bytes=std::max(e.compiler.size(),e.preservation.size())-1;
+    try {
+        (void)pg::compiler_example(small_certificate);
+        check(false,"compiler example ignored certificate byte limit");
+    } catch(const pg::Error& error) {
+        check(error.status()==pg::Status::ResourceLimit,"compiler example lost resource diagnostic");
+    }
     auto bad=e;bad.compiler=e.preservation;check(!pg::replay_compiler_example(bad),"wrong compiler proof accepted");
     bad=e;bad.preservation=e.compiler;check(!pg::replay_compiler_example(bad),"compiler substituted for preservation law");
     bad=e;bad.preservation+="x";check(!pg::replay_compiler_example(bad),"trailing theorem certificate accepted");
