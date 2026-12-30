@@ -1,0 +1,1610 @@
+From 942533727fbd4cbb134fb854f0f7bfefbf10a3cb Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 03:11:17 +0200
+Subject: [PATCH 09/16] Lazuli: implement requireable Ruby standard-library
+ profiles and integration tests
+
+---
+ headstone/Lazuli/docs/stdlib.md               |  72 ++
+ headstone/Lazuli/include/lazuli/stdlib.hpp    | 694 ++++++++++++++++++
+ .../Lazuli/include/lazuli/stdlib_digest.hpp   | 213 ++++++
+ .../Lazuli/include/lazuli/stdlib_json.hpp     | 163 ++++
+ .../Lazuli/include/lazuli/stdlib_text.hpp     | 252 +++++++
+ headstone/Lazuli/tests/stdlib.cpp             | 120 +++
+ headstone/Lazuli/tests/stdlib_vm.cpp          |  31 +
+ 7 files changed, 1545 insertions(+)
+ create mode 100644 headstone/Lazuli/docs/stdlib.md
+ create mode 100644 headstone/Lazuli/include/lazuli/stdlib.hpp
+ create mode 100644 headstone/Lazuli/include/lazuli/stdlib_digest.hpp
+ create mode 100644 headstone/Lazuli/include/lazuli/stdlib_json.hpp
+ create mode 100644 headstone/Lazuli/include/lazuli/stdlib_text.hpp
+ create mode 100644 headstone/Lazuli/tests/stdlib.cpp
+ create mode 100644 headstone/Lazuli/tests/stdlib_vm.cpp
+
+diff --git a/headstone/Lazuli/docs/stdlib.md b/headstone/Lazuli/docs/stdlib.md
+new file mode 100644
+index 0000000..8ad9077
+--- /dev/null
++++ b/headstone/Lazuli/docs/stdlib.md
+@@ -0,0 +1,72 @@
++# Bundled standard library profiles
++
++The optional Lazuli standard-library registry is implemented by
++`include/lazuli/stdlib.hpp` and the dependency-free text, digest, and JSON
++algorithm headers. The default `Session` installs the registry; embedders
++building a custom `Interpreter` may call `install_stdlib(registry)` themselves.
++
++This is an independently implemented **bounded subset of Ruby 3.3's
++standard library**, not a complete MRI stdlib port. No MRI runtime, Ruby
++gems, dynamically linked JSON/digest library, or shell subprocess is
++required for these modules. RubySpec files under
++`.aux/sources-of-truth/ruby/spec/library` informed the behavior vectors
++(in particular base64, digest, CSV, Shellwords, Date/Time, URI, Prime,
++StringIO and Pathname). The entire RubySpec suite is not claimed to pass.
++
++| Feature | Implemented operations |
++| --- | --- |
++| `base64` | strict, multiline, permissive, URL-safe encode/decode; strict padding and unused-bit checks |
++| `digest` | MD5, SHA-1, SHA-256, SHA-384, SHA-512 one-shot binary/hex/base64 and mutable incremental buffers, reset, lengths; digest/md5, digest/sha1, digest/sha2 aliases |
++| `json` | UTF-8 checked recursive parse and generate/dump/load/pretty_generate; arbitrary integers within VM limits; string/symbol keys; Unicode surrogate-pair validation; nesting/cycle checks; symbolize_names and max_nesting options |
++| `csv` | quoted CSV parse/parse_line/generate_line with one-byte col_sep, CR/LF/CRLF, doubled quotes, nil empty unquoted cells and empty String quoted cells; block parse |
++| `shellwords` | split with single/double quoting and backslash escaping; shellescape; join; Array/String methods; no process execution |
++| `cgi` | form and URI-component percent encode/decode, five basic named HTML entities and apostrophe |
++| `uri` | ASCII URI parser for general/http/https/ftp/file components, basic port/userinfo/host/path/query/fragment, request_uri, WWW form pair encode/decode |
++| `abbrev` | unique prefixes and exact words, optional String prefix filter |
++| `set` | construction, insertion/removal, membership, cardinality, collection, each, union/intersection/difference, equality/subset |
++| `prime` | deterministic signed-64-bit primality, factorization, enumeration with a bound or first(n); Integer methods |
++| `math` | numeric transcendental functions, sqrt/cbrt, gamma/erf, logarithms, hypot, frexp/ldexp, PI/E; available without require |
++| `stringio` | shared mutable backing String, r/w/a and + modes, read/write/gets/each_line/readlines/seek/pos/rewind/truncate/size/lineno/close; text LF and explicit separator |
++| `date` | modern proleptic Gregorian dates years 1–9999, civil/day-number, ISO parse/format, day arithmetic, weekday, leap, comparison |
++| `time` | UTC clock and explicit-zone ISO8601 conversion, Unix seconds/microseconds, UTC civil constructors/accessors/arithmetic; available without require |
++| `pathname` | lexical path composition/cleanup, basename/dirname/extname, relative path, predicates, capability-checked expansion/realpath/read/entries |
++| `fileutils` | pwd/getwd, mkdir/mkdir_p, bounded regular-file cp, empty-directory rmdir |
++| `securerandom` | Unix OS random bytes, hex, base64, URL-safe base64, UUID v4 |
++
++Important limitations:
++
++- Collection limits, VM instruction budgets and the stdlib's 16 MiB text
++  bound apply. Digest's instance APIs buffer the message (bounded), rather
++  than storing a compression-state object. MD5/SHA-1 are legacy compatibility
++  digests and must not be used for collision-resistant security.
++- No Ruby encoding metadata is attached to binary strings. Parsing/generating
++  JSON requires valid UTF-8. CSV options beyond a one-byte column separator,
++  custom converters/headers, streaming files and liberal parsing are absent.
++  URI has no network operations, setters/resolution, or complete RFC
++  validation. CGI's HTML handling covers the named entities listed above, not
++  all numeric/entities or encodings.
++- Date does not implement the historical Julian/Gregorian reform or the full
++  MRI DateTime/strftime/strptime grammar. Time normalizes explicit input
++  offsets to UTC and supports up to microsecond storage; Float-based arithmetic
++  follows native floating precision. No timezone database, local DST, leap-second
++  model or arbitrary date/time precision is provided.
++- Set uses Ruby-style strict value equality but not all Hash coercion or custom
++  object hash/eql dispatch semantics. Prime's numerical API currently caps
++  arguments at signed 64 bits. StringIO has no file descriptor, binary mode,
++  full IO encoding model or Enumerator-returning calls without a block.
++- Host filesystem and clock methods are disabled unless the embedding grants
++  `Capability::Filesystem` or `Capability::Clock`. SecureRandom explicitly
++  requires `Capability::Random` and reads the Unix OS entropy source; unsupported
++  hosts fail explicitly. A capability is a host policy switch, not an OS
++  sandbox. Pathname lexical operations do not require host filesystem access.
++- Entire absent libraries, including network clients/servers, OpenSSL, YAML/Psych,
++  Zlib, DRb, Ripper, RubyGems, ERB, native extension loading, thread/monitor,
++  and other unlisted APIs remain unsupported. Unknown required features fail
++  rather than silently pretending to be loaded.
++
++## Verification
++
++`tests/stdlib.cpp` uses the real registry interface to test algorithms,
++error cases, storage mutation and denied capabilities. `tests/stdlib_vm.cpp`
++runs representative source expressions through the actual frontend, bytecode,
++verifier and interpreter. Neither test fixture substitutes MRI for Lazuli.
+diff --git a/headstone/Lazuli/include/lazuli/stdlib.hpp b/headstone/Lazuli/include/lazuli/stdlib.hpp
+new file mode 100644
+index 0000000..4793f51
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/stdlib.hpp
+@@ -0,0 +1,694 @@
++#ifndef LAZULI_STDLIB_HPP
++#define LAZULI_STDLIB_HPP
++#include "runtime.hpp"
++#include "stdlib_text.hpp"
++#include "stdlib_digest.hpp"
++#include "stdlib_json.hpp"
++#include <chrono>
++#include <filesystem>
++#include <fstream>
++#include <functional>
++#include <numbers>
++#include <numeric>
++#include <tuple>
++
++namespace lazuli {
++namespace stdlib_detail {
++using Args=std::vector<Value>;
++inline constexpr auto any_arity=std::numeric_limits<std::size_t>::max();
++inline void register_method(Registry& r,std::string cls,std::string name,std::size_t min,std::size_t max,NativeFunction impl) {
++    if(r.find_method(cls,name))return; // permit aliases and preinstalled core implementations.
++    r.method(std::move(cls),std::move(name),[min,max,impl=std::move(impl)](NativeContext& c,const Value& s,const Args& a,const Value& b){
++        arity(a,min,max); c.tick();
++        try{return impl(c,s,a,b);}catch(const std::invalid_argument& e){throw Error(e.what(),"ArgumentError");}
++        catch(const std::length_error& e){throw Error(e.what(),"RangeError");}
++        catch(const std::out_of_range& e){throw Error(e.what(),"RangeError");}
++        catch(const std::filesystem::filesystem_error& e){throw Error(e.what(),"SystemCallError");}
++    });
++}
++inline void register_class_method(Registry& r,std::string cls,std::string name,std::size_t min,std::size_t max,NativeFunction impl) {
++    register_method(r,"Class:"+cls,std::move(name),min,max,std::move(impl));
++}
++inline void register_both(Registry& r,std::string cls,std::string name,std::size_t min,std::size_t max,NativeFunction impl) {
++    register_class_method(r,cls,name,min,max,impl);
++    register_method(r,std::move(cls),std::move(name),min,max,std::move(impl));
++}
++inline void klass(Registry& r,std::string name,bool module=false) {
++    if(!r.find_constant(name))r.constant(name,Value::class_ref(name,module));
++}
++inline void constant(Registry& r,std::string name,Value v){if(!r.find_constant(name))r.constant(std::move(name),std::move(v));}
++inline Value strings(std::vector<std::string> xs) {
++    Args out;out.reserve(xs.size());for(auto& x:xs)out.push_back(Value::string(std::move(x)));return Value::array(std::move(out));
++}
++inline const std::string& str(const Value& v) {
++    if(!v.is_string())throw Error("expected String","TypeError");
++    return v.as_string();
++}
++inline std::string symbol_name(const Value& v){if(!v.is_string()&&!v.is_symbol())throw Error("expected String or Symbol","TypeError");return v.as_string();}
++inline std::size_t size_arg(const Value& v,std::size_t max=text_limit) {
++    auto x=v.as_int();if(x<0||std::uint64_t(x)>max)throw Error("size outside supported range","ArgumentError");return static_cast<std::size_t>(x);
++}
++inline Value count(std::size_t x){return Value(static_cast<std::int64_t>(x));}
++inline void collection_limit(const NativeContext& c,std::size_t n){if(n>c.limits().max_collection)throw Error("collection limit exceeded","RangeError");}
++inline Value option(const Value& h,std::string_view key) {
++    if(!h.is_hash())throw Error("expected options Hash","TypeError");
++    auto v=hash_get(h,Value::symbol(std::string(key)));
++    return v.is_nil()?hash_get(h,Value::string(std::string(key))):v;
++}
++inline void check_options(const Value& h,std::initializer_list<std::string_view> names) {
++    if(!h.is_hash())throw Error("expected options Hash","TypeError");
++    for(auto const& [k,v]:h.hash_items()){
++        auto key=symbol_name(k);
++        if(std::find(names.begin(),names.end(),key)==names.end())throw Error("unsupported option: "+key,"ArgumentError");
++    }
++}
++inline void mutate(const Value& self) {if(self.frozen())throw Error("can't modify frozen "+self.class_name(),"FrozenError");}
++inline Value field(const Value& self,std::string_view key) {
++    auto ptr=self.ptr();auto it=ptr->ivars.find(key);return it==ptr->ivars.end()?Value{}:it->second;
++}
++inline void field_set(const Value& self,std::string key,Value v){mutate(self);self.ptr()->ivars[std::move(key)]=std::move(v);}
++inline void expect_block(const Value& b){if(b.is_nil())throw Error("no block given","LocalJumpError");}
++inline void load_base64(Registry& r){
++    klass(r,"Base64",true);
++    register_method(r,"Base64","strict_encode64",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(b64_encode(str(a[0])));});
++    register_method(r,"Base64","encode64",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(b64_encode(str(a[0]),false,true,true));});
++    register_method(r,"Base64","strict_decode64",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(b64_decode(str(a[0]),true));});
++    register_method(r,"Base64","decode64",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(b64_decode(str(a[0])));});
++    register_method(r,"Base64","urlsafe_encode64",1,2,[](auto&,auto const&,auto const& a,auto const&){
++        bool pad=true;if(a.size()==2){check_options(a[1],{"padding"});auto p=option(a[1],"padding");if(!p.is_nil())pad=p.truthy();}
++        return Value::string(b64_encode(str(a[0]),true,pad));});
++    register_method(r,"Base64","urlsafe_decode64",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(b64_decode(str(a[0]),true,true));});
++}
++inline void load_json(Registry& r){
++    klass(r,"JSON",true);klass(r,"JSON::ParserError");klass(r,"JSON::NestingError");klass(r,"JSON::GeneratorError");
++    register_method(r,"JSON","parse",1,2,[](auto& c,auto const&,auto const& a,auto const&){
++        bool symbols=false;std::size_t depth=100;
++        if(a.size()==2){check_options(a[1],{"symbolize_names","max_nesting"});symbols=option(a[1],"symbolize_names").truthy();
++            auto d=option(a[1],"max_nesting");if(d.is_bool()&&!d.truthy())depth=c.limits().max_depth;else if(!d.is_nil())depth=size_arg(d,c.limits().max_depth);}
++        return JsonReader(c,str(a[0]),symbols,depth).read();});
++    register_method(r,"JSON","load",1,1,[](auto& c,auto const&,auto const& a,auto const&){return JsonReader(c,str(a[0])).read();});
++    for(auto name:{"generate","dump","fast_generate","pretty_generate"}){
++        auto pretty=std::string_view(name)=="pretty_generate";
++        register_method(r,"JSON",name,1,1,[pretty](auto& c,auto const&,auto const& a,auto const&){return Value::string(json_generate(c,a[0],pretty));});
++    }
++}
++inline char csv_separator(const Args& a,std::size_t index) {
++    if(a.size()<=index)return ',';
++    check_options(a[index],{"col_sep"});
++    auto opt=option(a[index],"col_sep");
++    if(opt.is_nil())return ',';
++    auto s=str(opt);if(s.size()!=1||s[0]=='"'||s[0]=='\n'||s[0]=='\r')throw Error("CSV col_sep must be one byte","ArgumentError");
++    return s[0];
++}
++inline Value csv_row(CsvRow row){
++    Args values;values.reserve(row.size());for(auto& x:row)values.push_back(x?Value::string(std::move(*x)):Value{});return Value::array(std::move(values));
++}
++inline CsvRow csv_values(const Value& v){
++    CsvRow row;for(auto const& x:v.array_items()){if(x.is_nil())row.push_back(std::nullopt);else row.push_back(x.to_s());}return row;
++}
++inline void load_csv(Registry& r){
++    klass(r,"CSV");klass(r,"CSV::MalformedCSVError");
++    auto parse=[](NativeContext& c,const Args& a){
++        auto separator=csv_separator(a,1);
++        try{auto rows=csv_parse(str(a[0]),separator);collection_limit(c,rows.size());Args output;
++            for(auto& row:rows){c.tick();collection_limit(c,row.size());output.push_back(csv_row(std::move(row)));}return Value::array(std::move(output));}
++        catch(const std::invalid_argument& e){throw Error(e.what(),"CSV::MalformedCSVError");}
++    };
++    register_class_method(r,"CSV","parse",1,2,[parse](auto& c,auto const&,auto const& a,auto const& b){auto v=parse(c,a);
++        if(b.is_nil())return v;
++        for(auto const& row:v.array_items())c.yield(b,{row});
++        return Value{};});
++    register_class_method(r,"CSV","parse_line",1,2,[parse](auto& c,auto const&,auto const& a,auto const&){auto v=parse(c,a);return v.array_items().empty()?Value{}:v.array_items().front();});
++    register_class_method(r,"CSV","generate_line",1,2,[](auto&,auto const&,auto const& a,auto const&){return Value::string(csv_emit(csv_values(a[0]),csv_separator(a,1)));});
++}
++inline void load_digest(Registry& r){
++    klass(r,"Digest",true);
++    for(auto name:{"MD5","SHA1","SHA256","SHA384","SHA512"}){
++        std::string algorithm=name,cls="Digest::"+algorithm;
++        klass(r,cls);
++        register_class_method(r,cls,"new",0,0,[cls](auto&,auto const&,auto const&,auto const&){auto v=Value::instance(cls);v.ptr()->text.clear();return v;});
++        for(auto mode:{"digest","hexdigest","base64digest","digest!","hexdigest!","base64digest!"}){
++            std::string operation=mode;
++            register_both(r,cls,operation,0,1,[algorithm,operation](auto&,auto const& self,auto const& a,auto const&){
++                bool instance=!self.is_class();if(!instance&&a.empty())throw Error("wrong number of arguments","ArgumentError");
++                if(!instance&&operation.back()=='!')throw Error("undefined class digest mutation","NoMethodError");
++                std::string data=a.empty()?self.ptr()->text:str(a[0]);
++                auto result=digest(algorithm,data);
++                if(instance&&(operation.back()=='!'||!a.empty())){mutate(self);self.ptr()->text.clear();}
++                if(operation.starts_with("hex"))result=hex_encode(result);
++                else if(operation.starts_with("base64"))result=b64_encode(result);
++                return Value::string(std::move(result));
++            });
++        }
++        for(auto name2:{"update","<<"})register_method(r,cls,name2,1,1,[](auto&,auto const& self,auto const& a,auto const&){
++            if(self.is_class())throw Error("digest instance expected","TypeError");
++            mutate(self);
++            auto& buf=self.ptr()->text;
++            auto const& s=str(a[0]);
++            if(buf.size()>text_limit||s.size()>text_limit-buf.size())throw Error("digest input limit","RangeError");
++            buf+=s;
++            return self;});
++        register_method(r,cls,"reset",0,0,[](auto&,auto const& self,auto const&,auto const&){mutate(self);self.ptr()->text.clear();return self;});
++        register_method(r,cls,"digest_length",0,0,[algorithm](auto&,auto const&,auto const&,auto const&){return count(digest(algorithm,"").size());});
++        register_method(r,cls,"block_length",0,0,[algorithm](auto&,auto const&,auto const&,auto const&){return Value(algorithm=="SHA384"||algorithm=="SHA512"?128:64);});
++        register_method(r,cls,"to_s",0,0,[algorithm](auto&,auto const& self,auto const&,auto const&){return self.is_class()?Value::string(self.to_s()):Value::string(hex_encode(digest(algorithm,self.ptr()->text)));});
++    }
++}
++inline void load_shellwords(Registry& r){
++    klass(r,"Shellwords",true);
++    for(auto alias:{"split","shellsplit"})register_method(r,"Shellwords",alias,1,1,[](auto&,auto const&,auto const& a,auto const&){return strings(shell_split(str(a[0])));});
++    for(auto alias:{"escape","shellescape"})register_method(r,"Shellwords",alias,1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(shell_escape(a[0].to_s()));});
++    for(auto alias:{"join","shelljoin"})register_method(r,"Shellwords",alias,1,1,[](auto&,auto const&,auto const& a,auto const&){
++        std::string result;bool first=true;for(auto const& x:a[0].array_items()){if(!first)result+=' ';first=false;result+=shell_escape(x.to_s());check_size(result.size());}return Value::string(std::move(result));});
++    register_method(r,"String","shellsplit",0,0,[](auto&,auto const& s,auto const&,auto const&){return strings(shell_split(str(s)));});
++    register_method(r,"String","shellescape",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value::string(shell_escape(str(s)));});
++    register_method(r,"Array","shelljoin",0,0,[](auto& c,auto const& s,auto const&,auto const&){return c.invoke(c.constant("Shellwords"),"join",{s});});
++}
++inline void load_cgi(Registry& r){
++    klass(r,"CGI");
++    register_class_method(r,"CGI","escape",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(percent_encode(str(a[0]),true));});
++    register_class_method(r,"CGI","unescape",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(percent_decode(str(a[0]),true,false));});
++    register_class_method(r,"CGI","escapeURIComponent",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(percent_encode(str(a[0]),false));});
++    register_class_method(r,"CGI","unescapeURIComponent",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(percent_decode(str(a[0]),false,false));});
++    register_class_method(r,"CGI","escapeHTML",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(html_escape(str(a[0])));});
++    register_class_method(r,"CGI","unescapeHTML",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(html_unescape(str(a[0])));});
++}
++inline void load_abbrev(Registry& r){
++    klass(r,"Abbrev",true);
++    auto abbrev=[](NativeContext& c,const Value& array,const Args& a){
++        std::map<std::string,std::pair<std::string,unsigned>,std::less<>> prefixes;
++        std::set<std::string,std::less<>> words;
++        for(auto const& v:array.array_items()){
++            auto const& word=str(v);if(!words.insert(word).second)continue;
++            for(std::size_t i=1;i<=word.size();++i){c.tick();auto key=word.substr(0,i);auto& entry=prefixes[key];entry.first=word;++entry.second;collection_limit(c,prefixes.size());}
++        }
++        auto result=Value::hash();
++        auto match=[&](std::string_view word){return a.empty()||word.starts_with(str(a[0]));};
++        for(auto& [key,v]:prefixes)if(v.second==1&&match(key))hash_set(result,Value::string(key),Value::string(v.first));
++        for(auto& word:words)if(match(word))hash_set(result,Value::string(word),Value::string(word));
++        return result;
++    };
++    register_method(r,"Abbrev","abbrev",1,2,[abbrev](auto& c,auto const&,auto const& a,auto const&){return abbrev(c,a[0],Args(a.begin()+1,a.end()));});
++    register_method(r,"Array","abbrev",0,1,[abbrev](auto& c,auto const& s,auto const& a,auto const&){return abbrev(c,s,a);});
++}
++inline bool set_contains(const Value& set,const Value& v){auto& xs=set.ptr()->items;return std::any_of(xs.begin(),xs.end(),[&](auto const& x){return x.eql(v);});}
++inline void set_insert(NativeContext& c,const Value& set,Value v){mutate(set);if(set_contains(set,v))return;collection_limit(c,set.ptr()->items.size()+1);if(v.is_string()){v=Value::string(v.as_string());v.freeze();}set.ptr()->items.push_back(std::move(v));}
++inline void load_set(Registry& r){
++    klass(r,"Set");
++    register_class_method(r,"Set","new",0,1,[](auto& c,auto const&,auto const& a,auto const& b){auto s=Value::instance("Set");
++        if(!a.empty()&&!a[0].is_nil()){auto list=a[0].is_array()?a[0]:c.invoke(a[0],"to_a");for(auto const& v:list.array_items()){c.tick();set_insert(c,s,b.is_nil()?v:c.yield(b,{v}));}}return s;});
++    for(auto name:{"add","<<"})register_method(r,"Set",name,1,1,[](auto& c,auto const& s,auto const& a,auto const&){set_insert(c,s,a[0]);return s;});
++    register_method(r,"Set","add?",1,1,[](auto& c,auto const& s,auto const& a,auto const&){if(set_contains(s,a[0]))return Value{};set_insert(c,s,a[0]);return s;});
++    register_method(r,"Set","delete",1,1,[](auto&,auto const& s,auto const& a,auto const&){mutate(s);auto& xs=s.ptr()->items;std::erase_if(xs,[&](auto const& x){return x.eql(a[0]);});return s;});
++    register_method(r,"Set","delete?",1,1,[](auto& c,auto const& s,auto const& a,auto const&){if(!set_contains(s,a[0]))return Value{};return c.invoke(s,"delete",a);});
++    register_method(r,"Set","clear",0,0,[](auto&,auto const& s,auto const&,auto const&){mutate(s);s.ptr()->items.clear();return s;});
++    for(auto name:{"include?","member?","==="})register_method(r,"Set",name,1,1,[](auto&,auto const& s,auto const& a,auto const&){return Value(set_contains(s,a[0]));});
++    for(auto name:{"size","length"})register_method(r,"Set",name,0,0,[](auto&,auto const& s,auto const&,auto const&){return count(s.ptr()->items.size());});
++    register_method(r,"Set","empty?",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value(s.ptr()->items.empty());});
++    register_method(r,"Set","to_a",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value::array(s.ptr()->items);});
++    register_method(r,"Set","each",0,0,[](auto& c,auto const& s,auto const&,auto const& b){expect_block(b);auto xs=s.ptr()->items;for(auto& x:xs){c.tick();c.yield(b,{x});}return s;});
++    for(auto name:{"union","|","+","intersection","&","difference","-"}) {
++        std::string op=name;
++        register_method(r,"Set",op,1,1,[op](auto& c,auto const& s,auto const& a,auto const&){
++            auto other=a[0].class_name()=="Set"?a[0]:c.invoke(c.constant("Set"),"new",{a[0]});auto out=Value::instance("Set");
++            bool unite=op=="union"||op=="|"||op=="+", intersect=op=="intersection"||op=="&";
++            for(auto const& v:s.ptr()->items){c.tick();if(unite||(set_contains(other,v)==intersect))set_insert(c,out,v);}
++            if(unite)for(auto const& v:other.ptr()->items){c.tick();
++            set_insert(c,out,v);}return out;
++        });
++    }
++    register_method(r,"Set","==",1,1,[](auto&,auto const& s,auto const& a,auto const&){
++        if(a[0].class_name()!="Set"||s.ptr()->items.size()!=a[0].ptr()->items.size())return Value(false);
++        for(auto const& v:s.ptr()->items)if(!set_contains(a[0],v))return Value(false);
++        return Value(true);});
++    register_method(r,"Set","subset?",1,1,[](auto&,auto const& s,auto const& a,auto const&){
++        if(a[0].class_name()!="Set")throw Error("expected Set","ArgumentError");
++        for(auto const& v:s.ptr()->items)if(!set_contains(a[0],v))return Value(false);
++        return Value(true);});
++    register_method(r,"Set","inspect",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value::string("#<Set: {"+[&](){std::string result;for(auto const& x:s.ptr()->items){if(!result.empty())result+=", ";result+=x.inspect();}return result;}()+"}>");});
++}
++inline std::uint64_t mulmod(std::uint64_t a,std::uint64_t b,std::uint64_t m) {
++    std::uint64_t result=0;a%=m;
++    auto add=[m](std::uint64_t x,std::uint64_t y){return x>=m-y?x-(m-y):x+y;};
++    while(b){if(b&1)result=add(result,a);b>>=1;if(b)a=add(a,a);}return result;
++}
++inline std::uint64_t powmod(std::uint64_t a,std::uint64_t b,std::uint64_t m) {
++    std::uint64_t result=1;
++    while(b){if(b&1)result=mulmod(result,a,m);b>>=1;if(b)a=mulmod(a,a,m);}return result;
++}
++inline bool prime(std::int64_t n) {
++    if(n<2)return false;
++    auto p=static_cast<std::uint64_t>(n);
++    for(auto small:{2u,3u,5u,7u,11u,13u,17u,19u,23u,29u,31u,37u})if(p%small==0)return p==small;
++    auto d=p-1;unsigned s=0;while((d&1)==0){d>>=1;++s;}
++    // Deterministic Miller-Rabin bases for uint64.
++    for(std::uint64_t a:{2ull,325ull,9375ull,28178ull,450775ull,9780504ull,1795265022ull}){
++        if(a%p==0)continue;
++        auto x=powmod(a%p,d,p);if(x==1||x==p-1)continue;
++        bool passed=false;for(unsigned i=1;i<s;++i){x=mulmod(x,x,p);if(x==p-1){passed=true;break;}}
++        if(!passed)return false;
++    }
++    return true;
++}
++inline Value prime_division(NativeContext& c,std::int64_t n) {
++    if(n==0)throw Error("zero has no prime decomposition","ZeroDivisionError");
++    Args result;std::uint64_t x;
++    if(n<0){result.push_back(Value::array({Value(-1),Value(1)}));x=std::uint64_t(-(n+1))+1;}else x=std::uint64_t(n);
++    for(std::uint64_t p=2;p<=x/p;p+=(p==2?1:2)){
++        c.tick();if(x%p)continue;
++        int e=0;do{x/=p;++e;}while(x%p==0);
++        result.push_back(Value::array({Value(static_cast<std::int64_t>(p)),Value(e)}));
++    }
++    if(x>1)result.push_back(Value::array({Value(static_cast<std::int64_t>(x)),Value(1)}));
++    return Value::array(std::move(result));
++}
++inline void load_prime(Registry& r){
++    klass(r,"Prime");
++    register_class_method(r,"Prime","prime?",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value(prime(a[0].as_int()));});
++    register_method(r,"Integer","prime?",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value(prime(s.as_int()));});
++    register_class_method(r,"Prime","prime_division",1,1,[](auto& c,auto const&,auto const& a,auto const&){return prime_division(c,a[0].as_int());});
++    register_method(r,"Integer","prime_division",0,0,[](auto& c,auto const& s,auto const&,auto const&){return prime_division(c,s.as_int());});
++    register_class_method(r,"Prime","each",1,1,[](auto& c,auto const&,auto const& a,auto const& b){expect_block(b);auto max=a[0].as_int();Value last;
++        for(std::int64_t n=2;n<=max;){c.tick();if(prime(n))last=c.yield(b,{Value(n)});if(n==max)break;++n;}return last;});
++    register_class_method(r,"Prime","first",1,1,[](auto& c,auto const&,auto const& a,auto const&){auto n=size_arg(a[0],c.limits().max_collection);Args out;
++        for(std::int64_t i=2;out.size()<n;++i){c.tick();if(prime(i))out.push_back(Value(i));if(i==std::numeric_limits<std::int64_t>::max())throw Error("prime search exceeds integer range","RangeError");}
++        return Value::array(std::move(out));});
++}
++inline void load_math(Registry& r){
++    klass(r,"Math",true);
++    constant(r,"Math::PI",Value(std::numbers::pi_v<double>));
++    constant(r,"Math::E",Value(std::numbers::e_v<double>));
++    using Fn=double(*)(double);
++    const std::pair<const char*,Fn> unary[]={{"sin",std::sin},{"cos",std::cos},{"tan",std::tan},
++        {"asin",std::asin},{"acos",std::acos},{"atan",std::atan},{"sinh",std::sinh},{"cosh",std::cosh},{"tanh",std::tanh},
++        {"asinh",std::asinh},{"acosh",std::acosh},{"atanh",std::atanh},{"exp",std::exp},{"log10",std::log10},
++        {"log2",std::log2},{"sqrt",std::sqrt},{"cbrt",std::cbrt},{"erf",std::erf},{"erfc",std::erfc},{"gamma",std::tgamma}};
++    for(auto [name,fn]:unary)register_method(r,"Math",name,1,1,[fn](auto&,auto const&,auto const& a,auto const&){
++        auto x=a[0].as_double();auto result=fn(x);if(std::isnan(result)&&!std::isnan(x))throw Error("Numerical argument is out of domain","Math::DomainError");return Value(result);});
++    register_method(r,"Math","log",1,2,[](auto&,auto const&,auto const& a,auto const&){auto x=a[0].as_double();double n=std::log(x);
++        if(a.size()==2)n/=std::log(a[1].as_double());
++        if(std::isnan(n)&&!std::isnan(x))throw Error("Numerical argument is out of domain","Math::DomainError");
++        return Value(n);});
++    register_method(r,"Math","hypot",2,2,[](auto&,auto const&,auto const& a,auto const&){return Value(std::hypot(a[0].as_double(),a[1].as_double()));});
++    register_method(r,"Math","atan2",2,2,[](auto&,auto const&,auto const& a,auto const&){return Value(std::atan2(a[0].as_double(),a[1].as_double()));});
++    register_method(r,"Math","frexp",1,1,[](auto&,auto const&,auto const& a,auto const&){int n=0;auto m=std::frexp(a[0].as_double(),&n);return Value::array({Value(m),Value(n)});});
++    register_method(r,"Math","ldexp",2,2,[](auto&,auto const&,auto const& a,auto const&){auto n=a[1].as_int();if(n<std::numeric_limits<int>::min()||n>std::numeric_limits<int>::max())throw Error("exponent out of range","RangeError");return Value(std::ldexp(a[0].as_double(),static_cast<int>(n)));});
++}
++inline std::string random_bytes(NativeContext& c,std::size_t n) {
++    require_capability(c,Capability::Random);
++#if defined(__unix__) || defined(__APPLE__)
++    std::ifstream input("/dev/urandom",std::ios::binary);
++    if(!input)throw Error("OS random source unavailable","NotImplementedError");
++    std::string result(n,'\0');if(n&&!input.read(result.data(),static_cast<std::streamsize>(n)))throw Error("OS random source failed","IOError");
++    return result;
++#else
++    (void)n;throw Error("OS random source unavailable on this target","NotImplementedError");
++#endif
++}
++inline void load_securerandom(Registry& r){
++    klass(r,"SecureRandom",true);
++    for(auto name:{"random_bytes","bytes","hex","base64","urlsafe_base64"}){
++        std::string op=name;
++        register_method(r,"SecureRandom",op,0,1,[op](auto& c,auto const&,auto const& a,auto const&){
++            auto n=a.empty()?16:size_arg(a[0],1024*1024);auto bytes=random_bytes(c,n);
++            if(op=="hex")return Value::string(hex_encode(bytes));
++            if(op=="base64"||op=="urlsafe_base64")return Value::string(b64_encode(bytes,op=="urlsafe_base64",op=="base64"));
++            return Value::string(std::move(bytes));});
++    }
++    register_method(r,"SecureRandom","uuid",0,0,[](auto& c,auto const&,auto const&,auto const&){
++        auto bytes=random_bytes(c,16);bytes[6]=char((static_cast<unsigned char>(bytes[6])&15)|64);bytes[8]=char((static_cast<unsigned char>(bytes[8])&63)|128);
++        auto h=hex_encode(bytes);return Value::string(h.substr(0,8)+"-"+h.substr(8,4)+"-"+h.substr(12,4)+"-"+h.substr(16,4)+"-"+h.substr(20));});
++}
++inline Value io_buffer(const Value& s){auto v=field(s,"buffer");if(!v.is_string())throw Error("uninitialized StringIO","IOError");return v;}
++inline std::size_t io_pos(const Value& s){return size_arg(field(s,"pos"));}
++inline bool io_closed(const Value& s,const char* type){return field(s,type).truthy();}
++inline void io_need(const Value& s,const char* type){if(io_closed(s,type))throw Error("not opened for requested access","IOError");}
++inline Value io_read(NativeContext&,const Value& s,const Args& a) {
++    io_need(s,"closed_read");auto buffer=io_buffer(s);auto const& data=buffer.as_string();auto pos=io_pos(s);
++    bool all=a.empty()||a[0].is_nil();auto n=all?text_limit:size_arg(a[0]);
++    if(pos>=data.size()&&n&&!all){if(a.size()==2)a[1].mutable_string().clear();return {};}
++    auto part=pos>=data.size()?std::string{}:data.substr(pos,n);
++    field_set(s,"pos",count(pos+part.size()));
++    if(a.size()==2){a[1].mutable_string()=part;return a[1];}
++    return Value::string(std::move(part));
++}
++inline Value io_write(const Value& s,std::string_view x){
++    io_need(s,"closed_write");mutate(s);auto buffer=io_buffer(s);auto& buf=buffer.mutable_string();auto p=field(s,"append").truthy()?buf.size():io_pos(s);
++    if(p>text_limit||x.size()>text_limit-p)throw Error("StringIO buffer limit","RangeError");
++    // x may alias the existing buffer; take a copy before mutating.
++    std::string source(x);if(buf.size()<p)buf.resize(p,'\0');buf.replace(p,std::min(source.size(),buf.size()-p),source);field_set(s,"pos",count(p+source.size()));return count(source.size());
++}
++inline Value io_gets(const Value& s,const Args& a){
++    io_need(s,"closed_read");auto buffer=io_buffer(s);auto const& data=buffer.as_string();auto pos=io_pos(s);
++    if(pos>=data.size())return {};
++    std::string separator=a.empty()?"\n":a[0].is_nil()?"":str(a[0]);
++    if(!a.empty()&&!a[0].is_nil()&&separator.empty())throw Error("paragraph mode not implemented","NotImplementedError");
++    auto end=separator.empty()?data.npos:data.find(separator,pos);
++    auto stop=end==data.npos?data.size():end+separator.size();
++    field_set(s,"pos",count(stop));field_set(s,"lineno",Value(field(s,"lineno").as_int()+1));
++    return Value::string(data.substr(pos,stop-pos));
++}
++inline void load_stringio(Registry& r){
++    klass(r,"StringIO");
++    constant(r,"IO::SEEK_SET",Value(0));constant(r,"IO::SEEK_CUR",Value(1));constant(r,"IO::SEEK_END",Value(2));
++    auto make=[](NativeContext&,const Args& a){
++        auto io=Value::instance("StringIO");Value buf=a.empty()?Value::string(""):a[0];str(buf);std::string mode=a.size()<2?(buf.frozen()?"r":"r+"):str(a[1]);
++        if(mode!="r"&&mode!="r+"&&mode!="w"&&mode!="w+"&&mode!="a"&&mode!="a+")throw Error("unsupported StringIO mode","ArgumentError");
++        bool rd=mode[0]=='r'||mode.ends_with('+'),wr=mode[0]!='r'||mode.ends_with('+');
++        if(wr&&buf.frozen())throw Error("frozen StringIO backing buffer","FrozenError");
++        if(mode[0]=='w')buf.mutable_string().clear();
++        field_set(io,"buffer",buf);
++        field_set(io,"pos",count(mode[0]=='a'?buf.as_string().size():0));
++        field_set(io,"closed_read",Value(!rd));field_set(io,"closed_write",Value(!wr));field_set(io,"append",Value(mode[0]=='a'));field_set(io,"lineno",Value(0));return io;
++    };
++    register_class_method(r,"StringIO","new",0,2,[make](auto& c,auto const&,auto const& a,auto const&){return make(c,a);});
++    register_class_method(r,"StringIO","open",0,2,[make](auto& c,auto const&,auto const& a,auto const& b){auto v=make(c,a);if(b.is_nil())return v;
++        struct Close{Value v;~Close(){v.ptr()->ivars["closed_read"]=Value(true);v.ptr()->ivars["closed_write"]=Value(true);}}close{v};return c.yield(b,{v});});
++    register_method(r,"StringIO","read",0,2,[](auto& c,auto const& s,auto const& a,auto const&){return io_read(c,s,a);});
++    register_method(r,"StringIO","write",1,1,[](auto&,auto const& s,auto const& a,auto const&){return io_write(s,a[0].to_s());});
++    register_method(r,"StringIO","<<",1,1,[](auto&,auto const& s,auto const& a,auto const&){io_write(s,a[0].to_s());return s;});
++    register_method(r,"StringIO","print",0,any_arity,[](auto&,auto const& s,auto const& a,auto const&){for(auto const& v:a)io_write(s,v.to_s());return Value{};});
++    register_method(r,"StringIO","puts",0,any_arity,[](auto&,auto const& s,auto const& a,auto const&){if(a.empty())io_write(s,"\n");for(auto const& v:a){auto x=v.to_s();if(!x.ends_with('\n'))x+='\n';io_write(s,x);}return Value{};});
++    register_method(r,"StringIO","gets",0,1,[](auto&,auto const& s,auto const& a,auto const&){return io_gets(s,a);});
++    register_method(r,"StringIO","readline",0,1,[](auto&,auto const& s,auto const& a,auto const&){auto v=io_gets(s,a);if(v.is_nil())throw Error("end of file reached","EOFError");return v;});
++    register_method(r,"StringIO","readlines",0,1,[](auto& c,auto const& s,auto const& a,auto const&){Args out;while(true){c.tick();auto line=io_gets(s,a);if(line.is_nil())break;collection_limit(c,out.size()+1);out.push_back(line);}return Value::array(std::move(out));});
++    for(auto name:{"each","each_line"})register_method(r,"StringIO",name,0,1,[](auto& c,auto const& s,auto const& a,auto const& b){expect_block(b);while(true){c.tick();auto line=io_gets(s,a);if(line.is_nil())break;c.yield(b,{line});}return s;});
++    for(auto name:{"pos","tell"})register_method(r,"StringIO",name,0,0,[](auto&,auto const& s,auto const&,auto const&){return field(s,"pos");});
++    register_method(r,"StringIO","pos=",1,1,[](auto&,auto const& s,auto const& a,auto const&){auto n=size_arg(a[0]);field_set(s,"pos",count(n));return a[0];});
++    register_method(r,"StringIO","seek",1,2,[](auto&,auto const& s,auto const& a,auto const&){auto offset=a[0].as_int(),whence=a.size()==2?a[1].as_int():0;
++        std::int64_t base=0;if(whence==1)base=static_cast<std::int64_t>(io_pos(s));else if(whence==2)base=static_cast<std::int64_t>(io_buffer(s).as_string().size());else if(whence!=0)throw Error("invalid seek whence","Errno::EINVAL");
++        if(offset< -base||offset>static_cast<std::int64_t>(text_limit)-base)throw Error("invalid StringIO seek","Errno::EINVAL");
++        field_set(s,"pos",Value(base+offset));
++        return Value(0);});
++    register_method(r,"StringIO","rewind",0,0,[](auto&,auto const& s,auto const&,auto const&){field_set(s,"pos",Value(0));field_set(s,"lineno",Value(0));return Value(0);});
++    for(auto name:{"length","size"})register_method(r,"StringIO",name,0,0,[](auto&,auto const& s,auto const&,auto const&){return count(io_buffer(s).as_string().size());});
++    register_method(r,"StringIO","lineno",0,0,[](auto&,auto const& s,auto const&,auto const&){return field(s,"lineno");});
++    register_method(r,"StringIO","string",0,0,[](auto&,auto const& s,auto const&,auto const&){return io_buffer(s);});
++    for(auto name:{"eof","eof?"})register_method(r,"StringIO",name,0,0,[](auto&,auto const& s,auto const&,auto const&){io_need(s,"closed_read");return Value(io_pos(s)>=io_buffer(s).as_string().size());});
++    register_method(r,"StringIO","truncate",1,1,[](auto&,auto const& s,auto const& a,auto const&){io_need(s,"closed_write");auto n=size_arg(a[0]);io_buffer(s).mutable_string().resize(n,'\0');return Value(0);});
++    register_method(r,"StringIO","close",0,0,[](auto&,auto const& s,auto const&,auto const&){field_set(s,"closed_read",Value(true));field_set(s,"closed_write",Value(true));return Value{};});
++    register_method(r,"StringIO","closed?",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value(io_closed(s,"closed_read")&&io_closed(s,"closed_write"));});
++    for(auto mode:{"read","write"}){std::string key="closed_"+std::string(mode);register_method(r,"StringIO","closed_"+std::string(mode)+"?",0,0,[key](auto&,auto const& s,auto const&,auto const&){return field(s,key);});
++        register_method(r,"StringIO","close_"+std::string(mode),0,0,[key](auto&,auto const& s,auto const&,auto const&){field_set(s,key,Value(true));return Value{};});}
++}inline std::string ascii_lower(std::string s){
++    for(auto& c:s)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
++    return s;
++}
++inline Value uri_parse(std::string text) {
++    check_size(text.size());
++    for(std::size_t i=0;i<text.size();++i){
++        auto c=static_cast<unsigned char>(text[i]);if(c<=32||c>=127)throw Error("URI must be ASCII and contain no spaces","URI::InvalidURIError");
++        if(c=='%'&&(i+2>=text.size()||hexvalue(text[i+1])<0||hexvalue(text[i+2])<0))throw Error("invalid URI percent escape","URI::InvalidURIError");
++    }
++    std::string_view rest=text;
++    std::string scheme;auto colon=rest.find(':');auto slash=rest.find_first_of("/?#");
++    if(colon!=rest.npos&&(slash==rest.npos||colon<slash)){
++        auto s=rest.substr(0,colon);if(s.empty()||!ascii_alpha(s.front())||
++            !std::all_of(s.begin()+1,s.end(),[](auto c){return ascii_alnum(c)||c=='+'||c=='.'||c=='-';}))
++            throw Error("invalid URI scheme","URI::InvalidURIError");
++        scheme=ascii_lower(std::string(s));rest.remove_prefix(colon+1);
++    }
++    std::string cls="URI::Generic";
++    if(scheme=="http")cls="URI::HTTP";else if(scheme=="https")cls="URI::HTTPS";else if(scheme=="ftp")cls="URI::FTP";else if(scheme=="file")cls="URI::File";
++    auto out=Value::instance(cls);out.ptr()->text=text;
++    field_set(out,"scheme",scheme.empty()?Value{}:Value::string(scheme));
++    std::optional<std::int64_t> port;
++    if(rest.starts_with("//")){
++        rest.remove_prefix(2);auto end=rest.find_first_of("/?#");auto authority=rest.substr(0,end);
++        rest=end==rest.npos?std::string_view{}:rest.substr(end);
++        auto at=authority.rfind('@');
++        if(at!=authority.npos){field_set(out,"userinfo",Value::string(std::string(authority.substr(0,at))));authority.remove_prefix(at+1);}
++        std::string_view host=authority,port_text;bool has_port=false;
++        if(!authority.empty()&&authority.front()=='['){
++            auto close=authority.find(']');if(close==authority.npos)throw Error("invalid bracketed URI host","URI::InvalidURIError");
++            host=authority.substr(0,close+1);
++            if(close+1<authority.size()){if(authority[close+1]!=':')throw Error("invalid URI authority","URI::InvalidURIError");port_text=authority.substr(close+2);has_port=true;}
++        }else if(auto sep=authority.find(':');sep!=authority.npos){host=authority.substr(0,sep);port_text=authority.substr(sep+1);has_port=true;}
++        if(has_port){
++            std::int64_t n=0;if(!port_text.empty()){auto result=std::from_chars(port_text.data(),port_text.data()+port_text.size(),n);
++                if(result.ec!=std::errc{}||result.ptr!=port_text.data()+port_text.size()||n<0||n>65535)throw Error("invalid URI port","URI::InvalidURIError");
++                port=n;}
++        }
++        field_set(out,"host",host.empty()?Value{}:Value::string(std::string(host)));
++    }
++    if(!port&&(scheme=="http"||scheme=="https"||scheme=="ftp"))port=scheme=="http"?80:scheme=="https"?443:21;
++    field_set(out,"port",port?Value(*port):Value{});
++    auto frag=rest.find('#');if(frag!=rest.npos){field_set(out,"fragment",Value::string(std::string(rest.substr(frag+1))));rest=rest.substr(0,frag);}
++    auto query=rest.find('?');if(query!=rest.npos){field_set(out,"query",Value::string(std::string(rest.substr(query+1))));rest=rest.substr(0,query);}
++    field_set(out,"path",Value::string(std::string(rest)));return out;
++}
++inline void load_uri(Registry& r){
++    klass(r,"URI",true);klass(r,"URI::InvalidURIError");
++    register_method(r,"URI","parse",1,1,[](auto&,auto const&,auto const& a,auto const&){return uri_parse(str(a[0]));});
++    register_method(r,"URI","encode_www_form_component",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(percent_encode(a[0].to_s(),true));});
++    register_method(r,"URI","decode_www_form_component",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(percent_decode(str(a[0]),true));});
++    register_method(r,"URI","encode_uri_component",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(percent_encode(a[0].to_s(),false));});
++    register_method(r,"URI","decode_uri_component",1,1,[](auto&,auto const&,auto const& a,auto const&){return Value::string(percent_decode(str(a[0]),false));});
++    register_method(r,"URI","encode_www_form",1,1,[](auto& c,auto const&,auto const& a,auto const&){
++        std::string out;bool first=true;
++        auto emit=[&](auto const& key,auto const& v){c.tick();if(!first)out+='&';first=false;out+=percent_encode(key.to_s(),true);if(!v.is_nil()){out+='=';out+=percent_encode(v.to_s(),true);}check_size(out.size());};
++        auto pair=[&](auto const& key,auto const& v){if(v.is_array())for(auto const& x:v.array_items())emit(key,x);else emit(key,v);};
++        if(a[0].is_hash())for(auto const& [k,v]:a[0].hash_items())pair(k,v);
++        else for(auto const& e:a[0].array_items()){if(!e.is_array()||e.array_items().empty()||e.array_items().size()>2)throw Error("expected URI field pair","ArgumentError");
++            auto& list=e.array_items();pair(list[0],list.size()==2?list[1]:Value{});}return Value::string(std::move(out));});
++    register_method(r,"URI","decode_www_form",1,1,[](auto& c,auto const&,auto const& a,auto const&){
++        auto input=std::string_view(str(a[0]));Args out;
++        while(!input.empty()){c.tick();auto end=input.find('&');auto part=input.substr(0,end);if(!part.empty()){
++            auto eq=part.find('=');auto k=part.substr(0,eq),v=eq==part.npos?std::string_view{}:part.substr(eq+1);
++            collection_limit(c,out.size()+1);out.push_back(Value::array({Value::string(percent_decode(k,true,true)),Value::string(percent_decode(v,true,true))}));}
++            if(end==input.npos)break;
++            input.remove_prefix(end+1);
++        }return Value::array(std::move(out));});
++    for(auto cls:{"URI::Generic","URI::HTTP","URI::HTTPS","URI::FTP","URI::File"}){
++        klass(r,cls);
++        for(auto name:{"scheme","userinfo","host","port","path","query","fragment"}){
++            std::string field_name=name;register_method(r,cls,name,0,0,[field_name](auto&,auto const& s,auto const&,auto const&){return field(s,field_name);});}
++        for(auto name:{"to_s","to_str"})register_method(r,cls,name,0,0,[](auto&,auto const& s,auto const&,auto const&){return Value::string(s.ptr()->text);});
++        register_method(r,cls,"absolute?",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value(!field(s,"scheme").is_nil());});
++        register_method(r,cls,"relative?",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value(field(s,"scheme").is_nil());});
++        register_method(r,cls,"request_uri",0,0,[](auto&,auto const& s,auto const&,auto const&){auto path=field(s,"path").to_s();if(path.empty())path="/";auto q=field(s,"query");if(!q.is_nil())path+="?"+q.as_string();return Value::string(std::move(path));});
++        register_method(r,cls,"==",1,1,[](auto&,auto const& s,auto const& a,auto const&){return Value(a[0].is_object()&&a[0].class_name().starts_with("URI::")&&s.ptr()->text==a[0].ptr()->text);});
++    }
++}
++namespace cal = std::chrono;
++inline constexpr std::int64_t days_min=-719162, days_max=2932896; // Gregorian years 1..9999.
++inline cal::year_month_day civil(std::int64_t days) {
++    if(days<days_min||days>days_max)throw Error("Date outside Gregorian years 1..9999","RangeError");
++    return cal::year_month_day(cal::sys_days(cal::days(days)));
++}
++inline std::int64_t civil_days(std::int64_t y,std::int64_t m,std::int64_t d) {
++    if(y<1||y>9999||m<1||m>12||d<1||d>31)throw Error("invalid date","Date::Error");
++    cal::year_month_day date{cal::year(static_cast<int>(y)),cal::month(static_cast<unsigned>(m)),cal::day(static_cast<unsigned>(d))};
++    if(!date.ok())throw Error("invalid date","Date::Error");
++    return cal::sys_days(date).time_since_epoch().count();
++}
++inline std::string fixed_width(unsigned n,unsigned width){
++    auto s=std::to_string(n);if(s.size()<width)s.insert(0,width-s.size(),'0');return s;
++}
++inline std::string date_iso(std::int64_t days){
++    auto d=civil(days);return fixed_width(unsigned(int(d.year())),4)+"-"+fixed_width(unsigned(d.month()),2)+"-"+fixed_width(unsigned(d.day()),2);
++}
++inline std::int64_t iso_date_days(std::string_view s) {
++    if(s.size()!=10||s[4]!='-'||s[7]!='-')throw Error("expected YYYY-MM-DD","Date::Error");
++    auto num=[&](std::size_t p,std::size_t n){int v=0;for(auto c:s.substr(p,n)){if(!ascii_digit(c))throw Error("invalid ISO date","Date::Error");v=v*10+c-'0';}return v;};
++    return civil_days(num(0,4),num(5,2),num(8,2));
++}
++inline Value date_value(std::int64_t days){
++    civil(days);auto d=Value::instance("Date");field_set(d,"days",Value(days));return d;
++}
++inline std::int64_t date_days(const Value& s){return field(s,"days").as_int();}
++inline std::int64_t date_add(std::int64_t d,std::int64_t by){
++    if(by<days_min-d||by>days_max-d)throw Error("date outside supported range","RangeError");
++    return d+by;
++}
++inline void load_date(Registry& r){
++    klass(r,"Date");klass(r,"Date::Error");
++    auto new_date=[](auto&,auto const&,auto const& a,auto const&){return date_value(civil_days(a.empty()?1:a[0].as_int(),a.size()<2?1:a[1].as_int(),a.size()<3?1:a[2].as_int()));};
++    register_class_method(r,"Date","new",0,3,new_date);register_class_method(r,"Date","civil",0,3,new_date);
++    register_class_method(r,"Date","parse",1,1,[](auto&,auto const&,auto const& a,auto const&){return date_value(iso_date_days(str(a[0])));});
++    register_both(r,"Date","iso8601",0,1,[](auto&,auto const& self,auto const& a,auto const&){if(self.is_class()){arity(a,1,1);return date_value(iso_date_days(str(a[0])));}arity(a,0,0);return Value::string(date_iso(date_days(self)));});
++    register_both(r,"Date","jd",0,1,[](auto&,auto const& s,auto const& a,auto const&){
++        if(!s.is_class()){arity(a,0,0);return Value(date_days(s)+2440588);}
++        arity(a,1,1);auto n=a[0].as_int();if(n<days_min+2440588||n>days_max+2440588)throw Error("Julian day outside supported range","RangeError");return date_value(n-2440588);});
++    register_class_method(r,"Date","today",0,0,[](auto& c,auto const&,auto const&,auto const&){require_capability(c,Capability::Clock);return date_value(cal::floor<cal::days>(cal::system_clock::now()).time_since_epoch().count());});
++    for(auto name:{"gregorian_leap?","leap?"})register_both(r,"Date",name,0,1,[](auto&,auto const& s,auto const& a,auto const&){
++        std::int64_t y;if(s.is_class()){arity(a,1,1);y=a[0].as_int();}else{arity(a,0,0);y=int(civil(date_days(s)).year());}return Value(y%4==0&&(y%100!=0||y%400==0));});
++    for(auto name:{"year","month","mon","day","mday","yday","wday","cwday","mjd"}){
++        std::string n=name;
++        register_method(r,"Date",n,0,0,[n](auto&,auto const& s,auto const&,auto const&){auto days=date_days(s);auto d=civil(days);
++            if(n=="year")return Value(int(d.year()));
++            if(n=="month"||n=="mon")return Value(int(unsigned(d.month())));
++            if(n=="day"||n=="mday")return Value(int(unsigned(d.day())));
++            if(n=="yday")return Value(days-civil_days(int(d.year()),1,1)+1);
++            if(n=="mjd")return Value(days+40587);
++            auto weekday=cal::weekday(cal::sys_days(cal::days(days)));
++            return Value(int(n=="cwday"?weekday.iso_encoding():weekday.c_encoding()));});
++    }
++    for(auto name:{"sunday?","monday?","tuesday?","wednesday?","thursday?","friday?","saturday?"}){
++        static const std::string_view names[]={"sunday?","monday?","tuesday?","wednesday?","thursday?","friday?","saturday?"};auto day=std::find(std::begin(names),std::end(names),name)-std::begin(names);
++        register_method(r,"Date",name,0,0,[day](auto&,auto const& s,auto const&,auto const&){return Value(cal::weekday(cal::sys_days(cal::days(date_days(s)))).c_encoding()==static_cast<unsigned>(day));});}
++    for(auto name:{"to_s","inspect","iso8601","rfc3339"}) {
++        if(std::string_view(name)=="iso8601")continue;
++        register_method(r,"Date",name,0,0,[](auto&,auto const& s,auto const&,auto const&){return Value::string(date_iso(date_days(s)));});
++    }
++    register_method(r,"Date","+",1,1,[](auto&,auto const& s,auto const& a,auto const&){return date_value(date_add(date_days(s),a[0].as_int()));});
++    register_method(r,"Date","-",1,1,[](auto&,auto const& s,auto const& a,auto const&){
++        if(a[0].class_name()=="Date")return Value(date_days(s)-date_days(a[0]));
++        auto n=a[0].as_int();
++        if(n==std::numeric_limits<std::int64_t>::min())throw Error("date outside range","RangeError");
++        return date_value(date_add(date_days(s),-n));});
++    for(auto name:{"next","succ","next_day"})register_method(r,"Date",name,0,1,[](auto&,auto const& s,auto const& a,auto const&){return date_value(date_add(date_days(s),a.empty()?1:a[0].as_int()));});
++    register_method(r,"Date","prev_day",0,1,[](auto&,auto const& s,auto const& a,auto const&){auto n=a.empty()?1:a[0].as_int();if(n==std::numeric_limits<std::int64_t>::min())throw Error("date outside range","RangeError");return date_value(date_add(date_days(s),-n));});
++    for(auto name:{"==","eql?","<=>","<","<=",">",">="}){
++        std::string op=name;register_method(r,"Date",op,1,1,[op](auto&,auto const& s,auto const& a,auto const&){
++            if(a[0].class_name()!="Date"){if(op=="=="||op=="eql?")return Value(false);if(op=="<=>")return Value{};throw Error("expected Date","ArgumentError");}
++            auto x=date_days(s),y=date_days(a[0]);if(op=="<=>")return Value(x<y?-1:x>y?1:0);
++            return Value(op=="=="||op=="eql?"?x==y:op=="<"?x<y:op=="<="?x<=y:op==">"?x>y:x>=y);});}
++}
++inline constexpr std::int64_t time_min=days_min*86400,time_max=days_max*86400+86399;
++inline Value time_value(std::int64_t seconds,std::int64_t micros=0){
++    if(seconds<time_min||seconds>time_max||micros<0||micros>=1000000)throw Error("Time outside supported UTC range","RangeError");
++    auto v=Value::instance("Time");field_set(v,"seconds",Value(seconds));field_set(v,"micros",Value(micros));return v;
++}
++inline std::int64_t time_seconds(const Value& s){return field(s,"seconds").as_int();}
++inline std::int64_t time_micros(const Value& s){return field(s,"micros").as_int();}
++inline std::pair<std::int64_t,std::int64_t> time_parts(const Value& s){
++    auto sec=time_seconds(s);auto day=sec/86400,tod=sec%86400;if(tod<0){--day;tod+=86400;}return {day,tod};
++}
++inline std::string time_iso(const Value& s,unsigned precision=0){
++    auto [day,tod]=time_parts(s);auto result=date_iso(day)+"T"+fixed_width(unsigned(tod/3600),2)+":"+fixed_width(unsigned(tod/60%60),2)+":"+fixed_width(unsigned(tod%60),2);
++    if(precision){result+='.';auto us=fixed_width(unsigned(time_micros(s)),6);if(precision<=6)result+=us.substr(0,precision);else{result+=us;result.append(precision-6,'0');}}
++    return result+"Z";
++}
++inline Value time_parse(std::string_view s){
++    if(s.size()<20||(s[10]!='T'&&s[10]!=' ')||s[13]!=':'||s[16]!=':')throw Error("expected ISO8601 UTC timestamp","ArgumentError");
++    auto day=iso_date_days(s.substr(0,10));
++    auto num=[&](std::size_t p,std::size_t n){int v=0;for(auto c:s.substr(p,n)){if(!ascii_digit(c))throw Error("invalid ISO time","ArgumentError");v=v*10+c-'0';}return v;};
++    auto h=num(11,2),m=num(14,2),sec=num(17,2);if(h>23||m>59||sec>59)throw Error("invalid clock time","ArgumentError");
++    std::size_t at=19;int micros=0;unsigned digits=0;
++    if(s[at]=='.'){++at;while(at<s.size()&&ascii_digit(s[at])){if(digits<6)micros=micros*10+s[at]-'0';++digits;++at;}if(!digits)throw Error("missing ISO time fraction","ArgumentError");while(digits<6){micros*=10;++digits;}}
++    auto zone=s.substr(at);int offset=0;
++    if(zone!="Z"&&zone!="z"){
++        if(zone.size()!=6||(zone.front()!='+'&&zone.front()!='-')||zone[3]!=':')throw Error("explicit ISO8601 time zone required","ArgumentError");
++        auto zh=num(at+1,2),zm=num(at+4,2);if(zh>23||zm>59)throw Error("invalid zone offset","ArgumentError");offset=(zh*3600+zm*60)*(zone.front()=='-'?-1:1);
++    }
++    return time_value(day*86400+h*3600+m*60+sec-offset,micros);
++}
++inline Value time_from_float(double t) {
++    if(!std::isfinite(t)||t<static_cast<double>(time_min)||t>=static_cast<double>(time_max)+1)throw Error("Time outside supported UTC range","RangeError");
++    auto seconds=std::floor(t);auto micros=std::llround((t-seconds)*1000000.);
++    if(micros==1000000){++seconds;micros=0;}
++    return time_value(static_cast<std::int64_t>(seconds),micros);
++}
++inline void load_time(Registry& r){
++    klass(r,"Time");
++    register_class_method(r,"Time","now",0,0,[](auto& c,auto const&,auto const&,auto const&){require_capability(c,Capability::Clock);auto n=cal::duration_cast<cal::microseconds>(cal::system_clock::now().time_since_epoch()).count();
++        auto sec=n/1000000,us=n%1000000;if(us<0){--sec;us+=1000000;}return time_value(sec,us);});
++    register_class_method(r,"Time","at",1,2,[](auto&,auto const&,auto const& a,auto const&){
++        if(a[0].class_name()=="Time"){arity(a,1,1);return time_value(time_seconds(a[0]),time_micros(a[0]));}
++        return time_from_float(a[0].as_double()+(a.size()==2?a[1].as_double()/1000000.:0.));});
++    auto create=[](auto&,auto const&,auto const& a,auto const&){auto days=civil_days(a[0].as_int(),a.size()>1?a[1].as_int():1,a.size()>2?a[2].as_int():1);
++        auto h=a.size()>3?a[3].as_int():0,m=a.size()>4?a[4].as_int():0;auto sec=a.size()>5?a[5].as_double():0.;
++        if(h<0||h>23||m<0||m>59||!(sec>=0&&sec<60))throw Error("invalid UTC clock time","ArgumentError");
++        auto integral=static_cast<int>(sec);return time_value(days*86400+h*3600+m*60+integral,static_cast<std::int64_t>((sec-integral)*1000000.));};
++    register_both(r,"Time","utc",0,6,[create](auto& c,auto const& s,auto const& a,auto const& b){if(!s.is_class()){arity(a,0,0);return s;}arity(a,1,6);return create(c,s,a,b);});
++    register_class_method(r,"Time","gm",1,6,create);
++    for(auto name:{"parse","iso8601","xmlschema","rfc3339"}){
++        std::string op=name;
++        register_both(r,"Time",op,0,1,[op](auto&,auto const& s,auto const& a,auto const&){
++            if(s.is_class()){arity(a,1,1);return time_parse(str(a[0]));}
++            if(op=="parse")throw Error("undefined Time#parse","NoMethodError");
++            return Value::string(time_iso(s,a.empty()?0:static_cast<unsigned>(size_arg(a[0],9))));});}
++    for(auto name:{"to_i","tv_sec"})register_method(r,"Time",name,0,0,[](auto&,auto const& s,auto const&,auto const&){return Value(time_seconds(s));});
++    register_method(r,"Time","to_f",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value(double(time_seconds(s))+double(time_micros(s))/1000000.);});
++    for(auto name:{"usec","tv_usec","nsec"}){bool ns=std::string_view(name)=="nsec";register_method(r,"Time",name,0,0,[ns](auto&,auto const& s,auto const&,auto const&){return Value(time_micros(s)*(ns?1000:1));});}
++    for(auto name:{"year","month","mon","day","mday","hour","min","sec","yday","wday"}){
++        std::string n=name;
++        register_method(r,"Time",n,0,0,[n](auto&,auto const& s,auto const&,auto const&){auto [days,tod]=time_parts(s);auto d=civil(days);
++            if(n=="hour")return Value(tod/3600);
++            if(n=="min")return Value(tod/60%60);
++            if(n=="sec")return Value(tod%60);
++            if(n=="year")return Value(int(d.year()));
++            if(n=="month"||n=="mon")return Value(int(unsigned(d.month())));
++            if(n=="day"||n=="mday")return Value(int(unsigned(d.day())));
++            if(n=="yday")return Value(days-civil_days(int(d.year()),1,1)+1);
++            return Value(static_cast<int>(cal::weekday(cal::sys_days(cal::days(days))).c_encoding()));});}
++    register_method(r,"Time","utc?",0,0,[](auto&,auto const&,auto const&,auto const&){return Value(true);});
++    register_method(r,"Time","utc_offset",0,0,[](auto&,auto const&,auto const&,auto const&){return Value(0);});
++    register_method(r,"Time","zone",0,0,[](auto&,auto const&,auto const&,auto const&){return Value::string("UTC");});
++    register_method(r,"Time","getutc",0,0,[](auto&,auto const& s,auto const&,auto const&){return time_value(time_seconds(s),time_micros(s));});
++    for(auto name:{"to_s","inspect"})register_method(r,"Time",name,0,0,[](auto&,auto const& s,auto const&,auto const&){auto t=time_iso(s);t[10]=' ';t.pop_back();return Value::string(t+" UTC");});
++    for(auto name:{"+","-"}){bool plus=std::string_view(name)=="+";register_method(r,"Time",name,1,1,[plus](auto&,auto const& s,auto const& a,auto const&){
++        if(!plus&&a[0].class_name()=="Time")return Value(double(time_seconds(s)-time_seconds(a[0]))+double(time_micros(s)-time_micros(a[0]))/1000000.);
++        return time_from_float(double(time_seconds(s))+double(time_micros(s))/1000000.+(plus?1.:-1.)*a[0].as_double());});}
++}
++namespace fs=std::filesystem;
++inline fs::path path_arg(const Value& v){
++    if(v.class_name()=="Pathname")return fs::path(v.ptr()->text);
++    auto s=str(v);if(s.find('\0')!=s.npos)throw Error("path contains null byte","ArgumentError");return fs::path(s);
++}
++inline Value pathname(fs::path p){auto v=Value::instance("Pathname");v.ptr()->text=p.string();return v;}
++inline std::string bounded_read(NativeContext& c,const fs::path& path) {
++    require_capability(c,Capability::Filesystem);
++    // Do not block on FIFOs/devices: this bounded reader accepts regular files only.
++    if(!fs::is_regular_file(path))throw Error("expected regular file","IOError");
++    auto size=fs::file_size(path);check_size(size);std::ifstream in(path,std::ios::binary);if(!in)throw Error("cannot open file","IOError");
++    std::string out;std::array<char,4096> buf{};
++    while(in){c.tick();in.read(buf.data(),static_cast<std::streamsize>(buf.size()));auto n=static_cast<std::size_t>(in.gcount());if(n>text_limit-out.size())throw Error("file exceeds limit","RangeError");out.append(buf.data(),n);}
++    if(!in.eof())throw Error("file read failed","IOError");
++    return out;
++}
++inline void load_pathname(Registry& r){
++    klass(r,"Pathname");
++    register_class_method(r,"Pathname","new",1,1,[](auto&,auto const&,auto const& a,auto const&){return pathname(path_arg(a[0]));});
++    if(!r.find_global("Pathname"))r.global("Pathname",[](auto&,auto const&,auto const& a,auto const&){arity(a,1,1);return pathname(path_arg(a[0]));});
++    for(auto name:{"to_s","to_path"})register_method(r,"Pathname",name,0,0,[](auto&,auto const& s,auto const&,auto const&){return Value::string(s.ptr()->text);});
++    register_method(r,"Pathname","basename",0,0,[](auto&,auto const& s,auto const&,auto const&){return pathname(path_arg(s).filename());});
++    register_method(r,"Pathname","dirname",0,0,[](auto&,auto const& s,auto const&,auto const&){auto p=path_arg(s).parent_path();return pathname(p.empty()?fs::path("."):p);});
++    register_method(r,"Pathname","extname",0,0,[](auto&,auto const& s,auto const&,auto const&){return Value::string(path_arg(s).extension().string());});
++    register_method(r,"Pathname","cleanpath",0,0,[](auto&,auto const& s,auto const&,auto const&){auto p=path_arg(s).lexically_normal();return pathname(p.empty()?fs::path("."):p);});
++    register_method(r,"Pathname","join",0,any_arity,[](auto&,auto const& s,auto const& a,auto const&){auto p=path_arg(s);for(auto const& x:a)p/=path_arg(x);return pathname(p.lexically_normal());});
++    for(auto name:{"+","/"})register_method(r,"Pathname",name,1,1,[](auto&,auto const& s,auto const& a,auto const&){return pathname((path_arg(s)/path_arg(a[0])).lexically_normal());});
++    register_method(r,"Pathname","relative_path_from",1,1,[](auto&,auto const& s,auto const& a,auto const&){auto p=path_arg(s).lexically_relative(path_arg(a[0]));if(p.empty())throw Error("incompatible path roots","ArgumentError");return pathname(p);});
++    for(auto name:{"absolute?","relative?"}){bool absolute=std::string_view(name)=="absolute?";
++        register_method(r,"Pathname",name,0,0,[absolute](auto&,auto const& s,auto const&,auto const&){return Value(path_arg(s).is_absolute()==absolute);});}
++    register_method(r,"Pathname","root?",0,0,[](auto&,auto const& s,auto const&,auto const&){auto p=path_arg(s);return Value(p.is_absolute()&&p==p.root_path());});
++    for(auto name:{"exist?","file?","directory?","symlink?"}){
++        std::string op=name;register_method(r,"Pathname",op,0,0,[op](auto& c,auto const& s,auto const&,auto const&){require_capability(c,Capability::Filesystem);auto p=path_arg(s);
++            return Value(op=="exist?"?fs::exists(p):op=="file?"?fs::is_regular_file(p):op=="directory?"?fs::is_directory(p):fs::is_symlink(p));});}
++    register_method(r,"Pathname","read",0,0,[](auto& c,auto const& s,auto const&,auto const&){return Value::string(bounded_read(c,path_arg(s)));});
++    register_method(r,"Pathname","expand_path",0,1,[](auto& c,auto const& s,auto const& a,auto const&){require_capability(c,Capability::Filesystem);auto p=path_arg(s);
++        if(!p.is_absolute())p=(a.empty()?fs::current_path():fs::absolute(path_arg(a[0])))/p;
++        return pathname(p.lexically_normal());});
++    register_method(r,"Pathname","realpath",0,0,[](auto& c,auto const& s,auto const&,auto const&){require_capability(c,Capability::Filesystem);return pathname(fs::canonical(path_arg(s)));});
++    register_method(r,"Pathname","entries",0,0,[](auto& c,auto const& s,auto const&,auto const&){require_capability(c,Capability::Filesystem);Args out{pathname("."),pathname("..")};
++        for(auto const& entry:fs::directory_iterator(path_arg(s))){c.tick();collection_limit(c,out.size()+1);out.push_back(pathname(entry.path().filename()));}return Value::array(std::move(out));});
++    register_method(r,"Pathname","==",1,1,[](auto&,auto const& s,auto const& a,auto const&){return Value(a[0].class_name()=="Pathname"&&s.ptr()->text==a[0].ptr()->text);});
++}
++inline void load_fileutils(Registry& r){
++    klass(r,"FileUtils",true);
++    for(auto name:{"pwd","getwd"})register_method(r,"FileUtils",name,0,0,[](auto& c,auto const&,auto const&,auto const&){require_capability(c,Capability::Filesystem);return Value::string(fs::current_path().string());});
++    register_method(r,"FileUtils","mkdir_p",1,1,[](auto& c,auto const&,auto const& a,auto const&){require_capability(c,Capability::Filesystem);Args arr=a[0].is_array()?a[0].array_items():Args{a[0]};for(auto const& item:arr){c.tick();fs::create_directories(path_arg(item));}return Value::array(arr);});
++    register_method(r,"FileUtils","mkdir",1,1,[](auto& c,auto const&,auto const& a,auto const&){require_capability(c,Capability::Filesystem);Args arr=a[0].is_array()?a[0].array_items():Args{a[0]};for(auto const& item:arr){c.tick();if(!fs::create_directory(path_arg(item)))throw Error("directory already exists","Errno::EEXIST");}return Value::array(arr);});
++    register_method(r,"FileUtils","cp",2,2,[](auto& c,auto const&,auto const& a,auto const&){require_capability(c,Capability::Filesystem);auto from=path_arg(a[0]),to=path_arg(a[1]);if(fs::is_directory(to))to/=from.filename();
++        if(!fs::is_regular_file(from))throw Error("copy expects regular file","IOError");
++        if(fs::file_size(from)>text_limit)throw Error("copy file exceeds limit","RangeError");
++        fs::copy_file(from,to,fs::copy_options::overwrite_existing);
++        return Value{};});
++    register_method(r,"FileUtils","rmdir",1,1,[](auto& c,auto const&,auto const& a,auto const&){require_capability(c,Capability::Filesystem);Args arr=a[0].is_array()?a[0].array_items():Args{a[0]};
++        for(auto const& item:arr){c.tick();auto p=path_arg(item);if(!fs::is_directory(fs::symlink_status(p))||!fs::remove(p))throw Error("not an empty directory","SystemCallError");}return Value{};});
++}
++
++}
++inline void install_stdlib(Registry& r){
++    using namespace stdlib_detail;
++    r.feature("base64",load_base64);r.feature("json",load_json);r.feature("csv",load_csv);
++    for(auto name:{"digest","digest/md5","digest/sha1","digest/sha2"})r.feature(name,load_digest);
++    r.feature("shellwords",load_shellwords);r.feature("cgi",load_cgi);r.feature("abbrev",load_abbrev);
++    r.feature("set",load_set);r.feature("prime",load_prime);r.feature("securerandom",load_securerandom);
++    r.feature("stringio",load_stringio);r.feature("math",load_math);r.feature("uri",load_uri);r.feature("date",load_date);r.feature("time",load_time);r.feature("pathname",load_pathname);r.feature("fileutils",load_fileutils);
++    load_time(r);
++    load_math(r); // Math is part of Ruby core; also allow the explicit feature.
++}
++}
++#endif
+diff --git a/headstone/Lazuli/include/lazuli/stdlib_digest.hpp b/headstone/Lazuli/include/lazuli/stdlib_digest.hpp
+new file mode 100644
+index 0000000..96402cc
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/stdlib_digest.hpp
+@@ -0,0 +1,213 @@
++#pragma once
++#include "stdlib_text.hpp"
++#include <bit>
++#include <vector>
++namespace lazuli::stdlib_detail {
++// SHA-2 round constants from FIPS 180-4, as used in Millstone mulib-sha.h.
++inline constexpr std::array<std::uint32_t,64> sha256_k = {
++0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
++0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
++0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
++0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
++0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
++0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
++0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
++0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2};
++inline constexpr std::array<std::uint64_t,80> sha512_k = {
++0x428a2f98d728ae22ull,
++0x7137449123ef65cdull,
++0xb5c0fbcfec4d3b2full,
++0xe9b5dba58189dbbcull,
++0x3956c25bf348b538ull,
++0x59f111f1b605d019ull,
++0x923f82a4af194f9bull,
++0xab1c5ed5da6d8118ull,
++0xd807aa98a3030242ull,
++0x12835b0145706fbeull,
++0x243185be4ee4b28cull,
++0x550c7dc3d5ffb4e2ull,
++0x72be5d74f27b896full,
++0x80deb1fe3b1696b1ull,
++0x9bdc06a725c71235ull,
++0xc19bf174cf692694ull,
++0xe49b69c19ef14ad2ull,
++0xefbe4786384f25e3ull,
++0x0fc19dc68b8cd5b5ull,
++0x240ca1cc77ac9c65ull,
++0x2de92c6f592b0275ull,
++0x4a7484aa6ea6e483ull,
++0x5cb0a9dcbd41fbd4ull,
++0x76f988da831153b5ull,
++0x983e5152ee66dfabull,
++0xa831c66d2db43210ull,
++0xb00327c898fb213full,
++0xbf597fc7beef0ee4ull,
++0xc6e00bf33da88fc2ull,
++0xd5a79147930aa725ull,
++0x06ca6351e003826full,
++0x142929670a0e6e70ull,
++0x27b70a8546d22ffcull,
++0x2e1b21385c26c926ull,
++0x4d2c6dfc5ac42aedull,
++0x53380d139d95b3dfull,
++0x650a73548baf63deull,
++0x766a0abb3c77b2a8ull,
++0x81c2c92e47edaee6ull,
++0x92722c851482353bull,
++0xa2bfe8a14cf10364ull,
++0xa81a664bbc423001ull,
++0xc24b8b70d0f89791ull,
++0xc76c51a30654be30ull,
++0xd192e819d6ef5218ull,
++0xd69906245565a910ull,
++0xf40e35855771202aull,
++0x106aa07032bbd1b8ull,
++0x19a4c116b8d2d0c8ull,
++0x1e376c085141ab53ull,
++0x2748774cdf8eeb99ull,
++0x34b0bcb5e19b48a8ull,
++0x391c0cb3c5c95a63ull,
++0x4ed8aa4ae3418acbull,
++0x5b9cca4f7763e373ull,
++0x682e6ff3d6b2b8a3ull,
++0x748f82ee5defb2fcull,
++0x78a5636f43172f60ull,
++0x84c87814a1f0ab72ull,
++0x8cc702081a6439ecull,
++0x90befffa23631e28ull,
++0xa4506cebde82bde9ull,
++0xbef9a3f7b2c67915ull,
++0xc67178f2e372532bull,
++0xca273eceea26619cull,
++0xd186b8c721c0c207ull,
++0xeada7dd6cde0eb1eull,
++0xf57d4f7fee6ed178ull,
++0x06f067aa72176fbaull,
++0x0a637dc5a2c898a6ull,
++0x113f9804bef90daeull,
++0x1b710b35131c471bull,
++0x28db77f523047d84ull,
++0x32caab7b40c72493ull,
++0x3c9ebe0a15c9bebcull,
++0x431d67c49c100d4cull,
++0x4cc5d4becb3e42b6ull,
++0x597f299cfc657e2aull,
++0x5fcb6fab3ad6faecull,
++0x6c44198c4a475817ull};
++template<class U>
++inline U be_load(const unsigned char* p) {
++    U n = 0;
++    for (std::size_t i=0;i<sizeof(U);++i) n = (n << 8) | p[i];
++    return n;
++}
++template<class U>
++inline void append_be(std::string& s,U n) {
++    for(std::size_t i=sizeof(U);i>0;--i) s+=static_cast<char>((n>>((i-1)*8))&255);
++}
++inline std::vector<unsigned char> digest_pad(std::string_view input,std::size_t block,bool little=false) {
++    check_size(input.size());
++    std::vector<unsigned char> bytes(input.begin(),input.end());
++    bytes.push_back(128);
++    auto tail=block==128?16u:8u;
++    while((bytes.size()+tail)%block) bytes.push_back(0);
++    if(block==128) bytes.insert(bytes.end(),8,0);
++    auto n=std::uint64_t(input.size())*8;
++    for(unsigned i=0;i<8;++i) bytes.push_back(static_cast<unsigned char>(n >> (8*(little?i:7-i))));
++    return bytes;
++}
++inline std::string sha1(std::string_view input) {
++    auto bytes=digest_pad(input,64);
++    std::array<std::uint32_t,5> h{0x67452301u,0xefcdab89u,0x98badcfeu,0x10325476u,0xc3d2e1f0u};
++    for(std::size_t off=0;off<bytes.size();off+=64) {
++        std::array<std::uint32_t,80> w{};
++        for(int i=0;i<16;++i) w[i]=be_load<std::uint32_t>(&bytes[off+4*i]);
++        for(int i=16;i<80;++i) w[i]=std::rotl(w[i-3]^w[i-8]^w[i-14]^w[i-16],1);
++        auto [a,b,c,d,e]=h;
++        for(int i=0;i<80;++i) {
++            std::uint32_t f,k;
++            if(i<20){f=(b&c)|(~b&d);k=0x5a827999u;}
++            else if(i<40){f=b^c^d;k=0x6ed9eba1u;}
++            else if(i<60){f=(b&c)|(b&d)|(c&d);k=0x8f1bbcdcu;}
++            else{f=b^c^d;k=0xca62c1d6u;}
++            auto t=std::rotl(a,5)+f+e+k+w[i];
++            e=d; d=c; c=std::rotl(b,30); b=a; a=t;
++        }
++        h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;
++    }
++    std::string result;for(auto n:h) append_be(result,n);return result;
++}
++template<class U, std::size_t Rounds>
++inline std::string sha2(std::string_view input,std::array<U,8> h,const std::array<U,Rounds>& constants,
++                       std::size_t words=8) {
++    constexpr bool wide=sizeof(U)==8;
++    constexpr auto block=sizeof(U)*16;
++    auto bytes=digest_pad(input,block);
++    auto low0=[](U x){if constexpr(wide) return std::rotr(x,1)^std::rotr(x,8)^(x>>7);else return std::rotr(x,7)^std::rotr(x,18)^(x>>3);};
++    auto low1=[](U x){if constexpr(wide) return std::rotr(x,19)^std::rotr(x,61)^(x>>6);else return std::rotr(x,17)^std::rotr(x,19)^(x>>10);};
++    auto high0=[](U x){if constexpr(wide) return std::rotr(x,28)^std::rotr(x,34)^std::rotr(x,39);else return std::rotr(x,2)^std::rotr(x,13)^std::rotr(x,22);};
++    auto high1=[](U x){if constexpr(wide) return std::rotr(x,14)^std::rotr(x,18)^std::rotr(x,41);else return std::rotr(x,6)^std::rotr(x,11)^std::rotr(x,25);};
++    for(std::size_t off=0;off<bytes.size();off+=block) {
++        std::array<U,Rounds> w{};
++        for(std::size_t i=0;i<16;++i) w[i]=be_load<U>(&bytes[off+sizeof(U)*i]);
++        for(std::size_t i=16;i<Rounds;++i) w[i]=low1(w[i-2])+w[i-7]+low0(w[i-15])+w[i-16];
++        auto [a,b,c,d,e,f,g,j]=h;
++        for(std::size_t i=0;i<Rounds;++i) {
++            U t1=j+high1(e)+((e&f)^(~e&g))+constants[i]+w[i];
++            U t2=high0(a)+((a&b)^(a&c)^(b&c));
++            j=g;g=f;f=e;e=d+t1;d=c;c=b;b=a;a=t1+t2;
++        }
++        h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=j;
++    }
++    std::string result;for(std::size_t i=0;i<words;++i) append_be(result,h[i]);return result;
++}
++inline std::string sha256(std::string_view input) {
++    return sha2<std::uint32_t>(input,{0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u},sha256_k);
++}
++inline std::string sha512(std::string_view input) {
++    return sha2<std::uint64_t>(input,{0x6a09e667f3bcc908ull,0xbb67ae8584caa73bull,0x3c6ef372fe94f82bull,0xa54ff53a5f1d36f1ull,0x510e527fade682d1ull,0x9b05688c2b3e6c1full,0x1f83d9abfb41bd6bull,0x5be0cd19137e2179ull},sha512_k);
++}
++inline std::string sha384(std::string_view input) {
++    return sha2<std::uint64_t>(input,{0xcbbb9d5dc1059ed8ull,0x629a292a367cd507ull,0x9159015a3070dd17ull,0x152fecd8f70e5939ull,0x67332667ffc00b31ull,0x8eb44a8768581511ull,0xdb0c2e0d64f98fa7ull,0x47b5481dbefa4fa4ull},sha512_k,6);
++}
++inline std::string md5(std::string_view input) {
++    constexpr std::array<std::uint32_t,64> k={
++        0xd76aa478u,0xe8c7b756u,0x242070dbu,0xc1bdceeeu,0xf57c0fafu,0x4787c62au,0xa8304613u,0xfd469501u,
++        0x698098d8u,0x8b44f7afu,0xffff5bb1u,0x895cd7beu,0x6b901122u,0xfd987193u,0xa679438eu,0x49b40821u,
++        0xf61e2562u,0xc040b340u,0x265e5a51u,0xe9b6c7aau,0xd62f105du,0x02441453u,0xd8a1e681u,0xe7d3fbc8u,
++        0x21e1cde6u,0xc33707d6u,0xf4d50d87u,0x455a14edu,0xa9e3e905u,0xfcefa3f8u,0x676f02d9u,0x8d2a4c8au,
++        0xfffa3942u,0x8771f681u,0x6d9d6122u,0xfde5380cu,0xa4beea44u,0x4bdecfa9u,0xf6bb4b60u,0xbebfbc70u,
++        0x289b7ec6u,0xeaa127fau,0xd4ef3085u,0x04881d05u,0xd9d4d039u,0xe6db99e5u,0x1fa27cf8u,0xc4ac5665u,
++        0xf4292244u,0x432aff97u,0xab9423a7u,0xfc93a039u,0x655b59c3u,0x8f0ccc92u,0xffeff47du,0x85845dd1u,
++        0x6fa87e4fu,0xfe2ce6e0u,0xa3014314u,0x4e0811a1u,0xf7537e82u,0xbd3af235u,0x2ad7d2bbu,0xeb86d391u};
++    constexpr std::array<int,16> shifts={7,12,17,22,5,9,14,20,4,11,16,23,6,10,15,21};
++    auto bytes=digest_pad(input,64,true);
++    std::array<std::uint32_t,4> h={0x67452301u,0xefcdab89u,0x98badcfeu,0x10325476u};
++    for(std::size_t off=0;off<bytes.size();off+=64) {
++        std::array<std::uint32_t,16> w{};
++        for(std::size_t i=0;i<16;++i) {
++            for(unsigned j=0;j<4;++j) w[i]|=std::uint32_t(bytes[off+4*i+j])<<(8*j);
++        }
++        auto [a,b,c,d]=h;
++        for(unsigned i=0;i<64;++i) {
++            std::uint32_t f; unsigned g;
++            if(i<16){f=(b&c)|(~b&d);g=i;}
++            else if(i<32){f=(d&b)|(~d&c);g=(5*i+1)%16;}
++            else if(i<48){f=b^c^d;g=(3*i+5)%16;}
++            else{f=c^(b|~d);g=(7*i)%16;}
++            auto t=d;d=c;c=b;b+=std::rotl(a+f+k[i]+w[g],shifts[(i/16)*4+i%4]);a=t;
++        }
++        h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;
++    }
++    std::string result;
++    for(auto n:h) for(unsigned i=0;i<4;++i) result+=char((n>>(8*i))&255);
++    return result;
++}
++inline std::string digest(std::string_view algorithm,std::string_view input) {
++    if(algorithm=="MD5") return md5(input);
++    if(algorithm=="SHA1") return sha1(input);
++    if(algorithm=="SHA256") return sha256(input);
++    if(algorithm=="SHA384") return sha384(input);
++    if(algorithm=="SHA512") return sha512(input);
++    throw std::invalid_argument("unsupported Digest algorithm");
++}
++}
+diff --git a/headstone/Lazuli/include/lazuli/stdlib_json.hpp b/headstone/Lazuli/include/lazuli/stdlib_json.hpp
+new file mode 100644
+index 0000000..7406c13
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/stdlib_json.hpp
+@@ -0,0 +1,163 @@
++#ifndef LAZULI_STDLIB_JSON_HPP
++#define LAZULI_STDLIB_JSON_HPP
++#include "runtime.hpp"
++#include "stdlib_text.hpp"
++#include <charconv>
++#include <set>
++#include <map>
++#include <string>
++namespace lazuli::stdlib_detail {
++inline void utf8_append(std::string& out,std::uint32_t c) {
++    if(c>0x10ffff||(c>=0xd800&&c<=0xdfff))throw Error("invalid Unicode scalar","JSON::ParserError");
++    if(c<0x80) out+=char(c);
++    else if(c<0x800){out+=char(0xc0|(c>>6));out+=char(0x80|(c&63));}
++    else if(c<0x10000){out+=char(0xe0|(c>>12));out+=char(0x80|((c>>6)&63));out+=char(0x80|(c&63));}
++    else{out+=char(0xf0|(c>>18));out+=char(0x80|((c>>12)&63));out+=char(0x80|((c>>6)&63));out+=char(0x80|(c&63));}
++}
++inline bool valid_utf8(std::string_view s) {
++    for(std::size_t p=0;p<s.size();) {
++        auto c=static_cast<unsigned char>(s[p++]); if(c<128)continue;
++        unsigned n; std::uint32_t x,min;
++        if(c>=0xc2&&c<=0xdf){n=1;x=c&31;min=128;}
++        else if(c>=0xe0&&c<=0xef){n=2;x=c&15;min=2048;}
++        else if(c>=0xf0&&c<=0xf4){n=3;x=c&7;min=65536;}
++        else return false;
++        if(n>s.size()-p)return false;
++        for(unsigned j=0;j<n;++j){c=static_cast<unsigned char>(s[p++]);if((c&0xc0)!=0x80)return false;x=(x<<6)|(c&63);}
++        if(x<min||x>0x10ffff||(x>=0xd800&&x<=0xdfff))return false;
++    }
++    return true;
++}
++class JsonReader {
++    NativeContext& ctx_;
++    std::string_view s_;
++    std::size_t at_{}, depth_{}, max_depth_{};
++    bool symbols_{};
++    [[noreturn]] void fail(const char* msg)const {throw Error(std::string(msg)+" at byte "+std::to_string(at_),"JSON::ParserError");}
++    struct Guard{std::size_t& depth;~Guard(){--depth;}};
++    void ws(){while(at_<s_.size()&&(s_[at_]==' '||s_[at_]=='\r'||s_[at_]=='\n'||s_[at_]=='\t'))++at_;}
++    bool take(char c){ws();if(at_<s_.size()&&s_[at_]==c){++at_;return true;}return false;}
++    void need(char c){if(!take(c))fail("expected JSON delimiter");}
++    unsigned hex4() {
++        unsigned n=0;for(int i=0;i<4;++i){if(at_==s_.size()||hexvalue(s_[at_])<0)fail("invalid Unicode escape");n=(n<<4)|unsigned(hexvalue(s_[at_++]));}return n;
++    }
++    std::string string(){
++        need('"');std::string value;
++        while(at_<s_.size()) {
++            auto c=static_cast<unsigned char>(s_[at_++]);
++            if(c=='"'){if(!valid_utf8(value))fail("invalid UTF-8");return value;}
++            if(c<0x20)fail("control byte in string");
++            if(c!='\\'){value+=char(c);continue;}
++            if(at_==s_.size())fail("truncated escape");
++            switch(s_[at_++]){
++                case '"':value+='"';break;case '\\':value+='\\';break;case '/':value+='/';break;
++                case 'b':value+='\b';break;case 'f':value+='\f';break;case 'r':value+='\r';break;
++                case 'n':value+='\n';break;case 't':value+='\t';break;
++                case 'u':{unsigned x=hex4();if(x>=0xd800&&x<=0xdbff){
++                    if(s_.substr(at_,2)!="\\u")fail("unpaired high surrogate");
++                    at_+=2;
++                    auto y=hex4();
++                    if(y<0xdc00||y>0xdfff)fail("unpaired high surrogate");
++                    x=0x10000+((x-0xd800)<<10)+(y-0xdc00);
++                } utf8_append(value,x);break;}
++                default:fail("invalid JSON escape");
++            }
++        }
++        fail("unterminated string");
++    }
++    Value number(){
++        auto begin=at_;
++        if(s_[at_]=='-')++at_;
++        if(at_==s_.size())fail("expected number");
++        if(s_[at_]=='0')++at_;
++        else if(s_[at_]>='1'&&s_[at_]<='9'){do{++at_;}while(at_<s_.size()&&ascii_digit(s_[at_]));}
++        else fail("invalid number");
++        bool real=false;
++        if(at_<s_.size()&&s_[at_]=='.'){real=true;++at_;if(at_==s_.size()||!ascii_digit(s_[at_]))fail("expected fraction digits");while(at_<s_.size()&&ascii_digit(s_[at_]))++at_;}
++        if(at_<s_.size()&&(s_[at_]=='e'||s_[at_]=='E')){
++            real=true;++at_;if(at_<s_.size()&&(s_[at_]=='+'||s_[at_]=='-'))++at_;
++            if(at_==s_.size()||!ascii_digit(s_[at_]))fail("expected exponent digits");
++            while(at_<s_.size()&&ascii_digit(s_[at_]))++at_;
++        }
++        auto first=s_.data()+begin,last=s_.data()+at_;
++        if(real){double n=0;auto res=std::from_chars(first,last,n,std::chars_format::general);
++            if(res.ec!=std::errc{}||res.ptr!=last||!std::isfinite(n))fail("JSON Float outside supported range");
++            return Value(n);}
++        if(last-first>20000)throw Error("JSON Integer exceeds bit limit","RangeError");
++        return parse_integer(std::string_view(first,static_cast<std::size_t>(last-first)),ctx_.limits().max_integer_bits);
++    }
++    Value value(){
++        ctx_.tick();ws();if(at_==s_.size())fail("unexpected end of JSON");
++        if(s_[at_]=='"')return Value::string(string());
++        if(s_[at_]=='-'||ascii_digit(s_[at_]))return number();
++        if(s_.substr(at_,4)=="null"){at_+=4;return {};}
++        if(s_.substr(at_,4)=="true"){at_+=4;return Value(true);}
++        if(s_.substr(at_,5)=="false"){at_+=5;return Value(false);}
++        if(++depth_>max_depth_)throw Error("JSON nesting too deep","JSON::NestingError");
++        Guard guard{depth_};
++        if(take('[')){
++            Value::Array items;
++            if(!take(']')){do{if(items.size()>=ctx_.limits().max_collection)fail("JSON collection limit");items.push_back(value());}while(take(','));need(']');}
++            return Value::array(std::move(items));
++        }
++        if(take('{')){
++            auto h=Value::hash();
++            std::map<std::string,std::size_t,std::less<>> indices;
++            if(!take('}')){do{
++                auto key=string();need(':');auto v=value();
++                auto it=indices.find(key);
++                if(it==indices.end()){
++                    if(h.hash_items().size()>=ctx_.limits().max_collection)fail("JSON collection limit");
++                    indices.emplace(key,h.hash_items().size());
++                    auto k=symbols_?Value::symbol(std::move(key)):Value::string(std::move(key));
++                    k.freeze();
++                    h.hash_items().emplace_back(std::move(k),std::move(v));
++                }else h.hash_items()[it->second].second=std::move(v);
++            }while(take(','));need('}');}return h;
++        }
++        fail("unexpected JSON token");
++    }
++public:
++    JsonReader(NativeContext& ctx,std::string_view s,bool symbols=false,std::size_t maxdepth=100)
++        :ctx_(ctx),s_(s),max_depth_(std::min(maxdepth,ctx.limits().max_depth)),symbols_(symbols){check_size(s.size());}
++    Value read(){auto v=value();ws();if(at_!=s_.size())fail("trailing JSON data");return v;}
++};
++inline std::string json_quote(std::string_view s){
++    if(!valid_utf8(s))throw Error("invalid UTF-8 string","JSON::GeneratorError");
++    std::string out="\"";
++    constexpr char hex[]="0123456789abcdef";
++    for(unsigned char c:s){
++        switch(c){case '"':out+="\\\"";break;case '\\':out+="\\\\";break;case '\n':out+="\\n";break;
++        case '\r':out+="\\r";break;case '\t':out+="\\t";break;case '\b':out+="\\b";break;case '\f':out+="\\f";break;
++        default:if(c<32){out+="\\u00";out+=hex[c>>4];out+=hex[c&15];}else out+=char(c);}
++    }
++    out+='"';return out;
++}
++inline void json_add(NativeContext& ctx,const Value& v,std::string& out,std::set<const Object*>& stack,
++                     std::size_t depth,bool pretty=false){
++    ctx.tick();if(depth>std::min<std::size_t>(100,ctx.limits().max_depth))throw Error("JSON nesting too deep","JSON::NestingError");
++    if(v.is_nil())out+="null";
++    else if(v.is_bool())out+=v.truthy()?"true":"false";
++    else if(v.is_int())out+=v.as_bigint().to_string();
++    else if(v.is_float()){
++        if(!std::isfinite(v.as_double()))throw Error("non-finite JSON number","JSON::GeneratorError");
++        out+=v.to_s();
++    }else if(v.is_string()||v.is_symbol())out+=json_quote(v.as_string());
++    else if(v.is_array()||v.is_hash()){
++        auto o=v.ptr();
++        if(!stack.insert(o.get()).second)throw Error("circular JSON structure","JSON::NestingError");
++        bool array=v.is_array();std::size_t count=0;
++        out+=array?'[':'{';
++        auto sep=[&](){if(count++)out+=',';if(pretty){out+='\n';out.append((depth+1)*2,' ');}};
++        if(array){for(auto const& item:v.array_items()){sep();json_add(ctx,item,out,stack,depth+1,pretty);}}
++        else {for(auto const& [k,item]:v.hash_items()){sep();out+=json_quote(k.to_s());out+=pretty?": ":":";json_add(ctx,item,out,stack,depth+1,pretty);}}
++        if(pretty&&count){out+='\n';out.append(depth*2,' ');}
++        out+=array?']':'}';stack.erase(o.get());
++    }else out+=json_quote(v.to_s());
++    check_size(out.size());
++}
++inline std::string json_generate(NativeContext& ctx,const Value& value,bool pretty=false){
++    std::set<const Object*> stack;std::string out;json_add(ctx,value,out,stack,0,pretty);return out;
++}
++}
++#endif
+diff --git a/headstone/Lazuli/include/lazuli/stdlib_text.hpp b/headstone/Lazuli/include/lazuli/stdlib_text.hpp
+new file mode 100644
+index 0000000..31033cc
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/stdlib_text.hpp
+@@ -0,0 +1,252 @@
++#pragma once
++/// Portable algorithms used by Lazuli's bundled standard library.
++#include <algorithm>
++#include <array>
++#include <cctype>
++#include <cstddef>
++#include <cstdint>
++#include <limits>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace lazuli::stdlib_detail {
++inline constexpr std::size_t text_limit = 16u * 1024u * 1024u;
++inline void check_size(std::size_t n) {
++    if (n > text_limit) throw std::length_error("standard library string limit exceeded");
++}
++inline bool ascii_space(unsigned char c) {
++    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
++}
++inline bool ascii_alpha(unsigned char c) {
++    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
++}
++inline bool ascii_digit(unsigned char c) { return c >= '0' && c <= '9'; }
++inline bool ascii_alnum(unsigned char c) { return ascii_alpha(c) || ascii_digit(c); }
++inline int hexvalue(unsigned char c) {
++    if (c >= '0' && c <= '9') return c - '0';
++    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
++    return -1;
++}
++inline std::string hex_encode(std::string_view bytes) {
++    check_size(bytes.size());
++    std::string out;
++    out.reserve(bytes.size() * 2);
++    for (unsigned char c : bytes) {
++        constexpr char hex[] = "0123456789abcdef";
++        out.push_back(hex[c >> 4]); out.push_back(hex[c & 15]);
++    }
++    return out;
++}
++inline std::string b64_encode(std::string_view data, bool url = false,
++                              bool padding = true, bool multiline = false) {
++    check_size(data.size());
++    constexpr std::string_view basic = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++    constexpr std::string_view safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
++    auto alphabet = url ? safe : basic;
++    std::string result;
++    result.reserve(((data.size() + 2) / 3) * 4 + data.size() / 45 + 1);
++    std::size_t line = 0;
++    for (std::size_t i = 0; i < data.size();) {
++        auto remaining = data.size() - i;
++        auto a = static_cast<unsigned char>(data[i++]);
++        unsigned b = remaining > 1 ? static_cast<unsigned char>(data[i++]) : 0;
++        unsigned c = remaining > 2 ? static_cast<unsigned char>(data[i++]) : 0;
++        result += alphabet[a >> 2];
++        result += alphabet[((a & 3) << 4) | (b >> 4)];
++        if (remaining > 1) result += alphabet[((b & 15) << 2) | (c >> 6)];
++        else if (padding) result += '=';
++        if (remaining > 2) result += alphabet[c & 63];
++        else if (padding) result += '=';
++        if (multiline && (line += 4) == 60) { result += '\n'; line = 0; }
++    }
++    if (multiline && line) result += '\n';
++    return result;
++}
++inline std::string b64_decode(std::string_view data, bool strict = false, bool url = false) {
++    check_size(data.size());
++    auto value = [=](unsigned char c) {
++        if (c >= 'A' && c <= 'Z') return int(c - 'A');
++        if (c >= 'a' && c <= 'z') return int(c - 'a' + 26);
++        if (c >= '0' && c <= '9') return int(c - '0' + 52);
++        if (c == '+' || (url && c == '-')) return 62;
++        if (c == '/' || (url && c == '_')) return 63;
++        return -1;
++    };
++    std::string result;
++    unsigned accumulator = 0, bits = 0, last = 0;
++    std::size_t digits = 0, padding = 0;
++    bool ended = false;
++    for (unsigned char c : data) {
++        if (c == '=') { ended = true; ++padding; continue; }
++        auto v = value(c);
++        if (v < 0 || ended) {
++            if (strict) throw std::invalid_argument("invalid base64");
++            if (ended) break;
++            continue;
++        }
++        ++digits; last = static_cast<unsigned>(v);
++        accumulator = (accumulator << 6) | last;
++        bits += 6;
++        if (bits >= 8) { bits -= 8; result.push_back(static_cast<char>((accumulator >> bits) & 255)); }
++    }
++    if (strict) {
++        const auto mod = digits % 4;
++        const auto required = mod == 2 ? 2u : mod == 3 ? 1u : 0u;
++        if (mod == 1 || padding > 2 || (padding && padding != required) ||
++            (!url && (padding != required || data.size() % 4)) ||
++            (mod == 2 && (last & 15)) || (mod == 3 && (last & 3)))
++            throw std::invalid_argument("invalid base64");
++    }
++    return result;
++}
++inline std::string percent_encode(std::string_view data, bool form) {
++    check_size(data.size());
++    std::string result;
++    constexpr char hex[] = "0123456789ABCDEF";
++    for (unsigned char c : data) {
++        if (ascii_alnum(c) || c == '-' || c == '_' || c == '.' ||
++            (form ? c == '*' : c == '~')) result += static_cast<char>(c);
++        else if (form && c == ' ') result += '+';
++        else { result += '%'; result += hex[c >> 4]; result += hex[c & 15]; }
++    }
++    return result;
++}
++inline std::string percent_decode(std::string_view data, bool form, bool strict = true) {
++    check_size(data.size());
++    std::string result;
++    for (std::size_t i = 0; i < data.size(); ++i) {
++        unsigned char c = data[i];
++        if (c == '+' && form) result += ' ';
++        else if (c == '%' && i + 2 < data.size() &&
++                 hexvalue(data[i+1]) >= 0 && hexvalue(data[i+2]) >= 0) {
++            result += static_cast<char>((hexvalue(data[i+1]) << 4) | hexvalue(data[i+2]));
++            i += 2;
++        } else {
++            if (c == '%' && strict) throw std::invalid_argument("invalid percent escape");
++            result += static_cast<char>(c);
++        }
++    }
++    return result;
++}
++inline std::string html_escape(std::string_view data) {
++    check_size(data.size());
++    std::string result;
++    for (char c : data) {
++        switch(c) { case '&': result += "&amp;"; break; case '<': result += "&lt;"; break;
++        case '>': result += "&gt;"; break; case '"': result += "&quot;"; break;
++        case '\'': result += "&#39;"; break; default: result += c; break; }
++    }
++    return result;
++}
++inline std::string html_unescape(std::string_view data) {
++    check_size(data.size());
++    std::string result;
++    for (std::size_t i = 0; i < data.size(); ++i) {
++        bool matched = false;
++        if (data[i] == '&') {
++            for (auto [name,c] : std::array<std::pair<std::string_view,char>,6>{{
++                {"&amp;",'&'},{"&lt;",'<'},{"&gt;",'>'},{"&quot;",'"'},{"&#39;",'\''},{"&apos;",'\''}}}) {
++                if (data.substr(i,name.size()) == name) {
++                    result += c; i += name.size() - 1; matched = true; break;
++                }
++            }
++        }
++        if (!matched) result += data[i];
++    }
++    return result;
++}
++inline std::string shell_escape(std::string_view data) {
++    check_size(data.size());
++    if (data.empty()) return "''";
++    std::string out;
++    for (unsigned char c : data) {
++        if (ascii_alnum(c) || std::string_view("_-.,:/@+").find(c) != std::string_view::npos)
++            out += char(c);
++        else if (c == '\n') out += "'\n'";
++        else { out += '\\'; out += char(c); }
++    }
++    return out;
++}
++inline std::vector<std::string> shell_split(std::string_view data) {
++    check_size(data.size());
++    std::vector<std::string> out;
++    std::string word;
++    bool started = false;
++    char quote = 0;
++    auto finish = [&]() { if(started) out.push_back(std::move(word)); word.clear(); started = false; };
++    for (std::size_t i=0; i<data.size(); ++i) {
++        char c=data[i];
++        if (quote == '\'') {
++            if(c == '\'') quote = 0;
++            else word += c;
++        } else if (quote == '"') {
++            if(c == '"') quote = 0;
++            else if(c == '\\' && i+1<data.size() && std::string_view("$`\"\\\n").find(data[i+1]) != std::string_view::npos) {
++                if(data[++i] != '\n') word += data[i];
++            } else word += c;
++        } else if (ascii_space(static_cast<unsigned char>(c))) finish();
++        else if(c == '\'' || c == '"') { quote=c; started=true; }
++        else if(c == '\\') {
++            if(++i==data.size()) throw std::invalid_argument("trailing shell escape");
++            if(data[i]!='\n') { word+=data[i]; started=true; }
++        } else { word+=c; started=true; }
++    }
++    if(quote) throw std::invalid_argument("unmatched shell quote");
++    finish();
++    return out;
++}
++using CsvField = std::optional<std::string>;
++using CsvRow = std::vector<CsvField>;
++inline std::vector<CsvRow> csv_parse(std::string_view data, char separator = ',') {
++    check_size(data.size());
++    std::vector<CsvRow> rows;
++    CsvRow row;
++    std::string field;
++    bool quoted=false, in_quotes=false, closed=false, active=false;
++    auto end_field=[&]() {
++        row.push_back(quoted || !field.empty() ? CsvField(std::move(field)) : std::nullopt);
++        field.clear(); quoted=false; closed=false; active=true;
++    };
++    auto end_row=[&]() {
++        if(active || quoted || !field.empty() || !row.empty()) end_field();
++        rows.push_back(std::move(row)); row.clear(); active=false;
++    };
++    for(std::size_t i=0;i<data.size();++i) {
++        auto c=data[i];
++        if(in_quotes) {
++            if(c!='"') field+=c;
++            else if(i+1<data.size() && data[i+1]=='"') { field+='"'; ++i; }
++            else { in_quotes=false; closed=true; }
++        } else if(c==separator) end_field();
++        else if(c=='\r' || c=='\n') {
++            if(c=='\r' && i+1<data.size() && data[i+1]=='\n') ++i;
++            end_row();
++        } else if(c=='"' && field.empty() && !closed) { quoted=true; in_quotes=true; active=true; }
++        else {
++            if(c=='"' || closed) throw std::invalid_argument("illegal CSV quoting");
++            field+=c; active=true;
++        }
++    }
++    if(in_quotes) throw std::invalid_argument("unclosed CSV quote");
++    if(active || quoted || !field.empty() || !row.empty()) end_row();
++    return rows;
++}
++inline std::string csv_emit(const CsvRow& row, char separator = ',') {
++    std::string out;
++    for(std::size_t i=0;i<row.size();++i) {
++        if(i) out+=separator;
++        if(!row[i]) continue;
++        auto const& s=*row[i];
++        if(s.empty() || s.find(separator)!=s.npos || s.find_first_of("\"\r\n")!=s.npos) {
++            out+='"'; for(char c:s) { if(c=='"') out+='"'; out+=c; } out+='"';
++        } else out+=s;
++        check_size(out.size());
++    }
++    out+='\n'; return out;
++}
++}
+diff --git a/headstone/Lazuli/tests/stdlib.cpp b/headstone/Lazuli/tests/stdlib.cpp
+new file mode 100644
+index 0000000..de7a4a1
+--- /dev/null
++++ b/headstone/Lazuli/tests/stdlib.cpp
+@@ -0,0 +1,120 @@
++#include "lazuli/stdlib.hpp"
++#include <cassert>
++#include <cmath>
++#include <iostream>
++using namespace lazuli;
++namespace {
++class TestContext final : public NativeContext {
++public:
++    Registry registry;
++    Limits cap;
++    std::set<std::string,std::less<>> loaded;
++    std::set<Capability> allowed;
++    std::size_t steps{};
++    std::string output;
++    TestContext(){install_stdlib(registry);}
++    Value invoke(const Value& receiver,std::string_view method,const std::vector<Value>& args={},const Value& block={})override{
++        auto fn=receiver.is_class()?registry.find_method("Class:"+receiver.dispatch_class(),method):nullptr;
++        if(!fn)fn=registry.find_method(receiver.dispatch_class(),method);
++        if(!fn)throw Error("missing "+receiver.dispatch_class()+"#"+std::string(method),"NoMethodError");
++        return (*fn)(*this,receiver,args,block);
++    }
++    Value yield(const Value&,const std::vector<Value>&)override{throw Error("no test block","LocalJumpError");}
++    Value constant(std::string_view name)override {auto v=registry.find_constant(name);if(!v)throw Error("missing constant","NameError");return *v;}
++    void emit(std::string_view s)override{output+=s;}
++    void tick()override {if(++steps>cap.max_steps)throw Error("step limit");}
++    bool capability(Capability capability)const noexcept override{return allowed.contains(capability);}
++    bool require(std::string_view name)override{
++        if(loaded.contains(name))return false;
++        if(!registry.load(name))throw Error("feature missing","LoadError");
++        loaded.emplace(name);return true;
++    }
++    const Limits& limits()const noexcept override{return cap;}
++    Value call(std::string_view name,std::string_view method,std::vector<Value> args={}){return invoke(constant(name),method,args);}
++};
++Value str(std::string s){return Value::string(std::move(s));}
++template<class F> void raises(const char* type,F f) {
++    bool got=false;try{(void)f();}catch(const Error& e){assert(e.ruby_class==type);got=true;}assert(got);
++}
++}
++int main(){
++    TestContext c;
++    assert(!c.registry.find_constant("Base64"));assert(c.require("base64"));assert(!c.require("base64"));
++    // Behavioral vectors based on repository RubySpec base64/* tests.
++    const std::string plain="Now is the time for all good coders\nto learn Ruby";
++    const std::string encoded="Tm93IGlzIHRoZSB0aW1lIGZvciBhbGwgZ29vZCBjb2RlcnMKdG8gbGVhcm4gUnVieQ==";
++    assert(c.call("Base64","strict_encode64",{str(plain)}).as_string()==encoded);
++    assert(c.call("Base64","strict_decode64",{str(encoded)}).as_string()==plain);
++    assert(c.call("Base64","encode64",{str("hello")}).as_string()=="aGVsbG8=\n");
++    assert(c.call("Base64","decode64",{str("aG Vs!bG8=\n")}).as_string()=="hello");
++    assert(c.call("Base64","urlsafe_decode64",{str("_w")}).as_string()==std::string("\xff",1));
++    raises("ArgumentError",[&]{return c.call("Base64","strict_decode64",{str("Zh==")});});
++    c.require("digest");assert(c.require("digest/sha2"));
++    const std::pair<const char*,const char*> vectors[]={
++        {"Digest::MD5","900150983cd24fb0d6963f7d28e17f72"},
++        {"Digest::SHA1","a9993e364706816aba3e25717850c26c9cd0d89d"},
++        {"Digest::SHA256","ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
++        {"Digest::SHA384","cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"},
++        {"Digest::SHA512","ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"}};
++    for(auto [name,expected]:vectors){assert(c.call(name,"hexdigest",{str("abc")}).as_string()==expected);
++        auto d=c.call(name,"new");c.invoke(d,"update",{str("a")});c.invoke(d,"<<",{str("bc")});
++        assert(c.invoke(d,"hexdigest").as_string()==expected);assert(c.invoke(d,"hexdigest!").as_string()==expected);}
++    c.require("csv");
++    auto csv=c.call("CSV","parse",{str("a,\"b,b\",\r\n\"\",\"a\"\"b\",c\r\n")});
++    auto& rows=csv.array_items();assert(rows.size()==2);assert(rows[0].array_items()[1].as_string()=="b,b");
++    assert(rows[0].array_items()[2].is_nil());assert(rows[1].array_items()[0].as_string()=="");assert(rows[1].array_items()[1].as_string()=="a\"b");
++    assert(c.call("CSV","generate_line",{rows[1]}).as_string()=="\"\",\"a\"\"b\",c\n");
++    raises("CSV::MalformedCSVError",[&]{return c.call("CSV","parse",{str("\"unclosed")});});
++    c.require("json");
++    auto json=c.call("JSON","parse",{str("{\"a\":[1,true,null,\"\\uD83D\\uDE00\"],\"big\":9223372036854775808123}")});
++    assert(hash_get(json,str("big")).as_bigint().to_string()=="9223372036854775808123");
++    assert(c.call("JSON","generate",{json}).as_string()=="{\"a\":[1,true,null,\"😀\"],\"big\":9223372036854775808123}");
++    raises("JSON::ParserError",[&]{return c.call("JSON","parse",{str("[1,]")});});
++    raises("JSON::ParserError",[&]{return c.call("JSON","parse",{str("\"\\uD800\"")});});
++    auto cyclic=Value::array();cyclic.array_items().push_back(cyclic);
++    raises("JSON::NestingError",[&]{return c.call("JSON","generate",{cyclic});});cyclic.array_items().clear();
++    c.require("shellwords");auto words=c.call("Shellwords","split",{str("a 'two words' \"third\\\"x\" x\\ y ''")});
++    assert(words.array_items().size()==5&&words.array_items()[3].as_string()=="x y"&&words.array_items()[4].as_string().empty());
++    assert(c.call("Shellwords","split",{c.call("Shellwords","join",{words})}).equal(words));
++    c.require("cgi");assert(c.call("CGI","escape",{str("a b/c")}).as_string()=="a+b%2Fc");
++    assert(c.call("CGI","unescapeHTML",{c.call("CGI","escapeHTML",{str("<a&\"x'>")})}).as_string()=="<a&\"x'>");
++    c.require("uri");auto uri=c.call("URI","parse",{str("https://a:443/path?x=1#f")});
++    assert(c.invoke(uri,"host").as_string()=="a");assert(c.invoke(uri,"port").as_int()==443);
++    assert(c.invoke(uri,"request_uri").as_string()=="/path?x=1");assert(c.invoke(uri,"fragment").as_string()=="f");
++    auto form=c.call("URI","decode_www_form",{str("a+b=%2F&x=3")});assert(c.call("URI","encode_www_form",{form}).as_string()=="a+b=%2F&x=3");
++    raises("URI::InvalidURIError",[&]{return c.call("URI","parse",{str("https://host:bad")});});
++    c.require("set");auto set=c.call("Set","new",{Value::array({Value(1),Value(2),Value(1)})});
++    assert(c.invoke(set,"size").as_int()==2);c.invoke(set,"add",{Value(3)});
++    assert(c.invoke(set,"include?",{Value(3)}).truthy());assert(!c.invoke(set,"include?",{Value(3.)}).truthy());
++    assert(c.invoke(set,"intersection",{Value::array({Value(2),Value(4)})}).ptr()->items.size()==1);
++    c.require("abbrev");auto ab=c.call("Abbrev","abbrev",{Value::array({str("ruby"),str("rules")})});
++    assert(hash_get(ab,str("rub")).as_string()=="ruby"&&hash_get(ab,str("ru")).is_nil());
++    c.require("prime");assert(c.call("Prime","prime?",{Value(std::int64_t(2147483647))}).truthy());
++    assert(!c.call("Prime","prime?",{Value(std::int64_t(4294967295))}).truthy());
++    assert(c.call("Prime","prime_division",{Value(-60)}).inspect()=="[[-1, 1], [2, 2], [3, 1], [5, 1]]");
++    assert(c.call("Prime","first",{Value(5)}).inspect()=="[2, 3, 5, 7, 11]");
++    c.require("stringio");auto io=c.call("StringIO","new",{str("hello\nworld")});
++    assert(c.invoke(io,"gets").as_string()=="hello\n");assert(c.invoke(io,"read").as_string()=="world");
++    c.invoke(io,"rewind");c.invoke(io,"write",{str("HELLO")});assert(c.invoke(io,"string").as_string()=="HELLO\nworld");
++    c.invoke(io,"close");raises("IOError",[&]{return c.invoke(io,"read");});
++    c.require("date");auto date=c.call("Date","new",{Value(2024),Value(2),Value(29)});
++    assert(c.invoke(date,"to_s").as_string()=="2024-02-29");assert(c.invoke(date,"wday").as_int()==4);
++    assert(c.invoke(c.invoke(date,"+",{Value(1)}),"iso8601").as_string()=="2024-03-01");
++    raises("Date::Error",[&]{return c.call("Date","new",{Value(2023),Value(2),Value(29)});});
++    raises("SecurityError",[&]{return c.call("Date","today");});
++    auto t=c.call("Time","iso8601",{str("2024-02-29T23:59:59+01:00")});
++    assert(c.invoke(t,"iso8601").as_string()=="2024-02-29T22:59:59Z");
++    assert(c.invoke(c.invoke(t,"+",{Value(3601)}),"iso8601").as_string()=="2024-03-01T00:00:00Z");
++    raises("SecurityError",[&]{return c.call("Time","now");});
++    assert(c.call("Math","sqrt",{Value(81)}).as_double()==9.);assert(std::abs(c.call("Math","sin",{c.constant("Math::PI")}).as_double())<1.e-14);
++    c.require("pathname");auto path=c.call("Pathname","new",{str("a/../b.txt")});
++    assert(c.invoke(c.invoke(path,"cleanpath"),"to_s").as_string()=="b.txt");
++    assert(c.invoke(path,"extname").as_string()==".txt");
++    raises("SecurityError",[&]{return c.invoke(path,"read");});c.require("fileutils");
++    raises("SecurityError",[&]{return c.call("FileUtils","pwd");});
++    c.require("securerandom");raises("SecurityError",[&]{return c.call("SecureRandom","hex",{Value(4)});});
++#if defined(__unix__) || defined(__APPLE__)
++    c.allowed.insert(Capability::Random);auto uuid=c.call("SecureRandom","uuid").as_string();assert(uuid.size()==36&&uuid[14]=='4');
++#endif
++    std::cout<<"stdlib behavior vectors passed\n";
++}
+diff --git a/headstone/Lazuli/tests/stdlib_vm.cpp b/headstone/Lazuli/tests/stdlib_vm.cpp
+new file mode 100644
+index 0000000..3faa9c5
+--- /dev/null
++++ b/headstone/Lazuli/tests/stdlib_vm.cpp
+@@ -0,0 +1,31 @@
++#include "lazuli/core.hpp"
++#include "lazuli/stdlib.hpp"
++#include "lazuli/vm.hpp"
++#include <cassert>
++#include <iostream>
++#include <string_view>
++int main() {
++    using namespace lazuli;
++    Registry registry;
++    install_core(registry);install_stdlib(registry);
++    Interpreter vm(std::move(registry));
++    const std::pair<std::string_view,std::string_view> cases[]={
++        {"require 'base64'; Base64.strict_encode64('abc')", "\"YWJj\""},
++        {"require 'digest'; Digest::SHA256.hexdigest('abc')", "\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\""},
++        {"require 'csv'; CSV.parse(\"a,b\\nc,d\\n\")", "[[\"a\", \"b\"], [\"c\", \"d\"]]"},
++        {"require 'json'; JSON.parse('[1,true,null]')", "[1, true, nil]"},
++        {"require 'set'; Set.new([1,1,2]).size", "2"},
++        {"require 'stringio'; StringIO.new('hello').read", "\"hello\""},
++        {"require 'date'; Date.new(2024,2,29).iso8601", "\"2024-02-29\""},
++        {"Time.utc(2024,2,29).iso8601", "\"2024-02-29T00:00:00Z\""},
++        {"require 'uri'; URI.parse('https://example.test/a').host", "\"example.test\""},
++        {"require 'pathname'; Pathname.new('a/../b').cleanpath.to_s", "\"b\""},
++        {"require 'prime'; Prime.first(5)", "[2, 3, 5, 7, 11]"},
++        {"Math.sqrt(4)", "2.0"}
++    };
++    for(auto [source,expected]:cases){
++        auto result=vm.eval(source).inspect();
++        if(result!=expected){std::cerr<<source<<": expected "<<expected<<", got "<<result<<"\n";return 1;}
++    }
++    std::cout<<std::size(cases)<<" stdlib VM expressions passed\n";
++}

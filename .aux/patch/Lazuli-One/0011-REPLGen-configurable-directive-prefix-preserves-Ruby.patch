@@ -1,0 +1,249 @@
+From 1e5c7bcab65e98e7298e96ffbfd24a27ae7deeca Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 03:11:19 +0200
+Subject: [PATCH 11/16] REPLGen: configurable directive prefix preserves Ruby
+ instance variables
+
+---
+ cornerstone/Amalgam8/REPLGen/Plugin.hpp       | 14 +++++++---
+ cornerstone/Amalgam8/REPLGen/README.md        |  7 ++++-
+ .../REPLGen/include/replgen/history.hpp       |  6 ++---
+ .../REPLGen/include/replgen/replgen.hpp       |  4 +--
+ .../Amalgam8/REPLGen/include/replgen/sdk.hpp  |  8 ++++++
+ .../REPLGen/include/replgen/terminal.hpp      |  2 +-
+ .../REPLGen/include/replgen/workspace.hpp     | 26 ++++++++++++-------
+ cornerstone/Amalgam8/SDK/am8sdk/replgen.py    |  9 +++++++
+ 8 files changed, 56 insertions(+), 20 deletions(-)
+
+diff --git a/cornerstone/Amalgam8/REPLGen/Plugin.hpp b/cornerstone/Amalgam8/REPLGen/Plugin.hpp
+index 4658caa..20ea978 100644
+--- a/cornerstone/Amalgam8/REPLGen/Plugin.hpp
++++ b/cornerstone/Amalgam8/REPLGen/Plugin.hpp
+@@ -32,10 +32,18 @@ inline std::vector<Syntax> lower(const Syntax& form){
+     auto prompt=quoted_text(form.items.at(4)),cont=quoted_text(form.items.at(5));
+     if(prompt.size()>128||cont.size()>128)fail(form,"REPL prompt too long");
+     std::string config;
+-    if(form.items.size()==7)config=", "+qualified(form.items[6]);
++    if(form.items.size()>=7)config=", "+qualified(form.items[6]);
++    std::string prefix="@";
++    if(form.items.size()==8){
++        prefix=quoted_text(form.items[7]);
++        if(prefix.empty()||prefix.size()>8||!std::all_of(prefix.begin(),prefix.end(),[](unsigned char c){
++            return c>=33&&c<=126&&!letter(static_cast<char>(c))&&!digit(static_cast<char>(c));
++        }))fail(form.items[7],"invalid directive prefix (expected 1..8 ASCII punctuation bytes)");
++    }
++    auto prefix_init=prefix=="@"?std::string{}:"  settings.directive_prefix="+cpp_string(prefix)+";\n";
+     auto raw="#include <replgen/replgen.hpp>\n#include <"+header+">\n"
+         "namespace "+name+" { inline int run(int argc, char** argv) {\n"
+-        "  replgen::Settings settings; settings.prompt="+cpp_string(prompt)+"; settings.continuation="+cpp_string(cont)+";\n"
++        "  replgen::Settings settings; settings.prompt="+cpp_string(prompt)+"; settings.continuation="+cpp_string(cont)+";\n"+prefix_init+
+         "  return replgen::run(argc, argv, "+factory+", settings, "+cpp_string(name)+config+");\n} }\n";
+     Syntax key;key.is_atom=true;key.text="cpp";key.span=form.span;
+     Syntax body;body.is_atom=true;body.quoted=true;body.text=std::move(raw);body.span=form.span;
+@@ -43,7 +51,7 @@ inline std::vector<Syntax> lower(const Syntax& form){
+     return {std::move(decl)};
+ }
+ inline void register_plugin(NativeRegistry& registry){
+-    registry.add(NativeForm{.name="replgen",.min_arity=5,.max_arity=6,.validate=[](const Syntax& s){(void)lower(s);},.lower=lower,
++    registry.add(NativeForm{.name="replgen",.min_arity=5,.max_arity=7,.validate=[](const Syntax& s){(void)lower(s);},.lower=lower,
+         .capabilities={"cpp-consumer","terminal","optional-history"}});
+ }
+ }
+diff --git a/cornerstone/Amalgam8/REPLGen/README.md b/cornerstone/Amalgam8/REPLGen/README.md
+index e6b1621..df6b4b9 100644
+--- a/cornerstone/Amalgam8/REPLGen/README.md
++++ b/cornerstone/Amalgam8/REPLGen/README.md
+@@ -27,7 +27,12 @@ The Makefile builds the actual Amalgam8 CLI and uses its native-form registry:
+   (cli "return MyConsole::run(argc, argv);"))
+ ```
+ 
+-The final configure callback is optional. The factory returns
++The configure callback is optional. A final quoted punctuation prefix may
++follow it, such as `my::configure "@:"`; the default remains `@`. This lets
++languages reserve `@` for expressions (such as Ruby instance variables).
++The configured prefix controls command dispatch, completion, help text and
++history filtering. The Python SDK accepts `--directive-prefix "@:"`
++alongside `--configure my::configure`. The factory returns
+ `std::unique_ptr<replgen::Language>`. A C++ embedding host can explicitly
+ register `am8::replgen_plugin::register_plugin(options.native)`; the standard
+ Amalgam8 CLI already registers it, and source modules still opt in with
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/history.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/history.hpp
+index 4636ea5..31effea 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/history.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/history.hpp
+@@ -71,12 +71,12 @@ public:
+     }
+     History(const History&)=delete; History& operator=(const History&)=delete;
+     ~History(){close();}
+-    void remember(std::string_view s){
++    void remember(std::string_view s,std::string_view directive_prefix="@"){
+         // Leading whitespace is an explicit private entry; directives are never stored.
+-        if(s.empty()||s.size()>4096||s.front()==' '||s.front()=='\t'||s.front()=='@'||
++        if(s.empty()||s.size()>4096||s.front()==' '||s.front()=='\t'||s.starts_with(directive_prefix)||
+             s.find('\0')!=s.npos||clock_==~0u)return;
+         if(db_&&std::filesystem::file_size(path_)>max_file-16384)
+-            throw std::runtime_error("history size limit; use @forget or a new database");
++            throw std::runtime_error("history size limit; use "+std::string(directive_prefix)+"forget or a new database");
+         auto key=std::string(s);auto found=entries_.find(key);
+         if(found==entries_.end()&&entries_.size()==max_rows){
+             auto oldest=std::min_element(entries_.begin(),entries_.end(),[](auto& a,auto& b){return a.second.second<b.second.second;});
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+index 9d2c225..8151d53 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+@@ -83,8 +83,8 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
+                 if(!s.editor.text.empty())s.editor.insert("\n");
+                 s.editor.insert(line);
+                 auto source=s.editor.text;
+-                if(source.starts_with("@")&&source.find('\n')==source.npos){
+-                    s.editor.clear();w.command(s,std::string_view(source).substr(1));
++                if(source.starts_with(w.settings.directive_prefix)&&source.find('\n')==source.npos){
++                    s.editor.clear();w.command(s,std::string_view(source).substr(w.settings.directive_prefix.size()));
+                     if(w.quit)return 0;
+                     auto& active=w.current();for(auto& x:active.log)std::cout<<x<<'\n';active.clear_log();continue;
+                 }
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+index efbb385..0c79e3a 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+@@ -70,7 +70,15 @@ struct Settings {
+     std::string prompt{"repl> "}, continuation{"... "};
+     bool vi{}, mouse{true}, suggestions{true}, history{true}, highlight{true};
+     unsigned indent{2};
++    // A language may reserve @ for its own syntax (Ruby instance variables).
++    // Host-selected punctuation-only prefix; never saved in history preferences.
++    std::string directive_prefix{"@"};
+ };
++inline bool valid_directive_prefix(std::string_view prefix) {
++    return !prefix.empty()&&prefix.size()<=8&&std::all_of(prefix.begin(),prefix.end(),[](unsigned char c){
++        return c>=33&&c<=126&&!(c>='a'&&c<='z')&&!(c>='A'&&c<='Z')&&!(c>='0'&&c<='9')&&c!='_';
++    });
++}
+ struct DirectiveContext {
+     Language& language;
+     Settings& settings;
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
+index 6dada9c..6201323 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
+@@ -157,7 +157,7 @@ public:
+         }else{
+             panes_.push_back({r.x,r.y+1,r.width,height});render_session(c,panes_[0],*tab.panes[tab.active],true);
+         }
+-        line(c,r,r.y+r.height-1,work_.status.empty()?"F1 Config | F2 Split | F4 Tab | F5 New | F6 Close | @help":cleaned(work_.status),inverse());
++        line(c,r,r.y+r.height-1,work_.status.empty()?("F1 Config | F2 Split | F4 Tab | F5 New | F6 Close | "+work_.settings.directive_prefix+"help"):cleaned(work_.status),inverse());
+     }
+     bool handle(const input::Event& event) override {
+         auto& s=work_.current();auto& e=s.editor;
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+index 2b32257..08bc4c1 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+@@ -69,6 +69,7 @@ public:
+     explicit Workspace(Factory make,Settings settings_={},std::filesystem::path db={})
+         :make_(std::move(make)),settings(std::move(settings_)),history(std::move(db)){
+         if(!make_)throw std::invalid_argument("missing language factory");
++        if(!valid_directive_prefix(settings.directive_prefix))throw std::invalid_argument("invalid directive prefix");
+         history.restore(settings);new_tab("1");
+     }
+     Session& current(){return *tabs.at(focused).panes.at(tabs.at(focused).active);}
+@@ -107,13 +108,13 @@ public:
+     std::vector<Candidate> complete(Session& s) {
+         if(s.running())return {};
+         auto& e=s.editor;
+-        if(e.text.starts_with("@")){
+-            if(!e.caret)return {};
++        if(e.text.starts_with(settings.directive_prefix)){
++            if(e.caret<settings.directive_prefix.size())return {};
+             std::vector<Candidate> out;
+-            auto p=std::string_view(e.text).substr(1,e.caret?e.caret-1:0);
++            auto p=std::string_view(e.text).substr(settings.directive_prefix.size(),e.caret-settings.directive_prefix.size());
+             auto names=registry.names();
+             for(auto n:{"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","debug","quit"})names.emplace_back(n);
+-            for(auto& n:names)if(n.starts_with(p))out.push_back({{0,e.caret},"@"+n,"@"+n,100});
++            for(auto& n:names)if(n.starts_with(p))out.push_back({{0,e.caret},settings.directive_prefix+n,settings.directive_prefix+n,100});
+             return rank(e.text,std::move(out));
+         }
+         try {
+@@ -149,9 +150,14 @@ public:
+         if(name=="find"){s.search=arg;return;}
+         if(name=="config"){configuring=true;return;}
+         if(name=="help"){
+-            s.append("@tab [name]  @split  @next  @close  @find TEXT  @follow  @clear\n@history  @forget  @config  @inspect  @debug COMMAND  @quit");
++            std::string help;
++            for(auto name:{"tab [name]","split","next","close","find TEXT","follow","clear","history","forget","config","inspect","debug COMMAND","quit"}){
++                if(!help.empty())help+="  ";
++                help+=settings.directive_prefix+name;
++            }
++            s.append(help);
+             s.append("F1 config | F2 split | F3 pane | F4 tab | F5 new tab | F6 close | Ctrl+B select AST | Ctrl+K delete AST | F8 duplicate AST | F9/F10 indent/outdent | Tab complete | Ctrl+Z undo");
+-            for(auto& n:registry.names())s.append("@"+n);
++            for(auto& n:registry.names())s.append(settings.directive_prefix+n);
+             return;
+         }
+         if(name=="history"){if(settings.history)for(auto& x:history.recent())s.append(x);return;}
+@@ -178,7 +184,7 @@ public:
+                 if(s.worker.joinable())s.worker.join();
+                 s.flush_stream();
+                 if(!result.text.empty())s.append((result.ok?"":"Error: ")+result.text);
+-                if(result.ok&&!s.cancelled&&settings.history)try{history.remember(s.job->source);}catch(const std::exception& e){status=e.what();}
++                if(result.ok&&!s.cancelled&&settings.history)try{history.remember(s.job->source,settings.directive_prefix);}catch(const std::exception& e){status=e.what();}
+                 s.job.reset();dirty=true;
+             }
+         }
+@@ -188,9 +194,9 @@ public:
+         if(s.running()){status="Interpreter busy (Ctrl+C cancels)";return false;}
+         if(s.editor.text.empty())return false;
+         auto source=s.editor.text;
+-        if(source.front()=='@'&&source.find('\n')==source.npos){
++        if(source.starts_with(settings.directive_prefix)&&source.find('\n')==source.npos){
+             s.editor.clear();
+-            try{command(s,std::string_view(source).substr(1));}catch(const std::exception& e){status=e.what();}
++            try{command(s,std::string_view(source).substr(settings.directive_prefix.size()));}catch(const std::exception& e){status=e.what();}
+             return true;
+         }
+         auto a=analyze(s);
+@@ -227,7 +233,7 @@ public:
+             s.flush_stream();
+             if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
+             if(!available)s.append("[output truncated]");
+-            if(r.ok&&settings.history)try{history.remember(source);}catch(const std::exception& e){status=e.what();}
++            if(r.ok&&settings.history)try{history.remember(source,settings.directive_prefix);}catch(const std::exception& e){status=e.what();}
+         }catch(const std::exception& e){s.flush_stream();s.append(std::string("Error: ")+e.what());}
+         s.editor.clear();s.history_index=0;s.scroll=0;return true;
+     }
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/replgen.py b/cornerstone/Amalgam8/SDK/am8sdk/replgen.py
+index 072d1e9..86fa978 100644
+--- a/cornerstone/Amalgam8/SDK/am8sdk/replgen.py
++++ b/cornerstone/Amalgam8/SDK/am8sdk/replgen.py
+@@ -27,6 +27,7 @@ class ReplSpec:
+     prompt: str = "repl> "
+     continuation: str = "... "
+     configure: Optional[str] = None
++    directive_prefix: str = "@"
+ 
+     def source(self) -> str:
+         for name in (self.library, self.namespace):
+@@ -40,7 +41,14 @@ class ReplSpec:
+         if any(len(x.encode("utf-8")) > 128 or "\x00" in x
+                for x in (self.prompt, self.continuation)):
+             raise ValueError("invalid prompt")
++        if (not self.directive_prefix or len(self.directive_prefix)>8 or
++                any(not 33<=ord(c)<=126 or c.isalnum() or c=="_" for c in self.directive_prefix)):
++            raise ValueError("invalid directive prefix")
++        if self.directive_prefix!="@" and not self.configure:
++            raise ValueError("a custom directive prefix requires a configure callback")
+         optional = f" {self.configure}" if self.configure else ""
++        if self.directive_prefix!="@":
++            optional += " " + _quoted(self.directive_prefix)
+         return (f"(library {self.library}\n  (native replgen)\n"
+                 f"  (replgen {self.namespace} {_quoted(self.header)} {self.factory} "
+                 f"{_quoted(self.prompt)} {_quoted(self.continuation)}{optional})\n"
+@@ -56,6 +64,7 @@ def main():
+     parser.add_argument("--prompt", default="repl> ")
+     parser.add_argument("--continuation", default="... ")
+     parser.add_argument("--configure")
++    parser.add_argument("--directive-prefix",default="@")
+     a = parser.parse_args()
+     try:
+         print(ReplSpec(**vars(a)).source(), end="")

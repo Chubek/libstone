@@ -1,0 +1,1552 @@
+From 6520111df80e062bbba4c0374cd93ea36b7d193a Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 03:11:15 +0200
+Subject: [PATCH 07/16] Lazuli: Ruby-specific lexer, contextual Pratt frontend
+ and syntax tests
+
+---
+ headstone/Lazuli/include/lazuli/frontend.hpp  | 774 ++++++++++++++++++
+ .../Lazuli/include/lazuli/frontend_lexer.hpp  | 573 +++++++++++++
+ headstone/Lazuli/tests/frontend.cpp           | 172 ++++
+ 3 files changed, 1519 insertions(+)
+ create mode 100644 headstone/Lazuli/include/lazuli/frontend.hpp
+ create mode 100644 headstone/Lazuli/include/lazuli/frontend_lexer.hpp
+ create mode 100644 headstone/Lazuli/tests/frontend.cpp
+
+diff --git a/headstone/Lazuli/include/lazuli/frontend.hpp b/headstone/Lazuli/include/lazuli/frontend.hpp
+new file mode 100644
+index 0000000..324ed7b
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/frontend.hpp
+@@ -0,0 +1,774 @@
++#pragma once
++#include "frontend_lexer.hpp"
++#include <initializer_list>
++#include <set>
++#include <utility>
++namespace lazuli {
++namespace frontend_detail {
++inline Node make(Kind kind, Span span, std::string text={}, std::vector<Node> children={},std::vector<std::string> names={}) {
++    return {kind,span,std::move(text),std::move(children),std::move(names)};
++}
++inline Node nothing(std::size_t p) {return make(Kind::Nil,{p,p});}
++inline void shift_spans(Node& n,std::size_t offset,Span outer,bool exact) {
++    if(exact)n.span={n.span.begin+offset,n.span.end+offset};
++    else n.span=outer;
++    for(auto& child:n.children)shift_spans(child,offset,outer,exact);
++}
++class Parser {
++    std::string_view source_;
++    std::string source_name_;
++    std::vector<Token> tokens_;
++    std::size_t at_=0,nodes_=0;
++    unsigned depth_=0, interpolation_depth_=0;
++    bool block_default_=false;
++    std::vector<std::set<std::string,std::less<>>> locals_{{}};
++    const Token& current(std::size_t n=0) const {
++        return tokens_[std::min(at_+n,tokens_.size()-1)];
++    }
++    const Token& previous() const { return tokens_[at_?at_-1:0]; }
++    bool eof() const {return current().kind==TokenKind::End;}
++    bool is(std::string_view s,std::size_t n=0) const {
++        const auto& t=current(n);
++        return (t.kind==TokenKind::Keyword||t.kind==TokenKind::Operator||
++                t.kind==TokenKind::Punctuation||t.kind==TokenKind::Newline)&&t.text==s;
++    }
++    bool kind(TokenKind k,std::size_t n=0) const {return current(n).kind==k;}
++    bool one_of(std::initializer_list<std::string_view> names) const {
++        for(auto s:names)if(is(s))return true;
++        return false;
++    }
++    Token take() {
++        if(eof()) error(current().span,true,"unexpected end of Ruby source");
++        return tokens_[at_++];
++    }
++    bool eat(std::string_view s){if(is(s)&&!eof()){++at_;return true;}return false;}
++    [[noreturn]] void fail(std::string what) const {
++        error(current().span,eof(),std::move(what));
++    }
++    Token expect(std::string_view s) {
++        if(!is(s))fail("expected '"+std::string(s)+"'");
++        return take();
++    }
++    bool sep() const {return kind(TokenKind::Newline)||is(";");}
++    bool separators() {
++        bool any=false;while(sep()){take();any=true;}return any;
++    }
++    void newlines(){while(kind(TokenKind::Newline))take();}
++    bool line_break(std::size_t a,std::size_t b) const {
++        if(a>b||b>source_.size())return false;
++        return source_.substr(a,b-a).find('\n')!=std::string_view::npos;
++    }
++    bool separated(std::size_t a,std::size_t b) const {return a<b&&!line_break(a,b);}
++    Span from(std::size_t begin) const {return {begin,previous().span.end};}
++    Node node(Kind k,Span s,std::string text={},std::vector<Node> c={},std::vector<std::string> n={}) {
++        if(++nodes_>262144)error(s,false,"AST node limit exceeded");
++        return make(k,s,std::move(text),std::move(c),std::move(n));
++    }
++    struct Depth {
++        Parser& parser;
++        explicit Depth(Parser& p):parser(p){
++            if(++parser.depth_>256)parser.fail("parser nesting limit exceeded");
++        }
++        ~Depth(){--parser.depth_;}
++    };
++    bool local(std::string_view name) const {return locals_.back().find(name)!=locals_.back().end();}
++    void define(std::string name){locals_.back().insert(std::move(name));}
++    void push_scope(bool captured){locals_.push_back(captured?locals_.back():std::set<std::string,std::less<>>{});}
++    void pop_scope(){locals_.pop_back();}
++    bool begins_value(bool command_argument=false) const {
++        switch(current().kind){
++        case TokenKind::Identifier:case TokenKind::Constant:case TokenKind::Ivar:
++        case TokenKind::Cvar:case TokenKind::Gvar:case TokenKind::Integer:
++        case TokenKind::Float:case TokenKind::String:case TokenKind::Interpolated:
++        case TokenKind::Symbol:case TokenKind::Regex:case TokenKind::Words:case TokenKind::Symbols:
++            return true;
++        case TokenKind::Keyword:
++            return one_of({"nil","true","false","self","super","yield","begin","case","__FILE__","__LINE__"});
++        default:
++            if(one_of({"(","[","->","::","!" ,"~","*"}))return true;
++            if(is("{"))return !command_argument;
++            // Command syntax's negative argument must be lexically joined
++            // to its operand; otherwise parse as subtraction/addition.
++            if(one_of({"+","-","&"}))return !command_argument||current().span.end==current(1).span.begin;
++            return false;
++        }
++    }
++    std::string qualified_name() {
++        bool absolute=eat("::");
++        if(!kind(TokenKind::Constant))fail("expected constant name");
++        std::string name=absolute?"::":"";
++        name+=take().text;
++        while(is("::")&&kind(TokenKind::Constant,1)) {
++            take();
++            if(!kind(TokenKind::Constant))fail("expected constant after '::'");
++            name+="::"+take().text;
++        }
++        return name;
++    }
++    Node body(std::initializer_list<std::string_view> ends,Kind k=Kind::Block) {
++        Depth guard(*this);
++        separators();
++        std::size_t begin=current().span.begin;
++        std::vector<Node> statements;
++        while(!eof()&&!one_of(ends)){
++            auto before=at_;
++            statements.push_back(statement());
++            if(at_==before)fail("parser made no progress");
++            if(!separators()&&!eof()&&!one_of(ends))
++                fail("expected statement separator");
++        }
++        const auto end=statements.empty()?begin:statements.back().span.end;
++        return node(k,{begin,end},"",std::move(statements));
++    }
++    void header_end(std::string_view marker) {
++        if(eat(marker)){separators();return;}
++        if(!separators())fail("expected '"+std::string(marker)+"' or newline");
++    }
++    std::vector<std::string> parameters(std::string_view close,bool parenthesized,std::vector<Node>& defaults) {
++        std::vector<std::string> names;
++        std::set<std::string> seen;
++        bool rest_seen=false,block_seen=false;
++        if(parenthesized)newlines();
++        if((parenthesized&&is(close))||(!parenthesized&&sep()))return names;
++        do {
++            if(parenthesized)newlines();
++            if(block_seen)fail("block parameter must be last");
++            if(one_of({"**","..."}))fail("keyword rest and forwarded parameters are not supported");
++            bool rest=eat("*"),block=!rest&&eat("&");
++            if(rest&&rest_seen)fail("duplicate rest parameter");
++            if(rest)rest_seen=true;
++            if(block)block_seen=true;
++            if(!kind(TokenKind::Identifier))fail("expected parameter name");
++            auto t=take();
++            if(!seen.insert(t.text).second)error(t.span,false,"duplicate parameter name");
++            if(t.text.back()=='?'||t.text.back()=='!')error(t.span,false,"invalid parameter identifier");
++            names.push_back((rest?"*":block?"&":"")+t.text);define(t.text);
++            if(is(":"))fail("keyword parameters are not supported");
++            if(eat("=")){
++                if(rest||block)fail("rest or block parameter cannot have a default");
++                if(rest_seen)fail("optional parameter after rest is not supported");
++                newlines();
++                auto old=block_default_;block_default_=close=="|";
++                auto value=expression(3,false,false);block_default_=old;
++                auto end=value.span.end;
++                defaults.push_back(node(Kind::Assign,{t.span.begin,end},"=",{node(Kind::Var,t.span,t.text),std::move(value)}));
++            }
++            if(parenthesized)newlines();
++        }while(eat(","));
++        return names;
++    }
++    Node block_literal(bool braces,Kind variant=Kind::BlockLiteral) {
++        auto opener=take();
++        push_scope(true);
++        std::vector<std::string> names;std::vector<Node> defaults;
++        if(eat("||")){} // empty parameter list
++        else if(eat("|")){
++            if(!is("|"))names=parameters("|",true,defaults);
++            expect("|");
++        }
++        auto b=braces?body({"}"}):body({"end"});
++        expect(braces?"}":"end");pop_scope();
++        defaults.push_back(std::move(b));
++        return node(variant,from(opener.span.begin),"",std::move(defaults),std::move(names));
++    }
++    Node lambda() {
++        auto t=expect("->");push_scope(true);
++        std::vector<std::string> names;std::vector<Node> defaults;
++        if(eat("(")){
++            names=parameters(")",true,defaults);expect(")");
++        }else if(kind(TokenKind::Identifier)||one_of({"*","&"}))names=parameters("",false,defaults);
++        newlines();
++        if(!one_of({"{","do"}))fail("expected lambda body");
++        bool braces=eat("{");if(!braces)expect("do");
++        auto b=braces?body({"}"}):body({"end"});
++        expect(braces?"}":"end");pop_scope();
++        defaults.push_back(std::move(b));
++        return node(Kind::Lambda,from(t.span.begin),"",std::move(defaults),std::move(names));
++    }
++    Node interpolated_node(const Token& t) {
++        if(interpolation_depth_>=32)error(t.span,false,"nested interpolation limit exceeded");
++        std::vector<Node> parts;
++        const auto& raw=t.text;
++        // Exact offsets are available for the usual quoted form; dedented
++        // heredocs and percent forms may not preserve raw byte positions.
++        std::size_t base=t.span.begin+1;
++        if(t.span.begin<source_.size() && source_[t.span.begin]=='%') {
++            base=t.span.begin+2;
++            if(base<source_.size() && std::string_view("qQwWiIrsx").find(source_[t.span.begin+1])!=std::string_view::npos)++base;
++        }
++        bool exact=base<=source_.size()&&source_.substr(base,raw.size())==raw;
++        auto segment=[&](std::size_t begin,std::size_t end){
++            if(begin==end)return;
++            Span s=exact?Span{base+begin,base+end}:t.span;
++            parts.push_back(node(Kind::String,s,decode_string(std::string_view(raw).substr(begin,end-begin),false,s)));
++        };
++        std::size_t begin=0,p=0;
++        while(p<raw.size()){
++            if(raw[p]=='\\'){p=std::min(p+2,raw.size());continue;}
++            if(raw[p]!='#'||p+1>=raw.size()){++p;continue;}
++            if(raw[p+1]=='{'){
++                segment(begin,p);
++                auto end=interpolation_close(raw,p+2,exact?base:t.span.begin);
++                try {
++                    std::vector<std::string> scope(locals_.back().begin(),locals_.back().end());
++                    Parser inner(std::string_view(raw).substr(p+2,end-p-2),source_name_,interpolation_depth_+1,scope);
++                    inner.locals_=locals_;
++                    auto parsed=inner.program();
++                    // A braced interpolation can consist of multiple Ruby
++                    // statements; its result is the last statement's value.
++                    Node expr;
++                    if(parsed.children.size()==1)expr=std::move(parsed.children.front());
++                    else {expr=std::move(parsed);expr.kind=Kind::Block;}
++                    shift_spans(expr,base+p+2,t.span,exact);
++                    locals_=std::move(inner.locals_);
++                    parts.push_back(std::move(expr));
++                } catch(const ParseError& e){
++                    auto s=exact?Span{base+p+2+e.span.begin,base+p+2+e.span.end}:t.span;
++                    error(s,false,std::string("invalid string interpolation: ")+e.what());
++                }
++                begin=p=end+1;continue;
++            }
++            if(raw[p+1]=='@'||raw[p+1]=='$'){
++                auto b=p+1,q=b+1;
++                if(raw[b]=='@'&&q<raw.size()&&raw[q]=='@')++q;
++                if(q<raw.size()&&ascii_alpha(static_cast<unsigned char>(raw[q]))){
++                    while(q<raw.size()&&ident_continue(static_cast<unsigned char>(raw[q])))++q;
++                    segment(begin,p);
++                    auto name=raw.substr(b,q-b);
++                    auto k=name[0]=='$'?Kind::Gvar:name.size()>1&&name[1]=='@'?Kind::Cvar:Kind::Ivar;
++                    parts.push_back(node(k,exact?Span{base+b,base+q}:t.span,std::move(name)));
++                    begin=p=q;continue;
++                }
++            }
++            ++p;
++        }
++        segment(begin,raw.size());
++        return node(Kind::Interpolated,t.span,"",std::move(parts));
++    }
++    Node string_sequence(Token first) {
++        auto initial=first.kind==TokenKind::Interpolated?interpolated_node(first):
++            node(Kind::String,first.span,std::move(first.text));
++        while((kind(TokenKind::String)||kind(TokenKind::Interpolated))&&
++              !line_break(initial.span.end,current().span.begin)){
++            auto t=take();
++            auto next=t.kind==TokenKind::Interpolated?interpolated_node(t):
++                node(Kind::String,t.span,std::move(t.text));
++            if(initial.kind==Kind::String&&next.kind==Kind::String){
++                initial.text+=next.text;initial.span.end=next.span.end;
++            }else{
++                auto s=Span{initial.span.begin,next.span.end};std::vector<Node> parts;
++                if(initial.kind==Kind::Interpolated)parts=std::move(initial.children);
++                else parts.push_back(std::move(initial));
++                if(next.kind==Kind::Interpolated)
++                    for(auto& child:next.children)parts.push_back(std::move(child));
++                else parts.push_back(std::move(next));
++                initial=node(Kind::Interpolated,s,"",std::move(parts));
++            }
++        }
++        return initial;
++    }
++    Node words(const Token& t) {
++        std::vector<Node> parts;
++        std::string raw;
++        auto flush=[&]{
++            if(raw.empty())return;
++            bool full=!t.flags.empty()&&(t.flags[0]=='W'||t.flags[0]=='I');
++            std::string s;
++            if(full)s=decode_string(raw,false,t.span);
++            else for(std::size_t i=0;i<raw.size();++i){
++                if(raw[i]=='\\'&&i+1<raw.size()&&(space(raw[i+1])||raw[i+1]=='\\'||
++                    (t.flags.size()>=3&&(raw[i+1]==t.flags[1]||raw[i+1]==t.flags[2]))))s+=raw[++i];
++                else s+=raw[i];
++            }
++            parts.push_back(node(t.kind==TokenKind::Words?Kind::String:Kind::Symbol,t.span,std::move(s)));
++            raw.clear();
++        };
++        for(std::size_t i=0;i<t.text.size();++i){
++            char c=t.text[i];
++            if(c=='\\'&&i+1<t.text.size()){raw+=c;raw+=t.text[++i];}
++            else if(space(c))flush();
++            else raw+=c;
++        }
++        flush();
++        return node(Kind::Array,t.span,"",std::move(parts));
++    }
++    Node pair() {
++        auto begin=current().span.begin;
++        Node key;
++        if((kind(TokenKind::Identifier)||kind(TokenKind::Constant)||kind(TokenKind::String))&&is(":",1)){
++            auto label=take();expect(":");
++            key=node(Kind::Symbol,label.span,label.text);
++            // Ruby 3 shorthand hash labels use the local/implicit method.
++            newlines();
++            if(one_of({",","}",")"})){
++                auto is_local=label.kind==TokenKind::Identifier&&local(label.text);
++                auto value=node(label.kind==TokenKind::Constant?Kind::Constant:Kind::Var,label.span,label.text,{},
++                    label.kind==TokenKind::Identifier&&!is_local?std::vector<std::string>{"unbound"}:std::vector<std::string>{});
++                return node(Kind::Pair,{begin,previous().span.end},"",{std::move(key),std::move(value)});
++            }
++        }else{
++            key=expression(4,false,false);
++            expect("=>");
++        }
++        newlines();
++        auto value=expression(3,true,false);
++        auto end=value.span.end;
++        return node(Kind::Pair,{begin,end},"",{std::move(key),std::move(value)});
++    }
++    bool label_start() const {
++        return (kind(TokenKind::Identifier)||kind(TokenKind::Constant)||kind(TokenKind::String))&&is(":",1);
++    }
++    Node hash() {
++        auto t=expect("{");newlines();
++        std::vector<Node> pairs;
++        if(!is("}")){
++            for(;;) {
++                if(eat("**")){
++                    auto begin=previous().span.begin;auto value=expression(3,true,false);auto end=value.span.end;
++                    pairs.push_back(node(Kind::Splat,{begin,end},"**",{std::move(value)}));
++                }else pairs.push_back(pair());
++                newlines();
++                if(!eat(","))break;
++                newlines();if(is("}"))break;
++            }
++        }
++        expect("}");
++        return node(Kind::Hash,from(t.span.begin),"",std::move(pairs));
++    }
++    Node array() {
++        auto t=expect("[");newlines();
++        std::vector<Node> elems;
++        if(!is("]")){
++            for(;;) {
++                if(eat("*")){
++                    auto b=previous().span.begin;auto e=expression(3,true,false);auto end=e.span.end;
++                    elems.push_back(node(Kind::Splat,{b,end},"",{std::move(e)}));
++                } else elems.push_back(expression(3,true,false));
++                newlines();if(!eat(","))break;newlines();if(is("]"))break;
++            }
++        }
++        expect("]");
++        return node(Kind::Array,from(t.span.begin),"",std::move(elems));
++    }
++    std::vector<Node> arguments(bool parens,bool allow_nested=true) {
++        std::vector<Node> args;
++        if(parens)newlines();
++        if(parens&&is(")"))return args;
++        for(;;) {
++            if(label_start()){
++                auto b=current().span.begin;
++                std::vector<Node> pairs;
++                pairs.push_back(pair());if(parens)newlines();
++                while(is(",")&&(kind(TokenKind::Identifier,1)||kind(TokenKind::Constant,1)||kind(TokenKind::String,1))&&is(":",2)){
++                    take();pairs.push_back(pair());if(parens)newlines();
++                }
++                auto end=pairs.back().span.end;
++                args.push_back(node(Kind::Hash,{b,end},"",std::move(pairs)));
++                if(is(",")&&!is(")",1)) fail("positional arguments after keyword hash are not supported");
++            }else if(eat("*")){
++                auto b=previous().span.begin;
++                auto value=expression(3,allow_nested,false);auto e=value.span.end;
++                args.push_back(node(Kind::Splat,{b,e},"",{std::move(value)}));
++            }else if(eat("&")){
++                auto b=previous().span.begin;
++                auto value=expression(3,allow_nested,false);auto end=value.span.end;
++                args.push_back(node(Kind::Splat,{b,end},"&",{std::move(value)}));
++                if(parens)newlines();
++                if(is(","))fail("passed block must be last argument");
++                break;
++            }else if(one_of({"**","..."}))fail("keyword splat and argument forwarding are not supported");
++            else args.push_back(expression(3,allow_nested,false));
++            if(parens)newlines();
++            if(!eat(","))break;
++            if(parens)newlines();
++            if(parens&&is(")"))break;
++            if(!parens&&(!begins_value(true)&&!label_start()))fail("expected command argument after ','");
++        }
++        return args;
++    }
++    Node call_from(Node left,std::vector<Node> args,std::size_t end) {
++        if(left.kind==Kind::Var||(left.kind==Kind::Constant&&left.text.find("::")==std::string::npos)){
++            auto begin=left.span.begin;auto name=std::move(left.text);
++            std::vector<Node> c;c.push_back(node(Kind::Implicit,{begin,begin}));
++            for(auto& arg:args)c.push_back(std::move(arg));
++            return node(Kind::Call,{begin,end},std::move(name),std::move(c));
++        }
++        if(left.kind==Kind::Call&&left.children.size()==1){
++            for(auto& arg:args)left.children.push_back(std::move(arg));
++            left.span.end=end;return left;
++        }
++        fail("arguments require a method name");
++    }
++    std::string method_name() {
++        if(kind(TokenKind::Identifier)||kind(TokenKind::Constant)||kind(TokenKind::Keyword))return take().text;
++        if(eat("[")){expect("]");return eat("=")?"[]=":"[]";}
++        if(one_of({"+","-","+@","-@","*","/","%","**","==","===","!=","<",">","<=",">=","<=>","=~","!~","<<",">>","&","|","^","~","!"})){
++            auto name=take().text;
++            // Lexer represents @ only as a variable token, so unary
++            // operator declaration syntax is accepted via + and - only.
++            return name;
++        }
++        fail("expected method name");
++    }
++    Node constant_value() {
++        auto begin=current().span.begin;auto name=qualified_name();
++        return node(Kind::Constant,from(begin),std::move(name));
++    }
++    Node dispatch_keyword() {
++        auto t=take();
++        if(t.text=="nil")return node(Kind::Nil,t.span);
++        if(t.text=="true"||t.text=="false")return node(Kind::Bool,t.span,t.text);
++        if(t.text=="self")return node(Kind::Self,t.span);
++        if(t.text=="__LINE__"){
++            auto line=1+std::count(source_.begin(),source_.begin()+static_cast<std::ptrdiff_t>(t.span.begin),'\n');
++            return node(Kind::Integer,t.span,std::to_string(line));
++        }
++        if(t.text=="__FILE__")return node(Kind::String,t.span,source_name_);
++        if(t.text=="__ENCODING__")error(t.span,false,"__ENCODING__ requires the encoding object model");
++        if(t.text=="super"||t.text=="yield"){
++            auto k=t.text=="super"?Kind::Super:Kind::Yield;
++            std::string mode;
++            std::vector<Node> args;
++            if(eat("(")){args=arguments(true);expect(")");}
++            else if(begins_value(true)&&separated(t.span.end,current().span.begin))args=arguments(false);
++            else if(k==Kind::Super)mode="forward";
++            if(k==Kind::Yield&&!args.empty()&&args.back().kind==Kind::Splat&&args.back().text=="&")
++                error(t.span,false,"yield cannot receive an explicit block");
++            return node(k,from(t.span.begin),std::move(mode),std::move(args));
++        }
++        error(t.span,false,"unsupported or misplaced Ruby keyword '"+t.text+"'");
++    }
++    Node primary(bool allow_command,bool allow_do) {
++        Depth guard(*this);
++        if(is("if")||is("unless"))return conditional();
++        if(is("while")||is("until"))return loop_statement();
++        if(is("begin"))return begin_statement();
++        if(is("case"))return case_statement();
++        if(is("->"))return lambda();
++        if(one_of({"..","..."})){
++            auto op=take();auto right=expression(6,allow_command,allow_do);auto end=right.span.end;
++            return node(Kind::Range,{op.span.begin,end},op.text,{nothing(op.span.begin),std::move(right)});
++        }
++        if(is("["))return array();
++        if(is("{"))return hash();
++        if(is("(")){
++            auto open=take();newlines();
++            if(eat(")"))return node(Kind::Nil,from(open.span.begin));
++            auto b=body({")"});expect(")");
++            if(b.children.size()==1){auto n=std::move(b.children.front());n.span=from(open.span.begin);return n;}
++            b.span=from(open.span.begin);return b;
++        }
++        if(is("::")||kind(TokenKind::Constant))return constant_value();
++        if(one_of({"-","+","!","~","not"})){
++            auto op=take();newlines();
++            // Exponentiation binds tighter than unary minus. Unary plus and
++            // not/bang follow Ruby's respective high/low precedence.
++            int min=op.text=="not"?3:op.text=="-"?16:17;
++            auto value=expression(min,allow_command,allow_do);auto end=value.span.end;
++            return node(Kind::Unary,{op.span.begin,end},op.text,{std::move(value)});
++        }
++        if(kind(TokenKind::Keyword))return dispatch_keyword();
++        if(eof())fail("expected expression");
++        auto t=take();
++        switch(t.kind){
++        case TokenKind::Integer:return node(Kind::Integer,t.span,t.text);
++        case TokenKind::Float:return node(Kind::Float,t.span,t.text);
++        case TokenKind::String:case TokenKind::Interpolated:return string_sequence(std::move(t));
++        case TokenKind::Symbol:return node(Kind::Symbol,t.span,t.text);
++        case TokenKind::Regex:return node(Kind::Regex,t.span,t.text,{},t.flags.empty()?std::vector<std::string>{}:std::vector<std::string>{t.flags});
++        case TokenKind::Words:case TokenKind::Symbols:return words(t);
++        case TokenKind::Identifier:return node(Kind::Var,t.span,t.text,{},
++            local(t.text)?std::vector<std::string>{}:std::vector<std::string>{"unbound"});
++        case TokenKind::Ivar:return node(Kind::Ivar,t.span,t.text);
++        case TokenKind::Cvar:return node(Kind::Cvar,t.span,t.text);
++        case TokenKind::Gvar:return node(Kind::Gvar,t.span,t.text);
++        default:error(t.span,false,"expected expression, got '"+t.text+"'");
++        }
++    }
++    Node postfix(Node left,bool allow_command,bool allow_do) {
++        bool callable_without_arguments=left.kind==Kind::Var||
++            (left.kind==Kind::Constant&&left.text.find("::")==std::string::npos);
++        for(;;){
++            if(is("&."))fail("safe navigation is not supported");
++            if(eat(".")){
++                newlines();
++                auto begin=left.span.begin;auto name=is("(")?std::string("call"):method_name();
++                left=node(Kind::Call,from(begin),std::move(name),{std::move(left)});
++                callable_without_arguments=true;
++                continue;
++            }
++            if(is("::")){
++                take();auto begin=left.span.begin;
++                auto name=method_name();left=node(Kind::Call,from(begin),std::move(name),{std::move(left)});
++                callable_without_arguments=true;continue;
++            }
++            if(is("(") && (left.kind==Kind::Var || callable_without_arguments)){
++                take();auto args=arguments(true);expect(")");
++                left=call_from(std::move(left),std::move(args),previous().span.end);
++                callable_without_arguments=false;continue;
++            }
++            if(is("[") && (!separated(left.span.end,current().span.begin) ||
++                (left.kind==Kind::Var&&local(left.text)))){
++                auto begin=left.span.begin;take();newlines();
++                std::vector<Node> c;c.push_back(std::move(left));
++                if(!is("]")){
++                    do {newlines();c.push_back(expression(3,true,false));newlines();}while(eat(",")&&!is("]"));
++                }
++                expect("]");left=node(Kind::Index,from(begin),"",std::move(c));callable_without_arguments=false;continue;
++            }
++            bool known_local=left.kind==Kind::Var&&local(left.text);
++            // A known local followed by an unambiguous value still forms an
++            // explicit command (Ruby accepts p=3; p 4). An operator-like
++            // argument must instead be parsed as the local's binary operator.
++            bool local_operator=known_local&&one_of({"+","-","*","&","..","..."});
++            if(allow_command&&callable_without_arguments&&!local_operator&&
++               separated(left.span.end,current().span.begin)&&(begins_value(true)||label_start())){
++                auto args=arguments(false);auto end=previous().span.end;
++                left=call_from(std::move(left),std::move(args),end);
++                callable_without_arguments=false;continue;
++            }
++            if(is("{") || (allow_do&&is("do"))){
++                if(left.kind==Kind::Var) {
++                    auto end=left.span.end;left=call_from(std::move(left),{},end);
++                }
++                if(left.kind!=Kind::Call)break;
++                if(!left.children.empty()&&(left.children.back().kind==Kind::BlockLiteral||
++                    (left.children.back().kind==Kind::Splat&&left.children.back().text=="&")))
++                    fail("method call already has a block");
++                auto block=block_literal(is("{"));
++                left.span.end=block.span.end;left.children.push_back(std::move(block));
++                callable_without_arguments=false;continue;
++            }
++            break;
++        }
++        return left;
++    }
++    static int precedence(std::string_view op) {
++        if(op=="?")return 4;
++        auto spec=generated::find_operator(op);
++        // Insert ternary between assignment and range in generated levels.
++        return spec?int(spec->precedence)+(spec->precedence>=4?1:0):0;
++    }
++    bool valid_target(const Node& left) const {
++        return left.kind==Kind::Var||left.kind==Kind::Constant||left.kind==Kind::Ivar||
++            left.kind==Kind::Cvar||left.kind==Kind::Gvar||left.kind==Kind::Index||
++            (left.kind==Kind::Call&&left.children.size()==1);
++    }
++    Node expression(int minimum=1,bool allow_command=true,bool allow_do=true) {
++        Depth guard(*this);
++        auto left=postfix(primary(allow_command,allow_do),allow_command,allow_do);
++        for(;;) {
++            if(block_default_&&is("|"))break;
++            auto pr=(kind(TokenKind::Operator)||kind(TokenKind::Keyword))?precedence(current().text):0;
++            if(pr<minimum||pr==0)break;
++            auto op=take();
++            if(op.text=="?"){
++                newlines();auto yes=expression(1,true,false);expect(":");newlines();
++                auto no=expression(pr,true,allow_do);auto end=no.span.end;
++                left=node(Kind::If,{left.span.begin,end},"",{std::move(left),std::move(yes),std::move(no)});
++                continue;
++            }
++            auto begin=left.span.begin;
++            if(pr==3){
++                if(!valid_target(left))error(left.span,false,"invalid assignment target");
++                if(left.kind==Kind::Var){
++                    if(left.text.back()=='?'||left.text.back()=='!')error(left.span,false,"invalid local assignment name");
++                    define(left.text);left.names.clear();
++                }
++            }
++            if(pr==5&&(sep()||eof()||one_of({")","]","}",",","then","end","else","when","do"}))){
++                left=node(Kind::Range,{begin,op.span.end},op.text,{std::move(left),nothing(op.span.end)});
++                continue;
++            }
++            newlines();
++            auto spec=generated::find_operator(op.text);
++            auto right=expression(spec&&spec->right_associative?pr:pr+1,allow_command,allow_do);
++            auto end=right.span.end;
++            Kind k=pr==3?Kind::Assign:pr==5?Kind::Range:
++                op.text=="and"||op.text=="or"||op.text=="&&"||op.text=="||"?Kind::Logical:Kind::Binary;
++            left=node(k,{begin,end},op.text,{std::move(left),std::move(right)});
++        }
++        return left;
++    }
++    Node negate(Node n) {
++        auto s=n.span;return node(Kind::Unary,s,"!",{std::move(n)});
++    }
++    Node if_tail(Token t,bool consume_end) {
++        auto cond=expression(1,true,false);
++        if(t.text=="unless")cond=negate(std::move(cond));
++        header_end("then");
++        auto yes=body({"elsif","else","end"});
++        Node no=nothing(current().span.begin);
++        if(is("elsif")){
++            if(t.text=="unless")fail("elsif is not permitted after unless");
++            no=if_tail(take(),false);
++        }else if(eat("else"))no=body({"end"});
++        if(consume_end)expect("end");
++        auto end=previous().span.end;
++        return node(Kind::If,{t.span.begin,end},"",{std::move(cond),std::move(yes),std::move(no)});
++    }
++    Node conditional(){return if_tail(take(),true);}
++    Node loop_statement(){
++        auto t=take();
++        auto cond=expression(1,true,false);header_end("do");
++        auto b=body({"end"});expect("end");
++        return node(t.text=="while"?Kind::While:Kind::Until,from(t.span.begin),"",{std::move(cond),std::move(b)});
++    }
++    Node rescue_tail(Node main,std::size_t begin) {
++        std::vector<Node> parts;parts.push_back(std::move(main));
++        while(eat("rescue")){
++            auto b=previous().span.begin;
++            std::vector<Node> children;std::vector<std::string> names;
++            if(!sep()&&!one_of({"then","=>","else","ensure","rescue","end"})){
++                do {children.push_back(expression(4,false,false));}while(eat(","));
++            }
++            if(eat("=>")){
++                if(!kind(TokenKind::Identifier))fail("rescue binding needs a local name");
++                names.push_back(take().text);define(names.back());
++            }
++            header_end("then");
++            children.push_back(body({"rescue","else","ensure","end"}));
++            auto end=children.back().span.end;
++            parts.push_back(node(Kind::Rescue,{b,end},"",std::move(children),std::move(names)));
++        }
++        if(eat("else")){
++            if(parts.size()==1)fail("else requires a rescue clause");
++            parts.push_back(body({"ensure","end"}));
++        }
++        if(eat("ensure")){
++            auto b=previous().span.begin;
++            auto final=body({"end"});auto end=final.span.end;
++            parts.push_back(node(Kind::Ensure,{b,end},"",{std::move(final)}));
++        }
++        if(parts.size()==1)return std::move(parts.front());
++        auto end=parts.back().span.end;
++        return node(Kind::Begin,{begin,end},"",std::move(parts));
++    }
++    Node begin_statement() {
++        auto t=expect("begin");
++        auto b=body({"rescue","else","ensure","end"});
++        auto n=rescue_tail(std::move(b),t.span.begin);expect("end");
++        n.span=from(t.span.begin);
++        if(n.kind==Kind::Block) return node(Kind::Begin,n.span,"",{std::move(n)});
++        return n;
++    }
++    Node case_statement() {
++        auto t=expect("case");
++        bool subjectless=sep()||is("when");
++        Node subject=subjectless?nothing(t.span.end):expression(1,true,false);
++        if(!is("when")&&!separators())fail("expected case separator");
++        std::vector<Node> parts;parts.push_back(std::move(subject));
++        while(eat("when")){
++            auto begin=previous().span.begin;std::vector<Node> clauses;
++            do {clauses.push_back(expression(3,true,false));}while(eat(","));
++            header_end("then");
++            clauses.push_back(body({"when","else","end","in"}));
++            auto end=clauses.back().span.end;
++            parts.push_back(node(Kind::When,{begin,end},"",std::move(clauses)));
++        }
++        if(is("in"))fail("pattern matching case/in is not supported");
++        if(parts.size()==1)fail("case requires a when clause");
++        if(eat("else"))parts.push_back(body({"end"}));
++        else parts.push_back(nothing(current().span.begin));
++        expect("end");
++        return node(Kind::Case,from(t.span.begin),subjectless?"subjectless":"",std::move(parts));
++    }
++    Node def_statement() {
++        auto t=expect("def");
++        std::string name;
++        if(eat("self")){expect(".");name="self."+method_name();}
++        else name=method_name();
++        if(is("=")&&previous().span.end==current().span.begin&&
++           (is("(",1)||kind(TokenKind::Identifier,1))){take();name+="=";}
++        push_scope(false);
++        std::vector<std::string> names;std::vector<Node> defaults;
++        if(eat("(")){
++            names=parameters(")",true,defaults);expect(")");
++        }else if(kind(TokenKind::Identifier)||one_of({"*","&"}))names=parameters("",false,defaults);
++        if(eat("=")){
++            if(name.ends_with("="))fail("setter method cannot use an endless definition");
++            auto expr=expression(1,true,true);auto range=expr.span;
++            auto b=node(Kind::Block,range,"",{std::move(expr)});
++            pop_scope();
++            defaults.push_back(std::move(b));
++            return node(Kind::Def,from(t.span.begin),std::move(name),std::move(defaults),std::move(names));
++        }
++        if(!separators())fail("expected newline after method declaration");
++        auto block=body({"rescue","else","ensure","end"});
++        auto b=rescue_tail(std::move(block),t.span.begin);
++        expect("end");pop_scope();
++        defaults.push_back(std::move(b));
++        return node(Kind::Def,from(t.span.begin),std::move(name),std::move(defaults),std::move(names));
++    }
++    Node class_statement() {
++        auto t=take();
++        if(is("<<"))fail("singleton class definition is not supported");
++        auto name=qualified_name();
++        bool is_class=t.text=="class";
++        std::vector<Node> c;
++        if(is_class){
++            if(eat("<"))c.push_back(expression(1,false,false));
++            else c.push_back(nothing(current().span.begin));
++        }
++        if(!separators())fail("expected newline after class or module declaration");
++        push_scope(false);c.push_back(body({"end"}));expect("end");pop_scope();
++        return node(is_class?Kind::Class:Kind::Module,from(t.span.begin),std::move(name),std::move(c));
++    }
++    Node jump_statement() {
++        auto t=take();Kind k=t.text=="return"?Kind::Return:t.text=="break"?Kind::Break:Kind::Next;
++        std::vector<Node> args;
++        if(begins_value(true)&&!line_break(t.span.end,current().span.begin)){
++            args.push_back(expression(3,true,false));
++            while(eat(","))args.push_back(expression(3,true,false));
++        }
++        if(args.size()>1){
++            auto s=Span{args.front().span.begin,args.back().span.end};auto arr=node(Kind::Array,s,"",std::move(args));
++            args.clear();args.push_back(std::move(arr));
++        }
++        return node(k,from(t.span.begin),"",std::move(args));
++    }
++    Node statement() {
++        Depth guard(*this);
++        Node n;
++        if(is("def"))n=def_statement();
++        else if(is("class")||is("module"))n=class_statement();
++        else if(one_of({"return","break","next"}))n=jump_statement();
++        else if(one_of({"for","redo","retry","alias","undef","BEGIN","END","defined?"}))
++            fail("unsupported Ruby statement '"+current().text+"'");
++        else n=expression(1,true,true);
++        // Postfix conditions and loops wrap their preceding expression. They
++        // cannot be consumed as command arguments.
++        if(one_of({"if","unless","while","until"})){
++            auto op=take();auto cond=expression(1,true,false);
++            auto begin=n.span.begin,end=cond.span.end;
++            if(op.text=="if"||op.text=="unless"){
++                if(op.text=="unless")cond=negate(std::move(cond));
++                n=node(Kind::If,{begin,end},"",{std::move(cond),std::move(n),nothing(end)});
++            }else n=node(op.text=="while"?Kind::While:Kind::Until,{begin,end},"",{std::move(cond),std::move(n)});
++        }
++        if(eat("rescue")){
++            auto begin=n.span.begin;
++            auto alternative=expression(3,true,false);auto end=alternative.span.end;
++            auto r=node(Kind::Rescue,alternative.span,"",{std::move(alternative)});
++            n=node(Kind::Begin,{begin,end},"",{std::move(n),std::move(r)});
++        }
++        return n;
++    }
++public:
++    explicit Parser(std::string_view source,std::string_view source_name="(eval)",unsigned interpolation_depth=0,
++                    const std::vector<std::string>& initial_locals={}):
++        source_(source),source_name_(source_name),interpolation_depth_(interpolation_depth) {
++        locals_.back().insert(initial_locals.begin(),initial_locals.end());
++        for(auto& t:lex(source,initial_locals))if(t.kind!=TokenKind::Comment)tokens_.push_back(std::move(t));
++    }
++    Node program() {
++        auto n=body({},Kind::Program);n.span={0,source_.size()};
++        return n;
++    }
++};
++}
++inline Node parse(std::string_view source,std::string_view source_name="(eval)",
++                  const std::vector<std::string>& initial_locals={}) {
++    return frontend_detail::Parser(source,source_name,0,initial_locals).program();
++}
++} // namespace lazuli
+diff --git a/headstone/Lazuli/include/lazuli/frontend_lexer.hpp b/headstone/Lazuli/include/lazuli/frontend_lexer.hpp
+new file mode 100644
+index 0000000..ed97200
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/frontend_lexer.hpp
+@@ -0,0 +1,573 @@
++#pragma once
++#include "ast.hpp"
++#include "generated.hpp"
++#include <algorithm>
++#include <cctype>
++#include <cstddef>
++#include <limits>
++#include <set>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace lazuli {
++enum class TokenKind {
++    End, Newline, Identifier, Constant, Ivar, Cvar, Gvar, Integer, Float,
++    String, Interpolated, Symbol, Regex, Keyword, Operator, Punctuation, Comment,
++    Words, Symbols
++};
++struct Token {
++    TokenKind kind{};
++    Span span{};
++    std::string text;
++    // Regex option letters; for word literals, a marker indicating interpolation.
++    std::string flags;
++};
++namespace frontend_detail {
++[[noreturn]] inline void error(Span span, bool incomplete, std::string message) {
++    throw ParseError(span, std::move(message), incomplete);
++}
++inline bool ascii_alpha(unsigned char c) {
++    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128;
++}
++inline bool ascii_digit(unsigned char c) { return c >= '0' && c <= '9'; }
++inline bool ident_continue(unsigned char c) { return ascii_alpha(c) || ascii_digit(c); }
++inline bool horiz(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f'; }
++inline bool space(char c) { return horiz(c) || c == '\n'; }
++inline int digit_value(char c) {
++    if (c >= '0' && c <= '9') return c - '0';
++    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
++    return -1;
++}
++inline std::string decimal_digits(std::string_view digits, unsigned radix) {
++    // Decimal input is retained exactly (without separators), even before
++    // integer-size policy is applied by the runtime. Convert other bases.
++    std::string result;
++    if (radix == 10) {
++        for (char c : digits) if (c != '_') result += c;
++        auto at = result.find_first_not_of('0');
++        return at == std::string::npos ? "0" : result.substr(at);
++    }
++    result = "0";
++    // Refuse pathologically large nondecimal conversions, which are quadratic.
++    if (digits.size() > 16384) throw std::length_error("nondecimal literal exceeds conversion limit");
++    for (char c : digits) {
++        if (c == '_') continue;
++        unsigned carry = static_cast<unsigned>(digit_value(c));
++        for (std::size_t i = result.size(); i-- > 0;) {
++            unsigned n = unsigned(result[i] - '0') * radix + carry;
++            result[i] = char('0' + n % 10);
++            carry = n / 10;
++        }
++        while (carry) {
++            result.insert(result.begin(), char('0' + carry % 10));
++            carry /= 10;
++        }
++    }
++    return result;
++}
++inline bool keyword(std::string_view s) { return generated::is_keyword(s); }
++inline char closing(char c) {
++    switch(c) { case '(':return ')'; case '[':return ']'; case '{':return '}'; case '<':return '>'; default:return c; }
++}
++inline void utf8(std::string& out, unsigned long cp, Span where) {
++    if (cp > 0x10ffffUL || (cp >= 0xd800UL && cp <= 0xdfffUL))
++        error(where,false,"invalid Unicode scalar in string literal");
++    if (cp < 0x80) out += char(cp);
++    else if (cp < 0x800) {
++        out += char(0xc0 | (cp >> 6)); out += char(0x80 | (cp & 63));
++    } else if (cp < 0x10000) {
++        out += char(0xe0 | (cp >> 12)); out += char(0x80 | ((cp >> 6)&63)); out += char(0x80 | (cp&63));
++    } else {
++        out += char(0xf0 | (cp >> 18)); out += char(0x80 | ((cp >> 12)&63));
++        out += char(0x80 | ((cp >> 6)&63)); out += char(0x80 | (cp&63));
++    }
++}
++// Decode literal source. In single quotes only apostrophes/backslashes (and
++// a percent literal's delimiter) are special. Double quote escapes include
++// Ruby byte/octal/Unicode escape forms; unsupported control/meta combinations
++// are rejected instead of silently translated.
++inline std::string decode_string(std::string_view s, bool single, Span where, char delimiter='\0',char opening='\0') {
++    std::string out;
++    for (std::size_t i = 0; i < s.size(); ++i) {
++        char c = s[i];
++        if (c != '\\') { out += c; continue; }
++        if (++i == s.size()) error(where,false,"dangling string escape");
++        char k = s[i];
++        if (single) {
++            if (k != '\\' && k != '\'' && k != delimiter && k != opening) out += '\\';
++            out += k;
++            continue;
++        }
++        switch (k) {
++        case '\n': break;
++        case 'n': out += '\n'; break; case 't': out += '\t'; break;
++        case 'r': out += '\r'; break; case 'f': out += '\f'; break;
++        case 'v': out += '\v'; break; case 'b': out += '\b'; break;
++        case 'a': out += '\a'; break; case 'e': out += '\x1b'; break;
++        case 's': out += ' '; break;
++        case 'x': {
++            unsigned cp=0, n=0;
++            while (n<2 && i+1<s.size() && digit_value(s[i+1])>=0) {
++                cp = cp*16+unsigned(digit_value(s[++i])); ++n;
++            }
++            if (!n) error(where,false,"invalid hexadecimal escape");
++            out += char(cp); break;
++        }
++        case 'u': {
++            if (i+1<s.size() && s[i+1]=='{') {
++                ++i;
++                bool any=false;
++                while (i+1<s.size() && s[i+1]!='}') {
++                    if (space(s[i+1])) { ++i; continue; }
++                    unsigned long cp=0; unsigned n=0;
++                    while (i+1<s.size() && digit_value(s[i+1])>=0) {
++                        if (n++ == 6) error(where,false,"Unicode escape is too long");
++                        cp=cp*16+unsigned(digit_value(s[++i]));
++                    }
++                    if (!n) error(where,false,"invalid Unicode escape");
++                    utf8(out,cp,where); any=true;
++                    if (i+1<s.size() && s[i+1]!='}' && !space(s[i+1]))
++                        error(where,false,"invalid Unicode escape separator");
++                }
++                if (!any || i+1>=s.size() || s[++i]!='}') error(where,false,"invalid Unicode escape");
++            } else {
++                unsigned long cp=0;
++                for (unsigned j=0;j<4;++j) {
++                    if (i+1>=s.size() || digit_value(s[i+1])<0)
++                        error(where,false,"invalid Unicode escape");
++                    cp=cp*16+unsigned(digit_value(s[++i]));
++                }
++                utf8(out,cp,where);
++            }
++            break;
++        }
++        case 'c': case 'C': case 'M': error(where,false,"control/meta string escape is not supported");
++        default:
++            if (k >= '0' && k <= '7') {
++                unsigned cp=unsigned(k-'0');
++                for (unsigned j=1;j<3 && i+1<s.size() && s[i+1]>='0' && s[i+1]<='7';++j)
++                    cp=cp*8+unsigned(s[++i]-'0');
++                out += char(cp & 255U);
++            } else out += k;
++        }
++    }
++    return out;
++}
++inline bool interpolated(std::string_view raw) {
++    for (std::size_t i=0;i<raw.size();++i) {
++        if(raw[i]=='\\') { if(i+1<raw.size()) ++i; continue; }
++        if(raw[i]=='#' && i+1<raw.size() && (raw[i+1]=='{' || raw[i+1]=='@' || raw[i+1]=='$'))return true;
++    }
++    return false;
++}
++// Balance an interpolation's braces while respecting nested strings and
++// comments. The parser later parses the extracted Ruby source normally.
++inline std::size_t interpolation_close(std::string_view source, std::size_t p, std::size_t base=0) {
++    unsigned depth=1;
++    while(p<source.size()) {
++        char c=source[p++];
++        if(c=='\\') { if(p<source.size()) ++p; }
++        else if(c=='\'' || c=='"' || c=='`') {
++            bool closed=false;
++            while(p<source.size()) {
++                char q=source[p++];
++                if(q=='\\') { if(p<source.size()) ++p; }
++                else if(q==c) { closed=true;break; }
++            }
++            if(!closed) break;
++        } else if(c=='#') {
++            while(p<source.size() && source[p]!='\n')++p;
++        } else if(c=='{') {
++            if(++depth>256)error({base+p-1,base+p},false,"interpolation nesting limit exceeded");
++        } else if(c=='}' && --depth==0) return p-1;
++    }
++    error({base+(p? p-1:0),base+p},true,"unterminated string interpolation");
++}
++class Lexer {
++    std::string_view source_;
++    std::size_t pos_=0;
++    bool expression_begin_=true;
++    bool had_space_=false;
++    std::vector<Token> tokens_;
++    // Ruby decides slash/argument ambiguity with a local-variable table.
++    // The parser owns exact lexical scopes; this lexer retains names
++    // introduced by assignments and block/method parameter lists for
++    // ambiguous lexical contexts, never treating a known local as a command.
++    std::set<std::string,std::less<>> local_names_;
++    bool method_header_=false, method_name_seen_=false, block_parameters_=false;
++    char peek(std::size_t n=0) const {
++        return n<source_.size()-pos_ ? source_[pos_+n] : '\0';
++    }
++    bool starts(std::string_view s) const { return source_.substr(pos_,s.size())==s; }
++    bool eof() const { return pos_==source_.size(); }
++    Span span(std::size_t begin) const { return {begin,pos_}; }
++    char get() { if(eof())return '\0'; return source_[pos_++]; }
++    void token(TokenKind kind,std::size_t begin,std::string text={},std::string flags={}) {
++        if (tokens_.size() >= 262144) error({begin,pos_},false,"token limit exceeded");
++        if(kind==TokenKind::Operator) {
++            auto op=generated::find_operator(text);
++            if(op&&op->precedence==3&&!tokens_.empty()&&tokens_.back().kind==TokenKind::Identifier)
++                local_names_.insert(tokens_.back().text);
++            if(text=="|"&&!tokens_.empty()){
++                const auto& prev=tokens_.back();
++                if(block_parameters_)block_parameters_=false;
++                else if(prev.text=="do"||prev.text=="{")block_parameters_=true;
++            }
++        }
++        if(kind==TokenKind::Keyword&&text=="def"){method_header_=true;method_name_seen_=false;}
++        if(kind==TokenKind::Identifier&&method_header_){
++            if(method_name_seen_)local_names_.insert(text);
++            method_name_seen_=true;
++        }
++        if(kind==TokenKind::Identifier&&block_parameters_)local_names_.insert(text);
++        if(kind==TokenKind::Newline||(kind==TokenKind::Punctuation&&text==";"))method_header_=false;
++        tokens_.push_back({kind,span(begin),std::move(text),std::move(flags)});
++        const auto& t=tokens_.back();
++        switch(kind) {
++        case TokenKind::Comment: return;
++        case TokenKind::Identifier:case TokenKind::Constant:case TokenKind::Ivar:
++        case TokenKind::Cvar:case TokenKind::Gvar:case TokenKind::Integer:
++        case TokenKind::Float:case TokenKind::String:case TokenKind::Interpolated:
++        case TokenKind::Symbol:case TokenKind::Regex:case TokenKind::Words:case TokenKind::Symbols:
++            expression_begin_=false;break;
++        case TokenKind::Keyword:
++            expression_begin_=t.text!="nil"&&t.text!="true"&&t.text!="false"&&t.text!="self"
++                &&t.text!="end"&&t.text!="__LINE__"&&t.text!="__FILE__"&&t.text!="__ENCODING__";
++            break;
++        case TokenKind::Punctuation:
++            expression_begin_=t.text!=")" && t.text!="]" && t.text!="}";
++            break;
++        default:expression_begin_=true;
++        }
++        had_space_=false;
++    }
++    // Return unescaped source text; preserve nested percent delimiters.
++    std::string quoted(char open, char close, bool interpolate, std::size_t begin) {
++        unsigned depth=1;
++        std::string raw;
++        while(!eof()) {
++            char c=get();
++            if(c=='\\') {
++                raw+=c;
++                if(eof())error({begin,pos_},true,"unterminated literal");
++                raw+=get();
++            } else if(interpolate && c=='#' && peek()=='{') {
++                raw+="#{"; ++pos_;
++                auto end=interpolation_close(source_,pos_);
++                raw+=source_.substr(pos_,end+1-pos_);
++                pos_=end+1;
++            } else if(open!=close && c==open) {
++                if(++depth>256)error(span(begin),false,"literal nesting limit exceeded");
++                raw+=c;
++            } else if(c==close) {
++                if(--depth==0)return raw;
++                raw+=c;
++            } else raw+=c;
++        }
++        error({begin,pos_},true,"unterminated literal");
++    }
++    void string_literal(std::size_t begin,char quote) {
++        auto raw=quoted(quote,quote,quote=='"',begin);
++        if(quote=='"' && interpolated(raw))token(TokenKind::Interpolated,begin,std::move(raw));
++        else token(TokenKind::String,begin,decode_string(raw,quote=='\'',span(begin),quote));
++    }
++    void regex_literal(std::size_t begin,char open,char close) {
++        auto raw=quoted(open,close,true,begin);
++        if(interpolated(raw))error(span(begin),false,"interpolated regex is not supported");
++        std::string flags;
++        while(peek() && ascii_alpha(static_cast<unsigned char>(peek()))) {
++            char c=get();
++            if(std::string_view("imxounes").find(c)==std::string_view::npos)
++                error(span(begin),false,"unknown regexp option");
++            if(flags.find(c)==std::string::npos)flags+=c;
++        }
++        token(TokenKind::Regex,begin,std::move(raw),std::move(flags));
++    }
++    bool possible_regex() const {
++        if(expression_begin_)return true;
++        if(!had_space_ || tokens_.empty())return false;
++        // Ruby's command argument form permits a slash literal without
++        // parentheses. A whitespace-delimited slash remains division.
++        const auto k=tokens_.back().kind;
++        return k==TokenKind::Identifier && !local_names_.contains(tokens_.back().text) && peek(1)!='\0' && !space(peek(1)) && peek(1)!='=';
++    }
++    bool percent(std::size_t begin) {
++        if(!expression_begin_ && (!had_space_ || (!tokens_.empty() && tokens_.back().kind==TokenKind::Identifier && local_names_.contains(tokens_.back().text)))) return false;
++        char form='Q';
++        std::size_t intro=1;
++        if(std::string_view("qQwWiIrsx").find(peek(1))!=std::string_view::npos && peek(1)!='\0') {
++            form=peek(1); intro=2;
++        }
++        char open=peek(intro);
++        if(!open || ident_continue(static_cast<unsigned char>(open)) || space(open) || open=='=')return false;
++        // With no explicit type, whitespace around '%' commonly indicates
++        // modulo; only use the shorthand at an expression boundary.
++        if(intro==1 && !expression_begin_)return false;
++        if(form=='x')error({begin,begin+intro+1},false,"command execution literal is not supported");
++        pos_+=intro+1;
++        const char close=closing(open);
++        if(form=='r') {regex_literal(begin,open,close);return true;}
++        bool interp=form=='Q'||form=='W'||form=='I';
++        auto raw=quoted(open,close,interp,begin);
++        if(form=='w'||form=='W'||form=='i'||form=='I') {
++            if(interp&&interpolated(raw))error(span(begin),false,"interpolated word arrays are not supported");
++            token(form=='w'||form=='W'?TokenKind::Words:TokenKind::Symbols,begin,
++                std::move(raw),std::string{form,open,close});return true;
++        }
++        if(form=='s')token(TokenKind::Symbol,begin,decode_string(raw,true,span(begin),close,open));
++        else if(interp && interpolated(raw))token(TokenKind::Interpolated,begin,std::move(raw));
++        else token(TokenKind::String,begin,decode_string(raw,!interp,span(begin),close,open));
++        return true;
++    }
++    bool heredoc(std::size_t begin) {
++        if(!starts("<<") || (!expression_begin_ && !had_space_))return false;
++        std::size_t p=pos_+2;
++        char modifier='\0';
++        if(p<source_.size() && (source_[p]=='-'||source_[p]=='~'))modifier=source_[p++];
++        char quote='\0';
++        if(p<source_.size() && (source_[p]=='\'' || source_[p]=='"'))quote=source_[p++];
++        if(p==source_.size() || !ascii_alpha(static_cast<unsigned char>(source_[p])))return false;
++        if(!expression_begin_ && !modifier && !quote && (tokens_.empty() ||
++            tokens_.back().kind!=TokenKind::Identifier || local_names_.contains(tokens_.back().text)))return false;
++        std::size_t start=p;
++        while(p<source_.size() && ident_continue(static_cast<unsigned char>(source_[p])))++p;
++        const auto marker=source_.substr(start,p-start);
++        if(quote) {
++            if(p==source_.size()||source_[p]!=quote)return false;
++            ++p;
++        }
++        // Support a standalone heredoc as the last expression on the physical
++        // line: deferred multiple heredocs and trailing delimiters are
++        // explicitly rejected rather than corrupting token order.
++        while(p<source_.size() && horiz(source_[p]))++p;
++        if(p<source_.size() && source_[p]=='#')while(p<source_.size()&&source_[p]!='\n')++p;
++        if(p==source_.size())error({begin,p},true,"heredoc needs a body");
++        if(source_[p]!='\n')error({begin,p},false,"heredoc with trailing syntax is not supported");
++        std::size_t body=++p, finish=p, terminator=p;
++        bool found=false;
++        while(p<=source_.size()) {
++            auto end=source_.find('\n',p);
++            if(end==std::string_view::npos)end=source_.size();
++            auto line=source_.substr(p,end-p);
++            if(!line.empty()&&line.back()=='\r')line.remove_suffix(1);
++            if(modifier)while(!line.empty()&&horiz(line.front()))line.remove_prefix(1);
++            if(line==marker){finish=p;terminator=end;found=true;break;}
++            if(end==source_.size())break;
++            p=end+1;
++        }
++        if(!found)error({begin,source_.size()},true,"unterminated heredoc");
++        std::string raw(source_.substr(body,finish-body));
++        if(modifier=='~') {
++            std::size_t indent=std::numeric_limits<std::size_t>::max();
++            auto next_column=[](std::size_t col,char c){return c=='\t'?(col/8+1)*8:col+1;};
++            for(std::size_t b=0;b<raw.size();) {
++                auto e=raw.find('\n',b);if(e==std::string::npos)e=raw.size();
++                std::size_t k=b,col=0;
++                while(k<e&&(raw[k]==' '||raw[k]=='\t')){col=next_column(col,raw[k]);++k;}
++                if(k<e)indent=std::min(indent,col);
++                b=e+1;
++            }
++            if(indent!=std::numeric_limits<std::size_t>::max()){
++                std::string dedented;
++                for(std::size_t b=0;b<raw.size();) {
++                    auto e=raw.find('\n',b);if(e==std::string::npos)e=raw.size();
++                    std::size_t k=b,col=0;
++                    while(k<e && (raw[k]==' '||raw[k]=='\t') && next_column(col,raw[k])<=indent){
++                        col=next_column(col,raw[k]);++k;
++                    }
++                    dedented+=raw.substr(k,e-k+(e<raw.size()?1:0));b=e+1;
++                }
++                raw=std::move(dedented);
++            }
++        }
++        pos_=terminator;
++        if(quote!='\''&&interpolated(raw))token(TokenKind::Interpolated,begin,std::move(raw));
++        else if(quote=='\'')token(TokenKind::String,begin,std::move(raw));
++        else token(TokenKind::String,begin,decode_string(raw,false,span(begin)));
++        return true;
++    }
++    void number(std::size_t begin) {
++        unsigned radix=10;
++        std::size_t digits=begin;
++        if(peek()=='0') {
++            char x=peek(1);
++            if(x=='x'||x=='X')radix=16;
++            else if(x=='b'||x=='B')radix=2;
++            else if(x=='o'||x=='O')radix=8;
++            else if(x=='d'||x=='D')radix=10;
++            else if(ascii_digit(static_cast<unsigned char>(x)) || x=='_')radix=8;
++            if(x=='x'||x=='X'||x=='b'||x=='B'||x=='o'||x=='O'||x=='d'||x=='D'){pos_+=2;digits=pos_;}
++        }
++        auto consume_digits=[&](unsigned base){
++            bool any=false, underscore=false;
++            while(!eof()){
++                char c=peek();int d=digit_value(c);
++                if(c=='_'){
++                    if(!any||underscore)error({begin,pos_+1},false,"invalid numeric separator");
++                    underscore=true;++pos_;
++                }else if(d>=0&&unsigned(d)<base){any=true;underscore=false;++pos_;}
++                else break;
++            }
++            if(!any||underscore)error(span(begin),eof()&&!any,"invalid numeric literal");
++        };
++        consume_digits(radix);
++        bool floating=false;
++        if(radix==10 && digits==begin) {
++            if(peek()=='.'&&ascii_digit(static_cast<unsigned char>(peek(1)))) {
++                ++pos_;consume_digits(10);floating=true;
++            }
++            if(peek()=='e'||peek()=='E') {
++                ++pos_;if(peek()=='+'||peek()=='-')++pos_;
++                consume_digits(10);floating=true;
++            }
++        }
++        if(peek() && ident_continue(static_cast<unsigned char>(peek())))
++            error({begin,pos_+1},false,"invalid numeric suffix or digit");
++        auto raw=source_.substr(digits,pos_-digits);
++        if(floating){
++            std::string s;for(char c:raw)if(c!='_')s+=c;
++            token(TokenKind::Float,begin,std::move(s));
++        }else {
++            try {token(TokenKind::Integer,begin,decimal_digits(raw,radix));}
++            catch(const std::length_error& e){error(span(begin),false,e.what());}
++        }
++    }
++    bool line_start() const {return pos_==0||source_[pos_-1]=='\n';}
++    void comment(std::size_t begin) {
++        while(!eof()&&peek()!='\n')++pos_;
++        token(TokenKind::Comment,begin,std::string(source_.substr(begin,pos_-begin)));
++    }
++public:
++    explicit Lexer(std::string_view source,const std::vector<std::string>& initial={}):source_(source) {
++        local_names_.insert(initial.begin(),initial.end());
++    }
++    std::vector<Token> run() {
++        if(source_.size()>1024*1024)error({0,source_.size()},false,"Ruby source exceeds 1 MiB frontend limit");
++        if(source_.substr(0,3)=="\xef\xbb\xbf")pos_=3;
++        while(!eof()) {
++            std::size_t begin=pos_;char c=peek();
++            if(c=='\0')error({begin,begin+1},false,"NUL byte in Ruby source");
++            if(horiz(c)){++pos_;had_space_=true;continue;}
++            if(c=='\\'&&peek(1)=='\n'){pos_+=2;had_space_=true;continue;}
++            if(c=='#'){comment(begin);continue;}
++            if(line_start()&&starts("=begin")&&(pos_+6==source_.size()||space(peek(6)))){
++                ++pos_;bool found=false;
++                while(!eof()){
++                    if(line_start()&&starts("=end")&&(pos_+4==source_.size()||space(peek(4)))){
++                        while(!eof()&&peek()!='\n')++pos_;
++                        found=true;break;
++                    }
++                    ++pos_;
++                }
++                if(!found)error({begin,pos_},true,"unterminated embedded comment");
++                token(TokenKind::Comment,begin,std::string(source_.substr(begin,pos_-begin)));continue;
++            }
++            if(line_start() && starts("__END__") && (pos_+7==source_.size()||peek(7)=='\n'||peek(7)=='\r')) {
++                // Source after __END__ is not executable. Exposing DATA is a
++                // runtime feature; this frontend only separates the suffix.
++                pos_=source_.size();break;
++            }
++            if(c=='\n'){++pos_;token(TokenKind::Newline,begin,"\n");continue;}
++            if(ascii_digit(static_cast<unsigned char>(c))){number(begin);continue;}
++            if(ascii_alpha(static_cast<unsigned char>(c))) {
++                ++pos_;while(!eof()&&ident_continue(static_cast<unsigned char>(peek())))++pos_;
++                if((peek()=='?'||peek()=='!')&&peek(1)!='=')++pos_;
++                std::string s(source_.substr(begin,pos_-begin));
++                TokenKind k=keyword(s)?TokenKind::Keyword:
++                    (c>='A'&&c<='Z'?TokenKind::Constant:TokenKind::Identifier);
++                token(k,begin,std::move(s));continue;
++            }
++            if(c=='@'||c=='$') {
++                ++pos_;TokenKind k=c=='$'?TokenKind::Gvar:TokenKind::Ivar;
++                if(c=='@'&&peek()=='@'){++pos_;k=TokenKind::Cvar;}
++                if(c=='$' && ascii_digit(static_cast<unsigned char>(peek()))) {
++                    while(ascii_digit(static_cast<unsigned char>(peek())))++pos_;
++                } else if(c=='$' && std::string_view("~*&`'+=!?@/\\;,.<>$:\"0").find(peek())!=std::string_view::npos && peek()) {
++                    ++pos_;
++                } else {
++                    if(!ascii_alpha(static_cast<unsigned char>(peek())))error(span(begin),false,"invalid variable name");
++                    while(ident_continue(static_cast<unsigned char>(peek())))++pos_;
++                }
++                token(k,begin,std::string(source_.substr(begin,pos_-begin)));continue;
++            }
++            if(c=='\''||c=='"'){++pos_;string_literal(begin,c);continue;}
++            if(c=='`')error({begin,begin+1},false,"command execution literal is not supported");
++            bool symbol_boundary=expression_begin_ || (had_space_ && !tokens_.empty() &&
++                tokens_.back().kind==TokenKind::Identifier && !local_names_.contains(tokens_.back().text));
++            if(c==':'&&peek(1)!=':'&&symbol_boundary && (ascii_alpha(static_cast<unsigned char>(peek(1)))||peek(1)=='\''||peek(1)=='"')) {
++                ++pos_;
++                if(peek()=='\''||peek()=='"') {
++                    char q=get(); auto raw=quoted(q,q,q=='"',begin);
++                    if(q=='"'&&interpolated(raw))error(span(begin),false,"interpolated symbol is not supported");
++                    token(TokenKind::Symbol,begin,decode_string(raw,q=='\'',span(begin),q));
++                }else{
++                    auto b=pos_++;
++                    while(ident_continue(static_cast<unsigned char>(peek())))++pos_;
++                    if(peek()=='?'||peek()=='!'||(peek()=='='&&peek(1)!='>'&&peek(1)!='='))++pos_;
++                    token(TokenKind::Symbol,begin,std::string(source_.substr(b,pos_-b)));
++                }
++                continue;
++            }
++            if(c==':'&&peek(1)!=':'&&symbol_boundary) {
++                constexpr std::string_view symbol_ops[]={"[]=","<=>","===","+@","-@","[]","==","!=","=~","!~","**","<<",">>","<=",">=",
++                    "+","-","*","/","%","<",">","&","|","^","~","!","`"};
++                bool found=false;
++                for(auto op:symbol_ops)if(source_.substr(pos_+1,op.size())==op){
++                    pos_+=op.size()+1;token(TokenKind::Symbol,begin,std::string(op));found=true;break;
++                }
++                if(found)continue;
++            }
++            if(c=='?'&&peek(1)&&!space(peek(1))&&
++               (expression_begin_||(had_space_&&!tokens_.empty()&&tokens_.back().kind==TokenKind::Identifier&&
++                !local_names_.contains(tokens_.back().text)))) {
++                // Ruby's character literal is a one-character String.
++                ++pos_;auto start=pos_;
++                if(get()=='\\') {
++                    if(eof())error({begin,pos_},true,"incomplete character escape");
++                    char esc=get();
++                    if(esc=='x')for(unsigned i=0;i<2&&digit_value(peek())>=0;++i)++pos_;
++                    else if(esc=='u'){
++                        if(peek()=='{'){++pos_;while(!eof()&&peek()!='}')++pos_;if(eof())error(span(begin),true,"incomplete Unicode character escape");++pos_;}
++                        else for(unsigned i=0;i<4&&digit_value(peek())>=0;++i)++pos_;
++                    }else if(esc>='0'&&esc<='7')
++                        for(unsigned i=1;i<3&&peek()>='0'&&peek()<='7';++i)++pos_;
++                }else {
++                    unsigned char first=static_cast<unsigned char>(source_[start]);
++                    unsigned need=first<128?0:first>=0xc2&&first<=0xdf?1:first>=0xe0&&first<=0xef?2:first>=0xf0&&first<=0xf4?3:4;
++                    if(need==4)error(span(begin),false,"invalid character literal encoding");
++                    while(need--){
++                        if(eof()||(static_cast<unsigned char>(peek())&0xc0)!=0x80)error(span(begin),false,"invalid UTF-8 character literal");
++                        ++pos_;
++                    }
++                }
++                token(TokenKind::String,begin,decode_string(source_.substr(start,pos_-start),false,span(begin)));continue;
++            }
++            if(c=='/'&&peek(1)!='='&&possible_regex()){++pos_;regex_literal(begin,'/','/');continue;}
++            if(c=='%'&&percent(begin))continue;
++            if(c=='<'&&heredoc(begin))continue;
++            constexpr std::string_view ops[]={"<=>","===","...","**=","<<=",">>=","&&=","||=","+@","-@",
++                "..","==","!=","<=",">=","=~","!~","**","&&","||","<<",">>","+=","-=","*=","/=","%=",
++                "&=","|=","^=","=>","::","&.","->"};
++            bool match=false;
++            for(auto op:ops)if(starts(op)){pos_+=op.size();token(TokenKind::Operator,begin,std::string(op));match=true;break;}
++            if(match)continue;
++            if(std::string_view("+-*/%<>=!&|^~?:").find(c)!=std::string_view::npos){
++                ++pos_;token(TokenKind::Operator,begin,std::string(1,c));continue;
++            }
++            if(std::string_view("()[]{},.;").find(c)!=std::string_view::npos){
++                ++pos_;token(TokenKind::Punctuation,begin,std::string(1,c));continue;
++            }
++            error({begin,begin+1},false,"unexpected character in Ruby source");
++        }
++        token(TokenKind::End,pos_,"");
++        return std::move(tokens_);
++    }
++};
++}
++inline std::vector<Token> lex(std::string_view source,const std::vector<std::string>& initial={}) {
++    return frontend_detail::Lexer(source,initial).run();
++}
++} // namespace lazuli
+diff --git a/headstone/Lazuli/tests/frontend.cpp b/headstone/Lazuli/tests/frontend.cpp
+new file mode 100644
+index 0000000..8db4c03
+--- /dev/null
++++ b/headstone/Lazuli/tests/frontend.cpp
+@@ -0,0 +1,172 @@
++#include "lazuli/frontend.hpp"
++#include <cstdint>
++#include <cstdlib>
++#include <iostream>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++using lazuli::Kind;
++using lazuli::Node;
++using lazuli::TokenKind;
++namespace {
++std::size_t checks=0;
++void check(bool condition,std::string_view message){
++    ++checks;if(!condition)throw std::runtime_error(std::string(message));
++}
++Node single(std::string_view source){
++    auto tree=lazuli::parse(source);
++    check(tree.kind==Kind::Program&&tree.children.size()==1,"single AST expression");
++    return std::move(tree.children.front());
++}
++void spans(const Node& n,std::size_t size){
++    if(!n.span.valid(size))throw std::runtime_error("invalid AST byte span");
++    for(auto& child:n.children)spans(child,size);
++}
++void valid(std::string_view source){
++    auto tree=lazuli::parse(source);
++    spans(tree,source.size());
++    ++checks;
++}
++void rejected(std::string_view source,bool incomplete){
++    try{(void)lazuli::parse(source);}
++    catch(const lazuli::ParseError& e){
++        check(e.incomplete==incomplete,"incorrect diagnostic completeness");
++        check(e.span.valid(source.size()),"invalid diagnostic byte span");
++        return;
++    }
++    throw std::runtime_error("source accepted unexpectedly: "+std::string(source));
++}
++}
++int main(int argc,char** argv){
++    try{
++        // Optional entry point for differential syntax checking without
++        // depending on a Ruby runtime from ordinary C++ unit tests.
++        if(argc==2&&std::string_view(argv[1])=="--syntax"){
++            std::string source((std::istreambuf_iterator<char>(std::cin)),{});
++            (void)lazuli::parse(source);return 0;
++        }
++        auto n=single("1 + 2 * 3 ** 4");
++        check(n.kind==Kind::Binary&&n.text=="+"&&n.children[1].text=="*"&&n.children[1].children[1].text=="**","arithmetic precedence");
++        n=single("-2**2");
++        check(n.kind==Kind::Unary&&n.children[0].kind==Kind::Binary&&n.children[0].text=="**","exponent before unary minus");
++        n=single("2**3**2");
++        check(n.text=="**"&&n.children[1].text=="**","exponent right associativity");
++        n=single("a = b = 3");
++        check(n.kind==Kind::Assign&&n.children[1].kind==Kind::Assign,"assignment right associativity");
++        n=single("true or false and false");
++        check(n.kind==Kind::Logical&&n.text=="and"&&n.children[0].text=="or","and/or share precedence");
++        n=single("x = true ? :yes : :no");
++        check(n.children[1].kind==Kind::If&&n.children[1].children[1].kind==Kind::Symbol,"ternary before assignment");
++        n=single("p(1..)");
++        check(n.children[1].kind==Kind::Range&&n.children[1].children[1].kind==Kind::Nil,"endless range");
++        n=single("p(..3)");
++        check(n.children[1].kind==Kind::Range&&n.children[1].children[0].kind==Kind::Nil,"beginless range");
++
++        auto tree=lazuli::parse("p a; a=1; p a");
++        check(tree.children[0].children[1].names==std::vector<std::string>{"unbound"},"identifier before declaration is implicit send");
++        check(tree.children[1].children[0].names.empty()&&tree.children[2].children[1].names.empty(),"assignment introduces local");
++        tree=lazuli::parse("a /2","(repl)",{"a"});
++        check(tree.children[0].kind==Kind::Binary&&tree.children[0].children[0].names.empty(),"REPL local lexical state");
++        tree=lazuli::parse("p=3; p 4; p -1; p { 4 }");
++        check(tree.children[1].kind==Kind::Call&&tree.children[2].kind==Kind::Binary&&tree.children[3].kind==Kind::Call,"known local versus explicit command");
++        tree=lazuli::parse("a = 10; p a /2; p /foo/i");
++        check(tree.children[1].children[1].kind==Kind::Binary&&tree.children[1].children[1].text=="/","local division disambiguation");
++        auto regex=tree.children[2].children[1];
++        check(regex.kind==Kind::Regex&&regex.text=="foo"&&regex.names==std::vector<std::string>{"i"},"command regexp with flags");
++        n=single("Rational(1,2)");
++        check(n.kind==Kind::Call&&n.text=="Rational"&&n.children[0].kind==Kind::Implicit,"uppercase conversion method call");
++        check(single("Rational").kind==Kind::Constant,"bare constant distinct from uppercase call");
++        n=single("outer inner 1 do |x| x end");
++        check(n.kind==Kind::Call&&n.children.back().kind==Kind::BlockLiteral&&n.children[1].kind==Kind::Call,"do block binds outer command");
++        n=single("outer inner { |x| x }");
++        check(n.kind==Kind::Call&&n.children[1].kind==Kind::Call&&n.children[1].children.back().kind==Kind::BlockLiteral,"brace block binds nearest command");
++        n=single("[1].map(&:to_s)");
++        check(n.children.back().kind==Kind::Splat&&n.children.back().text=="&","block argument transport");
++        n=single("def f(a,b=2,*rest,c,&block); [a,b,*rest,c]; end");
++        check(n.kind==Kind::Def&&n.names==std::vector<std::string>({"a","b","*rest","c","&block"}),"method parameter ordering and kinds");
++        check(n.children.size()==2&&n.children[0].kind==Kind::Assign&&n.children[0].children[0].text=="b","default parameter AST");
++        n=single("def f(x=1) = x*2");
++        check(n.children.size()==2&&n.children.back().kind==Kind::Block,"endless method body");
++        n=single("->(x=3,*rest) { [x,*rest] }");
++        check(n.kind==Kind::Lambda&&n.children.front().kind==Kind::Assign&&n.names.back()=="*rest","lambda defaults");
++        n=single("class A < B\n def self.hello(name)\n \"hello #{name.upcase}!\"\n end\nend");
++        check(n.kind==Kind::Class&&n.children[0].text=="B"&&n.children[1].children[0].text=="self.hello","class and singleton method AST");
++        n=single("begin\n raise 'bad'\nrescue RuntimeError => e\n e\nensure\n puts 'done'\nend");
++        check(n.kind==Kind::Begin&&n.children.size()==3&&n.children[1].kind==Kind::Rescue&&n.children[1].names[0]=="e"&&n.children[2].kind==Kind::Ensure,"rescue/ensure shape");
++        n=single("begin; 1; rescue; 2; else; 3; ensure; 4; end");
++        check(n.children.size()==4&&n.children[2].kind==Kind::Block&&n.children[3].kind==Kind::Ensure,"rescue else body");
++        n=single("{**h, x:1}");
++        check(n.kind==Kind::Hash&&n.children[0].kind==Kind::Splat&&n.children[0].text=="**","hash splat shape");
++        n=single("case\nwhen true then 4\nelse\n 6\nend");
++        check(n.kind==Kind::Case&&n.text=="subjectless"&&n.children[1].kind==Kind::When,"subjectless case metadata");
++        n=single("x += 1 unless false");
++        check(n.kind==Kind::If&&n.children[0].kind==Kind::Unary&&n.children[1].kind==Kind::Assign,"modifier unless wraps assignment");
++        n=single("{foo:1, :bar=>2, \"x\"=>3}");
++        check(n.kind==Kind::Hash&&n.children.size()==3&&n.children[0].children[0].kind==Kind::Symbol,"hash labels and rockets");
++        n=single("[0xFF, 0b110, 0o10, 0d12, 12_345, 1.25e-2]");
++        check(n.children[0].text=="255"&&n.children[1].text=="6"&&n.children[2].text=="8"&&n.children[3].text=="12"&&n.children[4].text=="12345"&&n.children[5].kind==Kind::Float,"numeric literals");
++        n=single("\"x\\n\\x41\\u03bb\\u{1f600}\"");
++        check(n.kind==Kind::String&&n.text=="x\nA\xce\xbb\xf0\x9f\x98\x80","double quote Unicode escapes");
++        n=single("'\\n'");check(n.text=="\\n","single quote literal escape");
++        n=single("\"ab\" \"cd\"");check(n.text=="abcd","adjacent string concatenation");
++        n=single("\"hello #{1+2} world\"");
++        check(n.kind==Kind::Interpolated&&n.children.size()==3&&n.children[1].kind==Kind::Binary,"interpolation is parsed expression");
++        n=single("%q(\\(x\\))");check(n.text=="(x)","paired percent delimiters");
++        n=single("%w[\\] \\[ foo\\ bar]");
++        check(n.kind==Kind::Array&&n.children[0].text=="]"&&n.children[1].text=="["&&n.children[2].text=="foo bar","word literal escapes");
++        n=single("p :+");check(n.children[1].kind==Kind::Symbol&&n.children[1].text=="+","operator symbol");
++        n=single("p ?a");check(n.children[1].kind==Kind::String&&n.children[1].text=="a","character literal");
++        n=single("x = <<~TEXT\n\tfoo\n  bar\nTEXT");
++        check(n.children[1].text=="\tfoo\nbar\n","squiggly heredoc respects tab stops");
++        n=single("x = <<'TEXT'\n\\\\n\nTEXT");
++        check(n.children[1].text=="\\\\n\n","quoted heredoc preserves backslash");
++        n=single("[\"end\",\"if\",\"+\",\")\",\";\"]");
++        check(n.children.size()==5&&n.children[0].kind==Kind::String&&n.children[2].text=="+","literal text cannot act as syntax");
++        auto tokens=lazuli::lex("# hi\nfoo\n=begin\ncomment\n=end\n");
++        check(tokens.front().kind==TokenKind::Comment&&tokens[2].kind==TokenKind::Identifier&&tokens.back().kind==TokenKind::End,"comments and End token");
++        check(lazuli::parse("1\n__END__\nignored invalid # {").children.size()==1,"__END__ separates executable source");
++
++        // Representative language syntax categories mirrored in RubySpec's
++        // language/{precedence,send,block,def,heredoc,string,symbol,hash,
++        // regexp,case,ensure}_spec.rb, with original small regression fixtures.
++        constexpr std::string_view examples[]={
++            "", "#!/usr/bin/env ruby\n# comment\n", "nil", "true && !false",
++            "x=0; while x<10 do; x+=1; next if x==2; break if x>5; end",
++            "if x then 1 elsif y then 2 else 3 end", "unless false\n 1\nend",
++            "module Foo\n class Bar\n def value; 2; end\n end\nend\nFoo::Bar.new.value",
++            "def foo=(x); x; end","def +@; self; end","def f(a=2); super(a); end",
++            "foo(1,\n2,\n3)", "arr=[7]; p arr [0]", "foo.(4)",
++            "foo(a:1,b:2)","[1,2,3].map do |x|\n x*2\nend",
++            "x = <<~TEXT\n  hello\n  world\nTEXT\nputs x",
++            "puts <<DOC\nhello\nDOC", "\"#{ {foo:1}[:foo] }\"",
++            "x = %i(foo bar)","[1,*[2,3]]","x = 0xff; x >>= 2",
++            "def f(&b); b.call(1); end","p [\"a\",\"b\"]"
++        };
++        for(auto source:examples)valid(source);
++        for(auto source:{"if true\n1","def f(x)\n","[1,2","\"unterminated","x=<<~END\nfoo\n","foo("})rejected(source,true);
++        for(auto source:{"x&.foo","foo(&b) { 1 }","yield(&b)","def f(x:);end","1 + )","123__4","0xg","\0x"}) {
++            if(*source)rejected(source,false);
++        }
++        rejected(std::string_view("\0x",2),false);
++        rejected(std::string(400,'(')+"1"+std::string(400,')'),false);
++
++        // Deterministic short malformed-input smoke fuzz: reject with the
++        // parser's typed error or return a fully range-valid AST.
++        std::uint32_t rng=0x9e3779b9u;
++        constexpr std::string_view alphabet="x123(){}[]#;,:=+*/'\" \n@?!";
++        for(unsigned trial=0;trial<3000;++trial){
++            rng=rng*1664525u+1013904223u;
++            std::string s;for(auto len=rng%24;len;--len){
++                rng=rng*1664525u+1013904223u;s+=alphabet[rng%alphabet.size()];
++            }
++            try{auto parsed=lazuli::parse(s);spans(parsed,s.size());}
++            catch(const lazuli::ParseError& e){check(e.span.valid(s.size()),"fuzz error span");}
++        }
++        std::cout<<"Lazuli frontend passed "<<checks<<" checks (3000 malformed-input smoke cases).\n";
++        return 0;
++    }catch(const lazuli::ParseError& e){
++        std::cerr<<"parse error @"<<e.span.begin<<": "<<e.what()<<"\n";return 1;
++    }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
++}

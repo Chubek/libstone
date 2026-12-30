@@ -1,0 +1,1199 @@
+From 0c2bcf934f510fdd4391864385b72e72352a7996 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 03:11:20 +0200
+Subject: [PATCH 12/16] Lazuli: Amalgam8-generated metadata, CLI, REPL and
+ standalone distribution
+
+---
+ headstone/Lazuli/Makefile                     | 122 +++++++++++
+ headstone/Lazuli/amalgam8/LazuliCLI.am8       |   6 +
+ headstone/Lazuli/amalgam8/Metadata.am8        |  20 ++
+ headstone/Lazuli/amalgam8/Plugin.hpp          | 103 +++++++++
+ headstone/Lazuli/amalgam8/README.md           |  73 +++++++
+ headstone/Lazuli/include/lazuli/cli.hpp       | 201 ++++++++++++++++++
+ headstone/Lazuli/include/lazuli/generated.hpp | 102 +++++++++
+ headstone/Lazuli/include/lazuli/repl.hpp      | 176 +++++++++++++++
+ headstone/Lazuli/tests/cli.py                 |  50 +++++
+ headstone/Lazuli/tests/generator.py           |  48 +++++
+ headstone/Lazuli/tests/repl.cpp               |  29 +++
+ headstone/Lazuli/tests/repl_pty.py            |  94 ++++++++
+ headstone/Lazuli/tests/standalone.py          |  20 ++
+ headstone/Lazuli/tools/amalgam8_lazuli.cpp    |  34 +++
+ 14 files changed, 1078 insertions(+)
+ create mode 100644 headstone/Lazuli/Makefile
+ create mode 100644 headstone/Lazuli/amalgam8/LazuliCLI.am8
+ create mode 100644 headstone/Lazuli/amalgam8/Metadata.am8
+ create mode 100644 headstone/Lazuli/amalgam8/Plugin.hpp
+ create mode 100644 headstone/Lazuli/amalgam8/README.md
+ create mode 100644 headstone/Lazuli/include/lazuli/cli.hpp
+ create mode 100644 headstone/Lazuli/include/lazuli/generated.hpp
+ create mode 100644 headstone/Lazuli/include/lazuli/repl.hpp
+ create mode 100644 headstone/Lazuli/tests/cli.py
+ create mode 100644 headstone/Lazuli/tests/generator.py
+ create mode 100644 headstone/Lazuli/tests/repl.cpp
+ create mode 100644 headstone/Lazuli/tests/repl_pty.py
+ create mode 100644 headstone/Lazuli/tests/standalone.py
+ create mode 100644 headstone/Lazuli/tools/amalgam8_lazuli.cpp
+
+diff --git a/headstone/Lazuli/Makefile b/headstone/Lazuli/Makefile
+new file mode 100644
+index 0000000..c95cc43
+--- /dev/null
++++ b/headstone/Lazuli/Makefile
+@@ -0,0 +1,122 @@
++# POSIX-oriented, out-of-tree Lazuli build. Override BUILD/CXX/CXXFLAGS as needed.
++ROOT = ../..
++BUILD = build
++CXX = c++
++CC = cc
++CXXFLAGS = -O0 -g0
++CFLAGS = -O2
++PYTHON = python3
++AM8_CPPFLAGS = -I$(ROOT)/cornerstone/Amalgam8 -I$(ROOT)/firestone/libdsl
++RUBY_CPPFLAGS = -Iinclude -I$(ROOT)/firestone/libbignum
++REPL_CPPFLAGS = $(RUBY_CPPFLAGS) -I$(ROOT)/cornerstone/Amalgam8/REPLGen/include -I$(ROOT)/leadstone/TTyPack/include -I$(ROOT)/leadstone/ZethaDB/include
++CPP20 = -std=c++20
++REPL_LIBS = -pthread -ldl
++# Optional genuine MLVM backend, see amalgam8/README.md. Supply archive paths
++# when the libraries have been built outside this Makefile.
++MLVM_BUILD = $(BUILD)/mlvm
++MLVM_LIBS = $(MLVM_BUILD)/libmlvm_ilkern.a $(MLVM_BUILD)/libmlvm_bekern.a
++MLVM_CPPFLAGS = -DLAZULI_WITH_MLVM -I$(ROOT)/novostone
++CMAKE = cmake
++
++AM8 = $(BUILD)/lazuli-am8
++CLI_CPP = $(BUILD)/generated/LazuliCLI.cpp
++CLI = $(BUILD)/lazuli
++DIST = $(BUILD)/dist/Lazuli.hpp
++HEADERS = $(wildcard include/lazuli/*.hpp)
++COMPILER_HEADERS = $(wildcard $(ROOT)/cornerstone/Amalgam8/*.hpp) $(ROOT)/cornerstone/Amalgam8/REPLGen/Plugin.hpp
++REPL_HEADERS = $(wildcard $(ROOT)/cornerstone/Amalgam8/REPLGen/include/replgen/*.hpp)
++TEST_SOURCES = $(filter-out tests/native.cpp tests/repl.cpp,$(wildcard tests/*.cpp))
++TEST_PROGRAMS = $(patsubst tests/%.cpp,$(BUILD)/tests/%, $(TEST_SOURCES))
++
++.PHONY: all regen check-generated dist native mlvm check check-c-abi check-cli check-native check-repl check-cpp check-standalone check-differential inventory
++all: $(CLI) $(DIST)
++dist: $(DIST)
++
++$(AM8): tools/amalgam8_lazuli.cpp amalgam8/Plugin.hpp $(COMPILER_HEADERS)
++	mkdir -p $(BUILD)
++	$(CXX) $(CPP20) $(CXXFLAGS) $(AM8_CPPFLAGS) tools/amalgam8_lazuli.cpp -o $@
++
++# Check in the derived metadata for direct header-only consumers. Build-time
++# regeneration is explicit; normal builds never silently mutate source files.
++regen: $(AM8)
++	$(AM8) api amalgam8/Metadata.am8 include/lazuli/generated.hpp
++
++check-generated: $(AM8)
++	mkdir -p $(BUILD)/generated
++	$(AM8) api amalgam8/Metadata.am8 $(BUILD)/generated/metadata-check.hpp
++	cmp include/lazuli/generated.hpp $(BUILD)/generated/metadata-check.hpp
++	$(AM8) amir amalgam8/Metadata.am8 $(BUILD)/generated/Metadata.amir.json
++	$(PYTHON) tests/generator.py $(AM8)
++
++$(CLI_CPP): $(AM8) amalgam8/LazuliCLI.am8
++	mkdir -p $(BUILD)/generated
++	$(AM8) cli amalgam8/LazuliCLI.am8 $@
++
++$(CLI): $(CLI_CPP) $(HEADERS) $(REPL_HEADERS)
++	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) $(CLI_CPP) $(REPL_LIBS) -o $@
++
++$(DIST): $(AM8) $(HEADERS) $(ROOT)/firestone/libbignum/BigInt.hpp
++	mkdir -p $(BUILD)/dist
++	$(AM8) amalgamate include/lazuli/lazuli.hpp $@ include $(ROOT)/firestone/libbignum
++
++$(BUILD)/lazuli-native: $(CLI_CPP) $(HEADERS) $(REPL_HEADERS) $(MLVM_LIBS)
++	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) $(MLVM_CPPFLAGS) $(CLI_CPP) $(MLVM_LIBS) $(REPL_LIBS) -o $@
++
++native: $(BUILD)/lazuli-native
++
++# A separate opt-in build of the actual ILKERN/BEKERN archives. This is not
++# needed for Lazuli's VM, REPL or standalone header.
++mlvm:
++	$(CMAKE) -S $(ROOT)/novostone/MLVM -B $(MLVM_BUILD) -DBUILD_TESTING=OFF -DMLVM_WITH_ISL=OFF -DMLVM_WITH_SANDSTONE=OFF -DMLVM_BUILD_CLI=OFF
++	$(CMAKE) --build $(MLVM_BUILD) --target mlvm_ilkern mlvm_bekern
++
++$(BUILD)/tests/%: tests/%.cpp $(HEADERS)
++	mkdir -p $(BUILD)/tests
++	$(CXX) $(CPP20) $(CXXFLAGS) $(RUBY_CPPFLAGS) $< -o $@
++
++$(BUILD)/tests/repl: tests/repl.cpp $(HEADERS) $(REPL_HEADERS)
++	mkdir -p $(BUILD)/tests
++	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) tests/repl.cpp $(REPL_LIBS) -o $@
++
++$(BUILD)/tests/c_embed.o: tests/c_embed.c include/lazuli/lazuli_c.h
++	mkdir -p $(BUILD)/tests
++	$(CC) -std=c11 $(CFLAGS) -Iinclude -c tests/c_embed.c -o $@
++
++$(BUILD)/tests/c_embed_bridge.o: tests/c_embed_bridge.cxx $(HEADERS)
++	mkdir -p $(BUILD)/tests
++	$(CXX) $(CPP20) $(CXXFLAGS) $(RUBY_CPPFLAGS) -c tests/c_embed_bridge.cxx -o $@
++
++$(BUILD)/tests/c_embed: $(BUILD)/tests/c_embed.o $(BUILD)/tests/c_embed_bridge.o
++	$(CXX) $(BUILD)/tests/c_embed.o $(BUILD)/tests/c_embed_bridge.o -o $@
++
++check-c-abi: $(BUILD)/tests/c_embed
++	$(BUILD)/tests/c_embed
++
++check-cpp: $(TEST_PROGRAMS)
++	@set -e; for program in $(TEST_PROGRAMS); do echo "run $$program"; "$$program"; done
++
++check-repl: $(BUILD)/tests/repl
++	$(BUILD)/tests/repl
++
++check-cli: $(CLI)
++	$(PYTHON) tests/cli.py $(CLI)
++	$(PYTHON) tests/repl_pty.py $(CLI)
++
++check-standalone: $(DIST)
++	$(PYTHON) tests/standalone.py $(DIST) "$(CXX)"
++
++$(BUILD)/tests/native: tests/native.cpp $(HEADERS) $(MLVM_LIBS)
++	mkdir -p $(BUILD)/tests
++	$(CXX) $(CPP20) $(CXXFLAGS) $(RUBY_CPPFLAGS) $(MLVM_CPPFLAGS) tests/native.cpp $(MLVM_LIBS) -o $@
++
++check-native: $(BUILD)/lazuli-native $(BUILD)/tests/native
++	sh tests/native_object.sh $(BUILD)/tests/native
++	$(PYTHON) tests/cli.py $(BUILD)/lazuli-native --native
++
++check-differential: $(CLI)
++	$(PYTHON) tests/differential.py $(CLI)
++
++check: check-generated check-cpp check-c-abi check-repl check-cli check-standalone check-differential
++
++inventory:
++	$(PYTHON) tools/reference_inventory.py --root $(ROOT)
+diff --git a/headstone/Lazuli/amalgam8/LazuliCLI.am8 b/headstone/Lazuli/amalgam8/LazuliCLI.am8
+new file mode 100644
+index 0000000..6ed60c0
+--- /dev/null
++++ b/headstone/Lazuli/amalgam8/LazuliCLI.am8
+@@ -0,0 +1,6 @@
++(library LazuliCLI
++  (native replgen)
++  (replgen LazuliConsole "lazuli/repl.hpp" lazuli::make_repl_language
++    "lazuli> " "......> " lazuli::configure_repl "@:")
++  (cpp "#include <lazuli/cli.hpp>")
++  (cli "return lazuli::cli_main(argc, argv, LazuliConsole::run);"))
+diff --git a/headstone/Lazuli/amalgam8/Metadata.am8 b/headstone/Lazuli/amalgam8/Metadata.am8
+new file mode 100644
+index 0000000..2200200
+--- /dev/null
++++ b/headstone/Lazuli/amalgam8/Metadata.am8
+@@ -0,0 +1,20 @@
++(library LazuliMetadata
++  (native lazuli-metadata)
++  (lazuli-metadata
++    (release "0.1.0" "3.3")
++    (keywords "BEGIN" "END" "__ENCODING__" "__FILE__" "__LINE__"
++      "alias" "and" "begin" "break" "case" "class" "def" "defined?" "do"
++      "else" "elsif" "end" "ensure" "false" "for" "if" "in" "module"
++      "next" "nil" "not" "or" "redo" "rescue" "retry" "return" "self"
++      "super" "then" "true" "undef" "unless" "until" "when" "while" "yield")
++    (operators
++      ("or" 1 left) ("and" 1 left) ("=" 3 right) ("+=" 3 right)
++      ("-=" 3 right) ("*=" 3 right) ("/=" 3 right) ("%=" 3 right)
++      ("**=" 3 right) ("<<=" 3 right) (">>=" 3 right) ("&=" 3 right) ("|=" 3 right) ("^=" 3 right)
++      ("||=" 3 right) ("&&=" 3 right) (".." 4 left) ("..." 4 left)
++      ("||" 5 left) ("&&" 6 left) ("<=>" 7 left)
++      ("==" 7 left) ("===" 7 left) ("!=" 7 left) ("=~" 7 left) ("!~" 7 left)
++      ("<" 8 left) ("<=" 8 left) (">" 8 left) (">=" 8 left)
++      ("|" 9 left) ("^" 9 left) ("&" 10 left) ("<<" 11 left) (">>" 11 left)
++      ("+" 12 left) ("-" 12 left) ("*" 13 left) ("/" 13 left) ("%" 13 left)
++      ("**" 15 right))))
+diff --git a/headstone/Lazuli/amalgam8/Plugin.hpp b/headstone/Lazuli/amalgam8/Plugin.hpp
+new file mode 100644
+index 0000000..36f10a1
+--- /dev/null
++++ b/headstone/Lazuli/amalgam8/Plugin.hpp
+@@ -0,0 +1,103 @@
++#pragma once
++#include "Native.hpp"
++#include <charconv>
++#include <sstream>
++
++namespace am8::lazuli_plugin {
++inline std::string quoted_cpp(std::string_view text) {
++    std::string s="\"";
++    for(unsigned char c:text) {
++        if(c=='"'||c=='\\') {s+='\\';s+=static_cast<char>(c);}
++        else if(c<32||c>=127) {s+='\\';s+=char('0'+(c>>6));s+=char('0'+((c>>3)&7));s+=char('0'+(c&7));}
++        else s+=static_cast<char>(c);
++    }
++    return s+'"';
++}
++inline Syntax cpp_node(const Syntax& form,std::string source) {
++    Syntax tag;tag.is_atom=true;tag.text="cpp";tag.span=form.span;
++    Syntax body;body.is_atom=true;body.quoted=true;body.text=std::move(source);body.span=form.span;
++    Syntax lowered;lowered.span=form.span;lowered.items={std::move(tag),std::move(body)};
++    return lowered;
++}
++struct Operator {
++    std::string spelling;
++    unsigned precedence{};
++    bool right_associative{};
++};
++struct Metadata {
++    std::string version, ruby;
++    std::vector<std::string> keywords;
++    std::vector<Operator> operators;
++};
++inline Metadata read_metadata(const Syntax& form) {
++    Metadata result;
++    std::set<std::string> clauses, words, ops;
++    for(std::size_t i=1;i<form.items.size();++i) {
++        const auto& section=form.items[i];
++        const auto tag=std::string(head(section));
++        if(!clauses.insert(tag).second)fail(section,"duplicate Lazuli metadata section");
++        if(tag=="release") {
++            if(section.items.size()!=3)fail(section,"release requires Lazuli and Ruby target versions");
++            result.version=quoted_text(section.items[1]);result.ruby=quoted_text(section.items[2]);
++            for(const auto& version:{result.version,result.ruby})
++                if(version.empty()||version.size()>32||version.find_first_not_of("0123456789.")!=version.npos)
++                    fail(section,"invalid version string");
++        } else if(tag=="keywords") {
++            if(section.items.size()<2||section.items.size()>129)fail(section,"keyword count out of range");
++            for(std::size_t j=1;j<section.items.size();++j) {
++                auto word=quoted_text(section.items[j]);
++                if((word!="defined?"&&!is_identifier(word))||!words.insert(word).second)fail(section.items[j],"invalid or duplicate keyword");
++                result.keywords.push_back(std::move(word));
++            }
++        } else if(tag=="operators") {
++            if(section.items.size()<2||section.items.size()>129)fail(section,"operator count out of range");
++            for(std::size_t j=1;j<section.items.size();++j) {
++                const auto& row=section.items[j];
++                if(row.is_atom||row.items.size()!=3)fail(row,"operator needs spelling, precedence, associativity");
++                auto spelling=quoted_text(row.items[0]);auto prec=atom(row.items[1]);auto assoc=atom(row.items[2]);
++                if(spelling.empty()||spelling.size()>8||
++                  spelling.find_first_not_of("!%&*+-./:<=>?^|~abcdefghijklmnopqrstuvwxyz")!=spelling.npos||
++                  !ops.insert(spelling).second)fail(row,"invalid or duplicate operator");
++                unsigned n{};auto parsed=std::from_chars(prec.data(),prec.data()+prec.size(),n);
++                if(parsed.ec!=std::errc{}||parsed.ptr!=prec.data()+prec.size()||n<1||n>64)fail(row,"precedence outside 1..64");
++                if(assoc!="left"&&assoc!="right")fail(row,"expected left or right associativity");
++                result.operators.push_back({std::move(spelling),n,assoc=="right"});
++            }
++        } else fail(section,"unknown Lazuli metadata section: "+tag);
++    }
++    if(!clauses.count("release")||!clauses.count("keywords")||!clauses.count("operators"))
++        fail(form,"release, keywords and operators are required");
++    std::sort(result.keywords.begin(),result.keywords.end());
++    // Resolve longest operators before their prefixes in consumers.
++    std::stable_sort(result.operators.begin(),result.operators.end(),[](const auto& a,const auto& b){
++        return a.spelling.size()>b.spelling.size();
++    });
++    return result;
++}
++inline std::vector<Syntax> lower_metadata(const Syntax& form) {
++    const auto m=read_metadata(form);
++    std::ostringstream s;
++    s<<"// Generated by Lazuli's Amalgam8 metadata extension. Do not edit.\n"
++      "#include <algorithm>\n#include <array>\n#include <string_view>\n"
++      "namespace lazuli::generated {\n";
++    s<<"inline constexpr std::string_view version="<<quoted_cpp(m.version)<<";\n"
++     <<"inline constexpr std::string_view ruby_target="<<quoted_cpp(m.ruby)<<";\n"
++     <<"inline constexpr std::array<std::string_view,"<<m.keywords.size()<<"> keywords{{\n";
++    for(const auto& word:m.keywords)s<<"  "<<quoted_cpp(word)<<",\n";
++    s<<"}};\ninline constexpr bool is_keyword(std::string_view spelling) {"
++       " return std::binary_search(keywords.begin(),keywords.end(),spelling); }\n";
++    s<<"struct Operator { std::string_view spelling; unsigned precedence; bool right_associative; };\n"
++     <<"inline constexpr std::array<Operator,"<<m.operators.size()<<"> operators{{\n";
++    for(const auto& op:m.operators)s<<"  {"<<quoted_cpp(op.spelling)<<','<<op.precedence<<','<<(op.right_associative?"true":"false")<<"},\n";
++    s<<"}};\ninline constexpr const Operator* find_operator(std::string_view spelling) {"
++       " for(const auto& op:operators) if(op.spelling==spelling)return &op; return nullptr; }\n}\n";
++    return {cpp_node(form,s.str())};
++}
++inline void register_plugin(NativeRegistry& registry) {
++    registry.add(NativeForm{
++        .name="lazuli-metadata",.min_arity=3,.max_arity=3,
++        .validate=[](const Syntax& s){(void)read_metadata(s);},
++        .lower=lower_metadata,.capabilities={"cpp-consumer","ruby-lexicon","ruby-precedence"}
++    });
++}
++}
+diff --git a/headstone/Lazuli/amalgam8/README.md b/headstone/Lazuli/amalgam8/README.md
+new file mode 100644
+index 0000000..efbbdd9
+--- /dev/null
++++ b/headstone/Lazuli/amalgam8/README.md
+@@ -0,0 +1,73 @@
++# Lazuli and Amalgam8
++
++Lazuli's VM is a C++20 header-only library. Its builder consumes the actual
++Amalgam8 compiler SDK, not a string-concatenation approximation:
++
++1. `Metadata.am8` describes the Ruby lexical keyword set, infix operators,
++   associativity and version information. The Lazuli-specific native form
++   validates and lowers these declarations into a C++ header. The lexer and
++   Pratt parser consume this generated data; it is a checked-in reproducible
++   artifact for consumers who never run a generator.
++2. `LazuliCLI.am8` invokes Amalgam8's installed REPLGen native form and
++   emits the real C++ program entrypoint. The adapter exposes parser spans,
++   structural editor data, persistent interpreter state, completion and
++   cooperative cancellation. The Ruby shell uses `@:` as its directive
++   prefix, so `@ivar` and `@@cvar` remain Ruby syntax. For example,
++   `@:help`, `@:inspect`, `@:debug locals` and `@:quit`.
++3. `make dist` runs Amalgam8's include-graph amalgamator, including the actual
++   Firestone BigInt dependency, to produce `build/dist/Lazuli.hpp`. The output
++   is a VM-only distribution: no Amalgam8, REPLGen, Shiba30, MLVM or MRI
++   runtime linkage is required. The optional CLI/runtime adapter and native
++   backend are intentionally separate headers.
++4. `make check-generated` regenerates metadata and exports AMIR in the build
++   directory, verifies exact source identity, rejects invalid metadata and
++   tests the generated REPLGen options.
++
++## Commands
++
++From `headstone/Lazuli`:
++
++```sh
++make                         # build/lazuli and build/dist/Lazuli.hpp
++make check
++make regen                   # update checked-in generated.hpp after spec edit
++make inventory               # enumerate vendored Ruby spec files, not execution
++
++build/lazuli -e 'puts 6 * 7'
++build/lazuli -c example.rb
++build/lazuli --ast -e 'x = 6 * 7'
++build/lazuli --bytecode -e 'x = 6 * 7'
++build/lazuli --plain --no-history
++build/lazuli --emit-mlvm output.mlvm -e '6 * 7'
++```
++
++`--repl` forwards remaining options to REPLGen. A Ruby directive is a separate,
++restricted interpreter receiving `repl_args` as data, not concatenated source:
++
++```sh
++printf 'repl_args\n' > echo.rb
++build/lazuli --repl --plain --directive ruby echo echo.rb
++# Select @:echo hello at the prompt.
++```
++
++Native MLVM compilation is an opt-in linked tool capability, not a requirement
++of the header-only Ruby VM. Build only the real ILKERN and BEKERN archives:
++
++```sh
++make mlvm                    # CMake configured with ISL/Sandstone disabled
++make native                  # build/lazuli-native
++make check-native
++build/lazuli-native --native -e '6 * 7'
++build/lazuli-native --emit-native result.o -e '6 * 7'
++```
++
++Existing static archives can be supplied explicitly via
++`make native MLVM_LIBS='/absolute/libmlvm_ilkern.a /absolute/libmlvm_bekern.a'`.
++The native backend admits only its proven closed scalar subset. Dynamic Ruby
++programs use the VM; unsupported native compilation is reported, not silently
++delegated to an interpreter under a native label.
++
++By default host I/O capabilities are disabled for Ruby code. Each explicitly
++granted CLI capability applies only to the launched interpreter. Opening the
++source file specified by the user is a CLI operation, distinct from Ruby's
++File/Process capabilities. No capability flag constitutes a process sandbox.
+diff --git a/headstone/Lazuli/include/lazuli/cli.hpp b/headstone/Lazuli/include/lazuli/cli.hpp
+new file mode 100644
+index 0000000..26a8bcc
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/cli.hpp
+@@ -0,0 +1,201 @@
++#ifndef LAZULI_CLI_HPP
++#define LAZULI_CLI_HPP
++// Generated entry-point driver only; this POSIX-facing header is not needed
++// by embedders of Lazuli's standalone runtime.
++#include "lazuli.hpp"
++#include "generated.hpp"
++#include "native.hpp"
++#include <array>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <optional>
++#include <sstream>
++#include <unistd.h>
++
++namespace lazuli {
++namespace cli_detail {
++inline std::string read_input(std::istream& stream,std::size_t limit) {
++    std::string text;
++    std::array<char,4096> buf{};
++    while(stream) {
++        stream.read(buf.data(),static_cast<std::streamsize>(buf.size()));
++        auto n=static_cast<std::size_t>(stream.gcount());
++        if(n>limit-text.size())throw std::runtime_error("source byte limit exceeded");
++        text.append(buf.data(),n);
++    }
++    if(stream.bad()||!stream.eof())throw std::runtime_error("cannot read source");
++    return text;
++}
++inline std::string source_file(std::string_view name,std::size_t limit) {
++    if(name=="-")return read_input(std::cin,limit);
++    std::ifstream stream(std::string(name),std::ios::binary);
++    if(!stream)throw std::runtime_error("cannot open source: "+std::string(name));
++    return read_input(stream,limit);
++}
++inline std::string quote(std::string_view text) {
++    constexpr char hex[]="0123456789abcdef";
++    std::string out="\"";
++    for(unsigned char c:text) {
++        if(c=='"'||c=='\\'){out+='\\';out+=char(c);}
++        else if(c<32||c>=127){out+="\\x";out+=hex[c>>4];out+=hex[c&15];}
++        else out+=char(c);
++    }
++    return out+'"';
++}
++inline void ast(std::ostream& out,const Node& n,std::size_t depth=0) {
++    if(depth>512)throw std::runtime_error("AST depth exceeds display limit");
++    out<<std::string(depth*2,' ')<<kind_name(n.kind)<<" ["<<n.span.begin<<","<<n.span.end<<")";
++    if(!n.text.empty())out<<' '<<quote(n.text);
++    for(const auto& name:n.names)out<<" parameter="<<quote(name);
++    out<<'\n';
++    for(const auto& child:n.children)ast(out,child,depth+1);
++}
++inline bool repl_flag(std::string_view a) {
++    return a=="--repl"||a=="--plain"||a=="--eval"||a=="--check"||a=="--history-db"||
++           a=="--no-history"||a=="--plugin"||a=="--directive";
++}
++inline bool same_file(std::string_view left,std::string_view right) {
++    if(left=="-"||right=="-")return false;
++    std::error_code e;
++    if(std::filesystem::equivalent(std::filesystem::path(left),std::filesystem::path(right),e)&&!e)
++        return true;
++    return std::filesystem::absolute(left).lexically_normal()==std::filesystem::absolute(right).lexically_normal();
++}
++inline void write_text(std::string_view path,std::string_view text) {
++    if(path=="-"){std::cout<<text;if(!std::cout)throw std::runtime_error("cannot write IR to stdout");return;}
++    std::ofstream out(std::string(path),std::ios::binary|std::ios::trunc);
++    if(!out)throw std::runtime_error("cannot create output");
++    out.write(text.data(),static_cast<std::streamsize>(text.size()));
++    out.close();
++    if(!out)throw std::runtime_error("cannot publish output");
++}
++inline constexpr std::string_view usage=
++    "Usage: lazuli [options] [program.rb | -] [arguments...]\n"
++    "  -e SOURCE             execute program (repeat to append source)\n"
++    "  -c                    syntax/bytecode check, no execution\n"
++    "  -r FEATURE            require a standard library before execution\n"
++    "  -I DIRECTORY          add a Ruby feature load path\n"
++    "  --ast                 display parsed AST, no execution\n"
++    "  --bytecode            display verified bytecode, no execution\n"
++    "  --emit-mlvm FILE      lower checked numeric subset to MLVM IR\n"
++    "  --native              compile and run admissible subset (MLVM build only)\n"
++    "  --emit-native FILE    emit .o (ELF) or raw code (MLVM build only)\n"
++    "  --allow-filesystem    opt into filesystem capability\n"
++    "  --allow-clock         opt into wall-clock access\n"
++    "  --allow-random        opt into host randomness\n"
++    "  --allow-environment   opt into environment access\n"
++    "  --repl [--plain]      interactive REPLGen shell\n"
++    "  --version, -v         display version and compatibility target\n";
++}
++using ReplMain=int (*)(int,char**);
++inline int cli_main(int argc,char** argv,ReplMain repl) {
++    try {
++        // REPLGen has its own validated flag parser and plugin/directive SDK.
++        // An explicit REPL flag as first argument selects that parser.
++        if(argc>1&&cli_detail::repl_flag(argv[1])) {
++            if(std::string_view(argv[1])=="--repl") {
++                std::vector<char*> args{argv[0]};
++                for(int i=2;i<argc;++i)args.push_back(argv[i]);
++                args.push_back(nullptr);
++                return repl(static_cast<int>(args.size()-1),args.data());
++            }
++            return repl(argc,argv);
++        }
++        if(argc==1&&::isatty(STDIN_FILENO))return repl(argc,argv);
++        enum class Mode {Vm,Check,Ast,Bytecode,IR,Native,Object};
++        Mode mode=Mode::Vm;
++        Options options;
++        options.output=[](std::string_view text){std::cout.write(text.data(),static_cast<std::streamsize>(text.size()));};
++        std::string expression,file,outpath;
++        std::vector<std::string> required,args;
++        bool have_expression=false,stop=false;
++        auto set_mode=[&](Mode next){
++            if(mode!=Mode::Vm)throw std::invalid_argument("conflicting execution modes");
++            mode=next;
++        };
++        for(int i=1;i<argc;++i) {
++            std::string_view arg=argv[i];
++            auto next_arg=[&]()->std::string_view{
++                if(++i>=argc)throw std::invalid_argument("missing argument to "+std::string(arg));
++                return argv[i];
++            };
++            if(!stop&&arg=="--"){stop=true;continue;}
++            if(!stop&&file.empty()&&arg!="-"&&arg.starts_with('-')) {
++                if(arg=="--help"||arg=="-h"){std::cout<<cli_detail::usage;return 0;}
++                if(arg=="--version"||arg=="-v"){
++                    std::cout<<"lazuli "<<generated::version<<" (Ruby "<<generated::ruby_target<<" compatibility target)\n";return 0;
++                }
++                if(arg=="-e") {
++                    std::string src(next_arg());
++                    if(src.size()>options.limits.max_source-expression.size()||
++                        (have_expression&&src.size()==options.limits.max_source-expression.size()))
++                        throw std::invalid_argument("source byte limit exceeded");
++                    if(have_expression)expression+='\n';
++                    expression+=src;have_expression=true;
++                }else if(arg=="-r")required.emplace_back(next_arg());
++                else if(arg=="-I")options.load_paths.emplace_back(next_arg());
++                else if(arg=="-c")set_mode(Mode::Check);
++                else if(arg=="--ast")set_mode(Mode::Ast);
++                else if(arg=="--bytecode")set_mode(Mode::Bytecode);
++                else if(arg=="--emit-mlvm"){set_mode(Mode::IR);outpath=next_arg();}
++                else if(arg=="--native")set_mode(Mode::Native);
++                else if(arg=="--emit-native"){set_mode(Mode::Object);outpath=next_arg();}
++                else if(arg=="--allow-filesystem")options.capabilities.insert(Capability::Filesystem);
++                else if(arg=="--allow-clock")options.capabilities.insert(Capability::Clock);
++                else if(arg=="--allow-random")options.capabilities.insert(Capability::Random);
++                else if(arg=="--allow-environment")options.capabilities.insert(Capability::Environment);
++                else throw std::invalid_argument("unknown option: "+std::string(arg));
++            } else if(!have_expression&&file.empty()) {file=std::string(arg);stop=true;}
++            else {args.emplace_back(arg);stop=true;}
++        }
++        if((mode==Mode::IR||mode==Mode::Native||mode==Mode::Object)&&(!required.empty()||!args.empty()||!options.load_paths.empty()))
++            throw std::invalid_argument("native numeric compilation does not accept external libraries, load paths or ARGV");
++        if(!outpath.empty()&&!file.empty()&&cli_detail::same_file(file,outpath))
++            throw std::invalid_argument("output would overwrite source file");
++        std::string source=have_expression?std::move(expression):cli_detail::source_file(file.empty()?"-":file,options.limits.max_source);
++        try {
++            auto program=parse(source,have_expression?"-e":file.empty()||file=="-"?"-":file);
++            if(mode==Mode::Ast){cli_detail::ast(std::cout,program);return 0;}
++            if(mode==Mode::IR){cli_detail::write_text(outpath,native::emit_ir(program));return 0;}
++            if(mode==Mode::Native||mode==Mode::Object) {
++#if defined(LAZULI_WITH_MLVM)
++                auto artifact=native::compile(program);
++                if(mode==Mode::Object) {
++                    if(std::filesystem::path(outpath).extension()==".o")native::write_object(artifact,outpath);
++                    else native::write_binary(artifact,outpath);
++                    return 0;
++                }
++                auto value=native::execute(artifact);
++                if(artifact.result_kind==native::ValueKind::Boolean)std::cout<<(value?"true":"false")<<'\n';
++                else if(artifact.result_kind==native::ValueKind::Nil)std::cout<<"nil\n";
++                else std::cout<<value<<'\n';
++                return 0;
++#else
++                throw std::runtime_error("native MLVM backend not built; use make native with explicit MLVM libraries");
++#endif
++            }
++            auto bytecode=compile(program);
++            verify(bytecode);
++            if(mode==Mode::Check){std::cout<<"Syntax OK\n";return 0;}
++            if(mode==Mode::Bytecode){std::cout<<disassemble(bytecode);return 0;}
++            auto vm=make_interpreter(std::move(options));
++            Value::Array argv_values;
++            for(auto& arg:args)argv_values.push_back(Value::string(std::move(arg)));
++            vm->set_constant("ARGV",Value::array(std::move(argv_values)));
++            vm->set_global("$0",Value::string(have_expression?"-e":file.empty()?"-":file));
++            for(const auto& feature:required)vm->require(feature);
++            (void)vm->execute(bytecode);
++            return 0;
++        }catch(const ParseError& e){
++            std::size_t line=1,column=1;
++            for(std::size_t p=0;p<std::min(source.size(),e.span.begin);++p)
++                if(source[p]=='\n'){++line;column=1;}else ++column;
++            std::cerr<<(file.empty()?"-e":file)<<':'<<line<<':'<<column<<": SyntaxError: "<<e.what()<<'\n';return 1;
++        }
++    }catch(const Error& e){std::cerr<<e.ruby_class<<": "<<e.what()<<'\n';return 1;}
++    catch(const std::invalid_argument& e){std::cerr<<"lazuli: "<<e.what()<<'\n'<<cli_detail::usage;return 2;}
++    catch(const std::exception& e){std::cerr<<"lazuli: "<<e.what()<<'\n';return 1;}
++}
++}
++#endif
+diff --git a/headstone/Lazuli/include/lazuli/generated.hpp b/headstone/Lazuli/include/lazuli/generated.hpp
+new file mode 100644
+index 0000000..169d29e
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/generated.hpp
+@@ -0,0 +1,102 @@
++#ifndef AMALGAM8_LazuliMetadata_HPP
++#define AMALGAM8_LazuliMetadata_HPP
++#ifdef __cplusplus
++// Generated by Lazuli's Amalgam8 metadata extension. Do not edit.
++#include <algorithm>
++#include <array>
++#include <string_view>
++namespace lazuli::generated {
++inline constexpr std::string_view version="0.1.0";
++inline constexpr std::string_view ruby_target="3.3";
++inline constexpr std::array<std::string_view,41> keywords{{
++  "BEGIN",
++  "END",
++  "__ENCODING__",
++  "__FILE__",
++  "__LINE__",
++  "alias",
++  "and",
++  "begin",
++  "break",
++  "case",
++  "class",
++  "def",
++  "defined?",
++  "do",
++  "else",
++  "elsif",
++  "end",
++  "ensure",
++  "false",
++  "for",
++  "if",
++  "in",
++  "module",
++  "next",
++  "nil",
++  "not",
++  "or",
++  "redo",
++  "rescue",
++  "retry",
++  "return",
++  "self",
++  "super",
++  "then",
++  "true",
++  "undef",
++  "unless",
++  "until",
++  "when",
++  "while",
++  "yield",
++}};
++inline constexpr bool is_keyword(std::string_view spelling) { return std::binary_search(keywords.begin(),keywords.end(),spelling); }
++struct Operator { std::string_view spelling; unsigned precedence; bool right_associative; };
++inline constexpr std::array<Operator,41> operators{{
++  {"and",1,false},
++  {"**=",3,true},
++  {"<<=",3,true},
++  {">>=",3,true},
++  {"||=",3,true},
++  {"&&=",3,true},
++  {"...",4,false},
++  {"<=>",7,false},
++  {"===",7,false},
++  {"or",1,false},
++  {"+=",3,true},
++  {"-=",3,true},
++  {"*=",3,true},
++  {"/=",3,true},
++  {"%=",3,true},
++  {"&=",3,true},
++  {"|=",3,true},
++  {"^=",3,true},
++  {"..",4,false},
++  {"||",5,false},
++  {"&&",6,false},
++  {"==",7,false},
++  {"!=",7,false},
++  {"=~",7,false},
++  {"!~",7,false},
++  {"<=",8,false},
++  {">=",8,false},
++  {"<<",11,false},
++  {">>",11,false},
++  {"**",15,true},
++  {"=",3,true},
++  {"<",8,false},
++  {">",8,false},
++  {"|",9,false},
++  {"^",9,false},
++  {"&",10,false},
++  {"+",12,false},
++  {"-",12,false},
++  {"*",13,false},
++  {"/",13,false},
++  {"%",13,false},
++}};
++inline constexpr const Operator* find_operator(std::string_view spelling) { for(const auto& op:operators) if(op.spelling==spelling)return &op; return nullptr; }
++}
++#endif
++#endif /* AMALGAM8_LazuliMetadata_HPP */
+diff --git a/headstone/Lazuli/include/lazuli/repl.hpp b/headstone/Lazuli/include/lazuli/repl.hpp
+new file mode 100644
+index 0000000..884fa8b
+--- /dev/null
++++ b/headstone/Lazuli/include/lazuli/repl.hpp
+@@ -0,0 +1,176 @@
++#ifndef LAZULI_REPL_HPP
++#define LAZULI_REPL_HPP
++// REPLGen is an optional UI consumer; the language runtime does not include it.
++#include "lazuli.hpp"
++#include "generated.hpp"
++#include <replgen/sdk.hpp>
++#include <algorithm>
++#include <cctype>
++#include <map>
++#include <set>
++
++namespace lazuli {
++namespace repl_detail {
++inline replgen::Range range(Span span){return {span.begin,span.end};}
++inline std::string diagnostic(std::string_view source,const ParseError& e){
++    std::size_t line=1,column=1;
++    for(std::size_t p=0;p<std::min(source.size(),e.span.begin);++p)
++        if(source[p]=='\n'){++line;column=1;}else ++column;
++    return "SyntaxError at "+std::to_string(line)+":"+std::to_string(column)+": "+e.what();
++}
++using KeywordIndex=std::map<std::size_t,const Token*>;
++inline void node_ranges(replgen::Analysis& out,const Node& n,const KeywordIndex& starts,const KeywordIndex& ends,std::size_t depth=0){
++    if(depth>512)return;
++    if(n.span.end>n.span.begin)out.nodes.push_back({range(n.span),kind_name(n.kind)});
++    // Keyword pairs are reported only when a real AST construct has both its
++    // opening and closing token. This avoids treating postfix if/while as blocks.
++    auto block=n.kind==Kind::Class||n.kind==Kind::Module||n.kind==Kind::Def||
++        n.kind==Kind::If||n.kind==Kind::While||n.kind==Kind::Until||n.kind==Kind::Case||
++        n.kind==Kind::Begin||n.kind==Kind::BlockLiteral||n.kind==Kind::Lambda;
++    if(block) {
++        auto first_it=starts.find(n.span.begin),close_it=ends.find(n.span.end);
++        const Token* first=first_it==starts.end()?nullptr:first_it->second;
++        const Token* close=close_it==ends.end()?nullptr:close_it->second;
++        if(first&&close&&first->span.end<=close->span.begin) {
++            auto open=first->text;
++            if(open=="class"||open=="module"||open=="def"||open=="if"||open=="unless"||
++               open=="while"||open=="until"||open=="case"||open=="begin"||open=="do")
++                out.pairs.push_back({range(first->span),range(close->span)});
++        }
++    }
++    for(const auto& child:n.children)node_ranges(out,child,starts,ends,depth+1);
++}
++inline replgen::Role role(TokenKind k) {
++    using K=TokenKind;using R=replgen::Role;
++    switch(k) {
++    case K::Keyword:return R::keyword;
++    case K::Integer:case K::Float:case K::String:case K::Interpolated:case K::Symbol:
++    case K::Regex:case K::Words:case K::Symbols:return R::literal;
++    case K::Identifier:case K::Constant:case K::Ivar:case K::Cvar:case K::Gvar:return R::name;
++    case K::Comment:return R::comment;
++    default:return R::punctuation;
++    }
++}
++inline char closing(std::string_view token) {
++    if(token=="(")return ')';
++    if(token=="[")return ']';
++    if(token=="{")return '}';
++    return 0;
++}
++inline replgen::Analysis analyze(std::string_view source) {
++    replgen::Analysis out;
++    if(source.size()>replgen::max_input) {out.diagnostic="REPL input size limit exceeded";return out;}
++    try {
++        auto tokens=lex(source);
++        std::vector<std::pair<char,replgen::Range>> stack;
++        KeywordIndex starts,ends;
++        for(const auto& token:tokens) {
++            if(token.kind==TokenKind::End||token.kind==TokenKind::Newline)continue;
++            out.highlights.push_back({range(token.span),role(token.kind)});
++            if(token.kind==TokenKind::Keyword){
++                starts.emplace(token.span.begin,&token);
++                if(token.text=="end")ends.emplace(token.span.end,&token);
++            }
++            if(token.kind!=TokenKind::Punctuation)continue;
++            if(auto want=closing(token.text))stack.push_back({want,range(token.span)});
++            else if(token.text==")"||token.text=="]"||token.text=="}") {
++                if(!stack.empty()&&stack.back().first==token.text[0]) {
++                    out.pairs.push_back({stack.back().second,range(token.span)});
++                    stack.pop_back();
++                } else stack.clear();
++            }
++        }
++        out.indent=static_cast<unsigned>(std::min<std::size_t>(stack.size()*2,64));
++        auto program=parse(source);
++        node_ranges(out,program,starts,ends);
++        out.state=replgen::ParseState::complete;
++    } catch(const ParseError& e) {
++        out.state=e.incomplete?replgen::ParseState::incomplete:replgen::ParseState::invalid;
++        out.diagnostic=diagnostic(source,e);
++        if(e.incomplete&&!out.indent)out.indent=2;
++        if(!e.incomplete&&e.span.valid(source.size())&&e.span.begin!=e.span.end)
++            out.highlights.push_back({range(e.span),replgen::Role::error});
++    } catch(const std::exception& e){out.diagnostic=e.what();}
++    return out;
++}
++inline bool name_byte(unsigned char c) {
++    return std::isalnum(c)||c=='_'||c=='?'||c=='!'||c=='@'||c=='$'||c>=0x80;
++}
++inline replgen::Range word(std::string_view source,std::size_t cursor) {
++    if(cursor>source.size()||!replgen::boundary(source,cursor))return {};
++    std::size_t begin=cursor,end=cursor;
++    while(begin&&name_byte(static_cast<unsigned char>(source[begin-1])))--begin;
++    while(end<source.size()&&name_byte(static_cast<unsigned char>(source[end])))++end;
++    return {begin,end};
++}
++}
++class ReplLanguage final : public replgen::Language {
++    std::unique_ptr<Interpreter> vm_;
++    std::string last_{"nil"};
++public:
++    explicit ReplLanguage(Options options={}):vm_(make_interpreter(std::move(options))) {}
++    bool background_safe()const noexcept override{return true;}
++    replgen::Analysis analyze(std::string_view source)override{return repl_detail::analyze(source);}
++    replgen::Result evaluate(std::string_view source,const replgen::Execution& context)override {
++        if(context.cancelled)return {false,"Cancelled"};
++        struct Reset {
++            Interpreter& vm;
++            ~Reset(){vm.set_cancel_flag(nullptr);vm.set_output({});}
++        } reset{*vm_};
++        vm_->set_output(context.write);vm_->set_cancel_flag(&context.cancelled);
++        try {
++            auto result=vm_->eval(source);
++            last_=result.inspect();
++            return {true,last_};
++        }catch(const ParseError& e){return {false,repl_detail::diagnostic(source,e)};}
++        catch(const Error& e){return {false,e.ruby_class+": "+e.what()};}
++        catch(const std::exception& e){return {false,e.what()};}
++    }
++    std::vector<replgen::Candidate> complete(std::string_view source,std::size_t cursor)override {
++        if(cursor>source.size()||!replgen::boundary(source,cursor))return {};
++        const auto replace=repl_detail::word(source,cursor);
++        auto prefix=source.substr(replace.begin,cursor-replace.begin);
++        std::vector<replgen::Candidate> out;
++        auto add=[&](std::string_view name,double score){
++            if(name.starts_with(prefix)&&name.size()>=prefix.size())
++                out.push_back({replace,std::string(name),std::string(name),score});
++        };
++        // All of these names are observational snapshots. No reflection that
++        // invokes const_missing/method_missing, or user-defined inspection.
++        for(auto name:generated::keywords)add(name,30);
++        for(const auto& name:vm_->method_names())add(name,50);
++        for(const auto& name:vm_->local_names())add(name,60);
++        return replgen::rank(source,std::move(out));
++    }
++    replgen::Result inspect()override{return {true,last_};}
++    replgen::Result debug(std::string_view command)override {
++        if(command=="locals") {
++            std::string out;
++            for(const auto& name:vm_->local_names())out+=name+" = "+vm_->get_local(name).inspect()+"\n";
++            return {true,out.empty()?"No local variables":out};
++        }
++        return {false,"Lazuli debugger supports 'locals' inspection only; stepping is not implemented"};
++    }
++};
++inline std::unique_ptr<replgen::Language> make_repl_language(){return std::make_unique<ReplLanguage>();}
++inline void configure_repl(replgen::Registry& registry){
++    registry.script_engine("ruby",[](replgen::Registry& r,std::string name,std::string source){
++        if(repl_detail::analyze(source).state!=replgen::ParseState::complete)
++            throw std::invalid_argument("invalid Ruby directive source");
++        r.directive(std::move(name),[source=std::move(source)](replgen::DirectiveContext& ctx,std::string_view args){
++            // A directive has its own restricted interpreter, independent of
++            // the interactive session. Pass data, never interpolate code.
++            Options options;options.output=ctx.write;options.cancel=&ctx.cancelled;
++            auto vm=make_interpreter(std::move(options));
++            try {
++                vm->set_local("repl_args",Value::string(std::string(args)));
++                return replgen::Result{true,vm->eval(source).inspect()};
++            }catch(const std::exception& e){return replgen::Result{false,e.what()};}
++        });
++    });
++    registry.directive("ruby-version",[](replgen::DirectiveContext&,std::string_view){
++        return replgen::Result{true,"Lazuli "+std::string(generated::version)+" (Ruby "+std::string(generated::ruby_target)+" compatibility target)"};
++    });
++}
++}
++#endif
+diff --git a/headstone/Lazuli/tests/cli.py b/headstone/Lazuli/tests/cli.py
+new file mode 100644
+index 0000000..533225f
+--- /dev/null
++++ b/headstone/Lazuli/tests/cli.py
+@@ -0,0 +1,50 @@
++#!/usr/bin/env python3
++"""Run the generated executable, not an imitation of the REPL/CLI."""
++import pathlib
++import subprocess
++import sys
++import tempfile
++
++binary = str(pathlib.Path(sys.argv[1]).resolve())
++native = "--native" in sys.argv[2:]
++
++def run(*args, stdin="", ok=True):
++    result = subprocess.run([binary, *args], input=stdin, text=True,
++                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
++    assert (result.returncode == 0) == ok, (args, result.returncode, result.stdout, result.stderr)
++    return result
++
++assert "lazuli" in run("--version").stdout
++assert run("-e", "puts 6 * 7").stdout == "42\n"
++assert run("-e", "x = 40", "-e", "puts x + 2").stdout == "42\n"
++assert run("-c", "-e", "if true\n  puts 42\nend").stdout == "Syntax OK\n"
++assert "SyntaxError" in run("-c", "-e", "if true", ok=False).stderr
++assert "Assign" in run("--ast", "-e", "x = 1").stdout
++assert run("--bytecode", "-e", "1 + 2").stdout.strip()
++assert run(stdin="x = 40\nputs x + 2\n").stdout == "42\n"
++assert run("-e", "puts ARGV[0]", "--", "test").stdout == "test\n"
++repl = run("--plain", "--no-history", stdin="x = 40\nx + 2\n@value = 7\n@value\n@:quit\n")
++assert "42" in repl.stdout and repl.stdout.count("7") >= 2, repl.stdout
++with tempfile.TemporaryDirectory() as d:
++    p = pathlib.Path(d)/"file.rb"
++    p.write_text("puts 42\n")
++    assert run(str(p)).stdout == "42\n"
++    ir = pathlib.Path(d)/"main.mlvm"
++    run("--emit-mlvm", str(ir), "-e", "6 * 7")
++    assert ir.stat().st_size>0
++    run("--emit-mlvm",str(p),str(p),ok=False)
++    assert p.read_text()=="puts 42\n"
++    script = pathlib.Path(d)/"directive.rb"
++    script.write_text("repl_args")
++    result = run("--plain","--no-history","--directive","ruby","hello",str(script),
++                 stdin="@:hello data\n@:quit\n")
++    assert "data" in result.stdout, result.stdout
++    if native:
++        assert run("--native","-e","6 * 7").stdout=="42\n"
++        assert run("--native","-e","nil").stdout=="nil\n"
++        obj=pathlib.Path(d)/"ruby.o"
++        run("--emit-native",str(obj),"-e","6 * 7")
++        assert obj.read_bytes().startswith(b"\x7fELF")
++    else:
++        assert "not built" in run("--native","-e","6 * 7",ok=False).stderr
++print("Generated Lazuli CLI, REPLGen directives and MLVM path passed")
+diff --git a/headstone/Lazuli/tests/generator.py b/headstone/Lazuli/tests/generator.py
+new file mode 100644
+index 0000000..efbdf9d
+--- /dev/null
++++ b/headstone/Lazuli/tests/generator.py
+@@ -0,0 +1,48 @@
++#!/usr/bin/env python3
++"""Exercise the actual Amalgam8 metadata/REPLGen native forms."""
++import pathlib
++import subprocess
++import sys
++import tempfile
++
++tool = str(pathlib.Path(sys.argv[1]).resolve())
++base = pathlib.Path(__file__).resolve().parents[1]
++metadata = (base / "amalgam8/Metadata.am8").read_text()
++cli = (base / "amalgam8/LazuliCLI.am8").read_text()
++
++def run(source, mode="api", success=True):
++    with tempfile.TemporaryDirectory() as d:
++        path = pathlib.Path(d) / "spec.am8"
++        out = pathlib.Path(d) / "out"
++        path.write_text(source)
++        result = subprocess.run([tool, mode, str(path), str(out)], capture_output=True, text=True)
++        assert (result.returncode == 0) == success, result.stdout + result.stderr
++        if success:
++            assert out.exists()
++            return out.read_bytes()
++        assert not out.exists(), "failed native validation published output"
++
++assert run(metadata) == (base / "include/lazuli/generated.hpp").read_bytes()
++assert b'"defined?"' in run(metadata)
++assert b"right_associative" in run(metadata)
++run(metadata.replace('"alias" "and"', '"alias" "alias"'), success=False)
++run(metadata.replace('("**" 15 right)', '("**" 999 right)'), success=False)
++run(metadata.replace('("**" 15 right)', '("**" 15 unknown)'), success=False)
++assert b'settings.directive_prefix="@:";' in run(cli, "cli")
++run(cli.replace('"@:"', '"letters"'), "cli", success=False)
++assert b"settings.directive_prefix" not in run(cli.replace(' "@:"', ''),"cli")
++# The original Python SDK uses the same native form, now with opt-in prefix.
++sys.path.insert(0,str(base.parents[1]/"cornerstone/Amalgam8/SDK"))
++from am8sdk.replgen import ReplSpec
++spec=ReplSpec("G","Console","lazuli/repl.hpp","lazuli::make_repl_language",
++              configure="lazuli::configure_repl",directive_prefix="@:")
++assert b'settings.directive_prefix="@:";' in run(spec.source(),"cli")
++for prefix in ("", "word", "a@", " "):
++    try:
++        ReplSpec("G","Console","lazuli/repl.hpp","lazuli::make_repl_language",
++                 configure="lazuli::configure_repl",directive_prefix=prefix).source()
++    except ValueError:
++        pass
++    else:
++        raise AssertionError("invalid SDK prefix accepted")
++print("Amalgam8 metadata, REPLGen prefix and rejection tests passed")
+diff --git a/headstone/Lazuli/tests/repl.cpp b/headstone/Lazuli/tests/repl.cpp
+new file mode 100644
+index 0000000..783083a
+--- /dev/null
++++ b/headstone/Lazuli/tests/repl.cpp
+@@ -0,0 +1,29 @@
++#include <lazuli/repl.hpp>
++#include <cassert>
++#include <iostream>
++
++int main(){
++    lazuli::ReplLanguage lang;
++    auto analysis=lang.analyze("if true\n  [1, (2 + 3)]\nend");
++    assert(analysis.state==replgen::ParseState::complete);
++    assert(!analysis.nodes.empty());
++    assert(analysis.pairs.size()>=2);
++    assert(lang.analyze("def f(x)\n").state==replgen::ParseState::incomplete);
++    assert(lang.analyze(") ]").state==replgen::ParseState::invalid);
++    auto strings=lang.analyze("puts '(' # [");
++    assert(strings.pairs.empty());
++    bool comment=false;for(auto h:strings.highlights)if(h.role==replgen::Role::comment)comment=true;
++    assert(comment);
++    std::atomic_bool cancelled{false};std::string writes;
++    replgen::Execution ctx{[&](std::string_view text){writes+=text;},cancelled};
++    assert(lang.evaluate("score = 40",ctx).ok);
++    auto v=lang.evaluate("score + 2",ctx);assert(v.ok&&v.text=="42");
++    auto names=lang.complete("sco",3);
++    assert(std::any_of(names.begin(),names.end(),[](auto& c){return c.text=="score"&&c.replace.begin==0&&c.replace.end==3;}));
++    assert(lang.evaluate("puts score",ctx).ok);
++    assert(writes=="40\n");
++    cancelled=true;
++    assert(!lang.evaluate("1 + 2",ctx).ok);
++    assert(replgen::valid_directive_prefix("@:")&&!replgen::valid_directive_prefix("letters"));
++    std::cout<<"Ruby REPL adapter: parser spans, persistent state, completion and cancellation passed\n";
++}
+diff --git a/headstone/Lazuli/tests/repl_pty.py b/headstone/Lazuli/tests/repl_pty.py
+new file mode 100644
+index 0000000..9116392
+--- /dev/null
++++ b/headstone/Lazuli/tests/repl_pty.py
+@@ -0,0 +1,94 @@
++"""Drive the generated shell through a real POSIX pseudo-terminal."""
++import errno
++import fcntl
++import os
++import pty
++import re
++import select
++import struct
++import subprocess
++import sys
++import termios
++import time
++master, slave = pty.openpty()
++fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
++original_attrs = termios.tcgetattr(slave)
++env = dict(os.environ, TERM="xterm-256color")
++proc = subprocess.Popen([sys.argv[1], "--no-history"], stdin=slave, stdout=slave, stderr=slave, env=env)
++# Minimal screen oracle for App's CSI H/J/K/m renderer (ASCII test fixture).
++screen = [[" "]*100 for _ in range(24)]
++row = col = 0
++pending = bytearray()
++wire = bytearray()
++def feed(data):
++    global row, col
++    wire.extend(data)
++    pending.extend(data)
++    while pending:
++        if pending[0] == 27:
++            match = re.match(rb"\x1b\[([0-9;?]*)([A-Za-z])", pending)
++            if not match:
++                if len(pending) < 30:
++                    return
++                del pending[0]
++                continue
++            args, command = match.groups()
++            del pending[:match.end()]
++            if command == b"H":
++                r,c = (args or b"1;1").split(b";")
++                row,col = int(r)-1,int(c)-1
++            elif command == b"J":
++                for line in screen: line[:] = [" "]*100
++            elif command == b"K" and 0 <= row < 24:
++                screen[row][:] = [" "]*100
++        else:
++            ch = pending.pop(0)
++            if 32 <= ch < 127 and 0 <= row < 24 and 0 <= col < 100:
++                screen[row][col] = chr(ch)
++                col += 1
++def snapshot():
++    return "\n".join("".join(line).rstrip() for line in screen)
++def wait_for(predicate, timeout=7):
++    end = time.monotonic() + timeout
++    while time.monotonic() < end:
++        if select.select([master], [], [], 0.1)[0]:
++            try:
++                feed(os.read(master, 65536))
++            except OSError as e:
++                if e.errno == errno.EIO:
++                    break
++                raise
++        if predicate(snapshot()):
++            return snapshot()
++    raise AssertionError(snapshot())
++def send(data):
++    os.write(master, data)
++try:
++    wait_for(lambda s: "F1 Config" in s)
++    assert b"\x1b[?2004h" in wire
++    send(b"\x1bOP")  # F1
++    wait_for(lambda s: "REPLGen settings" in s)
++    send(b"\x1b") # standalone Escape
++    wait_for(lambda s: "F1 Config" in s)
++    send(b"\x1b[15~") # F5: new tab
++    wait_for(lambda s: "2:2" in s)
++    # Tab 1 occupies columns 1..5. Click it, then create a split there.
++    send(b"\x1b[<0;2;1M\x1b[<0;2;1m")
++    send(b"\x1bOQ") # F2
++    wait_for(lambda s: s.count("lazuli>") >= 2)
++    send(b"\x1b[200~value = 77\nvalue\x1b[201~")
++    pasted = wait_for(lambda s: "value = 77" in s)
++    assert "lazuli> value" not in pasted and "[running" not in pasted, pasted
++    send(b"\r")
++    wait_for(lambda s: any(line.strip()=="77" for line in s.splitlines()))
++    send(b"@:quit\r")
++    proc.wait(timeout=5)
++    assert proc.returncode == 0
++    assert termios.tcgetattr(slave) == original_attrs
++    print("PTY: atomic multiline paste, Escape, settings, tab/split keys, mouse and terminal restoration passed")
++finally:
++    if proc.poll() is None:
++        proc.terminate()
++        proc.wait(timeout=5)
++    os.close(master)
++    os.close(slave)
+diff --git a/headstone/Lazuli/tests/standalone.py b/headstone/Lazuli/tests/standalone.py
+new file mode 100644
+index 0000000..df9babf
+--- /dev/null
++++ b/headstone/Lazuli/tests/standalone.py
+@@ -0,0 +1,20 @@
++#!/usr/bin/env python3
++"""Relocate generated single header and compile/link two independent TUs."""
++import pathlib
++import shutil
++import subprocess
++import sys
++import tempfile
++
++header = pathlib.Path(sys.argv[1]).resolve()
++compiler = sys.argv[2]
++with tempfile.TemporaryDirectory() as d:
++    work = pathlib.Path(d)
++    shutil.copyfile(header, work/"Lazuli.hpp")
++    (work/"a.cpp").write_text('#include "Lazuli.hpp"\nint other(){auto vm=lazuli::make_interpreter();return int(vm->eval("6*7").as_int());}\n')
++    (work/"b.cpp").write_text('#include "Lazuli.hpp"\nint other(); int main(){auto vm=lazuli::make_interpreter();return other()==42&&vm->eval("2+3").as_int()==5?0:1;}\n')
++    for src in ("a","b"):
++        subprocess.run([compiler,"-std=c++20","-O0","-g0","-I",str(work),"-c",str(work/(src+".cpp")),"-o",str(work/(src+".o"))],check=True)
++    subprocess.run([compiler,str(work/"a.o"),str(work/"b.o"),"-o",str(work/"program")],check=True)
++    subprocess.run([str(work/"program")],check=True)
++print("Relocated standalone header: independent translation units passed")
+diff --git a/headstone/Lazuli/tools/amalgam8_lazuli.cpp b/headstone/Lazuli/tools/amalgam8_lazuli.cpp
+new file mode 100644
+index 0000000..6d38b73
+--- /dev/null
++++ b/headstone/Lazuli/tools/amalgam8_lazuli.cpp
+@@ -0,0 +1,34 @@
++#include "Amalgam8Base.hpp"
++#include "Amalgamate.hpp"
++#include "Publication.hpp"
++#include "REPLGen/Plugin.hpp"
++#include "../amalgam8/Plugin.hpp"
++#include <iostream>
++
++int main(int argc,char** argv) {
++    using namespace am8;
++    try {
++        if(argc==4&&(std::string_view(argv[1])=="api"||std::string_view(argv[1])=="cli"||
++                     std::string_view(argv[1])=="amir")) {
++            Options options;
++            options.mode=std::string_view(argv[1])=="cli"?Mode::cli:Mode::api;
++            lazuli_plugin::register_plugin(options.native);
++            replgen_plugin::register_plugin(options.native);
++            if(std::string_view(argv[1])=="amir")publish(argv[3],export_amir_file(argv[2],options));
++            else publish(argv[3],compile_file(argv[2],options).source);
++            return 0;
++        }
++        if(argc>=4&&std::string_view(argv[1])=="amalgamate") {
++            AmalgamateOptions options;
++            options.output_path=fs::path(argv[3]);
++            for(int i=4;i<argc;++i)options.include_roots.emplace_back(argv[i]);
++            if(fs::exists(*options.output_path)&&fs::equivalent(argv[2],*options.output_path))
++                throw Error("amalgamation output must not overwrite its input");
++            publish(*options.output_path,amalgamate_header(argv[2],options));
++            return 0;
++        }
++        std::cerr<<"usage: lazuli-am8 api|cli|amir SPEC OUTPUT\n"
++                    "       lazuli-am8 amalgamate ENTRY OUTPUT [INCLUDE_ROOT ...]\n";
++        return 2;
++    } catch(const std::exception& e){std::cerr<<"lazuli-am8: "<<e.what()<<'\n';return 1;}
++}
