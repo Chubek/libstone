@@ -74,7 +74,8 @@ bool same_file(std::string_view a,std::string_view b) {
 }
 // Only direct function declarators are automatically exposed. Function-pointer
 // objects and complex declarators remain in the full AST, not as false callables.
-void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& specs,const Node& decl,bool def) {
+void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& enclosing,
+                 const Node& specs,const Node& decl,bool def) {
     auto& node=m.nodes[id];
     auto params=child(m,decl,"parameters");
     if(!params || child(m,decl,"declarator") || child(m,decl,"array") || node.text.empty())return;
@@ -82,6 +83,8 @@ void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& spec
     auto local=flag(m,specs,"static"), inl=flag(m,specs,"inline");
     if(local&&(!inl||!p.export_static_inline)&&p.exports.empty())return;
     if(!same_file(node.origin.file,m.filename)&&p.exports.empty())return;
+    if(child(m,node,"asm-name") || (&node!=&enclosing && child(m,enclosing,"asm-name")))
+        throw Error("unsupported assembler symbol name on function export: "+node.text);
     Export e; e.name=node.text; e.node=id; e.definition=def; e.local=local;
     e.symbol=local?"krn_export_"+e.name:e.name;
     e.call_abi="c-default";
@@ -90,7 +93,12 @@ void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& spec
         for(auto c:n.children)if(self(self,m.nodes[c]))return true;
         return false;
     };
-    if(unsafe(unsafe,specs)||unsafe(unsafe,decl))e.call_abi="unknown";
+    auto direct_attribute=[&](const Node& n) {
+        for(auto c:n.children)if(m.nodes[c].kind.find("attribute")!=std::string::npos)return true;
+        return false;
+    };
+    if(unsafe(unsafe,specs)||unsafe(unsafe,decl)||direct_attribute(node)||direct_attribute(enclosing))
+        e.call_abi="unknown";
     e.result="";
     for(auto i:specs.children) {
         const auto& s=m.nodes[i];
@@ -111,17 +119,23 @@ void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& spec
     if(params->children.empty()) e.variadic=true; // old-style non-prototype, not a checked FFI signature
     auto old=std::find_if(m.exports.begin(),m.exports.end(),[&](const Export& v){return v.name==e.name;});
     if(old==m.exports.end())m.exports.push_back(std::move(e));
-    else if(def&&!old->definition)*old=std::move(e);
+    else {
+        // A calling convention attribute on any redeclaration can affect the
+        // function even when the chosen definition does not repeat it.
+        bool unknown=old->call_abi=="unknown"||e.call_abi=="unknown";
+        if(def&&!old->definition)*old=std::move(e);
+        if(unknown)old->call_abi="unknown";
+    }
 }
 void extract(Module& m,const Parameters& p) {
     for(auto i:m.nodes[m.root].children) {
         const auto& n=m.nodes[i]; auto spec=child(m,n,"specifiers");
         if(!spec)continue;
         if(n.kind=="function") {
-            if(auto d=child(m,n,"declarator"))make_export(m,p,i,*spec,*d,true);
+            if(auto d=child(m,n,"declarator"))make_export(m,p,i,n,*spec,*d,true);
         } else if(n.kind=="declaration") {
             for(auto b:n.children)if(m.nodes[b].kind=="binding")
-                if(auto d=child(m,m.nodes[b],"declarator"))make_export(m,p,b,*spec,*d,false);
+                if(auto d=child(m,m.nodes[b],"declarator"))make_export(m,p,b,n,*spec,*d,false);
         }
     }
     for(const auto& name:p.exports)if(std::none_of(m.exports.begin(),m.exports.end(),[&](const Export& e){return e.name==name;}))
