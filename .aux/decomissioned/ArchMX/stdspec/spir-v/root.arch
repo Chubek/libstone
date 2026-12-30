@@ -1,0 +1,11 @@
+architecture SPIRV {
+    description = "SPIR-V 1.0 selected core instruction encodings";
+    version = "1.0";
+    endian = little;
+    address_width = 32;
+
+    type Word = uint<32>;
+
+    import core;
+    import words5;
+}

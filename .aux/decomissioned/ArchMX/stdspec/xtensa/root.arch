@@ -1,0 +1,257 @@
+architecture Xtensa {
+    description = "Xtensa little-endian selected base and Code Density instructions";
+    endian = little;
+    address_width = 32;
+    feature Density = enabled;
+    feature Addx = enabled;
+    feature Abs = enabled;
+
+    register_file Registers {
+        count = 16;
+        width = 32;
+        register a[0..15];
+        alias sp = a[1];
+    }
+    register_class AR { members = Registers.*; }
+
+    // A bounded flat memory for executable byte transfers.
+    memory MainMemory { size = 65536; }
+
+    format RRR: bits<24> {
+        field op2: bits<4> @ [23:20];
+        field op1: bits<4> @ [19:16];
+        field r: bits<4> @ [15:12];
+        field s: bits<4> @ [11:8];
+        field t: bits<4> @ [7:4];
+        field op0: bits<4> @ [3:0];
+    }
+    format RRRN: bits<16> {
+        field r: bits<4> @ [15:12];
+        field s: bits<4> @ [11:8];
+        field t: bits<4> @ [7:4];
+        field op0: bits<4> @ [3:0];
+    }
+    format ShiftImmediate: bits<24> {
+        field op2: bits<4> @ [23:20];
+        field op1: bits<4> @ [19:16];
+        field r: bits<4> @ [15:12];
+        field amount: uint<4> @ [11:8];
+        field t: bits<4> @ [7:4];
+        field op0: bits<4> @ [3:0];
+    }
+    format SignedRRI8: bits<24> {
+        field immediate: sint<8> @ [23:16];
+        field r: bits<4> @ [15:12];
+        field s: bits<4> @ [11:8];
+        field t: bits<4> @ [7:4];
+        field op0: bits<4> @ [3:0];
+    }
+    format UnsignedRRI8: bits<24> {
+        field offset: uint<8> @ [23:16];
+        field r: bits<4> @ [15:12];
+        field s: bits<4> @ [11:8];
+        field t: bits<4> @ [7:4];
+        field op0: bits<4> @ [3:0];
+    }
+    format BRI12: bits<24> {
+        field displacement: sint<12> @ [23:12];
+        field s: bits<4> @ [11:8];
+        field m: bits<2> @ [7:6];
+        field n: bits<2> @ [5:4];
+        field op0: bits<4> @ [3:0];
+    }
+    format JumpRelative: bits<24> {
+        field displacement: sint<18> @ [23:6];
+        field n: bits<2> @ [5:4];
+        field op0: bits<4> @ [3:0];
+    }
+
+    instruction ADD {
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 8; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "add {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) +% read(rhs); }
+    }
+    instruction SUB {
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 12; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "sub {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) -% read(rhs); }
+    }
+    instruction AND {
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 1; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "and {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) & read(rhs); }
+    }
+    instruction OR {
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 2; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "or {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) | read(rhs); }
+    }
+    instruction XOR {
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 3; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "xor {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) ^ read(rhs); }
+    }
+
+    instruction ADDX2 {
+        requires feature(Addx);
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 9; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "addx2 {dst}, {lhs}, {rhs}";
+        semantics { dst := (read(lhs) << 1) +% read(rhs); }
+    }
+    instruction ADDX4 {
+        requires feature(Addx);
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 10; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "addx4 {dst}, {lhs}, {rhs}";
+        semantics { dst := (read(lhs) << 2) +% read(rhs); }
+    }
+    instruction ADDX8 {
+        requires feature(Addx);
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 11; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "addx8 {dst}, {lhs}, {rhs}";
+        semantics { dst := (read(lhs) << 3) +% read(rhs); }
+    }
+    instruction SUBX2 {
+        requires feature(Addx);
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 13; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "subx2 {dst}, {lhs}, {rhs}";
+        semantics { dst := (read(lhs) << 1) -% read(rhs); }
+    }
+    instruction SUBX4 {
+        requires feature(Addx);
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 14; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "subx4 {dst}, {lhs}, {rhs}";
+        semantics { dst := (read(lhs) << 2) -% read(rhs); }
+    }
+    instruction SUBX8 {
+        requires feature(Addx);
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRR { op2 = 15; op1 = 0; r = dst; s = lhs; t = rhs; op0 = 0; }
+        assembly "subx8 {dst}, {lhs}, {rhs}";
+        semantics { dst := (read(lhs) << 3) -% read(rhs); }
+    }
+
+    instruction NEG {
+        operands { out dst: AR; in src: AR; }
+        encoding RRR { op2 = 6; op1 = 0; r = dst; s = 0; t = src; op0 = 0; }
+        assembly "neg {dst}, {src}";
+        semantics { dst := 0 -% read(src); }
+    }
+    instruction ABS {
+        requires feature(Abs);
+        operands { out dst: AR; in src: AR; }
+        encoding RRR { op2 = 6; op1 = 0; r = dst; s = 1; t = src; op0 = 0; }
+        assembly "abs {dst}, {src}";
+        semantics {
+            let value = read(src);
+            // The mask is all ones for a negative input and zero otherwise.
+            let mask = 0 -% zext<32>(extract(value, 31, 31));
+            dst := (value ^ mask) -% mask;
+        }
+    }
+    instruction ADDI {
+        operands { out dst: AR; in src: AR; in immediate: imm<sint<8>>; }
+        encoding SignedRRI8 { immediate = immediate; r = 12; s = src; t = dst; op0 = 2; }
+        assembly "addi {dst}, {src}, {immediate}";
+        semantics { dst := read(src) +% sext<32>(immediate); }
+    }
+    instruction SRLI {
+        operands { out dst: AR; in src: AR; in amount: imm<uint<4>>; }
+        encoding ShiftImmediate { op2 = 4; op1 = 1; r = dst; amount = amount; t = src; op0 = 0; }
+        assembly "srli {dst}, {src}, {amount}";
+        semantics { dst := read(src) >> zext<32>(amount); }
+    }
+    instruction NOP {
+        encoding RRR { op2 = 0; op1 = 0; r = 2; s = 0; t = 15; op0 = 0; }
+        assembly "nop";
+        semantics {}
+    }
+
+    instruction L8UI {
+        operands { out dst: AR; in base: AR; in offset: imm<uint<8>>; }
+        encoding UnsignedRRI8 { offset = offset; r = 0; s = base; t = dst; op0 = 2; }
+        assembly "l8ui {dst}, {base}, {offset}";
+        semantics {
+            let address = read(base) +% zext<32>(offset);
+            dst := zext<32>(load<bits<8>>(MainMemory, address));
+        }
+    }
+    instruction S8I {
+        operands { in src: AR; in base: AR; in offset: imm<uint<8>>; }
+        encoding UnsignedRRI8 { offset = offset; r = 4; s = base; t = src; op0 = 2; }
+        assembly "s8i {src}, {base}, {offset}";
+        semantics {
+            let address = read(base) +% zext<32>(offset);
+            store<bits<8>>(MainMemory, address, trunc<8>(read(src)));
+        }
+    }
+
+    // Control transfers expose their raw PC+4 displacement; they cannot execute.
+    template BranchZero<Name: string, Condition: bits<2>> {
+        instruction self {
+            operands { in src: AR; in displacement: imm<sint<12>>; }
+            encoding BRI12 { displacement = displacement; s = src; m = Condition; n = 1; op0 = 6; }
+            assembly "{Name} {src}, {displacement}";
+        }
+    }
+    def BEQZ = BranchZero<"beqz", 0>;
+    def BNEZ = BranchZero<"bnez", 1>;
+    def BLTZ = BranchZero<"bltz", 2>;
+    def BGEZ = BranchZero<"bgez", 3>;
+
+    instruction J {
+        operands { in displacement: imm<sint<18>>; }
+        encoding JumpRelative { displacement = displacement; n = 0; op0 = 6; }
+        assembly "j {displacement}";
+    }
+    instruction JX {
+        operands { in src: AR; }
+        encoding RRR { op2 = 0; op1 = 0; r = 0; s = src; t = 10; op0 = 0; }
+        assembly "jx {src}";
+    }
+    instruction CALLX0 {
+        operands { in src: AR; }
+        encoding RRR { op2 = 0; op1 = 0; r = 0; s = src; t = 12; op0 = 0; }
+        assembly "callx0 {src}";
+    }
+    instruction RET {
+        encoding RRR { op2 = 0; op1 = 0; r = 0; s = 0; t = 8; op0 = 0; }
+        assembly "ret";
+    }
+
+    // Code Density primary opcodes 0xa and 0xd do not prefix any base form above.
+    instruction ADD_N {
+        requires feature(Density);
+        operands { out dst: AR; in lhs: AR; in rhs: AR; }
+        encoding RRRN { r = dst; s = lhs; t = rhs; op0 = 10; }
+        assembly "add.n {dst}, {lhs}, {rhs}";
+        semantics { dst := read(lhs) +% read(rhs); }
+    }
+    instruction MOV_N {
+        requires feature(Density);
+        operands { out dst: AR; in src: AR; }
+        encoding RRRN { r = 0; s = src; t = dst; op0 = 13; }
+        assembly "mov.n {dst}, {src}";
+        semantics { dst := read(src); }
+    }
+    instruction NOP_N {
+        requires feature(Density);
+        encoding RRRN { r = 15; s = 0; t = 3; op0 = 13; }
+        assembly "nop.n";
+        semantics {}
+    }
+    instruction RET_N {
+        requires feature(Density);
+        encoding RRRN { r = 15; s = 0; t = 0; op0 = 13; }
+        assembly "ret.n";
+    }
+}

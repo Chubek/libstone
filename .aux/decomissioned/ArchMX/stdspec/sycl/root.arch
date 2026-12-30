@@ -1,0 +1,6 @@
+architecture SYCLSPIRV64OpenCL {
+    endian = little;
+    address_width = 64;
+
+    import kernel;
+}

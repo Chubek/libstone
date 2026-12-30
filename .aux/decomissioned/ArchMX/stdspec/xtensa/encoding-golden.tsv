@@ -1,0 +1,36 @@
+# Little-endian Xtensa 24-bit and Code Density forms. Bytes are in memory order.
+302180	add a2, a1, a3
+200f80	add a0, a15, a2
+20f0c0	sub a15, a0, a2
+30e510	and a14, a5, a3
+f09720	or a9, a7, a15
+000330	xor a0, a3, a0
+502490	addx2 a2, a4, a5
+70a6a0	addx4 a10, a6, a7
+90c8b0	addx8 a12, a8, a9
+b010d0	subx2 a1, a0, a11
+00fce0	subx4 a15, a12, a0
+e030f0	subx8 a3, a0, a14
+f00060	neg a0, a15
+10f160	abs a15, a1
+42c380	addi a4, a3, -128
+02c17f	addi a0, a1, 127
+a09f41	srli a9, a10, 15
+001041	srli a1, a0, 0
+f02000	nop
+f201ff	l8ui a15, a1, 255
+324440	s8i a3, a4, 64
+162301	beqz a3, 18
+56f4ff	bnez a4, -1
+960180	bltz a1, -2048
+d6ff7f	bgez a15, 2047
+06ffff	j -4
+c6ff7f	j 131071
+a00f00	jx a15
+a00000	jx a0
+c00700	callx0 a7
+800000	ret
+3a21	add.n a2, a1, a3
+fd01	mov.n a15, a1
+3df0	nop.n
+0df0	ret.n

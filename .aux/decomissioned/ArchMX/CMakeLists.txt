@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.20)
+project(ArchMX LANGUAGES CXX)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter Development.Embed)
+option(ARCHML_BUILD_TESTS "Register the ArchMX compiler unit tests" "${LIBSTONE_BUILD_TESTS}")
+if(ARCHML_BUILD_TESTS)
+    enable_testing()
+    add_test(NAME archml.compiler
+        COMMAND Python3::Interpreter -B -m unittest discover -s tests -p test_compiler.py
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+add_library(archml_embedding STATIC embedding/ArchMX.cpp)
+add_library(ArchMX::ArchMX ALIAS archml_embedding)
+set_target_properties(archml_embedding PROPERTIES
+    EXPORT_NAME ArchMX
+    POSITION_INDEPENDENT_CODE ON
+    CXX_EXTENSIONS OFF)
+target_compile_features(archml_embedding PUBLIC cxx_std_17)
+target_link_libraries(archml_embedding PUBLIC Python3::Python)
+target_include_directories(archml_embedding PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+
+set(ArchMX_PACKAGE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/ArchMX")
+# Preserve the position of the Python package, stdspec and the canonical
+# source resources copied into the generated Translate.py artifact.
+set(ArchMX_DATA_DIR "${CMAKE_INSTALL_DATADIR}/archml")
+set(ArchMX_PYTHON_DIR "${ArchMX_DATA_DIR}/cornerstone/ArchMX")
+
+configure_package_config_file(embedding/ArchMXConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/ArchMXConfig.cmake"
+    INSTALL_DESTINATION "${ArchMX_PACKAGE_DIR}"
+    PATH_VARS ArchMX_PYTHON_DIR)
+
+install(TARGETS archml_embedding EXPORT ArchMXTargets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(EXPORT ArchMXTargets NAMESPACE ArchMX:: DESTINATION "${ArchMX_PACKAGE_DIR}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ArchMXConfig.cmake"
+    DESTINATION "${ArchMX_PACKAGE_DIR}")
+install(DIRECTORY archml DESTINATION "${ArchMX_PYTHON_DIR}"
+    FILES_MATCHING PATTERN "*.py" PATTERN "*.pl" PATTERN "*.c" PATTERN "*.h" PATTERN "*.c.in"
+    PATTERN "__pycache__" EXCLUDE)
+install(DIRECTORY stdspec DESTINATION "${ArchMX_PYTHON_DIR}"
+    FILES_MATCHING PATTERN "*.arch")
+install(FILES ../../cornerstone/ASDL/scripts/asdl.pl DESTINATION "${ArchMX_DATA_DIR}/cornerstone/ASDL/scripts")
+install(FILES ../../cornerstone/Aurocks/scripts/aurocks.pl DESTINATION "${ArchMX_DATA_DIR}/cornerstone/Aurocks/scripts")
+install(FILES ../../LICENSE DESTINATION "${ArchMX_DATA_DIR}")

@@ -1,0 +1,43 @@
+# bytes (little-endian hex)	assembly
+6803e9be	s_mov_b32 s105, s104
+030787be	s_not_b32 s7, s3
+008069b0	s_movk_i32 s105, -32768
+ff7f00b0	s_movk_i32 s0, 32767
+68690080	s_add_u32 s0, s104, s105
+08058380	s_sub_u32 s3, s8, s5
+05131882	s_addc_u32 s24, s5, s19
+13059982	s_subb_u32 s25, s19, s5
+14016393	s_mul_i32 s99, s20, s1
+0f070981	s_add_i32 s9, s15, s7
+09158f81	s_sub_i32 s15, s9, s21
+20031883	s_min_i32 s24, s32, s3
+0d319a83	s_min_u32 s26, s13, s49
+0b0a0284	s_max_i32 s2, s11, s10
+6766da84	s_max_u32 s90, s103, s102
+0c010585	s_cselect_b32 s5, s12, s1
+0a0b1887	s_and_b32 s24, s10, s11
+0f0a0788	s_or_b32 s7, s15, s10
+69406489	s_xor_b32 s100, s105, s64
+0a37058a	s_andn2_b32 s5, s10, s55
+0b13378b	s_orn2_b32 s55, s11, s19
+281a118c	s_nand_b32 s17, s40, s26
+021c588d	s_nor_b32 s88, s2, s28
+01000c8e	s_xnor_b32 s12, s1, s0
+030b068f	s_lshl_b32 s6, s3, s11
+00060b90	s_lshr_b32 s11, s0, s6
+5a425691	s_ashr_i32 s86, s90, s66
+020300bf	s_cmp_eq_i32 s2, s3
+646601bf	s_cmp_lg_i32 s100, s102
+162102bf	s_cmp_gt_i32 s22, s33
+030b03bf	s_cmp_ge_i32 s3, s11
+070504bf	s_cmp_lt_i32 s7, s5
+0c0105bf	s_cmp_le_i32 s12, s1
+040906bf	s_cmp_eq_u32 s4, s9
+320907bf	s_cmp_lg_u32 s50, s9
+461e08bf	s_cmp_gt_u32 s70, s30
+090009bf	s_cmp_ge_u32 s9, s0
+69060abf	s_cmp_lt_u32 s105, s6
+69000bbf	s_cmp_le_u32 s105, s0
+000080bf	s_nop 0
+0f0080bf	s_nop 15
+000081bf	s_endpgm

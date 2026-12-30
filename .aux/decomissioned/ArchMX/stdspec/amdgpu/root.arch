@@ -1,0 +1,8 @@
+architecture AMDGPUGFX1030 {
+    description = "AMDGPU gfx1030 32-bit scalar instruction subset";
+    version = "gfx1030";
+    endian = little;
+    address_width = 64;
+
+    import scalar;
+}

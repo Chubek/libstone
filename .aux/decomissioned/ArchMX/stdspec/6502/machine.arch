@@ -1,0 +1,17 @@
+module Machine {
+    type Byte = bits<8>;
+    type Flag = bits<1>;
+
+    state A: Byte;
+    state X: Byte;
+    state Y: Byte;
+    state S: Byte;
+    state N: Flag;
+    state V: Flag;
+    state D: Flag;
+    state I: Flag;
+    state Z: Flag;
+    state C: Flag;
+
+    memory MainMemory { size = 65536; }
+}

@@ -1,0 +1,175 @@
+module Core {
+    format Header: bits<32> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+    }
+
+    format TwoWords: bits<64> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field first: Word @ [63:32];
+    }
+
+    format ThreeWords: bits<96> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field first: Word @ [63:32];
+        field second: Word @ [95:64];
+    }
+
+    format FourWords: bits<128> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field first: Word @ [63:32];
+        field second: Word @ [95:64];
+        field third: Word @ [127:96];
+    }
+
+    format SixWords: bits<192> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field first: Word @ [63:32];
+        field second: Word @ [95:64];
+        field third: Word @ [127:96];
+        field fourth: Word @ [159:128];
+        field fifth: Word @ [191:160];
+    }
+
+    template NoOperands<Name: string, Opcode: bits<16>> {
+        instruction self {
+            encoding Header { opcode = Opcode; word_count = 1; }
+            assembly "{Name}";
+        }
+    }
+
+    template OneId<Name: string, Opcode: bits<16>> {
+        instruction self {
+            operands { in id: imm<Word>; }
+            encoding TwoWords { opcode = Opcode; word_count = 2; first = id; }
+            assembly "{Name} %{id}";
+        }
+    }
+
+    template TwoIds<Name: string, Opcode: bits<16>> {
+        instruction self {
+            operands { in id1: imm<Word>; in id2: imm<Word>; }
+            encoding ThreeWords { opcode = Opcode; word_count = 3; first = id1; second = id2; }
+            assembly "{Name} %{id1} %{id2}";
+        }
+    }
+
+    template ThreeIds<Name: string, Opcode: bits<16>> {
+        instruction self {
+            operands { in id1: imm<Word>; in id2: imm<Word>; in id3: imm<Word>; }
+            encoding FourWords {
+                opcode = Opcode; word_count = 4;
+                first = id1; second = id2; third = id3;
+            }
+            assembly "{Name} %{id1} %{id2} %{id3}";
+        }
+    }
+
+    template TypedThreeIds<Name: string, Opcode: bits<16>> {
+        instruction self {
+            operands {
+                in result_type: imm<Word>;
+                in result_id: imm<Word>;
+                in operand1: imm<Word>;
+                in operand2: imm<Word>;
+                in operand3: imm<Word>;
+            }
+            encoding SixWords {
+                opcode = Opcode; word_count = 6;
+                first = result_type; second = result_id;
+                third = operand1; fourth = operand2; fifth = operand3;
+            }
+            assembly "{Name} %{result_type} %{result_id} %{operand1} %{operand2} %{operand3}";
+        }
+    }
+
+    def OpNop = NoOperands<"OpNop", 0>;
+    def OpFunctionEnd = NoOperands<"OpFunctionEnd", 56>;
+    def OpReturn = NoOperands<"OpReturn", 253>;
+    def OpUnreachable = NoOperands<"OpUnreachable", 255>;
+
+    instruction OpCapability {
+        operands { in capability: imm<Word>; }
+        encoding TwoWords { opcode = 17; word_count = 2; first = capability; }
+        assembly "OpCapability {capability}";
+    }
+    def OpTypeVoid = OneId<"OpTypeVoid", 19>;
+    def OpTypeBool = OneId<"OpTypeBool", 20>;
+    def OpLabel = OneId<"OpLabel", 248>;
+    def OpBranch = OneId<"OpBranch", 249>;
+    def OpReturnValue = OneId<"OpReturnValue", 254>;
+
+    def OpUndef = TwoIds<"OpUndef", 1>;
+    instruction OpMemoryModel {
+        operands { in addressing: imm<Word>; in memory_model: imm<Word>; }
+        encoding ThreeWords { opcode = 14; word_count = 3; first = addressing; second = memory_model; }
+        assembly "OpMemoryModel {addressing} {memory_model}";
+    }
+    instruction OpTypeFloat {
+        operands { in result_id: imm<Word>; in width: imm<Word>; }
+        encoding ThreeWords { opcode = 22; word_count = 3; first = result_id; second = width; }
+        assembly "OpTypeFloat %{result_id} {width}";
+    }
+    // The form with no parameter type IDs.
+    def OpTypeFunction = TwoIds<"OpTypeFunction", 33>;
+    def OpConstantTrue = TwoIds<"OpConstantTrue", 41>;
+    def OpConstantFalse = TwoIds<"OpConstantFalse", 42>;
+    def OpFunctionParameter = TwoIds<"OpFunctionParameter", 55>;
+    // The form with no trailing memory access operands.
+    def OpStore = TwoIds<"OpStore", 62>;
+    def OpMemoryBarrier = TwoIds<"OpMemoryBarrier", 225>;
+    instruction OpSelectionMerge {
+        operands { in merge_block: imm<Word>; in selection_control: imm<Word>; }
+        encoding ThreeWords {
+            opcode = 247; word_count = 3; first = merge_block; second = selection_control;
+        }
+        assembly "OpSelectionMerge %{merge_block} {selection_control}";
+    }
+
+    instruction OpTypeInt {
+        operands { in result_id: imm<Word>; in width: imm<Word>; in signedness: imm<Word>; }
+        encoding FourWords {
+            opcode = 21; word_count = 4; first = result_id; second = width; third = signedness;
+        }
+        assembly "OpTypeInt %{result_id} {width} {signedness}";
+    }
+    instruction OpTypePointer {
+        operands { in result_id: imm<Word>; in storage_class: imm<Word>; in pointee_type: imm<Word>; }
+        encoding FourWords {
+            opcode = 32; word_count = 4;
+            first = result_id; second = storage_class; third = pointee_type;
+        }
+        assembly "OpTypePointer %{result_id} {storage_class} %{pointee_type}";
+    }
+    // The literal is a single raw word. Its interpretation depends on the type.
+    instruction OpConstant {
+        operands { in result_type: imm<Word>; in result_id: imm<Word>; in literal: imm<Word>; }
+        encoding FourWords {
+            opcode = 43; word_count = 4; first = result_type; second = result_id; third = literal;
+        }
+        assembly "OpConstant %{result_type} %{result_id} {literal}";
+    }
+    // The form with no initializer ID.
+    instruction OpVariable {
+        operands { in result_type: imm<Word>; in result_id: imm<Word>; in storage_class: imm<Word>; }
+        encoding FourWords {
+            opcode = 59; word_count = 4; first = result_type; second = result_id; third = storage_class;
+        }
+        assembly "OpVariable %{result_type} %{result_id} {storage_class}";
+    }
+    // The form with no trailing memory access operands.
+    def OpLoad = ThreeIds<"OpLoad", 61>;
+    def OpCopyObject = ThreeIds<"OpCopyObject", 83>;
+    def OpBitcast = ThreeIds<"OpBitcast", 124>;
+    def OpLogicalNot = ThreeIds<"OpLogicalNot", 168>;
+    def OpControlBarrier = ThreeIds<"OpControlBarrier", 224>;
+    // The form without branch weights.
+    def OpBranchConditional = ThreeIds<"OpBranchConditional", 250>;
+
+    def OpVectorInsertDynamic = TypedThreeIds<"OpVectorInsertDynamic", 78>;
+    def OpSelect = TypedThreeIds<"OpSelect", 169>;
+}

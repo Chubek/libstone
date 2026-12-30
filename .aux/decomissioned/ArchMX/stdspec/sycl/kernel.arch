@@ -1,0 +1,188 @@
+module Kernel {
+    type Word = uint<32>;
+
+    // The low word contains the 16-bit opcode and 16-bit instruction word count.
+    format OneWord: bits<32> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+    }
+
+    format TwoWords: bits<64> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field a: Word @ [63:32];
+    }
+
+    format ThreeWords: bits<96> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field a: Word @ [63:32];
+        field b: Word @ [95:64];
+    }
+
+    format FourWords: bits<128> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field a: Word @ [63:32];
+        field b: Word @ [95:64];
+        field c: Word @ [127:96];
+    }
+
+    format FiveWords: bits<160> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field a: Word @ [63:32];
+        field b: Word @ [95:64];
+        field c: Word @ [127:96];
+        field d: Word @ [159:128];
+    }
+
+    template NoOperands<Name: string, Opcode: bits<16>> {
+        instruction self {
+            encoding OneWord { opcode = Opcode; word_count = 1; }
+            assembly "{Name}";
+        }
+    }
+
+    template ResultId<Name: string, Opcode: bits<16>> {
+        instruction self {
+            operands { in result_id: imm<Word>; }
+            encoding TwoWords { opcode = Opcode; word_count = 2; a = result_id; }
+            assembly "{Name} %{result_id}";
+        }
+    }
+
+    template Capability<Name: string, Number: bits<32>> {
+        instruction self {
+            encoding TwoWords { opcode = 17; word_count = 2; a = Number; }
+            assembly "OpCapability.{Name}";
+        }
+    }
+
+    def OpCapabilityAddresses = Capability<"Addresses", 4>;
+    def OpCapabilityKernel = Capability<"Kernel", 6>;
+    def OpCapabilityInt64 = Capability<"Int64", 11>;
+    def OpCapabilityGenericPointer = Capability<"GenericPointer", 38>;
+    def OpCapabilityInt8 = Capability<"Int8", 39>;
+
+    instruction OpMemoryModel {
+        encoding ThreeWords { opcode = 14; word_count = 3; a = 2; b = 2; }
+        assembly "OpMemoryModel Physical64 OpenCL";
+    }
+
+    instruction OpExecutionModeContractionOff {
+        operands { in entry: imm<Word>; }
+        encoding ThreeWords { opcode = 16; word_count = 3; a = entry; b = 31; }
+        assembly "OpExecutionMode %{entry} ContractionOff";
+    }
+
+    def OpTypeVoid = ResultId<"OpTypeVoid", 19>;
+
+    // The OpenCL Kernel environment uses the zero Signedness operand.
+    instruction OpTypeInt {
+        operands {
+            in result_id: imm<Word>;
+            in width: imm<Word>;
+        }
+        encoding FourWords { opcode = 21; word_count = 4; a = result_id; b = width; c = 0; }
+        assembly "OpTypeInt %{result_id} {width} 0";
+    }
+
+    template PointerType<StorageClass: string, Number: bits<32>> {
+        instruction self {
+            operands {
+                in result_id: imm<Word>;
+                in pointee_type: imm<Word>;
+            }
+            encoding FourWords { opcode = 32; word_count = 4; a = result_id; b = Number; c = pointee_type; }
+            assembly "OpTypePointer.{StorageClass} %{result_id} %{pointee_type}";
+        }
+    }
+
+    def OpTypePointerCrossWorkgroup = PointerType<"CrossWorkgroup", 5>;
+    def OpTypePointerGeneric = PointerType<"Generic", 8>;
+
+    instruction OpTypeFunction {
+        operands {
+            in result_id: imm<Word>;
+            in return_type: imm<Word>;
+            in parameter_type: imm<Word>;
+        }
+        encoding FourWords {
+            opcode = 33; word_count = 4;
+            a = result_id; b = return_type; c = parameter_type;
+        }
+        assembly "OpTypeFunction %{result_id} %{return_type} %{parameter_type}";
+    }
+
+    instruction OpConstant {
+        operands {
+            in result_type: imm<Word>;
+            in result_id: imm<Word>;
+            in literal: imm<Word>;
+        }
+        encoding FourWords {
+            opcode = 43; word_count = 4;
+            a = result_type; b = result_id; c = literal;
+        }
+        assembly "OpConstant %{result_type} %{result_id} {literal}";
+    }
+
+    instruction OpFunction {
+        operands {
+            in result_type: imm<Word>;
+            in result_id: imm<Word>;
+            in function_type: imm<Word>;
+        }
+        encoding FiveWords {
+            opcode = 54; word_count = 5;
+            a = result_type; b = result_id; c = 0; d = function_type;
+        }
+        assembly "OpFunction %{result_type} %{result_id} None %{function_type}";
+    }
+
+    instruction OpFunctionParameter {
+        operands {
+            in result_type: imm<Word>;
+            in result_id: imm<Word>;
+        }
+        encoding ThreeWords { opcode = 55; word_count = 3; a = result_type; b = result_id; }
+        assembly "OpFunctionParameter %{result_type} %{result_id}";
+    }
+
+    def OpLabel = ResultId<"OpLabel", 248>;
+
+    template Conversion<Name: string, Opcode: bits<16>> {
+        instruction self {
+            operands {
+                in result_type: imm<Word>;
+                in result_id: imm<Word>;
+                in source: imm<Word>;
+            }
+            encoding FourWords {
+                opcode = Opcode; word_count = 4;
+                a = result_type; b = result_id; c = source;
+            }
+            assembly "{Name} %{result_type} %{result_id} %{source}";
+        }
+    }
+
+    def OpConvertPtrToU = Conversion<"OpConvertPtrToU", 117>;
+    def OpConvertUToPtr = Conversion<"OpConvertUToPtr", 120>;
+
+    instruction OpStoreAligned {
+        operands {
+            in pointer: imm<Word>;
+            in object: imm<Word>;
+            in alignment: imm<Word>;
+        }
+        encoding FiveWords {
+            opcode = 62; word_count = 5;
+            a = pointer; b = object; c = 2; d = alignment;
+        }
+        assembly "OpStore %{pointer} %{object} Aligned {alignment}";
+    }
+
+    def OpReturn = NoOperands<"OpReturn", 253>;
+    def OpFunctionEnd = NoOperands<"OpFunctionEnd", 56>;
+}

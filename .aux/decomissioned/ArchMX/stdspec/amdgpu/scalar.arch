@@ -1,0 +1,180 @@
+module Scalar {
+    register_file ScalarRegisters {
+        count = 106;
+        width = 32;
+        register s[0..105];
+    }
+
+    register_class SGPR {
+        members = ScalarRegisters.*;
+    }
+
+    state SCC: bits<1>;
+
+    format SOP1: bits<32> {
+        field tag:  bits<9> @ [31:23];
+        field dst:  bits<7> @ [22:16];
+        field op:   bits<8> @ [15:8];
+        field src0: bits<8> @ [7:0];
+    }
+
+    format SOP2: bits<32> {
+        field tag:  bits<2> @ [31:30];
+        field op:   bits<7> @ [29:23];
+        field dst:  bits<7> @ [22:16];
+        field src1: bits<8> @ [15:8];
+        field src0: bits<8> @ [7:0];
+    }
+
+    format SOPK: bits<32> {
+        field tag: bits<4>  @ [31:28];
+        field op:  bits<5>  @ [27:23];
+        field dst: bits<7>  @ [22:16];
+        field imm: sint<16> @ [15:0];
+    }
+
+    format SOPC: bits<32> {
+        field tag:  bits<9> @ [31:23];
+        field op:   bits<7> @ [22:16];
+        field src1: bits<8> @ [15:8];
+        field src0: bits<8> @ [7:0];
+    }
+
+    format SOPP: bits<32> {
+        field tag:   bits<9>  @ [31:23];
+        field op:    bits<7>  @ [22:16];
+        field upper: bits<12> @ [15:4];
+        field delay: uint<4>  @ [3:0];
+    }
+
+    instruction S_MOV_B32 {
+        operands { out dst: SGPR; in src: SGPR; }
+        encoding SOP1 { tag = 0x17D; dst = dst; op = 0x03; src0 = src; }
+        assembly "s_mov_b32 {dst}, {src}";
+        semantics { write(dst, read(src)); }
+    }
+
+    instruction S_NOT_B32 {
+        operands { out dst: SGPR; in src: SGPR; }
+        encoding SOP1 { tag = 0x17D; dst = dst; op = 0x07; src0 = src; }
+        assembly "s_not_b32 {dst}, {src}";
+    }
+
+    instruction S_MOVK_I32 {
+        operands { out dst: SGPR; in imm: imm<sint<16>>; }
+        encoding SOPK { tag = 0xB; op = 0; dst = dst; imm = imm; }
+        assembly "s_movk_i32 {dst}, {imm}";
+        semantics { write(dst, sext<32>(imm)); }
+    }
+
+    instruction S_ADD_U32 {
+        operands { out dst: SGPR; in src0: SGPR; in src1: SGPR; }
+        encoding SOP2 { tag = 2; op = 0x00; dst = dst; src1 = src1; src0 = src0; }
+        assembly "s_add_u32 {dst}, {src0}, {src1}";
+        semantics {
+            let sum = zext<33>(read(src0)) +% zext<33>(read(src1));
+            write(dst, trunc<32>(sum));
+            SCC := extract(sum, 32, 32);
+        }
+    }
+
+    instruction S_SUB_U32 {
+        operands { out dst: SGPR; in src0: SGPR; in src1: SGPR; }
+        encoding SOP2 { tag = 2; op = 0x01; dst = dst; src1 = src1; src0 = src0; }
+        assembly "s_sub_u32 {dst}, {src0}, {src1}";
+        semantics {
+            let difference = zext<33>(read(src0)) -% zext<33>(read(src1));
+            write(dst, trunc<32>(difference));
+            SCC := extract(difference, 32, 32);
+        }
+    }
+
+    instruction S_ADDC_U32 {
+        operands { out dst: SGPR; in src0: SGPR; in src1: SGPR; }
+        encoding SOP2 { tag = 2; op = 0x04; dst = dst; src1 = src1; src0 = src0; }
+        assembly "s_addc_u32 {dst}, {src0}, {src1}";
+        semantics {
+            let sum = zext<33>(read(src0)) +% zext<33>(read(src1)) +% zext<33>(read_state(SCC));
+            write(dst, trunc<32>(sum));
+            SCC := extract(sum, 32, 32);
+        }
+    }
+
+    instruction S_SUBB_U32 {
+        operands { out dst: SGPR; in src0: SGPR; in src1: SGPR; }
+        encoding SOP2 { tag = 2; op = 0x05; dst = dst; src1 = src1; src0 = src0; }
+        assembly "s_subb_u32 {dst}, {src0}, {src1}";
+        semantics {
+            let difference = zext<33>(read(src0)) -% zext<33>(read(src1)) -% zext<33>(read_state(SCC));
+            write(dst, trunc<32>(difference));
+            SCC := extract(difference, 32, 32);
+        }
+    }
+
+    instruction S_MUL_I32 {
+        operands { out dst: SGPR; in src0: SGPR; in src1: SGPR; }
+        encoding SOP2 { tag = 2; op = 0x26; dst = dst; src1 = src1; src0 = src0; }
+        assembly "s_mul_i32 {dst}, {src0}, {src1}";
+        semantics { write(dst, read(src0) *% read(src1)); }
+    }
+
+    // These forms remain encoding-only until their SCC effects are modeled.
+    template ScalarBinary<Mnemonic: string, Opcode: bits<7>> {
+        instruction self {
+            operands { out dst: SGPR; in src0: SGPR; in src1: SGPR; }
+            encoding SOP2 { tag = 2; op = Opcode; dst = dst; src1 = src1; src0 = src0; }
+            assembly "{Mnemonic} {dst}, {src0}, {src1}";
+        }
+    }
+
+    def S_ADD_I32 = ScalarBinary<"s_add_i32", 0x02>;
+    def S_SUB_I32 = ScalarBinary<"s_sub_i32", 0x03>;
+    def S_MIN_I32 = ScalarBinary<"s_min_i32", 0x06>;
+    def S_MIN_U32 = ScalarBinary<"s_min_u32", 0x07>;
+    def S_MAX_I32 = ScalarBinary<"s_max_i32", 0x08>;
+    def S_MAX_U32 = ScalarBinary<"s_max_u32", 0x09>;
+    def S_CSELECT_B32 = ScalarBinary<"s_cselect_b32", 0x0A>;
+    def S_AND_B32 = ScalarBinary<"s_and_b32", 0x0E>;
+    def S_OR_B32 = ScalarBinary<"s_or_b32", 0x10>;
+    def S_XOR_B32 = ScalarBinary<"s_xor_b32", 0x12>;
+    def S_ANDN2_B32 = ScalarBinary<"s_andn2_b32", 0x14>;
+    def S_ORN2_B32 = ScalarBinary<"s_orn2_b32", 0x16>;
+    def S_NAND_B32 = ScalarBinary<"s_nand_b32", 0x18>;
+    def S_NOR_B32 = ScalarBinary<"s_nor_b32", 0x1A>;
+    def S_XNOR_B32 = ScalarBinary<"s_xnor_b32", 0x1C>;
+    def S_LSHL_B32 = ScalarBinary<"s_lshl_b32", 0x1E>;
+    def S_LSHR_B32 = ScalarBinary<"s_lshr_b32", 0x20>;
+    def S_ASHR_I32 = ScalarBinary<"s_ashr_i32", 0x22>;
+
+    template ScalarCompare<Mnemonic: string, Opcode: bits<7>> {
+        instruction self {
+            operands { in src0: SGPR; in src1: SGPR; }
+            encoding SOPC { tag = 0x17E; op = Opcode; src1 = src1; src0 = src0; }
+            assembly "{Mnemonic} {src0}, {src1}";
+        }
+    }
+
+    def S_CMP_EQ_I32 = ScalarCompare<"s_cmp_eq_i32", 0x00>;
+    def S_CMP_LG_I32 = ScalarCompare<"s_cmp_lg_i32", 0x01>;
+    def S_CMP_GT_I32 = ScalarCompare<"s_cmp_gt_i32", 0x02>;
+    def S_CMP_GE_I32 = ScalarCompare<"s_cmp_ge_i32", 0x03>;
+    def S_CMP_LT_I32 = ScalarCompare<"s_cmp_lt_i32", 0x04>;
+    def S_CMP_LE_I32 = ScalarCompare<"s_cmp_le_i32", 0x05>;
+    def S_CMP_EQ_U32 = ScalarCompare<"s_cmp_eq_u32", 0x06>;
+    def S_CMP_LG_U32 = ScalarCompare<"s_cmp_lg_u32", 0x07>;
+    def S_CMP_GT_U32 = ScalarCompare<"s_cmp_gt_u32", 0x08>;
+    def S_CMP_GE_U32 = ScalarCompare<"s_cmp_ge_u32", 0x09>;
+    def S_CMP_LT_U32 = ScalarCompare<"s_cmp_lt_u32", 0x0A>;
+    def S_CMP_LE_U32 = ScalarCompare<"s_cmp_le_u32", 0x0B>;
+
+    instruction S_NOP {
+        operands { in delay: imm<uint<4>>; }
+        encoding SOPP { tag = 0x17F; op = 0; upper = 0; delay = delay; }
+        assembly "s_nop {delay}";
+    }
+
+    instruction S_ENDPGM {
+        encoding SOPP { tag = 0x17F; op = 1; upper = 0; delay = 0; }
+        assembly "s_endpgm";
+    }
+}
