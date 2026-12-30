@@ -81,6 +81,8 @@ sub {
     my ($sdk,$dir)=@_;
     weaken($sdk);
     my $scanner=NeoTMG::read_file("$dir/tokens.t");
+    require "$dir/KrnIDL.pl";
+    NeoTMG::KrnIDL::install($sdk);
     $sdk->register(frontend=>neo=>sub { NeoTMG::IDL::parse($sdk,$scanner,$_[0]) });
     $sdk->register(frontend=>json=>sub { decode_json($_[0]) });
     $sdk->register(validator=>idl=>\&NeoTMG::IDL::validate);
