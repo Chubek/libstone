@@ -51,7 +51,8 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
                 if(t.role!=Role::none){
                     Entity e;e.role=t.role;e.table=t.name;e.row=row.index;e.parent=row.parent;e.source_offset=off;
                     for(auto& m:t.maps){
-                        if(m.string){
+                        if(m.string==2){auto str=slice(v,eval(m.args[0]),eval(m.args[1]));auto n=nul_index(str,simd);while(n&&str[n-1]==32)--n;require(n<=string_left,"string budget");string_left-=n;e.strings.emplace(m.key,as_text(str.first(n)));}
+                        else if(m.string==1){
                             U start=eval(m.args[0]),length=eval(m.args[1]),index=eval(m.args[2]);
                             if(!length && !index){e.strings.emplace(m.key,"");continue;}
                             auto base=slice(v,start,length);require(index<length,"string offset outside table");

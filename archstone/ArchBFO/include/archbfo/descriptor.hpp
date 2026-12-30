@@ -2,7 +2,7 @@
 #include "expression.hpp"
 #include <set>
 namespace archbfo {
-struct Mapping { std::string key; bool string=false; std::vector<Expr> args; };
+struct Mapping { std::string key; unsigned string=0; std::vector<Expr> args; };
 struct Table {
     std::string name,record,parent;
     Expr offset,count,stride,when=constant(1);
@@ -63,7 +63,7 @@ inline void validate(const Descriptor& d) {
         require(names.insert(t.name).second,"duplicate table");
         verify_expr(t.offset);verify_expr(t.count);verify_expr(t.stride);verify_expr(t.when);
         std::set<std::string> keys;
-        for(auto& m:t.maps){require(keys.insert(m.key).second&&m.args.size()==(m.string?3u:1u),"bad mapping");for(auto& e:m.args)verify_expr(e);}
+        for(auto& m:t.maps){require(keys.insert(m.key).second&&m.args.size()==(m.string==1?3u:m.string==2?2u:1u),"bad mapping");for(auto& e:m.args)verify_expr(e);}
     }
     std::set<std::pair<U,U>> ids;
     for(auto& r:d.relocations)require(ids.emplace(r.machine,r.id).second&&(r.width==1||r.width==2||r.width==4||r.width==8)&&r.s>=-1&&r.s<=1&&r.a>=-1&&r.a<=1&&r.p>=-1&&r.p<=1,"bad relocation");
@@ -82,6 +82,7 @@ class DescriptorParser:public Parser {
         if(accept("as"))t.role=role(id());
         expect("{");while(!accept("}")){
             Mapping m;m.key=id();expect("=");if(accept("str")){m.string=true;expect("(");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(")");}
+            else if(accept("fixed")){m.string=2;expect("(");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(")");}
             else m.args.push_back(expression());
             expect(";");t.maps.push_back(std::move(m));
         }return t;

@@ -1,0 +1,18 @@
+format macho32le {
+ endian little; address_width 32;
+ probe { u32(0)==4277009102; }
+ let machine=u32(4); let type=u32(12); let ncmds=u32(16); let cmds_size=u32(20);
+ validate { size>=28; cmds_size<=size-28; ncmds<=cmds_size/8; }
+ record Command 8 { cmd:u32@0; size:u32@4; }
+ record Segment 56 { cmd:u32@0; size:u32@4; address:u32@24; memsz:u32@28; offset:u32@32; filesz:u32@36; nsects:u32@48; }
+ record Section 68 { address:u32@32; size:u32@36; offset:u32@40; alignment:u32@44; reloc:u32@48; nreloc:u32@52; flags:u32@56; }
+ table commands Command at 28 count ncmds stride r.size {}
+ table segments Segment at p.pos count 1 stride p.size from commands when p.cmd==1 as segment {
+  name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
+ }
+ table sections Section at p.pos+56 count p.nsects stride 68 from segments as section {
+  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
+  file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
+  alignment=1<<r.alignment; flags=r.flags;
+ }
+}
