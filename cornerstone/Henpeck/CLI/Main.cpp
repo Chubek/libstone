@@ -1,6 +1,7 @@
 #include "Frontend/Frontend.hpp"
 #include "Synthesis.hpp"
 #include "Normalize.hpp"
+#include "ProofGen.hpp"
 #include "Algorithms/Tactics.hpp"
 #include "Frontend/Dependent.hpp"
 #include "Frontend/Language.hpp"
@@ -46,6 +47,7 @@ void help(){
                  "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
                  "                    --chicken NAME RUNTIME PARSER SOURCE | --chicken-plan NAME FILE\n"
                  "henpeck algorithms\n"
+                 "henpeck proofgen --help\n"
                  "henpeck synth [--height N] [--out NEW-DIRECTORY] FILE.sl\n"
                  "henpeck synth-joint [--height N] [--out NEW-DIRECTORY] FILE.sl\n"
                  "henpeck synth-replay FILE.sl EXHAUSTION.hse\n"
@@ -69,6 +71,7 @@ int main(int argc,char** argv){
     if(argc==1||std::string(argv[1])=="--help"){help();return argc==1?2:0;}
     try{
         std::string command=argv[1];
+        if(command=="proofgen")return henpeck::cli::proofgen(argc-1,argv+1);
         lp::Limits limits;
         lp::Policy policy;
         lp::Logic logic=lp::Logic::ClassicalHOL;
