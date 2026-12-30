@@ -9,6 +9,8 @@ struct BackendRequest {
     bool trusted_native = false;  // User opts into host compiler execution on trusted C.
     unsigned optimization = 0;
     std::string compiler = "cc";
+    std::string archiver = "ar";
+    std::string neotmg = "neotmg";
     std::vector<std::string> link_arguments;
 };
 struct Artifact {
