@@ -1,0 +1,12 @@
+#pragma once
+#include "BranchIR.hpp"
+#include "BranchProbabilityAnalysis.hpp"
+#include "BlockFrequencyAnalysis.hpp"
+#include "ProfileInstrumentation.hpp"
+#include "ProfileReader.hpp"
+#include "BranchFolding.hpp"
+#include "IfConversion.hpp"
+#include "BranchCostModel.hpp"
+#include "MachineBlockPlacement.hpp"
+#include "HotColdSplitting.hpp"
+#include "ReferenceExecutor.hpp"
