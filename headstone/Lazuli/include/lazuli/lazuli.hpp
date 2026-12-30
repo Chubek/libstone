@@ -9,7 +9,10 @@
 #include "runtime.hpp"
 #include "core.hpp"
 #include "stdlib.hpp"
+#include "stdlib_services.hpp"
+#include "stdlib_extra.hpp"
 #include "numeric.hpp"
+#include "host_io.hpp"
 #include "bytecode.hpp"
 #include "vm.hpp"
 #include <new>
@@ -18,7 +21,10 @@ inline Registry make_registry() {
     Registry registry;
     install_core(registry);
     install_stdlib(registry);
+    install_services(registry);
+    install_extra_stdlib(registry);
     install_numeric(registry);
+    install_host_io(registry);
     return registry;
 }
 inline std::unique_ptr<Interpreter> make_interpreter(Options options={}) {
@@ -41,6 +47,7 @@ public:
     EvalResult eval(std::string_view text) {
         try{return {EvalStatus::Ok,engine_->eval(text),{}, {}, {}};}
         catch(const ParseError& e){return {e.incomplete?EvalStatus::Incomplete:EvalStatus::SyntaxError,{},e.span,"SyntaxError",e.what()};}
+        catch(const BytecodeError& e){return {EvalStatus::SyntaxError,{},e.span,"SyntaxError",e.what()};}
         catch(const Error& e){return {EvalStatus::RuntimeError,{}, {},e.ruby_class,e.what()};}
         catch(const std::bad_alloc&){return {EvalStatus::OutOfMemory,{},{},"NoMemoryError","allocation failed"};}
         catch(const std::exception& e){return {EvalStatus::HostError,{},{},"RuntimeError",e.what()};}

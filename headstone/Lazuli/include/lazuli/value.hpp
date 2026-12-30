@@ -242,10 +242,29 @@ namespace value_detail {
 inline std::string quote(std::string_view s){
     std::string out="\"";
     const char* hex="0123456789ABCDEF";
-    for(unsigned char c:s){
-        switch(c){case '"':out+="\\\"";break;case '\\':out+="\\\\";break;case '\n':out+="\\n";break;
-        case '\r':out+="\\r";break;case '\t':out+="\\t";break;default:
-        if(c<32||c==127){out+="\\x";out+=hex[c>>4];out+=hex[c&15];}else out+=static_cast<char>(c);}
+    auto escaped_byte=[&](unsigned c){out+="\\x";out+=hex[c>>4];out+=hex[c&15];};
+    auto escaped_unicode=[&](unsigned c){out+="\\u";for(int n=12;n>=0;n-=4)out+=hex[(c>>n)&15];};
+    for(std::size_t i=0;i<s.size();){
+        auto c=static_cast<unsigned char>(s[i++]);
+        switch(c){
+            case '"':out+="\\\"";continue;case '\\':out+="\\\\";continue;
+            case '\a':out+="\\a";continue;case '\b':out+="\\b";continue;case '\t':out+="\\t";continue;
+            case '\n':out+="\\n";continue;case '\v':out+="\\v";continue;case '\f':out+="\\f";continue;
+            case '\r':out+="\\r";continue;case 27:out+="\\e";continue;
+            case '#':if(i<s.size()&&(s[i]=='{'||s[i]=='$'||s[i]=='@'))out+='\\';out+='#';continue;
+            default:break;
+        }
+        if(c<32||c==127){escaped_unicode(c);continue;}
+        if(c<128){out+=static_cast<char>(c);continue;}
+        std::size_t len=c>=0xc2&&c<=0xdf?2:c>=0xe0&&c<=0xef?3:c>=0xf0&&c<=0xf4?4:0;
+        unsigned cp=len==2?c&31:len==3?c&15:c&7;
+        bool valid=len&&len-1<=s.size()-i;
+        for(std::size_t k=0;valid&&k<len-1;++k){auto b=static_cast<unsigned char>(s[i+k]);if((b&0xc0)!=0x80)valid=false;else cp=(cp<<6)|(b&63);}
+        valid=valid&&(len==2||cp>= (len==3?0x800u:0x10000u))&&cp<=0x10ffff&&!(cp>=0xd800&&cp<=0xdfff);
+        if(!valid){escaped_byte(c);continue;}
+        if((cp>=0x80&&cp<=0x9f)||cp==0x2028||cp==0x2029)escaped_unicode(cp);
+        else out.append(s.substr(i-1,len));
+        i+=len-1;
     }
     return out+'"';
 }
