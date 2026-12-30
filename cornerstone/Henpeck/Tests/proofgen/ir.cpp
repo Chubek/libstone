@@ -48,12 +48,14 @@ int main(){
 
     // The writer must produce an artifact the reader can consume under
     // the same structural bounds, including annotated Branch nodes.
-    for(std::size_t nodes=1;;++nodes){
+    bool round_tripped=false;
+    for(std::size_t nodes=1;nodes<=128;++nodes){
         auto structural=Limits{};structural.nodes=nodes;
         try{verify(add,structural);}catch(const Error& e){if(e.status()==Status::ResourceLimit)continue;throw;}
-        check(deserialize(serialize(add,structural),structural)==add,"writer and reader count different match nodes");
+        round_tripped=deserialize(serialize(add,structural),structural)==add;
         break;
     }
+    check(round_tripped,"writer and reader count different match nodes");
     auto structural=Limits{};structural.depth=0;
     Program constant{{},{{"run",{},nat,number(Integer(0))}},"run"};
     limited([&]{(void)serialize(constant,structural);},"writer emitted a value too deep for its reader");
@@ -77,9 +79,13 @@ int main(){
 
     const auto arrow=function_type({nat},nat);
     const auto captures=Expr{Op::Lambda,arrow,{}, {primitive("add",nat,{n,variable("x",nat)})},{"x"}};
-    Program closure{{},{{"run",{{"n",nat}},nat,
-        {Op::Let,nat,"f",{captures,{Op::Let,nat,"n",
-            {number(Integer(99)),{Op::Apply,nat,{}, {variable("f",arrow),number(Integer(2))}}}}}}}},"run"};
+    const auto apply_closure=Expr{Op::Apply,nat,{}, {variable("f",arrow),number(Integer(2))}};
+    const auto shadow=Expr{Op::Let,nat,"n",{number(Integer(99)),apply_closure}};
+    Program closure{{},{{"run",{{"n",nat}},nat,{Op::Let,nat,"f",{captures,shadow}}}},"run"};
     check(evaluate(closure,{numeric_value(Integer(40))}).number==Integer(42),"closure lost its lexical environment");
+    const auto deferred_call=Expr{Op::Lambda,arrow,{},{{Op::Call,nat,"run",{variable("x",nat)}}},{"x"}};
+    Program cyclic{{},{{"run",{{"n",nat}},nat,{Op::Apply,nat,{},{{Op::Call,arrow,"defer"},n}}},
+                       {"defer",{},arrow,deferred_call}},"run"};
+    reject([&]{verify(cyclic);},"recursive named call hidden in a higher-order closure was accepted");
     std::cout<<"ProofGen IR checks: "<<checks<<"\n";
 }

@@ -76,6 +76,14 @@ int main(){
         a=pg::extract_constructive(checked(dt::lam(dt::universe(0),one),dt::pi(dt::universe(0),n)));replay(a);
         check(pg::entry(a.program).params.empty(),"type binder retained");
 
+        // A different valid certificate may lower identically. Self-contained
+        // replay can accept it; replay for a pinned source must still reject it.
+        const auto zero_proof=checked(z,n);
+        auto other_zero=pg::extract_constructive(zero_proof);
+        other_zero.certificate=checked(z,dt::app(dt::lam(n,n),z));
+        check(pg::replay_constructive(other_zero),"convertible valid certificate did not replay");
+        check(!pg::replay_constructive(zero_proof,other_zero),"pinned replay accepted an equivalent different certificate");
+
         // Both components are data: retain a real pair and projection.
         const auto pty=dt::sigma(n,n);
         a=pg::extract_constructive(checked(dt::lam(pty,project(K::Second,dt::var(0))),dt::pi(pty,n)));replay(a);
