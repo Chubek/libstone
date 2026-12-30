@@ -28,6 +28,8 @@ struct Function {
         if(n.kind=="group"&&n.children.size()==1){expr(n.children[0]);return;}
         if(!i32(n.type))reject(n);
         if(n.kind=="identifier"&&params.contains(n.declaration)){
+            const auto& decl=m.nodes[static_cast<std::size_t>(n.declaration)];
+            if(n.text!=decl.text||n.type!=decl.type)reject(n);
             byte(code,0x20);uleb(code,params.at(n.declaration));return;
         }
         if(n.kind=="number"){
@@ -72,6 +74,36 @@ struct Function {
         }
         reject(n);
     }
+    // Returns whether every path through this statement returns. All children
+    // are still checked, including unreachable ones, so unsupported C is not
+    // silently accepted simply because it follows a return.
+    bool statement(std::uint32_t id) {
+        const auto& n=m.nodes[id];
+        if(n.kind=="return"&&n.children.size()==1) {
+            expr(n.children[0]);byte(code,0x0f);return true;
+        }
+        if(n.kind=="compound") {
+            bool returns=false;
+            for(auto child:n.children) {
+                bool child_returns=statement(child);
+                returns=returns||child_returns;
+            }
+            return returns;
+        }
+        if(n.kind=="if"&&(n.children.size()==2||n.children.size()==3)) {
+            expr(n.children[0]);
+            byte(code,0x04);byte(code,0x40); // void if
+            bool yes=statement(n.children[1]);
+            bool no=false;
+            if(n.children.size()==3) {
+                byte(code,0x05);
+                no=statement(n.children[2]);
+            }
+            byte(code,0x0b);
+            return yes&&no;
+        }
+        reject(n);
+    }
     std::string build(const Export& e){
         const auto& n=m.nodes[e.node];
         if(!e.definition||e.variadic||e.call_abi!="c-default"||n.kind!="function"||
@@ -90,12 +122,11 @@ struct Function {
                 }
         }
         if(body==UINT32_MAX||params.size()!=e.parameters.size())reject(n);
-        const auto& b=m.nodes[body];
-        if(b.children.size()!=1)reject(b);
-        const auto& ret=m.nodes[b.children[0]];
-        if(ret.kind!="return"||ret.children.size()!=1)reject(ret);
         byte(code,0); // zero local groups
-        expr(ret.children[0]);byte(code,0x0b);return code;
+        if(!statement(body))reject(m.nodes[body]);
+        // The structured fallthrough is unreachable by the checked return
+        // analysis; make this explicit to the Wasm validator.
+        byte(code,0x00);byte(code,0x0b);return code;
     }
 };
 }

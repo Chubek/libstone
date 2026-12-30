@@ -77,4 +77,14 @@ int main(int argc, char** argv) {
         for(auto& n:copy.nodes)if(n.kind=="binary"&&n.text=="&&"){n.text="unsupported";break;}
         try { (void)wasm32(copy,{});return 1; } catch(const Error&) {}
     }
+    {
+        auto copy=m;
+        for(auto& n:copy.nodes)if(n.kind=="identifier"){n.text="different";break;}
+        try { (void)wasm32(copy,{});return 1; } catch(const Error&) {}
+    }
+    {
+        auto copy=m;
+        for(auto& n:copy.nodes)if(n.kind=="identifier"){n.type=ui;break;}
+        try { (void)wasm32(copy,{});return 1; } catch(const Error&) {}
+    }
 }
