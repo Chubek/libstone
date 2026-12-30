@@ -237,6 +237,43 @@ int main(){
         check(pg::evaluate(a.program,{val(1),pg::data_value(pg::data_type("Vec"),"vnil")}).number==pg::Integer(0),
               "plain HPIR input was unexpectedly treated as a checked source argument");
 
+        // The motive genuinely depends on the index, but only its proof
+        // component varies. The method telescope must instantiate that
+        // dependency under each field and the induction hypothesis.
+        const auto certified_index=[&](S index){
+            // The caller supplies the index in the context of the Sigma body.
+            return dt::sigma(n,dt::id(n,dt::var(0),index));
+        };
+        const auto indexed_result=certified_index(dt::var(2));
+        const auto dependent_motive=dt::lam(n,dt::lam(ind::family(0,{dt::var(0)}),indexed_result));
+        const auto next_index=dt::succ(dt::var(3));
+        const auto dependent_step=dt::lam(n,dt::lam(n,dt::lam(ind::family(0,{dt::var(1)}),
+            dt::lam(certified_index(dt::var(3)),
+                    pair(certified_index(dt::succ(dt::var(4))),next_index,dt::refl(n,next_index))))));
+        const auto empty_index=pair(certified_index(z),z,dt::refl(n,z));
+        const auto get_index=dt::lam(n,dt::lam(ind::family(0,{dt::var(0)}),
+            ind::eliminate(0,{dependent_motive},{empty_index,dependent_step},dt::var(0))));
+        const auto get_index_type=dt::pi(n,dt::pi(ind::family(0,{dt::var(0)}),indexed_result));
+        a=pg::extract_constructive_for(vsig,checked(vsig,get_index,get_index_type));replay(a);
+        vecterm=ind::construct(0);
+        vec=pg::data_value(pg::data_type("Vec"),"vnil");
+        for(unsigned i=0;i<6;++i){
+            pg::Budget source;
+            auto source_pair=dt::app(dt::app(get_index,numeral(i)),vecterm);
+            auto expected=source_nat(ind::normalize(vsig,project(K::First,source_pair),source));
+            check(pg::evaluate(a.program,{val(i),vec}).number==pg::Integer(expected),
+                  "dependent indexed eliminator changed its runtime witness");
+            vecterm=ind::construct(1,{numeral(i),one,vecterm});
+            vec=pg::data_value(pg::data_type("Vec"),"vcons",{val(i),val(1),vec});
+        }
+        const auto beta_zero=dt::app(dt::lam(n,dt::var(0)),z);
+        const auto zero_eq=dt::id(n,z,beta_zero);
+        const auto vec_motive=dt::lam(n,dt::lam(dt::id(n,z,dt::var(0)),ind::family(0,{dt::var(1)})));
+        const auto vec_j=S::make(K::J,{n,z,vec_motive,ind::construct(0),beta_zero,dt::var(0)});
+        const auto transport_vec=dt::app(dt::lam(zero_eq,vec_j),dt::refl(n,z));
+        a=pg::extract_constructive_for(vsig,checked(vsig,transport_vec,ind::family(0,{beta_zero})));replay(a);
+        check(pg::evaluate(a.program).constructor=="vnil","indexed FHI1 transport did not reduce by Refl");
+
         // A checked mutual recursor can specialize when its constructor
         // data is local, even though its open runtime representation cannot
         // be encoded by HPIR1's single-family Fold.
