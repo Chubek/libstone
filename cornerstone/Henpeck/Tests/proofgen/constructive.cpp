@@ -106,6 +106,19 @@ int main(){
             auto expected=source_nat(dt::normalize(rec(motive,z,step,numeral(i)),source));
             check(pg::evaluate(a.program,{val(i)}).number==pg::Integer(static_cast<int>(expected)),"NatRec execution differs from source normalization");
         }
+        // The induction hypothesis itself can be a closure. The recursor
+        // produces a function which the entry then applies to its next input.
+        const auto higher_rec=dt::lam(n,rec(dt::lam(n,fn),dt::lam(n,dt::var(0)),
+            dt::lam(n,dt::lam(fn,dt::lam(n,dt::succ(dt::app(dt::var(1),dt::var(0)))))),
+            dt::var(0)));
+        a=pg::extract_constructive(checked(higher_rec,dt::pi(n,fn)));replay(a);
+        for(unsigned i=0;i<8;++i){
+            pg::Budget source;
+            auto applied=dt::app(dt::app(higher_rec,numeral(i)),numeral(7));
+            auto expected=source_nat(dt::normalize(applied,source));
+            check(pg::evaluate(a.program,{val(i),val(7)}).number==pg::Integer(expected),
+                  "function-valued recursion differs from source normalization");
+        }
         // A motive whose Nat index selects between Nat and Pair cannot
         // supply a uniform runtime representation to an open recursor.
         const auto typ=dt::universe(0), pairnat=dt::sigma(n,n);
@@ -124,12 +137,34 @@ int main(){
         auto neutral=checked(dt::lam(eq,j(dt::var(0))),dt::pi(eq,n));
         rejects([&]{(void)pg::extract_constructive(neutral);},"neutral computational J accepted");
 
+        // A genuine Refl can be hidden behind a local binder. Its reduction
+        // must preserve de Bruijn references to surrounding runtime data.
+        const auto local_j=S::make(K::J,{n,z,jmotive,dt::var(1),z,dt::var(0)});
+        const auto with_proof=dt::lam(n,dt::app(dt::lam(eq,local_j),dt::refl(n,z)));
+        a=pg::extract_constructive(checked(with_proof,fn));replay(a);
+        for(unsigned i=0;i<8;++i){
+            pg::Budget source;
+            auto expected=source_nat(dt::normalize(dt::app(with_proof,numeral(i)),source));
+            check(pg::evaluate(a.program,{val(i)}).number==pg::Integer(expected),
+                  "specialized transport captured a runtime variable");
+        }
+        const auto let_proof=dt::lam(n,S::make(K::Let,{eq,dt::refl(n,z),local_j}));
+        a=pg::extract_constructive(checked(let_proof,fn));replay(a);
+        check(pg::evaluate(a.program,{val(17)}).number==pg::Integer(17),"zeta-specialized transport lost its input");
+
         // Dependent polymorphism has no uniform specialized runtime
         // representation in this profile. Prove that the source is checked
         // before requiring extraction to fail explicitly.
-        auto poly=checked(dt::lam(dt::universe(0),dt::lam(dt::var(0),dt::var(0))),
-                          dt::pi(dt::universe(0),dt::pi(dt::var(0),dt::var(1))));
+        const auto poly_id=dt::lam(typ,dt::lam(dt::var(0),dt::var(0)));
+        auto poly=checked(poly_id,dt::pi(typ,dt::pi(dt::var(0),dt::var(1))));
         rejects([&]{(void)pg::extract_constructive(poly);},"unsupported dependent type accepted");
+        auto specialized=dt::lam(n,dt::app(dt::app(poly_id,n),dt::var(0)));
+        a=pg::extract_constructive(checked(specialized,fn));replay(a);
+        check(pg::evaluate(a.program,{val(3)}).number==pg::Integer(3),"local polymorphism did not specialize");
+        const auto packed_type=dt::sigma(typ,dt::var(0));
+        const auto unpack=dt::lam(n,project(K::Second,pair(packed_type,n,dt::var(0))));
+        a=pg::extract_constructive(checked(unpack,fn));replay(a);
+        check(pg::evaluate(a.program,{val(4)}).number==pg::Integer(4),"local dependent projection did not specialize");
 
         const auto sig=ind::Signature::admit({{"List",0}},
             {{"nil",0,{},{}},{"cons",0,{ind::Field::data(n),ind::Field::recursive(0)}, {}}});
@@ -187,9 +222,61 @@ int main(){
             vecterm=ind::construct(1,{numeral(i),one,vecterm});
             vec=pg::data_value(pg::data_type("Vec"),"vcons",{val(i),val(1),vec});
         }
+        // The extracted program has a simple runtime domain. Matching Nat
+        // and Vec representations are insufficient to establish Vec(n).
+        const auto wrong_index=dt::app(dt::app(vlen,one),ind::construct(0));
+        check(!ind::Checker(vsig).check(wrong_index,n),"source accepted Vec(0) as Vec(1)");
+        check(pg::evaluate(a.program,{val(1),pg::data_value(pg::data_type("Vec"),"vnil")}).number==pg::Integer(0),
+              "plain HPIR input was unexpectedly treated as a checked source argument");
+
+        // A checked mutual recursor can specialize when its constructor
+        // data is local, even though its open runtime representation cannot
+        // be encoded by HPIR1's single-family Fold.
+        const auto msig=ind::Signature::admit({{"Even",0},{"Odd",0}},
+            {{"evenZero",0,{},{}},{"evenStep",0,{ind::Field::recursive(1)},{}},
+             {"oddStep",1,{ind::Field::recursive(0)},{}}});
+        const auto even=ind::family(0),odd=ind::family(1);
+        const auto mutual=[&](S x){
+            return ind::eliminate(0,{dt::lam(even,n),dt::lam(odd,pairnat)},
+                {dt::var(0),
+                 dt::lam(odd,dt::lam(pairnat,dt::succ(project(K::Second,dt::var(0))))),
+                 dt::lam(even,dt::lam(n,pair(pairnat,z,dt::succ(dt::var(0)))))},x);
+        };
+        const auto mutual_term=dt::lam(n,mutual(ind::construct(1,{ind::construct(2,{ind::construct(0)})})));
+        a=pg::extract_constructive_for(msig,checked(msig,mutual_term,fn));replay(a);
+        for(unsigned i=0;i<8;++i){
+            pg::Budget source;
+            auto expected=source_nat(ind::normalize(msig,dt::app(mutual_term,numeral(i)),source));
+            check(pg::evaluate(a.program,{val(i)}).number==pg::Integer(expected),"mutual specialization differs from source");
+        }
+        const auto open_mutual=dt::lam(n,dt::lam(even,ind::eliminate(0,
+            {dt::lam(even,n),dt::lam(odd,n)},
+            {dt::var(1),dt::lam(odd,dt::lam(n,dt::var(0))),dt::lam(even,dt::lam(n,dt::var(0)))},dt::var(0))));
+        const auto open_mutual_proof=checked(msig,open_mutual,dt::pi(n,dt::pi(even,n)));
+        rejects([&]{(void)pg::extract_constructive_for(msig,open_mutual_proof);},"open mutual representation accepted");
+
+        const auto bsig=ind::Signature::admit({{"Box",0}},{{"box",0,{ind::Field::data(pairnat)}, {}}});
+        const auto box=ind::family(0);
+        const auto unbox=[&](S x){
+            return ind::eliminate(0,{dt::lam(box,n)},{dt::lam(pairnat,project(K::Second,dt::var(0)))},x);
+        };
+        const auto local_box=dt::lam(n,unbox(ind::construct(0,{pair(pairnat,z,dt::var(0))})));
+        a=pg::extract_constructive_for(bsig,checked(bsig,local_box,fn));replay(a);
+        check(pg::evaluate(a.program,{val(23)}).number==pg::Integer(23),"composite local field did not specialize");
+        const auto open_box_proof=checked(bsig,dt::lam(box,unbox(dt::var(0))),dt::pi(box,n));
+        rejects([&]{(void)pg::extract_constructive_for(bsig,open_box_proof);},"open composite field accepted");
+        rejects([&]{
+            (void)ind::Signature::admit({{"Nested",0}},
+                {{"nested",0,{ind::Field::data(dt::sigma(n,ind::family(0)))},{}}});
+        },"FHI1 admitted a nested recursive field");
+
         // Tiny budgets and incorrect wire identities must not yield programs.
         pg::Limits tiny;tiny.steps=1;
         rejects([&]{(void)pg::extract_constructive(proof,tiny);},"exhausted extraction budget accepted");
+        bool resource_limit=false;
+        try{(void)pg::serialize_constructive(a,tiny);}
+        catch(const pg::Error& e){resource_limit=e.status()==pg::Status::ResourceLimit;}
+        check(resource_limit,"constructive serialization hid the source replay resource limit");
         rejects([&]{(void)pg::extract_constructive("FSP1;garbage");},"HOL accepted as constructive evidence");
         rejects([&]{(void)pg::extract_constructive(dt::serialize(z,eq));},"unchecked certificate accepted");
         std::cout<<"constructive extraction: "<<checks<<" checks\n";

@@ -25,6 +25,12 @@ using K=dt::Kind;
 struct Representation { Type type; bool erased=false; };
 struct Binding { S type; Representation rep; std::string name; };
 
+// Only representation failures that may disappear by definitional
+// specialization use this diagnostic. Kernel and resource errors propagate.
+struct NeedsSpecialization : Error {
+    using Error::Error;
+};
+
 // Only the checked constructive foundation is accepted. All type inference and
 // conversion are delegated to that foundation; this cursor just maintains the
 // runtime names that survived erasure.
@@ -94,7 +100,7 @@ class Lower {
             return {pair_type(x.type,y.type)};
         }
         case K::Family:return {family_type(t.index())};
-        default:throw Error("unsupported dependent runtime representation (not uniform under open binders)");
+        default:throw NeedsSpecialization("unsupported dependent runtime representation (not uniform under open binders)");
         }
     }
     Representation field_rep(const ind::Field& f){
@@ -109,12 +115,12 @@ class Lower {
             if(c.family!=fid)continue;
             Constructor ctor{c.name,{}};
             for(const auto& field:c.fields){
-                if(!field.ordinary)
-                    require(field.recursive_family==fid,"cross-family recursive extraction is unsupported");
+                if(!field.ordinary&&field.recursive_family!=fid)
+                    throw NeedsSpecialization("cross-family recursive extraction is unsupported");
                 auto r=field_rep(field);
                 if(r.erased)continue;
-                require(r.type.kind!=Ty::Pair&&r.type.kind!=Ty::Function,
-                        "only first-order inductive fields are supported");
+                if(r.type.kind==Ty::Pair||r.type.kind==Ty::Function)
+                    throw NeedsSpecialization("only first-order inductive fields are supported");
                 ctor.fields.push_back(r.type);
             }
             d.constructors.push_back(std::move(ctor));
@@ -138,8 +144,12 @@ class Lower {
         // at particular indices cannot be compiled using a single fixed type.
         S x=dt::lift(motive,static_cast<std::ptrdiff_t>(arity),0,budget_);
         for(std::size_t i=0;i<arity;++i)x=dt::app(x,dt::var(arity-i-1));
-        auto r=rep(x);
-        require(r.erased==expected.erased&&r.type==expected.type,"nonuniform dependent elimination motive");
+        try {
+            auto r=rep(x);
+            require(r.erased==expected.erased&&r.type==expected.type,"nonuniform dependent elimination motive");
+        } catch(const NeedsSpecialization&){
+            throw Error("nonuniform dependent elimination motive");
+        }
     }
     Expr natrec(const S& t,const Representation& result,std::size_t depth){
         const auto& a=t.args();check_uniform(result,a[0],1);
@@ -250,7 +260,9 @@ class Lower {
         case K::J:{
             // No computational equality transport is silently discarded.
             // Admit only an actual kernel reduction of J to a non-J term.
-            auto reduced=norm(t);require(reduced.kind()!=K::J,"neutral computational equality transport is unsupported");
+            auto reduced=norm(t);
+            if(reduced.kind()==K::J)
+                throw NeedsSpecialization("neutral computational equality transport is unsupported");
             out=lower(reduced,depth+1);break;
         }
         default:throw Error("unsupported computational constructive term");
@@ -285,6 +297,27 @@ public:
         return {std::string(proof),std::move(program_),std::move(trace_)};
     }
 };
+
+inline ConstructiveArtifact lower_checked(std::string_view proof,const S& term,const S& type,
+                                          Budget& budget,const ind::Signature* sig=nullptr){
+    try {
+        return Lower(budget,sig).run(proof,term,type);
+    } catch(const NeedsSpecialization&){
+        // A local abstraction or let can hide a redex: e.g. J under an
+        // equality binder whose sole application actually supplies Refl.
+        // Retry only on an actual kernel reduction of the checked term, in
+        // the same theory and budget, with a fresh lowering state. The
+        // original checked type still determines the entry representation.
+        auto reduced=sig?ind::normalize(*sig,term,budget):dt::normalize(term,budget);
+        if(reduced==term)throw;
+        return Lower(budget,sig).run(proof,reduced,type);
+    }
+}
+
+inline void check_lowering(const ConstructiveArtifact& actual,const ConstructiveArtifact& expected){
+    require(actual.program==expected.program&&actual.erasure==expected.erasure,
+            "constructive artifact replay failed");
+}
 }
 
 inline ConstructiveArtifact extract_constructive(std::string_view proof,Limits limits={}){
@@ -293,12 +326,12 @@ inline ConstructiveArtifact extract_constructive(std::string_view proof,Limits l
     if(proof.substr(0,5)=="FSD1;"){
         const auto checked=cd::dt::check_serialized_with_budget(proof,b);
         if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
-        return cd::Lower(b).run(proof,checked.checked->term(),checked.checked->type());
+        return cd::lower_checked(proof,checked.checked->term(),checked.checked->type(),b);
     }
     if(proof.substr(0,5)=="FHI1;"){
         const auto checked=cd::ind::check_serialized_with_budget(proof,b);
         if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
-        return cd::Lower(b,&checked.checked->signature()).run(proof,checked.checked->term(),checked.checked->type());
+        return cd::lower_checked(proof,checked.checked->term(),checked.checked->type(),b,&checked.checked->signature());
     }
     throw Error("constructive extraction requires independently checked FSD1 or FHI1 evidence");
 }
@@ -309,12 +342,12 @@ inline ConstructiveArtifact extract_constructive_for(const Henpeck::inductive::S
     Budget b(limits);
     auto checked=constructive_detail::ind::check_serialized_for_with_budget(expected,proof,b);
     if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
-    return constructive_detail::Lower(b,&checked.checked->signature()).run(proof,checked.checked->term(),checked.checked->type());
+    return constructive_detail::lower_checked(proof,checked.checked->term(),checked.checked->type(),b,&checked.checked->signature());
 }
 inline bool replay_constructive(const ConstructiveArtifact& artifact,Limits limits={}){
     try{
-        const auto replay=extract_constructive(artifact.certificate,limits);
-        return replay.program==artifact.program&&replay.erasure==artifact.erasure;
+        constructive_detail::check_lowering(artifact,extract_constructive(artifact.certificate,limits));
+        return true;
     }catch(const std::exception&){return false;}
 }
 inline bool replay_constructive(std::string_view expected,const ConstructiveArtifact& artifact,Limits limits={}){
@@ -323,8 +356,8 @@ inline bool replay_constructive(std::string_view expected,const ConstructiveArti
 inline bool replay_constructive(const Henpeck::inductive::Signature& expected,
                                 const ConstructiveArtifact& artifact,Limits limits={}){
     try{
-        const auto replay=extract_constructive_for(expected,artifact.certificate,limits);
-        return replay.program==artifact.program&&replay.erasure==artifact.erasure;
+        constructive_detail::check_lowering(artifact,extract_constructive_for(expected,artifact.certificate,limits));
+        return true;
     }catch(const std::exception&){return false;}
 }
 }

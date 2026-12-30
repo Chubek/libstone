@@ -33,19 +33,19 @@ inline void canonical(std::string_view input,const ConstructiveArtifact& artifac
 // Both public directions re-run proof checking and extraction. Merely parsing
 // the IR/trace never constitutes acceptance of a constructive artifact.
 inline std::string serialize_constructive(const ConstructiveArtifact& artifact,Limits limits={}){
-    require(replay_constructive(artifact,limits),"constructive artifact replay failed");
+    constructive_detail::check_lowering(artifact,extract_constructive(artifact.certificate,limits));
     return constructive_wire_detail::encode(artifact,limits);
 }
 inline ConstructiveArtifact deserialize_constructive(std::string_view input,Limits limits={}){
     auto artifact=constructive_wire_detail::decode(input,limits);
-    require(replay_constructive(artifact,limits),"constructive artifact replay failed");
+    constructive_detail::check_lowering(artifact,extract_constructive(artifact.certificate,limits));
     constructive_wire_detail::canonical(input,artifact,limits);
     return artifact;
 }
 inline ConstructiveArtifact deserialize_constructive_for(const Henpeck::inductive::Signature& expected,
                                                            std::string_view input,Limits limits={}){
     auto artifact=constructive_wire_detail::decode(input,limits);
-    require(replay_constructive(expected,artifact,limits),"constructive artifact signature replay failed");
+    constructive_detail::check_lowering(artifact,extract_constructive_for(expected,artifact.certificate,limits));
     constructive_wire_detail::canonical(input,artifact,limits);
     return artifact;
 }
