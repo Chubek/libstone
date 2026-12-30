@@ -107,7 +107,7 @@ std::string source_line(const std::string& filename) {
     std::string s="#line 1 \"";
     for(unsigned char c:filename) {
         if(c=='\\'||c=='"') { s+='\\';s+=char(c); }
-        else if(c<32||c>=127) {
+        else if(c=='?'||c<32||c>=127) {
             s+='\\';s+=char('0'+((c>>6)&7));s+=char('0'+((c>>3)&7));s+=char('0'+(c&7));
         } else s+=char(c);
     }

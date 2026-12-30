@@ -9,7 +9,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 tool = Path(sys.argv[1]).resolve()
-with tempfile.TemporaryDirectory(prefix="kerncc-cache-", dir="/tmp/opencode") as tmp:
+with tempfile.TemporaryDirectory(prefix="kerncc-cache-") as tmp:
     root = Path(tmp)
     cache, src, out = root / "cache", root / "input.c", root / "output"
     def run(*args, ok=True):

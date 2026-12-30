@@ -118,9 +118,13 @@ difference between them.
 * KrnIDL/1 lacks floating representation and aggregate layout evidence;
   safe typed calls and portable projection for those types require versioned,
   verified ABI metadata. Native replay is trusted code, not a sandbox.
-* Content-addressed dependency-aware caching, automatic Headstone KrnIDL import,
-  cancellation and pass scheduling, fuzz campaigns, and cross-target ABI
-  fixtures have not been implemented or verified by this snapshot.
+* The opt-in CLI cache fingerprints source, options and tool contents for
+  dependency-free inputs. Caching include-bearing inputs still needs complete
+  dependency and include-resolution tracking.
+* The cross-target replay fixture checks byte-identical AArch64 ELF objects
+  from the same serialized IR and rejects ABI and dependency mismatches.
+  AArch64 execution, broader ABI fixtures, cancellation and pass scheduling,
+  and fuzz campaigns remain open.
 * The build and tests run on Linux with GNU Make and BSD bmake (`-r`).
   Cross-host artifact replay and full dependency-instrumented ASan/UBSan runs
   remain to be demonstrated.
