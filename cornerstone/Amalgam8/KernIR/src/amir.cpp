@@ -64,7 +64,7 @@ struct Lower {
         std::vector<am8::Syntax> out;
         for(const auto& e:m.exports) {
             const auto& n=m.nodes[e.node];
-            if(!e.definition||e.variadic||n.kind!="function")reject(n);
+            if(!e.definition||e.variadic||e.call_abi!="c-default"||n.kind!="function"||n.text!=e.name)reject(n);
             std::uint32_t body=UINT32_MAX,decl=UINT32_MAX;
             for(auto c:n.children) {
                 if(m.nodes[c].kind=="compound")body=c;
@@ -73,7 +73,13 @@ struct Lower {
             if(body==UINT32_MAX||decl==UINT32_MAX)reject(n);
             std::set<std::int64_t> allowed;
             for(auto c:m.nodes[decl].children)if(m.nodes[c].kind=="parameters")
-                for(auto a:m.nodes[c].children)if(m.nodes[a].kind=="parameter")allowed.insert(a);
+                for(auto a:m.nodes[c].children)if(m.nodes[a].kind=="parameter"&&!m.nodes[a].text.empty()) {
+                    const auto index=allowed.size();
+                    if(index>=e.parameters.size()||m.nodes[a].text!=e.parameters[index].name||
+                       m.nodes[a].type!=e.parameters[index].type)reject(m.nodes[a]);
+                    allowed.insert(a);
+                }
+            if(allowed.size()!=e.parameters.size())reject(n);
             std::vector<am8::Syntax> args;
             for(const auto& p:e.parameters) {
                 if(!identifier(p.name))reject(n);
