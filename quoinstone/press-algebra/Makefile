@@ -1,5 +1,5 @@
 CXX ?= c++
-CPPFLAGS += -Iinclude -I../../firestone -I../../cornerstone/Henpeck
+CPPFLAGS += -Iinclude -I../../firestone -I../../cornerstone/Henpeck -I../../headstone/SMTLIB2/include
 CXXFLAGS ?= -O2
 STRICT = -std=c++17 -Wall -Wextra -Wpedantic -Werror
 BUILD ?= build

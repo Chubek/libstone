@@ -19,7 +19,7 @@ sources:
 - id: original
   reference: Supplied TeXPrimitives.yaml, 325 named initprim entries; source metadata removed.
 - id: ports
-  reference: 'Supplied TeX82(1).c, TeX82.d, TeX82.go: native source ports; original TeX WEB remains normative on
+  reference: 'Supplied TeX82.c, TeX82.d, TeX82.go: native source ports; original TeX WEB remains normative on
     discrepancies.'
 - id: tex_web
   reference: https://github.com/TeX-Live/texlive-source/blob/trunk/texk/web2c/tex.web

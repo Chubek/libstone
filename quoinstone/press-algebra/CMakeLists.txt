@@ -16,7 +16,8 @@ if(TARGET Henpeck::henpeck)
 elseif(EXISTS "${_libstone}/cornerstone/Henpeck/Core/Session.hpp")
   target_include_directories(press_algebra INTERFACE
     "$<BUILD_INTERFACE:${_libstone}/cornerstone/Henpeck>"
-    "$<BUILD_INTERFACE:${_libstone}/firestone>")
+    "$<BUILD_INTERFACE:${_libstone}/firestone>"
+    "$<BUILD_INTERFACE:${_libstone}/headstone/SMTLIB2/include>")
 else()
   find_package(Henpeck CONFIG REQUIRED)
   target_link_libraries(press_algebra INTERFACE "$<BUILD_INTERFACE:Henpeck::henpeck>")
