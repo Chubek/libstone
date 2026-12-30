@@ -1,5 +1,6 @@
 #pragma once
 #include "IR.hpp"
+#include "../../Algorithms/EGraph/EGraph.hpp"
 #include "../../Algorithms/Synthesis/GeneralWire.hpp"
 #include "../../Algorithms/Synthesis/JointSygus.hpp"
 
@@ -75,8 +76,11 @@ inline Expr lower(const p::Term& term, const std::map<p::Term,std::string>& form
     }
     std::vector<Expr> args;
     for (const auto& a : term.args()) args.push_back(lower(a, formals, b, depth+1));
-    if (term.op() == H::Imp)
-        args[0] = Expr{Op::Prim,type,"not",{args[0]},{}};
+    if (term.op() == H::Imp) {
+        std::vector<Expr> premise;
+        premise.push_back(std::move(args[0]));
+        args[0] = primitive("not",type,std::move(premise));
+    }
     if (term.op() == H::BvNot)
         args.push_back({Op::Number,type,"18446744073709551615",{},{}});
     return {Op::Prim,type,std::move(op),std::move(args),{}};
@@ -106,16 +110,24 @@ inline Program lower_program(const g::Plan& plan,const g::Candidate& candidate,p
 }
 inline std::string problem_wire(const g::Problem& problem,p::Limits limits) {
     std::string out="HPQ1;";
+    p::bounded(problem.inputs.size()<=64&&problem.calls.size()<=256&&
+               problem.specification.assumptions.size()<=limits.nodes,"synthesis problem size limit");
     p::wire::num(out,problem.inputs.size());
-    for (const auto& x:problem.inputs) p::wire::emit_term(out,x);
+    auto emit=[&](const p::Term& x) {
+        p::wire::emit_term(out,x);
+        p::wire::check_size(out,limits);
+    };
+    for (const auto& x:problem.inputs) emit(x);
     p::wire::num(out,problem.calls.size());
     for (const auto& c:problem.calls) {
-        p::wire::num(out,c.target); p::wire::emit_term(out,c.result);
+        p::bounded(c.arguments.size()<=64,"synthesis call arity limit");
+        p::wire::num(out,c.target); emit(c.result);
         p::wire::num(out,c.arguments.size());
-        for (const auto& arg:c.arguments) p::wire::emit_term(out,arg);
-        p::wire::check_size(out,limits);
+        for (const auto& arg:c.arguments) emit(arg);
     }
-    p::wire::emit_judgment(out,problem.specification); p::wire::check_size(out,limits);
+    p::wire::num(out,problem.specification.assumptions.size());
+    for (const auto& assumption:problem.specification.assumptions) emit(assumption);
+    emit(problem.specification.conclusion);
     return out;
 }
 inline std::string cost_wire(const g::Cost& cost,p::Limits limits) {
@@ -136,22 +148,30 @@ inline std::string cost_wire(const g::Cost& cost,p::Limits limits) {
 }
 }
 using SynthesisCost = synthesis_detail::g::Cost;
+using SynthesisStrategy = synthesis_detail::g::Strategy;
 struct SynthesisArtifact {
     std::string source;
     std::size_t height=0;
     std::string plan, problem, cost, evidence;
     Program program;
 };
+struct BoundedSynthesisExhaustion {
+    std::size_t height;
+    std::string plan, problem, cost, evidence;
+};
 struct SynthesisOutcome {
     synthesis_detail::p::Diagnostic diagnostic;
     std::optional<SynthesisArtifact> artifact;
+    // HGE1 refutations covering the exact elaborated query and bounded grammar.
+    std::optional<BoundedSynthesisExhaustion> bounded_exhaustion{};
 };
 namespace synthesis_detail {
 inline Program checked_program(const g::Plan& plan,const g::Problem& problem,const g::Cost& cost,
-                               std::string_view evidence,p::Limits limits) {
+                                std::string_view evidence,p::Limits limits) {
     // No executable output from classical existence or an axiom-dependent
     // theorem. The evidence includes *a concrete candidate tuple*, checked
     // against the exact externally supplied grammar and instantiated goal.
+    p::bounded(plan.height()<=limits.depth,"synthesis plan height limit");
     auto decoded=g::deserialize_evidence(evidence,limits);
     auto verdict=g::replay(plan,problem,cost,decoded,{},limits);
     if(verdict.status!=p::Status::Checked) throw p::Error(verdict.message,verdict.status);
@@ -159,20 +179,59 @@ inline Program checked_program(const g::Plan& plan,const g::Problem& problem,con
     return lower_program(plan,*decoded.candidate,limits);
 }
 }
-inline SynthesisOutcome synthesize_general(const synthesis_detail::g::Plan& plan,
-                                          const synthesis_detail::g::Problem& problem,
-                                          const SynthesisCost& cost={},synthesis_detail::p::Limits limits={}) {
+// Strategy callbacks can propose candidates, valuations, or FSP1 proofs.
+// The general engine verifies proposals, and replay uses none of the callbacks.
+inline SynthesisOutcome synthesize_general_with_strategy(const synthesis_detail::g::Plan& plan,
+                                                        const synthesis_detail::g::Problem& problem,
+                                                        const SynthesisStrategy& strategy,
+                                                        const SynthesisCost& cost={},Limits limits={}) {
     namespace p=synthesis_detail::p; namespace g=synthesis_detail::g;
     try {
-        auto result=g::solve(plan,problem,cost,{}, {},limits);
+        p::bounded(plan.height()<=limits.depth,"synthesis plan height limit");
+        auto problem_text=synthesis_detail::problem_wire(problem,limits);
+        auto cost_text=synthesis_detail::cost_wire(cost,limits);
+        auto result=g::solve(plan,problem,cost,strategy,{},limits);
+        if (result.evidence.infeasible) {
+            auto evidence=g::serialize_evidence(result.evidence,limits);
+            return {{p::Status::Unknown,"checked bounded grammar infeasibility; no executable candidate",{}},
+                    {},BoundedSynthesisExhaustion{plan.height(),g::serialize_plan(plan,limits),std::move(problem_text),
+                                                  std::move(cost_text),std::move(evidence)}};
+        }
         if (!result.evidence.candidate) return {result.diagnostic,{}};
         auto evidence=g::serialize_evidence(result.evidence,limits);
         auto program=synthesis_detail::checked_program(plan,problem,cost,evidence,limits);
         return {{p::Status::Checked,"candidate checked and lowered",{}}, SynthesisArtifact{
-            {},plan.height(),g::serialize_plan(plan,limits),synthesis_detail::problem_wire(problem,limits),
-            synthesis_detail::cost_wire(cost,limits),std::move(evidence),std::move(program)}};
+            {},plan.height(),g::serialize_plan(plan,limits),std::move(problem_text),
+            std::move(cost_text),std::move(evidence),std::move(program)}};
     } catch (const p::Error& e) {return {{e.status(),e.what(),{}},{}};}
       catch (const std::bad_alloc&) {return {{p::Status::ResourceLimit,"allocation failure",{}},{}};}
+      catch (const std::exception& e) {return {{p::Status::Error,e.what(),{}},{}};}
+}
+inline SynthesisOutcome synthesize_general(const synthesis_detail::g::Plan& plan,
+                                           const synthesis_detail::g::Problem& problem,
+                                           const SynthesisCost& cost={},Limits limits={}) {
+    try {
+        SynthesisStrategy strategy;
+        strategy.verifiers.push_back(henpeck::algorithms::rewriting::tactic());
+        strategy.verifiers.push_back(henpeck::algorithms::egraph::tactic());
+        return synthesize_general_with_strategy(plan,problem,strategy,cost,limits);
+    } catch (const std::bad_alloc&) {return {{Status::ResourceLimit,"allocation failure",{}},{}};}
+}
+inline Firestone::proof::Diagnostic replay_bounded_exhaustion(const synthesis_detail::g::Plan& plan,
+                                                              const synthesis_detail::g::Problem& problem,
+                                                              const BoundedSynthesisExhaustion& exhaustion,
+                                                              const SynthesisCost& cost={},Limits limits={}) {
+    namespace p=synthesis_detail::p; namespace g=synthesis_detail::g;
+    try {
+        p::bounded(plan.height()<=limits.depth,"synthesis plan height limit");
+        p::require(exhaustion.height==plan.height()&&exhaustion.plan==g::serialize_plan(plan,limits)&&
+                   exhaustion.problem==synthesis_detail::problem_wire(problem,limits)&&
+                   exhaustion.cost==synthesis_detail::cost_wire(cost,limits),"bounded exhaustion plan/problem/cost mismatch");
+        auto decoded=g::deserialize_evidence(exhaustion.evidence,limits);
+        p::require(decoded.infeasible,"expected bounded exhaustion evidence");
+        return g::replay(plan,problem,cost,decoded,{},limits);
+    } catch (const p::Error& e) {return {e.status(),e.what(),{}};}
+      catch (const std::bad_alloc&) {return {p::Status::ResourceLimit,"allocation failure",{}};}
 }
 inline SynthesisOutcome synthesize_joint(std::string_view source,std::size_t height,
                                         const SynthesisCost& cost,synthesis_detail::p::Limits limits={}) {
@@ -190,18 +249,19 @@ inline SynthesisOutcome synthesize_joint(std::string_view source,std::size_t hei
                                         synthesis_detail::p::Limits limits={}) {
     return synthesize_joint(source,height,SynthesisCost{},limits);
 }
+namespace synthesis_detail {
+inline Program load_program(const SynthesisArtifact& a,const g::Plan& plan,const g::Problem& problem,
+                            const g::Cost& cost,p::Limits limits) {
+    p::require(a.height==plan.height()&&a.plan==g::serialize_plan(plan,limits)&&a.problem==problem_wire(problem,limits)&&
+               a.cost==cost_wire(cost,limits),"synthesis plan/problem/cost mismatch");
+    return checked_program(plan,problem,cost,a.evidence,limits);
+}
+}
 inline bool replay_general(const synthesis_detail::g::Plan& plan,const synthesis_detail::g::Problem& problem,
-                           const SynthesisArtifact& artifact,const SynthesisCost& cost={},
-                           synthesis_detail::p::Limits limits={}) {
-    namespace g=synthesis_detail::g; namespace p=synthesis_detail::p;
+                           const SynthesisArtifact& artifact,const SynthesisCost& cost={},Limits limits={}) {
     try {
-        if (artifact.height!=plan.height() || artifact.plan!=g::serialize_plan(plan,limits) ||
-            artifact.problem!=synthesis_detail::problem_wire(problem,limits) ||
-            artifact.cost!=synthesis_detail::cost_wire(cost,limits)) return false;
-        auto program=synthesis_detail::checked_program(plan,problem,cost,artifact.evidence,limits);
-        verify(artifact.program,limits);
-        return program==artifact.program;
-    } catch (const p::Error&) {return false;}
+        return artifact.source.empty()&&synthesis_detail::load_program(artifact,plan,problem,cost,limits)==artifact.program;
+    } catch (const Error&) {return false;}
       catch (const std::bad_alloc&) {return false;}
 }
 inline bool replay_synthesis(std::string_view source,std::size_t height,const SynthesisArtifact& artifact,
@@ -211,7 +271,7 @@ inline bool replay_synthesis(std::string_view source,std::size_t height,const Sy
         if (source!=artifact.source || height!=artifact.height) return false;
         auto joint=g::parse_joint_sygus(source,limits);
         g::Plan plan(p::Theory{},std::move(joint.domain),height,limits);
-        return replay_general(plan,joint.problem,artifact,cost,limits);
+        return synthesis_detail::load_program(artifact,plan,joint.problem,cost,limits)==artifact.program;
     } catch (const p::Error&) {return false;}
       catch (const std::bad_alloc&) {return false;}
 }
@@ -226,12 +286,10 @@ inline bool replay_synthesis(std::string_view source,std::size_t height,const Sy
 // correctness for inputs outside those assumptions.
 inline std::string serialize_synthesis(const SynthesisArtifact& artifact,synthesis_detail::p::Limits limits={}) {
     namespace p=synthesis_detail::p;
-    std::string out="HPY1;";
-    p::wire::check_size(out,limits);
-    for (const auto* field:{&artifact.source,&artifact.plan,&artifact.problem,&artifact.cost,&artifact.evidence}) {
-        p::bounded(field->size()<=limits.bytes-out.size(),"synthesis bundle byte limit");
-        p::field(out,*field); p::wire::check_size(out,limits);
-    }
+    wire_detail::Writer writer("HPY1;",limits);
+    for (const auto* field:{&artifact.source,&artifact.plan,&artifact.problem,&artifact.cost,&artifact.evidence})
+        writer.field(*field);
+    auto out=writer.take();
     p::wire::num(out,artifact.height); p::wire::check_size(out,limits);
     return out;
 }
@@ -245,18 +303,13 @@ inline SynthesisArtifact read_bundle(std::string_view wire,p::Limits limits) {
     a.evidence=reader.str(); a.height=reader.number(';');reader.end();
     return a;
 }
-inline void load_program(SynthesisArtifact& a,const g::Plan& plan,const g::Problem& problem,const g::Cost& cost,p::Limits limits) {
-    p::require(a.height==plan.height()&&a.plan==g::serialize_plan(plan,limits)&&a.problem==problem_wire(problem,limits)&&
-               a.cost==cost_wire(cost,limits),"synthesis plan/problem/cost mismatch");
-    a.program=checked_program(plan,problem,cost,a.evidence,limits);
-}
 }
 inline SynthesisArtifact load_general_synthesis(std::string_view wire,const synthesis_detail::g::Plan& plan,
                         const synthesis_detail::g::Problem& problem,const SynthesisCost& cost={},
                         synthesis_detail::p::Limits limits={}) {
     auto a=synthesis_detail::read_bundle(wire,limits);
     synthesis_detail::p::require(a.source.empty(),"not a source-free general synthesis artifact");
-    synthesis_detail::load_program(a,plan,problem,cost,limits);
+    a.program=synthesis_detail::load_program(a,plan,problem,cost,limits);
     synthesis_detail::p::require(serialize_synthesis(a,limits)==wire,"noncanonical synthesis bundle");
     return a;
 }
@@ -267,7 +320,7 @@ inline SynthesisArtifact load_synthesis(std::string_view wire,std::string_view s
     p::require(a.source==source&&a.height==height,"synthesis source/height mismatch");
     auto joint=g::parse_joint_sygus(source,limits);
     g::Plan plan(p::Theory{},std::move(joint.domain),height,limits);
-    synthesis_detail::load_program(a,plan,joint.problem,cost,limits);
+    a.program=synthesis_detail::load_program(a,plan,joint.problem,cost,limits);
     p::require(serialize_synthesis(a,limits)==wire,"noncanonical synthesis bundle");
     return a;
 }

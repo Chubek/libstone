@@ -36,12 +36,27 @@ int main() {
     bool rejected=false;
     try{(void)load_synthesis(wire+"x",source,2);}catch(const Error&){rejected=true;}
     require(rejected,"wire trailing bytes accepted");
-    require(!synthesize_joint(source,1).artifact,"infeasible grammar generated code");
+    const auto infeasible=synthesize_joint(source,1);
+    require(infeasible.diagnostic.status==Status::Unknown&&!infeasible.artifact&&infeasible.bounded_exhaustion,
+            "checked bounded infeasibility was not distinguished from executable synthesis");
+    namespace g=henpeck::algorithms::synthesis::general;
+    auto joint=g::parse_joint_sygus(source);
+    g::Plan shallow(p::Theory{},joint.domain,1);
+    const auto& exhaustion=*infeasible.bounded_exhaustion;
+    require(replay_bounded_exhaustion(shallow,joint.problem,exhaustion).status==Status::Checked,
+            "bounded refutation evidence did not replay");
+    auto satisfiable=joint.problem;satisfiable.specification.conclusion=p::Term::truth(true);
+    require(replay_bounded_exhaustion(shallow,satisfiable,exhaustion).status!=Status::Checked,
+            "bounded refutations were accepted for a satisfiable query");
+    auto tampered_exhaustion=exhaustion;tampered_exhaustion.evidence=a.evidence;
+    require(replay_bounded_exhaustion(shallow,joint.problem,tampered_exhaustion).status==Status::Error,
+            "executable evidence was accepted as an exhaustion proof");
+    g::Plan joint_plan(p::Theory{},joint.domain,2);
+    require(!replay_general(joint_plan,joint.problem,a),"source-bearing artifact accepted by source-free replay");
     auto custom=synthesize_joint(source,2,cost);
     require(custom.artifact&&replay_synthesis(source,2,*custom.artifact,cost),"custom objective failed");
     require(!replay_synthesis(source,2,*custom.artifact),"custom objective confused with default");
     // General HOL plan (no SyGuS parser), genuine BV64 operations and exact query.
-    namespace g=henpeck::algorithms::synthesis::general;
     auto bv=p::Type::bits(64);auto zero=p::Term::number(p::Integer(0),bv),max=p::Term::number(p::Integer("18446744073709551615"),bv);
     auto result=p::Term::free("r",bv);
     auto body=p::Term::apply(p::Op::BvNot,{zero});
@@ -55,13 +70,43 @@ int main() {
     require(ga.program.functions.front().body.type==bv64_type(),"incorrect bitvector result type");
     auto unrelated=problem; unrelated.specification.conclusion=p::Term::truth(true);
     require(!replay_general(plan,unrelated,ga),"general query mismatch accepted");
+    SynthesisStrategy strategy;
+    strategy.verifiers={[](const p::Theory& theory,const p::Judgment&,const p::Policy&,Limits limits) {
+        return p::auto_tactic()(theory,{{},p::Term::truth(true)},{},limits);
+    }};
+    const auto wrong_proof=synthesize_general_with_strategy(plan,problem,strategy);
+    require(wrong_proof.diagnostic.status==Status::Unknown&&!wrong_proof.artifact&&!wrong_proof.bounded_exhaustion,
+            "a verifier's valid but unrelated proof authorized synthesis");
+    strategy=SynthesisStrategy{};
+    strategy.counterexample=[](const p::Judgment&,const Limits&) {return std::optional<p::Values>{p::Values{}};};
+    const auto rejected_model=synthesize_general_with_strategy(plan,problem,strategy);
+    require(rejected_model.artifact&&replay_general(plan,problem,*rejected_model.artifact),
+            "an unvalidated counterexample suppressed an exact proof");
+    // The target proposes a constant; its verification condition needs a
+    // quantified equality instantiated modulo a ground equality.
+    const auto integer=p::Type::integer();
+    const auto f=p::Term::constant("opaque",p::Type::arrow(integer,integer));
+    const auto x=p::Term::free("x",integer), y=p::Term::free("y",integer), r=p::Term::free("r",integer);
+    const auto bound=p::Term::bound(0,integer);
+    auto plus=[](p::Term lhs,p::Term rhs) {return p::binary(p::Op::Add,lhs,rhs);};
+    auto forall=p::Term::bind(p::Op::Forall,integer,p::equal(p::apply(f,plus(bound,bound)),bound));
+    auto theory=p::Theory{}.with_constant(f.symbol(),f.type());
+    g::Plan equational(theory,{{{"value","I",{x},{{"I",integer,{{x,{}}}}}}}},1);
+    g::Problem equations{{x,y},{{0,r,{x}}},{{forall,p::equal(x,y)},p::equal(p::apply(f,plus(r,y)),x)}};
+    strategy.verifiers={henpeck::algorithms::egraph::tactic()};
+    const auto from_graph=synthesize_general_with_strategy(equational,equations,strategy);
+    require(from_graph.artifact&&replay_general(equational,equations,*from_graph.artifact),
+            "e-graph FSP1 proof did not authorize the exact candidate");
+    equations.specification.assumptions.erase(p::equal(x,y));
+    require(!replay_general(equational,equations,*from_graph.artifact),"source assumptions were not pinned");
     auto unsupported=synthesize_joint(R"(
 (set-logic BV)
 (synth-fun f () (_ BitVec 8) ((B (_ BitVec 8) (#x00))))
 (constraint (= (f) #x00))
 (check-synth)
 )",1);
-    require(!unsupported.artifact,"unsupported 8-bit execution representation accepted");
+    require(!unsupported.artifact&&unsupported.diagnostic.status==Status::Unknown,
+            "unsupported 8-bit execution representation accepted or misclassified");
     Limits tiny;tiny.bytes=3;
     bool limited=false;
     try{(void)serialize_synthesis(a,tiny);}catch(const Error& e){limited=e.status()==Status::ResourceLimit;}
