@@ -99,7 +99,7 @@ int main()
         return 1;
     auto mir = cephyr::emit_mir({"--target=x86_64-linux-gnu", "-"},
                                "int cpp_mir(void) { return 42; }\n");
-    if (!mir || !mir.output().starts_with("archon-mir 1\n") ||
+    if (!mir || !mir.output().starts_with("archml-mir 1\n") ||
         mir.output().find("\nfunction cpp_mir ") == std::string_view::npos)
         return 1;
     hook.callback = throwing_callback;

@@ -12,7 +12,7 @@ int main()
     }
     const auto output = result.output();
     const auto mir = cephyr::emit_mir({"-"}, "int value(void) { return 42; }\n");
-    if (!mir || mir.output().find("archon-mir 1\n") != 0 ||
+    if (!mir || mir.output().find("archml-mir 1\n") != 0 ||
         mir.output().find("\nfunction value ") == std::string_view::npos) {
         std::cerr << mir.diagnostics();
         return 1;

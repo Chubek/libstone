@@ -137,7 +137,7 @@ to the working copy previously used to work around the breakage.
 `mir.contract.*` codes) enforcing: exactly one known terminator per block,
 terminator input arity (`br`=0, `cbr`=1, `ret`≤1, `trap`=0), block-parameter
 structure, and successor argument arity. It runs before the SSA verifier in
-`archon_backend_compile_ex`, so the driver and rewrite paths enforce it.
+`archml_backend_compile_ex`, so the driver and rewrite paths enforce it.
 Contracts that are inexpressible in the wire model are listed as such rather
 than pretended.
 

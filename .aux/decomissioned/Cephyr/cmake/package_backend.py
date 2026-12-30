@@ -1,13 +1,13 @@
-"""Generate one reviewed Archon native backend at package build time."""
+"""Generate one reviewed ArchML native backend at package build time."""
 import hashlib
 import sys
 from pathlib import Path
 
 root, spec, architecture, abi, dest, *sources = sys.argv[1:]
 sys.path.insert(0, root)
-from archon.compiler import compile_file, parse
-from archon.database import dumps
-from archon.irgen import generate_ir
+from archml.compiler import compile_file, parse
+from archml.database import dumps
+from archml.irgen import generate_ir
 
 root = Path(root).resolve()
 entry = root / 'stdspec' / spec

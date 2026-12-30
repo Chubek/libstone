@@ -12,7 +12,7 @@ from pathlib import Path
 FORMAT = 1
 IDENTIFIER = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
-# Safe identities for the Archon MachineIR v1 i64 carrier. The catalog
+# Safe identities for the ArchML MachineIR v1 i64 carrier. The catalog
 # selects from these reviewed equations; it cannot declare new semantics.
 IDENTITIES = {
     "add": {"RhsZero": "Lhs"},
@@ -43,7 +43,7 @@ STAGES = (
     ("ProjectTypes", "project-types", "verified-graph", "wire-types"),
     ("LinearizeBlocks", "linearize-blocks", "wire-types", "ordered-blocks"),
     ("AssignWireIds", "assign-wire-ids", "ordered-blocks", "numbered-blocks"),
-    ("EmitArchonMir", "emit-archon-mir", "numbered-blocks", "archon-mir-v1"),
+    ("EmitArchMLMir", "emit-archml-mir", "numbered-blocks", "archml-mir-v1"),
 )
 
 
@@ -151,7 +151,7 @@ enum class Match : unsigned char {
 enum class Action : unsigned char { Lhs, Rhs, Zero, One, AllOnes, Fold };
 enum class ReplacementKind : unsigned char { Lhs, Rhs, Constant };
 enum class StageKind : unsigned char {
-    VerifyGraph, ProjectTypes, LinearizeBlocks, AssignWireIds, EmitArchonMir
+    VerifyGraph, ProjectTypes, LinearizeBlocks, AssignWireIds, EmitArchMLMir
 };
 
 struct Pass {

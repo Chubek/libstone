@@ -70,10 +70,10 @@ int main() {
     TemporaryDirectory temporary;
     const auto directory = temporary.path / "cache";
     constexpr std::string_view first_key =
-        "archon-native:"
+        "archml-native:"
         "1a7a7d15b877c39d71b642d7f92f2c7356c2fdf2bc73973169cd8d35df0e3508";
     constexpr std::string_view second_key =
-        "archon-native:"
+        "archml-native:"
         "426b659115a2cf817efe68f4dd0e31a5b30bbfc5c3682222fb0dff2e54be4afe";
     const cephyr::GeneratedFiles files{
         {"IR.c", "int generated(void) { return 1; }\n"},

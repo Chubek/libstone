@@ -2,7 +2,7 @@
 """Reference Cephyr QML v1.1 expression-MIR pass runner (Python 3 stdlib only).
 
 This tests the QML semantics independently of the LLSynth-generated target.
-It does NOT transform native Cephyr/Archon MachineIR.
+It does NOT transform native Cephyr/ArchML MachineIR.
 """
 import argparse
 import json

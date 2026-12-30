@@ -8,10 +8,10 @@ enabled = false
 ```
 
 `--factir` overrides the TOML setting. `--no-cache` controls the separate
-Archon generated-source cache; it does not disable FactIR.
+ArchML generated-source cache; it does not disable FactIR.
 
 FactIR runs per C translation unit after QML, SDK rewrites, and Blackstone, before
-`--emit-mir` or the built-in Archon backend. It does not run during preprocessing,
+`--emit-mir` or the built-in ArchML backend. It does not run during preprocessing,
 syntax checking, assembly-only inputs, or when invoking a custom SDK backend.
 
 ## What is proved
@@ -28,7 +28,7 @@ adder or Boolean normalization circuit. The pass requires
 change checked arithmetic, reorder instructions, or drop any producer,
 load, store, call, terminator, or other potentially observable operation.
 
-After normal target legality checking, Archon can use committed `known_bits_i64`
+After normal target legality checking, ArchML can use committed `known_bits_i64`
 rows to lower a conversion to a copy or select an immediate shift for a wrapping
 multiply. It independently replays SSA bit transfers and uses only the bits
 confirmed by both analyses, so stale or inconsistent claims cannot authorize
@@ -95,7 +95,7 @@ candidate.
 
 ## Typed relations
 
-`FactIR.hpp` also publishes typed relations over the verified Archon MIR. Each
+`FactIR.hpp` also publishes typed relations over the verified ArchML MIR. Each
 row carries an explicit `ProofStatus`, and the three classes are never merged:
 
 | Status | Meaning | May authorize a rewrite? |
@@ -110,7 +110,7 @@ be read as one undifferentiated set. Every row also has a `stable_id()`: an
 FNV-1a content hash over the relation name, the status and the row fields. It
 depends only on content, never on insertion order.
 
-`build_relations(const ArchonMIRModule &)` is the producer. It consumes the
+`build_relations(const ArchMLMIRModule &)` is the producer. It consumes the
 same module struct that the verified MIR visitor (`cephyr_visit_mir`) hands out,
 and `run()` stores the result in `Result::relations` and appends it to the
 `--factir-facts` dump.
@@ -119,7 +119,7 @@ and `run()` stores the result in `Result::relations` and appends it to the
 | --- | --- | --- | --- | --- | --- |
 | `loop_header` | `LoopHeaderRow` | A block that dominates one of its predecessors and is the target of that back edge. `latches` is the number of back edges, `body_size` the size of the union of their natural loops, `depth` the nesting depth. | Exact iterative dominator fixed point over the function CFG. If the bounded fixed point does not converge, **no** loop rows are emitted for that function. | `proven` | Loop optimisation, LICM, unrolling, scheduling, QML pass requirements. |
 | `induction_variable` | `InductionVariableRow` | A loop-header block parameter whose unique latch updates it with `add`/`sub` of a value. `step` is set only when `constant_step` holds. | The same loop analysis. `proven` requires one latch, one preheader and a same-block constant step; any other additive recurrence is `conservative`. | `proven` / `conservative` | Strength reduction, trip-count analysis, vectorisation legality, unrolling. |
-| `call_target` | `CallTargetRow` | A call site. `callee` is non-empty only for a direct call. | Instruction scan of `ARCHON_MIR_CALL` / `ARCHON_MIR_CALL_INDIRECT`. | `proven` for a direct call, `conservative` for an indirect call (the target set is unknown, so no callee is claimed). | Interprocedural analysis, inlining, effect summaries, devirtualisation. |
+| `call_target` | `CallTargetRow` | A call site. `callee` is non-empty only for a direct call. | Instruction scan of `ARCHML_MIR_CALL` / `ARCHML_MIR_CALL_INDIRECT`. | `proven` for a direct call, `conservative` for an indirect call (the target set is unknown, so no callee is claimed). | Interprocedural analysis, inlining, effect summaries, devirtualisation. |
 | `function_effect` | `FunctionEffectRow` | Whole-function may-properties: reads/writes memory, may trap, direct/indirect calls, returns a value, and `pure`. | Instruction and terminator scan. `pure` requires every opcode to be in the known-pure set and no call or `trap` terminator. | `conservative` only. | Scheduling, motion and speculation legality, alias and memory analyses. |
 | `escaping_value` | `EscapingValueRow` | An SSA value that leaves the function's local scope: returned, stored, or passed as a call argument. | Instruction and terminator scan. | `conservative` only (the value escapes, but no aliasing claim is made). | Escape analysis, stack promotion, register allocation, frame layout. |
 | `branch_probability` | `BranchProbabilityRow` | A per-edge probability in `[0, 1]`. | **Unproduced.** FactIR has no profile input, so `build_relations` never emits this relation. Rows can only be attached from measured profile data through `RelationSetBuilder::add`. | `statistical` only; any other status, or a non-finite or out-of-range probability, throws `std::invalid_argument`. | Block layout, if-conversion, inlining heuristics. |

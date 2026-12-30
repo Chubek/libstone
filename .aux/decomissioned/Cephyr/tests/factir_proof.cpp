@@ -277,31 +277,31 @@ bool known_bits_proof_inputs()
 {
     using cephyr::factir::function_known_bits;
     using cephyr::factir::Bits;
-    const ArchonMIRType types[] = {
-        ARCHON_MIR_I64, ARCHON_MIR_I64, ARCHON_MIR_I64, ARCHON_MIR_I64,
-        ARCHON_MIR_I64, ARCHON_MIR_I64
+    const ArchMLMIRType types[] = {
+        ARCHML_MIR_I64, ARCHML_MIR_I64, ARCHML_MIR_I64, ARCHML_MIR_I64,
+        ARCHML_MIR_I64, ARCHML_MIR_I64
     };
-    const ArchonValue initial = 1, parameter = 2, backedge = 5;
-    const ArchonMIRInst entry[] = {{ARCHON_MIR_CONST, initial, ARCHON_MIR_NONE,
-        ARCHON_MIR_NONE, 8, nullptr, nullptr, 0}};
+    const ArchMLValue initial = 1, parameter = 2, backedge = 5;
+    const ArchMLMIRInst entry[] = {{ARCHML_MIR_CONST, initial, ARCHML_MIR_NONE,
+        ARCHML_MIR_NONE, 8, nullptr, nullptr, 0}};
     // The backedge OR has the same constant on the first run, but "partial"
     // case with the unknown ABI input can also produce other high/low bits.
-    ArchonMIRInst loop[] = {
-        {ARCHON_MIR_CONST, 3, ARCHON_MIR_NONE, ARCHON_MIR_NONE, 0, nullptr, nullptr, 0},
-        {ARCHON_MIR_OR, 4, 3, initial, 0, nullptr, nullptr, 0},
-        {ARCHON_MIR_COPY, backedge, 4, ARCHON_MIR_NONE, 0, nullptr, nullptr, 0},
+    ArchMLMIRInst loop[] = {
+        {ARCHML_MIR_CONST, 3, ARCHML_MIR_NONE, ARCHML_MIR_NONE, 0, nullptr, nullptr, 0},
+        {ARCHML_MIR_OR, 4, 3, initial, 0, nullptr, nullptr, 0},
+        {ARCHML_MIR_COPY, backedge, 4, ARCHML_MIR_NONE, 0, nullptr, nullptr, 0},
     };
-    ArchonMIRBlock blocks[] = {
-        {nullptr, 0, entry, 1, {ARCHON_MIR_BR, ARCHON_MIR_NONE, {1, &initial, 1}, {}}},
-        {&parameter, 1, loop, 3, {ARCHON_MIR_CBR, 0, {1, &backedge, 1}, {2, nullptr, 0}}},
-        {nullptr, 0, nullptr, 0, {ARCHON_MIR_RETURN, parameter, {}, {}}},
+    ArchMLMIRBlock blocks[] = {
+        {nullptr, 0, entry, 1, {ARCHML_MIR_BR, ARCHML_MIR_NONE, {1, &initial, 1}, {}}},
+        {&parameter, 1, loop, 3, {ARCHML_MIR_CBR, 0, {1, &backedge, 1}, {2, nullptr, 0}}},
+        {nullptr, 0, nullptr, 0, {ARCHML_MIR_RETURN, parameter, {}, {}}},
     };
-    const ArchonMIRFunction fn{"phi", ARCHON_MIR_I64, types, 6, 1, blocks, 3, nullptr, 0};
+    const ArchMLMIRFunction fn{"phi", ARCHML_MIR_I64, types, 6, 1, blocks, 3, nullptr, 0};
     const auto exact = function_known_bits(fn)[parameter];
     loop[1].a = 0;
     const auto partial = function_known_bits(fn)[parameter];
     loop[1].a = 3;
-    loop[1].op = ARCHON_MIR_MUL_CHECKED_S;
+    loop[1].op = ARCHML_MIR_MUL_CHECKED_S;
     const auto unmodeled = function_known_bits(fn)[parameter];
     return exact.all_known(UINT64_MAX) && exact.one == 8 &&
            !partial.all_known(UINT64_MAX) && partial.zero == 0 && partial.one == 8 &&

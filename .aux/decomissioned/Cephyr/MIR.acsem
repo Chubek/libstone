@@ -1,4 +1,4 @@
-# Cephyr Sea-of-Nodes MIR profile, lowered to the archon-mir 1 wire.
+# Cephyr Sea-of-Nodes MIR profile, lowered to the archml-mir 1 wire.
 # Graph references are indices; the acsem interpreter only checks individual
 # records. The checked syntax is projected to flat native C++ storage, where
 # graph-wide verification and scheduling take place without interpreter limits.
@@ -100,7 +100,7 @@ language CephyrMIR {
   rule add = give "required" and then give 2 and then give "none" and then give "pure" and then give 0;
   rule sub = give "required" and then give 2 and then give "none" and then give "pure" and then give 0;
   rule mul = give "required" and then give 2 and then give "none" and then give "pure" and then give 0;
-  # The Archon wire's unchecked division and remainder are total, including
+  # The ArchML wire's unchecked division and remainder are total, including
   # zero divisors and signed MIN/-1. The checked operations below may trap.
   rule div_s = give "required" and then give 2 and then give "none" and then give "pure" and then give 0;
   rule rem_s = give "required" and then give 2 and then give "none" and then give "pure" and then give 0;

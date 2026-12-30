@@ -82,8 +82,8 @@ def profile(path: Path, *, mode: str, suite: str) -> dict:
 def mir_metrics(mir: bytes) -> dict:
     opcodes = Counter()
     instruction_count = 0
-    if not mir.startswith(b"archon-mir 1\n"):
-        raise RuntimeError("expected Archon MachineIR v1")
+    if not mir.startswith(b"archml-mir 1\n"):
+        raise RuntimeError("expected ArchML MachineIR v1")
     for line in mir.splitlines():
         tokens = line.split()
         if not tokens:

@@ -119,14 +119,14 @@ bool wasm_target(std::string_view target)
 }
 
 constexpr std::string_view help_text = R"(Usage: cephyr [options] file...
-Compile C11 for an Archon target (default: x86_64-linux-gnu).
+Compile C11 for an ArchML target (default: x86_64-linux-gnu).
 
   -E                        Preprocess only
   -fsyntax-only             Check the C frontend without invoking target tools
   --emit-ast=FORMAT         Parse one C11 input and write JSON, YAML or S-expressions
                             (json, yaml, sexp; default output is stdout)
   --emit-interface=sexp     Resolve and write one C11 declaration interface (default: stdout)
-  --emit-mir                Write Archon MachineIR text (.mir per input; -o - for stdout)
+  --emit-mir                Write ArchML MachineIR text (.mir per input; -o - for stdout)
   --mir-opt, --no-mir-opt    Enable or disable the Sea-of-Nodes optimizer (default: off)
   -O0                       Disable MIR and Blackstone optimization
   -O1                       Enable MIR and Blackstone optimization
@@ -652,11 +652,11 @@ const fs::path module_directory = []() noexcept -> fs::path {
 std::pair<fs::path, fs::path> resources()
 {
     if (module_directory == fs::path(CEPHYR_BUILD_LIBDIR))
-        return {CEPHYR_SOURCE_RESOURCES, CEPHYR_SOURCE_ARCHON};
+        return {CEPHYR_SOURCE_RESOURCES, CEPHYR_SOURCE_ARCHML};
     if (module_directory.empty())
         throw std::runtime_error("cannot locate libcephyr resource directory");
     return {(module_directory / CEPHYR_LIB_RELATIVE_RESOURCES).lexically_normal(),
-            (module_directory / CEPHYR_LIB_RELATIVE_ARCHON).lexically_normal()};
+            (module_directory / CEPHYR_LIB_RELATIVE_ARCHML).lexically_normal()};
 }
 
 fs::path config_path(const Options &opts)
@@ -708,8 +708,8 @@ void set_target(Config &config, const std::string &target)
 
 std::optional<Config> configure(const Options &opts, const cephyr_request &request, Diagnostics &diag)
 {
-    const auto [cephyr, archon] = resources();
-    Config config = default_config(cephyr, archon);
+    const auto [cephyr, archml] = resources();
+    Config config = default_config(cephyr, archml);
     config.package_root = cephyr == fs::path(CEPHYR_SOURCE_RESOURCES) ?
         fs::path(CEPHYR_BUILD_PACKAGES) : cephyr / "native-packages";
     const auto config_file = config_path(opts);
@@ -744,8 +744,8 @@ std::optional<Config> configure(const Options &opts, const cephyr_request &reque
         config.triple_dir = (root / "triples").lexically_normal();
         config.stdlib_root = (root / "stdlib").lexically_normal();
     }
-    if (request.archon_root)
-        config.archon_root = fs::absolute(request.archon_root).lexically_normal();
+    if (request.archml_root)
+        config.archml_root = fs::absolute(request.archml_root).lexically_normal();
     if (!opts.target.empty()) set_target(config, opts.target);
     if (!opts.stdlib.empty())
         config.stdlib = opts.stdlib;
@@ -1251,11 +1251,11 @@ bool configure_qml(Options &opts, const Config &config,
 bool verify_mir(std::string_view mir, Diagnostics &diag, std::string_view name,
                 std::string_view code)
 {
-    ArchonBackendDiagnostic verification{};
-    if (cephyr_verify_mir(mir.data(), mir.size(), &verification) == ARCHON_BACKEND_OK)
+    ArchMLBackendDiagnostic verification{};
+    if (cephyr_verify_mir(mir.data(), mir.size(), &verification) == ARCHML_BACKEND_OK)
         return true;
     diag.error(code, verification.message[0] ? verification.message :
-               "Archon rejected MachineIR", Location{std::string(name)});
+               "ArchML rejected MachineIR", Location{std::string(name)});
     return false;
 }
 
@@ -1706,7 +1706,7 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
     } else {
         const auto triple = config.target == "auto" ? "" :
             config.target.value_or(config.triple_script.empty() ? default_target_triple : "");
-        target = load_target(triple, config.triple_dir, config.triple_script, config.archon_root, diag);
+        target = load_target(triple, config.triple_dir, config.triple_script, config.archml_root, diag);
     }
     if (!target)
         return false;
@@ -1726,7 +1726,7 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
     const auto *provider = native_lowering_provider(target->architecture, target->abi);
     if (provider) {
         std::error_code error;
-        if (!fs::equivalent(target->specification, config.archon_root / provider->stdspec, error))
+        if (!fs::equivalent(target->specification, config.archml_root / provider->stdspec, error))
             provider = nullptr;
     }
     const bool sdk_backend = sdk.has_backend(*target);
@@ -2227,7 +2227,7 @@ int cephyr::detail::compile_units(const cephyr_request *request,
                      request->struct_size < sizeof(cephyr_request)) ||
         (request->argc && !request->argv) || (request->stdin_size && !request->stdin_data) ||
         (request->resource_root && !*request->resource_root) ||
-        (request->archon_root && !*request->archon_root) ||
+        (request->archml_root && !*request->archml_root) ||
         (request->struct_size >= sizeof(cephyr_request) && request->reserved) || cephyr::compiling)
         return CEPHYR_INVALID_ARGUMENT;
     for (std::size_t i = 0; i < request->argc; ++i)

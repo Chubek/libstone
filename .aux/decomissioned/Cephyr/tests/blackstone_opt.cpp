@@ -7,7 +7,7 @@ int main()
 {
     // Preserve the call (whose symbol happens to be an opcode) and two
     // distinct loads. Only integer result definitions below may change.
-    const std::string original = R"(archon-mir 1
+    const std::string original = R"(archml-mir 1
 module 1 1 0
 function f i64 2 18 2 0
 types i64 ptr i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -59,7 +59,7 @@ end
     }
     // Matching a shape can be reused, but the IDs and the bit patterns used
     // to emit its replacement must come from this occurrence.
-    std::string repeated = R"(archon-mir 1
+    std::string repeated = R"(archml-mir 1
 module 1 0 0
 function repeated i64 2 14 1 0
 types i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -85,7 +85,7 @@ end
     repeated.replace(repeated.find("block 0 12"), 10, "block 0 13");
     repeated.replace(repeated.find("module 1 0 0"), 12, "module 1 1 0");
     repeated.insert(repeated.find("end\n"), "import sink void 4 i64 i64 i64 i64\n");
-    expected = R"(archon-mir 1
+    expected = R"(archml-mir 1
 module 1 1 0
 function repeated i64 2 10 1 0
 types i64 i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -112,7 +112,7 @@ end
     }
     // Floating addition must preserve signed zero and FP status; pointer
     // arithmetic must preserve pointer types even for a zero displacement.
-    const std::string typed = R"(archon-mir 1
+    const std::string typed = R"(archml-mir 1
 module 2 0 0
 function fp f64 1 3 1 0
 types f64 f64 f64
@@ -139,7 +139,7 @@ end
     }
     // The producer can occur later in the serialized block order. Both
     // edges pass its full-width identity; the actual narrowing must remain.
-    mir = R"(archon-mir 1
+    mir = R"(archml-mir 1
 module 1 0 0
 function backward i64 1 6 3 0
 types i64 i64 i64 i64 i64 i64
@@ -158,7 +158,7 @@ copy 1 2
 cbr 1 1 1 1 1 1 2
 end
 )";
-    expected = R"(archon-mir 1
+    expected = R"(archml-mir 1
 module 1 0 0
 function backward i64 1 4 3 0
 types i64 i64 i64 i64

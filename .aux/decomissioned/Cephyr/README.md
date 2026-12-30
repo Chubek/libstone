@@ -3,7 +3,7 @@
 See [FactIR](docs/FactIR.md) for the verified MIR rewrite, RV64 scheduler hints,
 and the CLI/TOML controls.
 Cephyr lowers via its [Sea-of-Nodes MIR](docs/MIRModel.md) before emitting
-Archon MachineIR. Use `--mir-opt` to enable its local integer optimizations.
+ArchML MachineIR. Use `--mir-opt` to enable its local integer optimizations.
 The standalone [HIR](docs/HIR.md) tool provides typed SSA analyses, high-level
 rewrites, scheduling and verified MachineIR lowering; it is also the home of
 the QSynth rewrite probe and the Mahak speed/storage tuner.
@@ -33,7 +33,7 @@ machinery they imply (learned cost models, bounded synthesis, user pipelines)
 is not implemented. There is no inliner, loop optimizer, vectorizer, PGO, or
 cost model behind any level.
 
-Cephyr is a Unix-style C compiler driver for Archon. It currently implements a
+Cephyr is a Unix-style C compiler driver for ArchML. It currently implements a
 subset of ISO C11 for **AMD64 / SysV LP64**, **AArch64 / AAPCS64 LP64**, and
 **RV64IM / LP64** on Linux. It is not yet a conforming hosted or freestanding
 C11 implementation.
@@ -72,7 +72,7 @@ cephyr --freestanding -static -x assembler start.S -x none boot.c -o image.elf
 ## Build and use
 
 Building the compiler requires CMake 3.20+, a C/C++20 toolchain, Python 3.10+
-(Archon and build-time generators), and Perl (MIR and QML generation).
+(ArchML and build-time generators), and Perl (MIR and QML generation).
 The AST reader/writer uses libyaml (development headers and `pkg-config`),
 Valijson, and nlohmann/json. Packaged ObjChain requires zlib development files.
 Use `scripts/get-deps.sh valijson nlohmann-json`
@@ -121,7 +121,7 @@ For RISC-V, use `--target=riscv64-linux-gnu` and run on RV64 Linux or with
 Cephyr can also be enabled
 from LibStone's root build with `-DLIBSTONE_BUILD_CEPHYR=ON`. Use
 `cmake --install build-cephyr --prefix PREFIX` for an installed compiler,
-target definitions, Archon resources, and libc sources.
+target definitions, ArchML resources, and libc sources.
 
 See [C11 syntax documents](docs/C11Syntax.md) for parse-only output, format
 details, and how to compile a saved AST. The
@@ -178,7 +178,7 @@ else:
 
 Pass driver arguments without the program name. In-memory source is read
 from `-` and can be UTF-8 `str` or verbatim `bytes`; argv entries and optional
-`resource_root` and `archon_root` paths accept strings, filesystem bytes, or
+`resource_root` and `archml_root` paths accept strings, filesystem bytes, or
 path-like objects. A `Result` contains a `Status` and two byte strings,
 `output` and `diagnostics`. `Result.sarif()` parses diagnostics requested
 with `--diagnostics-format=sarif`. Use `-o -` for in-memory text output where
@@ -196,10 +196,10 @@ precedence over `./Cephyr.toml`. If none is supplied or found, the driver
 uses built-in defaults. Explicit CLI settings override the selected file.
 The [sample configuration](Cephyr.toml) documents the strict TOML schema, path
 resolution, and tool argv arrays. A triple selects a Lua table; a custom
-table can point to an explicit Archon specification and set assembler,
+table can point to an explicit ArchML specification and set assembler,
 linker, and archiver commands. Lua tables run with memory and instruction
 limits and no standard file or process libraries. Configuration, target
-definitions, Archon resources, tools, and the local cache are trusted build
+definitions, ArchML resources, tools, and the local cache are trusted build
 inputs.
 
 [Configure extensions](extension/CONFIGURATION.md) to load CCAMR scripts by
@@ -239,8 +239,8 @@ explicitly with `[preprocess].backend` in `Cephyr.toml` or the
 `CEPHYR_PP_BACKEND` environment variable. cparser-iso11 parses the C translation
 unit, Wetstone evaluates integer constant expressions and analyzes control
 flow, and Syren reports source diagnostics in text or SARIF. The compiler
-lowers the AST to typed native Archon MachineIR and invokes a generated native
-backend. CMake generates three reviewed Gated/Archon backend modules for the
+lowers the AST to typed native ArchML MachineIR and invokes a generated native
+backend. CMake generates three reviewed Gated/ArchML backend modules for the
 compiler host and one CRT object and libc archive per Linux target. A native
 compile checks the selected specification and imported source digests, then loads
 that module. `-v` shows the module and effective tool argv. Artifacts are found
@@ -255,7 +255,7 @@ flags uses the packaged ObjChain's native `link-static`, with entry `_start`.
 For example, `cephyr --target=x86_64-linux-gnu -nostdlib start.s helper.c -o app`
 needs no external linker. The startup source must define `_start`.
 
-The package needs the packaged Archon specification files and a writable
+The package needs the packaged ArchML specification files and a writable
 temporary directory for stages which use named intermediates.
 `--cache`/`--no-cache` and the old cache path are accepted for compatibility.
 They do not affect backend selection.
@@ -277,7 +277,7 @@ linker and matching sysroot/libraries. Cephyr selects the linker before the
 invocation; failed links are never retried with another tool.
 
 `cephyr --emit-mir input.c` writes `input.mir` in the working directory. Use
-`-o -` to print the Archon MachineIR v1 text instead. The
+`-o -` to print the ArchML MachineIR v1 text instead. The
 [embedding APIs](EMBEDDING.md#emit-mir) capture the same text in memory by
 default. This is a debugging view; data that cannot be represented by native
 MachineIR's word-only globals is emitted separately in `-S` output.
@@ -354,7 +354,7 @@ than reusing a narrower pass list. Mandatory C checking is never disabled.
 
 #### QML phases
 
-QML rewrites Cephyr's typed Archon MachineIR after lowering. No QML pass runs
+QML rewrites Cephyr's typed ArchML MachineIR after lowering. No QML pass runs
 by default. Enable a built-in pass directly or select a profile:
 
 ```sh
@@ -503,7 +503,7 @@ target and `-o -`. The CLI expects a binary output file.
 The frontend lowers to Cephyr's typed control flow. The backend maps
 automatic nonescaping scalar slots to Wasm locals, translates CFG edges
 and parallel block-argument copies into a structured dispatcher, and
-validates before publishing. The native Archon/ELF pipeline is unchanged.
+validates before publishing. The native ArchML/ELF pipeline is unchanged.
 There are no imports, start function, relocatable objects, cross-TU linking,
 WASI, libc, explicit pointers/linear memory, aggregates, global storage,
 floating-point, native plugins, or native optimization passes in this

@@ -14,7 +14,7 @@ ROOT = CEPHYR.parents[1]
 ACSEM = ROOT / "scripts/acsem/acsem.pl"
 SCHEMA = CEPHYR / "MIR.acsem"
 GENERATE = CEPHYR / "cmake/generate_mir_model.py"
-NATIVE = ROOT / "archstone/Archon/archon/irgen/native"
+NATIVE = ROOT / "archstone/ArchML/archml/irgen/native"
 
 
 class MIRModelTests(unittest.TestCase):
@@ -29,12 +29,12 @@ class MIRModelTests(unittest.TestCase):
             # Test opcode coverage and fixed SSA operand counts against the
             # native parser and legalizer, not a second hand-maintained list.
             text = (NATIVE / "MIRText.c").read_text()
-            wire_ops = dict(re.findall(r'\{"(\w+)", (ARCHON_MIR_\w+)\}', text))
+            wire_ops = dict(re.findall(r'\{"(\w+)", (ARCHML_MIR_\w+)\}', text))
             legalizer = (NATIVE / "Legalizer.c").read_text()
             shape = legalizer.split("unsigned an_shape(", 1)[1].split("static", 1)[0]
             shapes = {}
             for cases, flags in re.findall(r"((?:\s*case [^:]+:[^\n]*\n)+)\s*return ([^;]+);", shape):
-                for case in re.findall(r"case (ARCHON_MIR_\w+):", cases):
+                for case in re.findall(r"case (ARCHML_MIR_\w+):", cases):
                     shapes[case] = (flags.count("HAS_A") + flags.count("HAS_B"), "HAS_DST" in flags)
             self.assertTrue(wire_ops and all(op in shapes for op in wire_ops.values()))
             rows = {

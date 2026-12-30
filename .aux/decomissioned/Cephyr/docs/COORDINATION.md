@@ -47,7 +47,7 @@ the manifest, objectives, milestones and worker records.
 ## Global objectives
 
 1. Preserve the existing working AMD64/AArch64/RV64IM compilation paths and public APIs.
-2. Strengthen the Sea-of-Nodes MIR and Archon backend rather than replacing them.
+2. Strengthen the Sea-of-Nodes MIR and ArchML backend rather than replacing them.
 3. Add only functionality that is implemented, integrated and exercised by a real Cephyr path.
 4. Reject unsupported cases explicitly; never present stubs or unexecuted tests as complete.
 5. Keep optional dependency boundaries and standalone compilation working.
@@ -74,7 +74,7 @@ the manifest, objectives, milestones and worker records.
 | mir | cephyr::mir Graph in CephyrMIRModel.hpp; verification via src/mir_verify.h. |
 | factir | FactIR.hpp header-only relations; deterministic ordering; proof status tag. |
 | pass_manager | QML orchestrator (qml/Orchestrator.qml) plus Cephyr.toml [profiles]. |
-| target_description | Archon stdspec packages + native-packages/{AMD64,AArch64,RISCV64IM}/provider.archdb. |
+| target_description | ArchML stdspec packages + native-packages/{AMD64,AArch64,RISCV64IM}/provider.archdb. |
 | abi | triples/*.toml + src/target.cpp classification; documented in docs/ABI.md. |
 | diagnostics | Syren diagnostics through cephyr/diagnostics.hpp with stable codes. |
 | verification | tests/factir_proof.cpp + FactIR proof status; UNKNOWN is never success. |
@@ -234,7 +234,7 @@ the manifest, objectives, milestones and worker records.
 
 ### WorkerFrank — `COMPLETE`
 
-**Mission.** Archon backend generation, ABI lowering and machine instruction selection.
+**Mission.** ArchML backend generation, ABI lowering and machine instruction selection.
 
 **Goals.**
 - Add ABI conformance tests for aggregates, variadics and FP on all targets.

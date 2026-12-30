@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the opt-in graph pipeline and the Archon wire/target boundary."""
+"""Check the opt-in graph pipeline and the ArchML wire/target boundary."""
 
 import argparse
 from pathlib import Path
@@ -83,7 +83,7 @@ def main():
             run([*prefix, "--no-mir-opt", "--emit-mir", str(src), "-o", str(before)])
             run([*prefix, "--mir-opt", "--emit-mir", str(src), "-o", str(after)])
             base, optimized = before.read_text(), after.read_text()
-            assert base.startswith("archon-mir 1\n") and optimized.startswith("archon-mir 1\n")
+            assert base.startswith("archml-mir 1\n") and optimized.startswith("archml-mir 1\n")
             assert len(re.findall(r"^(?:and|or|xor|mul) ", optimized, re.M)) < len(
                 re.findall(r"^(?:and|or|xor|mul) ", base, re.M)
             ), (target, base, optimized)

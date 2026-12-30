@@ -2,7 +2,7 @@
 """Functional checks for the Cephyr HIR tool.
 
 The tests exercise the real executable: parsing, verification, rewrites,
-scheduling, Archon MachineIR lowering, diagnostics, analysis output and the
+scheduling, ArchML MachineIR lowering, diagnostics, analysis output and the
 content-addressed memo cache. They do not assert a particular rewrite count;
 they assert observable structure and that the generated MachineIR passes the
 same verifier the driver uses.
@@ -54,7 +54,7 @@ def run(arguments: list[str], expect: int = 0) -> subprocess.CompletedProcess:
 def test_fixtures() -> None:
     for fixture in sorted(FIXTURES.glob("*.hir")):
         completed = run(["--no-cache", str(fixture)])
-        assert completed.stdout.startswith("archon-mir 1\n"), fixture
+        assert completed.stdout.startswith("archml-mir 1\n"), fixture
         assert "function" in completed.stdout, fixture
         assert completed.stdout.rstrip().endswith("end"), fixture
 

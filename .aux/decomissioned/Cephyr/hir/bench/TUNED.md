@@ -22,6 +22,6 @@ Selected: `--opt=3 --window=4 --schedule`
 
 The wall metric covers analysis, rewriting, scheduling and MachineIR
 lowering with the memo cache disabled. Storage is the actual emitted
-`archon-mir 1` byte count, not a model estimate. Measurements are
+`archml-mir 1` byte count, not a model estimate. Measurements are
 repeated in fresh processes; only observations Mahak marked valid are
 aggregated.

@@ -6,8 +6,8 @@ if(CEPHYR_BUILD_NATIVE_RUNTIMES)
 endif()
 set(cephyr_packages "${CMAKE_CURRENT_BINARY_DIR}/native-packages")
 file(GLOB_RECURSE cephyr_generator_inputs CONFIGURE_DEPENDS
-  "${cephyr_archon}/archon/*.py" "${cephyr_archon}/archon/*.c" "${cephyr_archon}/archon/*.h"
-  "${cephyr_archon}/archon/*.c.in" "${cephyr_archon}/archon/*.pl" "${cephyr_archon}/stdspec/*.arch")
+  "${cephyr_archml}/archml/*.py" "${cephyr_archml}/archml/*.c" "${cephyr_archml}/archml/*.h"
+  "${cephyr_archml}/archml/*.c.in" "${cephyr_archml}/archml/*.pl" "${cephyr_archml}/stdspec/*.arch")
 file(GLOB_RECURSE cephyr_runtime_inputs CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/src/*" "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/include/*")
 function(cephyr_package arch abi spec triple)
@@ -27,7 +27,7 @@ function(cephyr_package arch abi spec triple)
   list(TRANSFORM paths PREPEND "${dir}/")
   add_custom_command(OUTPUT ${paths} "${dir}/provider.archdb" "${dir}/sources.sha256"
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_backend.py"
-      "${cephyr_archon}" "${spec}" "${arch}" "${abi}" "${dir}" ${sources}
+      "${cephyr_archml}" "${spec}" "${arch}" "${abi}" "${dir}" ${sources}
      DEPENDS cmake/package_backend.py ${cephyr_generator_inputs}
     VERBATIM)
   add_library(cephyr_backend_${arch} MODULE ${paths})

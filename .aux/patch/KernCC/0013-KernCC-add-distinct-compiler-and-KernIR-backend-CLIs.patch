@@ -1,0 +1,186 @@
+From ce8093e9cbf1466a74a0e6e921f1018b28819359 Mon Sep 17 00:00:00 2001
+From: KernCC development <kerncc@libstone.invalid>
+Date: Wed, 30 Dec 2026 11:22:07 +0200
+Subject: [PATCH 13/14] KernCC: add distinct compiler and KernIR backend CLIs,
+ reporting targets and SDK build
+
+---
+ cornerstone/Amalgam8/KernIR/src/registry.cpp | 28 +++++++++++
+ millstone/kerncc/src/options.cpp             | 18 +++++++
+ millstone/kerncc/tools/kerncc.cpp            | 50 ++++++++++++++++++++
+ millstone/kerncc/tools/kernir.cpp            | 48 +++++++++++++++++++
+ 4 files changed, 144 insertions(+)
+ create mode 100644 cornerstone/Amalgam8/KernIR/src/registry.cpp
+ create mode 100644 millstone/kerncc/tools/kerncc.cpp
+ create mode 100644 millstone/kerncc/tools/kernir.cpp
+
+diff --git a/cornerstone/Amalgam8/KernIR/src/registry.cpp b/cornerstone/Amalgam8/KernIR/src/registry.cpp
+new file mode 100644
+index 00000000..67467e26
+--- /dev/null
++++ b/cornerstone/Amalgam8/KernIR/src/registry.cpp
+@@ -0,0 +1,28 @@
++#include <kernir/backend.hpp>
++namespace am8::kernir {
++Artifact analysis_report(const Module& m) {
++    verify(m);
++    Json out={{"format","KernIR-analysis/1"},{"kernel",m.name},{"target",m.target},
++        {"functions",m.exports},{"dependencies",m.dependencies},{"evidence",m.evidence}};
++    return {"application/json",out.dump(2)};
++}
++Registry default_registry() {
++    Registry r;
++    r.add("amir",amir);r.add("c11",c_source);
++    r.add("krnidl-input",[](const Module& m,const BackendRequest&){return interface_model(m);});
++    r.add("analysis",[](const Module& m,const BackendRequest&){return analysis_report(m);});
++    r.add("markdown",[](const Module& m,const BackendRequest&) {
++        std::string out="# "+m.name+"\n\n## Public functions\n";
++        for(auto& e:m.exports)out+="\n```c\n"+e.declaration+";\n```\n\nContract: "+e.contract+"\n";
++        out+="\n## Dependencies\n";for(auto& d:m.dependencies)out+="- "+d+"\n";
++        return Artifact{"text/markdown",out};
++    });
++    r.add("obligations",[](const Module& m,const BackendRequest&) {
++        Json list=Json::array();
++        for(auto& f:m.exports)for(auto kind:{"precondition","postcondition","memory-safety","effects","termination"})
++            list.push_back({{"function",f.name},{"node",f.node},{"kind",kind},{"status","unknown"}});
++        return Artifact{"application/json",Json({{"format","KernIR-obligations/1"},{"pending",list}}).dump(2)};
++    });
++    return r;
++}
++} // namespace am8::kernir
+diff --git a/millstone/kerncc/src/options.cpp b/millstone/kerncc/src/options.cpp
+index ab98136a..2136981c 100644
+--- a/millstone/kerncc/src/options.cpp
++++ b/millstone/kerncc/src/options.cpp
+@@ -46,3 +46,21 @@ std::string read_file(const std::filesystem::path& path,std::size_t limit) {
+     return s;
+ }
+ } // namespace millstone::kerncc
++
++#include <cstdio>
++#include <unistd.h>
++namespace millstone::kerncc {
++void write_file(const std::filesystem::path& path,std::string_view bytes) {
++    auto absolute=std::filesystem::absolute(path);
++    auto pattern=(absolute.parent_path()/".kerncc-XXXXXX").string();
++    std::vector<char> temp(pattern.begin(),pattern.end());temp.push_back(0);
++    int fd=mkstemp(temp.data());if(fd<0)throw Error("cannot create temporary output");
++    FILE* file=fdopen(fd,"wb");
++    if(!file){close(fd);unlink(temp.data());throw Error("cannot open temporary output");}
++    bool ok=fwrite(bytes.data(),1,bytes.size(),file)==bytes.size();
++    if(fclose(file)!=0)ok=false;
++    if(!ok||std::rename(temp.data(),absolute.string().c_str())!=0) {
++        unlink(temp.data());throw Error("failed to publish output");
++    }
++}
++}
+diff --git a/millstone/kerncc/tools/kerncc.cpp b/millstone/kerncc/tools/kerncc.cpp
+new file mode 100644
+index 00000000..bc0232b9
+--- /dev/null
++++ b/millstone/kerncc/tools/kerncc.cpp
+@@ -0,0 +1,50 @@
++#include <kerncc/kerncc.hpp>
++#include <kerncc/catalog.hpp>
++#include <iostream>
++using namespace millstone::kerncc;
++int main(int argc,char** argv) {
++    try {
++        if(argc==1||std::string_view(argv[1])=="--help") {
++            std::cout<<"kerncc [--preset One-and-Done|Ever-Lasting] [-I DIR] [-D MACRO] [--export NAME]\n"
++                 "       [--analysis|--no-analysis] [--system-includes] [--binary] [--filter-prefix FILE]\n"
++                 "       [--catalog MILLSTONE] INPUT -o OUTPUT.krnir\n";
++            return argc==1?2:0;
++        }
++        // Select the preset first, then apply custom overrides in argument order.
++        Parameters p=Parameters::one_and_done();
++        for(int i=1;i<argc;i++)if(std::string_view(argv[i])=="--preset") {
++            if(++i==argc)throw Error("missing preset");
++            std::string_view s=argv[i];
++            if(s=="Ever-Lasting")p=Parameters::ever_lasting();
++            else if(s=="One-and-Done")p=Parameters::one_and_done();
++            else throw Error("unknown preset");
++        }
++        bool binary=false; std::string input,output,catalog;std::vector<Filter> filters;
++        for(int i=1;i<argc;i++) {
++            std::string s=argv[i]; auto arg=[&]{if(++i==argc)throw Error("missing argument to "+s);return std::string(argv[i]);};
++            if(s=="--preset"){(void)arg();}
++            else if(s=="-I")p.includes.push_back(arg());
++            else if(s.starts_with("-I")&&s.size()>2)p.includes.push_back(s.substr(2));
++            else if(s=="-D")p.defines.push_back(arg());
++            else if(s.starts_with("-D")&&s.size()>2)p.defines.push_back(s.substr(2));
++            else if(s=="--export")p.exports.push_back(arg());
++            else if(s=="--analysis")p.collect_analysis=true;
++            else if(s=="--no-analysis")p.collect_analysis=false;
++            else if(s=="--system-includes")p.allow_system_includes=true;
++            else if(s=="--binary")binary=true;
++            else if(s=="--catalog")catalog=arg();
++            else if(s=="--filter-prefix"){
++                auto file=arg();auto prefix=read_file(file,p.limits.bytes);
++                filters.push_back({"prefix:"+file,[prefix=std::move(prefix)](const Input& in){return prefix+"\n"+in.bytes;}});
++            } else if(s=="-o")output=arg();
++            else if(s.starts_with("-"))throw Error("unknown option: "+s);
++            else {if(!input.empty())throw Error("multiple inputs");input=s;}
++        }
++        if(input.empty()||output.empty())throw Error("input and -o output required");
++        Module m;
++        if(!catalog.empty())m=Catalog::read(catalog).compile(input,p,filters);
++        else {Compiler c(p);for(auto& f:filters)c.add_filter(f);m=c.compile_file(input);}
++        auto bytes=binary?am8::kernir::encode_binary(m,p.limits):am8::kernir::encode(m,p.limits);
++        write_file(output,bytes); return 0;
++    } catch(const std::exception& e){std::cerr<<"kerncc: "<<e.what()<<"\n";return 1;}
++}
+diff --git a/millstone/kerncc/tools/kernir.cpp b/millstone/kerncc/tools/kernir.cpp
+new file mode 100644
+index 00000000..159b4371
+--- /dev/null
++++ b/millstone/kerncc/tools/kernir.cpp
+@@ -0,0 +1,48 @@
++#include <kerncc/kerncc.hpp>
++#include <kernir/backend.hpp>
++#include <dynidl/krnidl.hpp>
++#include <iostream>
++using namespace am8::kernir;
++using millstone::kerncc::read_file;
++using millstone::kerncc::write_file;
++int main(int argc,char** argv) {
++    try {
++        if(argc<2||std::string_view(argv[1])=="--help"){
++            std::cout<<"kernir targets | verify INPUT | inspect LIBRARY\n"
++                       "kernir emit INPUT --target amir|c11|analysis|krnidl-input|markdown|obligations -o OUTPUT\n"
++                       "kernir emit INPUT --target object|archive|shared --trusted-native [--cc CC] [--neotmg FILE] [-O0..3] [-l LIB] -o OUTPUT\n";
++            return argc<2?2:0;
++        }
++        std::string command=argv[1];
++        if(command=="targets") {
++            for(auto& t:default_registry().names())std::cout<<t<<"\n";
++            std::cout<<"object\narchive\nshared\n";return 0;
++        }
++        if(argc<3)throw Error("missing input");
++        if(command=="inspect") {if(argc!=3)throw Error("inspect needs exactly one input");
++            std::cout<<tourchstone::dynidl::inspect(argv[2]).data().dump(2)<<"\n";return 0;}
++        auto raw=read_file(argv[2],Limits{}.bytes+80);
++        auto m=raw.starts_with("KRNIR\x01\r\n")?decode_binary(raw):decode(raw);
++        if(command=="verify"){if(argc!=3)throw Error("verify needs exactly one input");std::cout<<"KernIR verified (structural)\n";return 0;}
++        if(command!="emit")throw Error("unknown command");
++        BackendRequest req;req.optimization=m.options.value("native_optimization",0u);
++        std::string target,output;
++        for(int i=3;i<argc;i++){
++            std::string s=argv[i];auto arg=[&]{if(++i==argc)throw Error("missing argument to "+s);return std::string(argv[i]);};
++            if(s=="--target")target=arg();
++            else if(s=="-o")output=arg();
++            else if(s=="--opaque")req.allow_opaque=true;
++            else if(s=="--trusted-native")req.trusted_native=true;
++            else if(s=="--cc")req.compiler=arg();
++            else if(s=="--neotmg")req.neotmg=arg();
++            else if(s=="-l")req.link_arguments.push_back("-l"+arg());
++            else if(s.starts_with("-l")&&s.size()>2)req.link_arguments.push_back(s);
++            else if(s.size()==3&&s.starts_with("-O")&&s[2]>='0'&&s[2]<='3')req.optimization=unsigned(s[2]-'0');
++            else throw Error("unknown option: "+s);
++        }
++        if(target.empty()||output.empty())throw Error("--target and -o required");
++        if(target=="object"||target=="archive"||target=="shared")native_build(m,output,target,req);
++        else write_file(output,default_registry().emit(target,m,req).bytes);
++        return 0;
++    }catch(const std::exception& e){std::cerr<<"kernir: "<<e.what()<<"\n";return 1;}
++}

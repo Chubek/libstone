@@ -69,7 +69,7 @@ struct Options {
 void usage(std::ostream &out)
 {
     out << "usage: cephyr-hir [options] INPUT\n"
-           "Translate Cephyr HIR to Archon MachineIR v1.\n\n"
+           "Translate Cephyr HIR to ArchML MachineIR v1.\n\n"
            "  --opt=N                    optimisation level 0..3 (default 2)\n"
            "  --pass=ID                  select rewrite pass (repeat or comma separated)\n"
            "  --analyze=ID               select analysis (repeat or comma separated)\n"

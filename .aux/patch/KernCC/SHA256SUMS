@@ -1,0 +1,14 @@
+508c0fd1e53154cce58301555d52f11a8c6b4f8ed8a5c675333b50f3e92ed67c  0001-KernIR-introduce-typed-kernel-module-and-structural-.patch
+3386897c507c0212a09781fba9544771c643e5dc6bd5f436e6a50db1fd203f49  0002-KernIR-canonical-JSON-and-authenticated-by-digest-bi.patch
+3ee6a507dcef8fb691872792b30f047977f7f770c5fbc105cac1f8b0d4ad7a66  0003-Shiba30-select-C11-preprocessing-version-without-cha.patch
+6f3232171ef26639dac9fbf2766dfed6051e8d37926744790d13515a4346e64d  0004-KernCC-add-One-and-Done-and-Ever-Lasting-presets-and.patch
+75074615e2d58bbef9a9f18d03cff5d4f20022fc0319c3ad8962f14015213c85  0005-KernCC-relinquish-the-checked-Shiba30-AST-and-extrac.patch
+418a246ff299ef940300864051ca52c921a5142fe0ca994f259ad215e06328de  0006-KernCC-resolve-Millstone-manifest-dependency-closure.patch
+7d1bfadc2798d6c868b07ec13851b614790373761ef7ba887a7689a25568cd50  0007-Amalgam8-register-KernIR-native-form-extension-and-c.patch
+0cd9bb2cc3fbd1be3fe5eee5af159c29e0f551453d0c8f808919a052fbda1425  0008-NeoTMG-IDLGen-generate-KrnIDL-native-metadata-and-ch.patch
+91707a2a0e2087180cb6c8192fe59f630218e5f639b00ce347297f08f65018b1  0009-KernIR-compile-native-objects-archives-and-ELF-share.patch
+fbb2d86cf511536762044d6f0cfb060c74e3c60fea028d78c8c82a42f4094033  0010-DynLOAD-inspect-and-unwrap-bounded-embedded-KrnIDL-s.patch
+3d916dd1cd9a8f0b5fe28139c8a4da3d1adba9311baf48910fe5358e60b8faff  0011-DynIDL-validate-native-metadata-ABI-and-exports-and-.patch
+ee79bdd82d5eaf12a4e2c5c2444424dcf4ba64c6171381b4c74cb0a1ef1b71b4  0012-KernCC-expose-a-versioned-C11-ABI-for-presets-config.patch
+34d2a5da2fa29179eb9e9e9d505a107fddcfc72430f56bae2202bef4f930443c  0013-KernCC-add-distinct-compiler-and-KernIR-backend-CLIs.patch
+fd04a4fb6a6813e9e54b08e0affb12d5ab5d56f892a3f2245255434f556f16b4  0014-KernCC-harden-native-replay-add-Wasm-and-portable-pr.patch

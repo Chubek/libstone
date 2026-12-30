@@ -21,7 +21,7 @@ namespace fs = std::filesystem;
 struct cephyr_context {
     std::vector<std::string> arguments;
     std::vector<const char *> argv;
-    std::optional<std::string> resource_root, archon_root;
+    std::optional<std::string> resource_root, archml_root;
     mutable std::mutex mutex;
     std::vector<std::shared_ptr<const cephyr::detail::TranslationUnit>> units;
     cephyr::detail::HostSymbols symbols;
@@ -46,7 +46,7 @@ cephyr_request context_request(const cephyr_context &context, const char *source
 {
     return {sizeof(cephyr_request), context.argv.size(), context.argv.data(), source, size,
             context.resource_root ? context.resource_root->c_str() : nullptr,
-            context.archon_root ? context.archon_root->c_str() : nullptr, sdk, nullptr};
+            context.archml_root ? context.archml_root->c_str() : nullptr, sdk, nullptr};
 }
 
 // The original ABI v1 prefix ends immediately before `profile`. A caller that
@@ -76,7 +76,7 @@ int cephyr_context_create(const cephyr_context_options *options, cephyr_context 
     if (!options || options->struct_size < context_options_v1_size ||
         (options->argc && !options->argv) ||
         (options->resource_root && !*options->resource_root) ||
-        (options->archon_root && !*options->archon_root))
+        (options->archml_root && !*options->archml_root))
         return CEPHYR_INVALID_ARGUMENT;
     for (std::size_t i = 0; i < options->argc; ++i)
         if (!options->argv[i])
@@ -101,8 +101,8 @@ int cephyr_context_create(const cephyr_context_options *options, cephyr_context 
             storage->argv.push_back(arg.c_str());
         if (options->resource_root)
             storage->resource_root.emplace(options->resource_root);
-        if (options->archon_root)
-            storage->archon_root.emplace(options->archon_root);
+        if (options->archml_root)
+            storage->archml_root.emplace(options->archml_root);
         *context = storage.release();
         return CEPHYR_OK;
     } catch (...) {

@@ -1,0 +1,1604 @@
+From b9a9beda0240994059c8f2704f517c36b2145cd0 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Wed, 30 Dec 2026 14:59:15 +0200
+Subject: [PATCH 14/14] ArchBFO: extended profiles, descriptor inheritance,
+ native emitter, SDK integration and verification
+
+---
+ archstone/ArchBFO/ArchBFO.asdl                |  31 ++++
+ archstone/ArchBFO/ArchBFOConfig.cmake         |   1 +
+ archstone/ArchBFO/CMakeLists.txt              |  22 +++
+ archstone/ArchBFO/README.md                   |  61 +++++++
+ archstone/ArchBFO/docs/COVERAGE.md            |  58 ++++++
+ archstone/ArchBFO/docs/DSL.md                 | 166 ++++++++++++++++++
+ archstone/ArchBFO/formats/aout_i386.abfo      |  25 +++
+ archstone/ArchBFO/formats/coff32.abfo         |  25 +++
+ .../formats/{coff.abfo => coff64.abfo}        |   9 +-
+ archstone/ArchBFO/formats/ecoff_big.abfo      |   9 +
+ archstone/ArchBFO/formats/ecoff_little.abfo   |   9 +
+ archstone/ArchBFO/formats/elf32be.abfo        |   2 +-
+ archstone/ArchBFO/formats/elf32le.abfo        |   2 +-
+ archstone/ArchBFO/formats/elf64be.abfo        |   2 +-
+ archstone/ArchBFO/formats/elf64le.abfo        |   2 +-
+ archstone/ArchBFO/formats/fat_macho64.abfo    |   8 +
+ archstone/ArchBFO/formats/goff.abfo           |   9 +
+ archstone/ArchBFO/formats/ihex.abfo           |  13 ++
+ archstone/ArchBFO/formats/macho32be.abfo      |  14 +-
+ archstone/ArchBFO/formats/macho32le.abfo      |  14 +-
+ archstone/ArchBFO/formats/macho64be.abfo      |  14 +-
+ archstone/ArchBFO/formats/macho64le.abfo      |  14 +-
+ archstone/ArchBFO/formats/omf.abfo            |  10 ++
+ archstone/ArchBFO/formats/pe32.abfo           |   5 +-
+ archstone/ArchBFO/formats/pe64.abfo           |   5 +-
+ archstone/ArchBFO/formats/srec.abfo           |  16 ++
+ archstone/ArchBFO/formats/uefi_te.abfo        |  12 ++
+ archstone/ArchBFO/formats/uf2.abfo            |  14 ++
+ archstone/ArchBFO/formats/xcoff32.abfo        |  18 ++
+ archstone/ArchBFO/formats/xcoff64.abfo        |  18 ++
+ archstone/ArchBFO/include/archbfo/archbfo.h   |   8 +
+ archstone/ArchBFO/include/archbfo/archbfo.hpp |  18 +-
+ archstone/ArchBFO/include/archbfo/bfoir.hpp   |  38 +++-
+ archstone/ArchBFO/include/archbfo/core.hpp    |  25 ++-
+ .../ArchBFO/include/archbfo/descriptor.hpp    |  27 ++-
+ .../ArchBFO/include/archbfo/expression.hpp    |  32 +++-
+ archstone/ArchBFO/include/archbfo/object.hpp  |   8 +-
+ archstone/ArchBFO/include/archbfo/runtime.hpp |   3 +-
+ archstone/ArchBFO/include/archbfo/writer.hpp  |   2 +-
+ archstone/ArchBFO/src/abi.cpp                 |  10 +-
+ archstone/ArchBFO/tests/abi.c                 |  18 ++
+ archstone/ArchBFO/tests/check.sh              |  57 ++++++
+ archstone/ArchBFO/tests/dynload.cpp           |   9 +
+ archstone/ArchBFO/tests/fixtures.py           |  59 +++++++
+ archstone/ArchBFO/tests/integrations.cpp      |  27 +++
+ archstone/ArchBFO/tests/test.cpp              |  60 +++++++
+ archstone/ArchBFO/tools/archbfo.cpp           |   7 +-
+ tourchstone/dynload/CMakeLists.txt            |   2 +-
+ tourchstone/dynload/dynload_archbfo.hpp       |  22 +++
+ 49 files changed, 1001 insertions(+), 39 deletions(-)
+ create mode 100644 archstone/ArchBFO/ArchBFO.asdl
+ create mode 100644 archstone/ArchBFO/ArchBFOConfig.cmake
+ create mode 100644 archstone/ArchBFO/README.md
+ create mode 100644 archstone/ArchBFO/docs/COVERAGE.md
+ create mode 100644 archstone/ArchBFO/docs/DSL.md
+ create mode 100644 archstone/ArchBFO/formats/aout_i386.abfo
+ create mode 100644 archstone/ArchBFO/formats/coff32.abfo
+ rename archstone/ArchBFO/formats/{coff.abfo => coff64.abfo} (76%)
+ create mode 100644 archstone/ArchBFO/formats/ecoff_big.abfo
+ create mode 100644 archstone/ArchBFO/formats/ecoff_little.abfo
+ create mode 100644 archstone/ArchBFO/formats/fat_macho64.abfo
+ create mode 100644 archstone/ArchBFO/formats/goff.abfo
+ create mode 100644 archstone/ArchBFO/formats/ihex.abfo
+ create mode 100644 archstone/ArchBFO/formats/omf.abfo
+ create mode 100644 archstone/ArchBFO/formats/srec.abfo
+ create mode 100644 archstone/ArchBFO/formats/uefi_te.abfo
+ create mode 100644 archstone/ArchBFO/formats/uf2.abfo
+ create mode 100644 archstone/ArchBFO/formats/xcoff32.abfo
+ create mode 100644 archstone/ArchBFO/formats/xcoff64.abfo
+ create mode 100644 archstone/ArchBFO/tests/abi.c
+ create mode 100644 archstone/ArchBFO/tests/check.sh
+ create mode 100644 archstone/ArchBFO/tests/dynload.cpp
+ create mode 100644 archstone/ArchBFO/tests/fixtures.py
+ create mode 100644 archstone/ArchBFO/tests/integrations.cpp
+ create mode 100644 archstone/ArchBFO/tests/test.cpp
+ create mode 100644 tourchstone/dynload/dynload_archbfo.hpp
+
+diff --git a/archstone/ArchBFO/ArchBFO.asdl b/archstone/ArchBFO/ArchBFO.asdl
+new file mode 100644
+index 0000000..22731f9
+--- /dev/null
++++ b/archstone/ArchBFO/ArchBFO.asdl
+@@ -0,0 +1,31 @@
++.language "ArchBFO";
++.summary "Typed binary object descriptor syntax";
++.unit :descriptor;
++.modular #false;
++
++descriptor ::= (identifier name, identifier? base, declaration* declarations);
++
++declaration ::= Endian(identifier order)
++              | AddressWidth(int bits)
++              | Probe(expression* conditions)
++              | Validate(expression* conditions)
++              | Variable(identifier name, expression value)
++              | Record(identifier name, int size, field* fields)
++              | Table(identifier name, identifier record, expression offset,
++                      expression extent, expression stride, identifier? parent,
++                      expression? condition, identifier role, expression* assertions,
++                      mapping* mappings)
++              | Relocation(identifier name, int machine, int kind, int width,
++                           identifier signedness, expression formula)
++              | Layout(identifier name, layout_step* steps)
++              | Clear(identifier group)
++              | Fallback();
++
++field ::= (identifier name, int offset, int width);
++mapping ::= (identifier name, identifier operation, expression* arguments);
++layout_step ::= Reserve(identifier name, expression size, expression alignment)
++              | Blob(identifier name, expression alignment)
++              | Write(int width, expression offset, expression value);
++expression ::= Number(string value)
++             | VariableRef(identifier name)
++             | Apply(identifier operation, expression* arguments);
+diff --git a/archstone/ArchBFO/ArchBFOConfig.cmake b/archstone/ArchBFO/ArchBFOConfig.cmake
+new file mode 100644
+index 0000000..8992a91
+--- /dev/null
++++ b/archstone/ArchBFO/ArchBFOConfig.cmake
+@@ -0,0 +1 @@
++include("${CMAKE_CURRENT_LIST_DIR}/ArchBFOTargets.cmake")
+diff --git a/archstone/ArchBFO/CMakeLists.txt b/archstone/ArchBFO/CMakeLists.txt
+index f0705f0..dc2b909 100644
+--- a/archstone/ArchBFO/CMakeLists.txt
++++ b/archstone/ArchBFO/CMakeLists.txt
+@@ -19,3 +19,25 @@ install(TARGETS archbfo archbfo_headers archbfo_cli EXPORT ArchBFOTargets)
+ install(EXPORT ArchBFOTargets NAMESPACE ArchBFO:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ArchBFO)
+ install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+ install(DIRECTORY formats/ DESTINATION ${CMAKE_INSTALL_DATADIR}/archbfo/formats)
++install(FILES ArchBFOConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ArchBFO)
++include(CTest)
++if(BUILD_TESTING)
++  add_executable(archbfo_test tests/test.cpp)
++  target_link_libraries(archbfo_test PRIVATE archbfo_headers)
++  add_executable(archbfo_abi_test tests/abi.c)
++  target_link_libraries(archbfo_abi_test PRIVATE archbfo)
++  set_target_properties(archbfo_abi_test PROPERTIES LINKER_LANGUAGE CXX)
++  add_test(NAME archbfo-abi COMMAND archbfo_abi_test)
++  find_package(Python3 QUIET COMPONENTS Interpreter)
++  find_program(ARCHBFO_READELF readelf)
++  find_program(ARCHBFO_OBJCOPY objcopy)
++  find_program(ARCHBFO_LD ld)
++  if(Python3_FOUND AND ARCHBFO_READELF AND ARCHBFO_OBJCOPY AND ARCHBFO_LD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    add_custom_target(archbfo-check
++      COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check.sh" "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_C_COMPILER}" "${CMAKE_CXX_COMPILER}"
++      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
++      DEPENDS archbfo_cli archbfo_test archbfo_abi_test)
++    set_target_properties(archbfo_test PROPERTIES OUTPUT_NAME test)
++    set_target_properties(archbfo_abi_test PROPERTIES OUTPUT_NAME abi-test)
++  endif()
++endif()
+diff --git a/archstone/ArchBFO/README.md b/archstone/ArchBFO/README.md
+new file mode 100644
+index 0000000..243a922
+--- /dev/null
++++ b/archstone/ArchBFO/README.md
+@@ -0,0 +1,61 @@
++# ArchBFO: Arch Binary File Object
++
++ArchBFO is a C++20 descriptor-driven binary object toolkit with a C11 ABI,
++portable BFOIR, an ahead-of-time C++ descriptor emitter, and a public SDK.
++No format-specific C++ parser is needed for the shipped profiles: record
++layout, recognition, table traversal, mappings and output layout recipes are
++data in `formats/*.abfo`. File bytes are retained independently of the
++canonical entities, so exact emission does not throw away format-specific
++information.
++
++## Build and run
++
++From the repository root:
++
++```sh
++make -C archstone/ArchBFO
++make -C archstone/ArchBFO check
++make -C archstone/ArchBFO install PREFIX=/desired/prefix
++```
++
++The default build uses the repository's actual Simdette implementation to
++search for string terminators. Use `SIMDETTE=0` for the scalar implementation
++or set `SIMDETTE_INCLUDE` to an installed Simdette headers directory. The
++selected CPU architecture is Simdette's compile-time default; use suitable
++compiler flags for your deployment. No unsupported instruction set is
++selected at runtime by ArchBFO.
++
++```sh
++cd archstone/ArchBFO
++export ARCHBFO_FORMAT_PATH="$PWD/formats"
++build/archbfo formats
++build/archbfo inspect /bin/ls
++build/archbfo sections example.o
++build/archbfo symbols example.o
++build/archbfo relocations example.o
++build/archbfo verify example.o
++build/archbfo compile formats/elf64le.abfo -o elf64le.bfoir
++build/archbfo compile elf64le.bfoir --native -o elf64le.hpp
++build/archbfo convert example.o --format elf64le -o copy.o
++```
++
++The Make build is tested on Linux with GCC. The optional CMake entry point
++is `-DLIBSTONE_BUILD_ARCHBFO=ON` at Archstone level; standalone CMake also
++exists. The core requires a compiler that supports 128-bit integer arithmetic
++for relocation evaluation. Atomic CLI publication is POSIX-specific.
++
++See **[DSL and SDK](docs/DSL.md)** and **[coverage](docs/COVERAGE.md)**.
++
++## Three forms of the same descriptor
++
++1. Source: parse source at runtime into a typed immutable program.
++2. BFOIR: compile once into binary version 1 (little-endian framing);
++   deserialize and structurally validate, without reparsing text.
++3. Native: generate C++ initialization code for the typed program and compile
++   with the application's C++ compiler. No source parsing or BFOIR reader is
++   needed by the generated function. This uses the shared evaluator, not
++   a separate fully-specialized/JIT machine-code decoder.
++
++The core reader never executes or maps object code as executable. Native
++providers are trusted host code, not sandboxed. Structural verification is
++not proof that an object is safe to load or link.
+diff --git a/archstone/ArchBFO/docs/COVERAGE.md b/archstone/ArchBFO/docs/COVERAGE.md
+new file mode 100644
+index 0000000..b10ade9
+--- /dev/null
++++ b/archstone/ArchBFO/docs/COVERAGE.md
+@@ -0,0 +1,58 @@
++# Format coverage and boundaries
++
++All 28 profiles are source descriptors, tested with independent struct-packed
++fixtures and source/BFOIR round-trip tests. The table describes implemented
++domains, not a claim of exhaustive format-standard conformance.
++
++| Profile family | Implemented | Not yet canonicalized |
++|---|---|---|
++| ELF32/ELF64 LE/BE | Headers, sections, program headers, symbol tables, REL/RELA, extended section counts, simple output recipes | Dynamic tag semantics, extended symbol section-index companion tables, RELR, symbol versioning, compression, groups, TLS/GOT/PLT/relaxation |
++| PE32/PE64 and COFF32/64 | Section tables, long COFF names, symbols including aux-record skipping, ordinary relocations | PE import/export/base-relocation directories, COMDAT and auxiliary record semantics, BigObj and overflow relocation counts |
++| Mach-O 32/64 LE/BE | Load commands, segment sections, LC_SYMTAB, raw relocation metadata | Scattered and paired relocation semantics, dyld bind/rebase/chained fixups, codesigning, export tries |
++| FAT Mach-O 32/64 | Big-endian container members | Recursive architecture selection and swapped FAT variants |
++| AR | Ordinary physical records including GNU/BSD special records | Long-name resolution, BSD extended name/payload separation, index interpretation, thin-archive external references |
++| Wasm | Version 1 section framing with bounded ULEB lengths | Linking/reloc custom sections, instruction semantics and full module validation |
++| XCOFF32/64 | Section headers, ordinary symbol and relocation records | Loader section semantics, auxiliary CSECT metadata, overflow sections |
++| ECOFF MIPS LE/BE | File/section layout | ECOFF symbolic header, external/local symbol and relocation semantics |
++| i386 GNU a.out | Header, text/data/bss, nlist and ordinary relocation records | Other vendor/M68k variants and relocation resolution |
++| OMF / GOFF | Physical module records/checksum or fixed record framing | Logical segments, symbol tables, fixup/ESD semantics, continuation assembly |
++| Intel HEX / S-record | Record fields, checksums, bounded hexadecimal payload decode | Whole-file link/address state, EOF/count constraints and reconstructed sparse address spaces |
++| UEFI TE | Stripped PE header and adjusted section coordinates | Loading, base relocation directories |
++| UF2 | Block header, magic, payload bounds and physical data | Extension tags, MD5, logical completeness and flash policy |
++| Raw | Explicitly selected file bytes | No inferred architecture or ABI |
++
++Opaque bytes remain recoverable for all profiles. Unknown format-specific
++semantics are not inferred from a raw integer value. In particular,
++`verify` reports structural validation of the implemented descriptor,
++not exhaustive validation of the binary ABI.
++
++Cross-format conversion is rejected rather than silently dropping metadata.
++Same-format exact copy, same-size edits, generic layout construction and
++four ELF text-object recipes are implemented; general canonical model to
++arbitrary format rewriting is not. Full relocation semantics remain the
++responsibility of ObjChain and EDIR/GED integrations. Native JIT
++optimization, complete generated C handlers, Tria/NeoTMG-generated parsing,
++LibProof proof discharge, complete DWARF/CodeView metadata and migration of
++every existing binary consumer are not part of this version.
++
++## Primary references
++
++- GNU BFD: https://www.sourceware.org/binutils/docs/bfd.html
++- Microsoft PE/COFF: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format
++- IBM XCOFF: https://www.ibm.com/docs/en/aix/7.2.0?topic=formats-xcoff-object-file-format
++- UF2: https://github.com/microsoft/uf2
++- UEFI TE structures: https://github.com/tianocore/edk2/blob/master/MdePkg/Include/IndustryStandard/PeImage.h
++- OMF: https://refspecs.linuxfoundation.org/elf/elfspec.pdf
++- GOFF physical record specification: https://publibz.boulder.ibm.com/epubs/pdf/iea2b221.pdf
++- GNU a.out definitions: system GNU `a.out.h` and 32-bit on-disk fields.
++
++## Test entry points
++
++`make check` builds the actual CLI and C ABI, generates independent binary
++fixtures, compares source and BFOIR interpretation, compares the scalar
++and Simdette search paths, checks relocation extremes and randomized
++malformed inputs, and uses the GNU object utilities and linker as independent
++oracles. It also compiles a native generated header, invokes the actual
++C ABI provider table, and checks inspect-only DynLOAD interface extraction.
++The optional integration program exercises real GED/EDIR and ObjChain when
++linked with their libraries.
+diff --git a/archstone/ArchBFO/docs/DSL.md b/archstone/ArchBFO/docs/DSL.md
+new file mode 100644
+index 0000000..7b481c2
+--- /dev/null
++++ b/archstone/ArchBFO/docs/DSL.md
+@@ -0,0 +1,166 @@
++# ArchBFO descriptor and SDK reference
++
++## Language
++
++The language is a deliberately bounded, deterministic integer/layout DSL.
++Comments start with `#` or `//`. Integer literals are decimal or hexadecimal.
++All storage offsets and lengths are unsigned 64-bit. Overflow, underflow,
++division by zero, invalid shifts, out-of-bounds reads, malformed strings,
++unknown operations and exhausted budgets are failures.
++
++```
++format demo {
++  endian little;
++  address_width 32;
++  probe { size >= 8; u32(0)==0x1234; }
++  let count = u32(4);
++  validate { count<=size/4; }
++  record Entry 4 {
++    value:u32@0;
++  }
++  table entries Entry at 8 count count stride 4 as section {
++    assert r.pos+4<=size;
++    index=r.ordinal; offset=r.pos; size=4; value=r.value;
++  }
++  reloc R_DEMO machine 0 id 1 encoding signed u32 expression S + A - P;
++  layout single {
++    reserve header size 8 align 1;
++    blob payload align 4;
++    field u32 at 0 = 0x1234;
++    field u32 at 4 = payload.size/4;
++  }
++}
++```
++
++- `probe` tests format identity, auto-detection rejects multiple matches.
++  `fallback;` opts a format out of automatic probing (raw).
++- `let` creates immutable metadata bindings, evaluated in declaration order.
++  `size` is the input length.
++- `record NAME SIZE` declares nonoverlapping fixed-offset fields with types
++  `u8/u16/u32/u64`. Endian is the descriptor's byte order. Unknown bytes
++  remain in the native object.
++- `table NAME RECORD at OFFSET count COUNT stride STRIDE` reads fixed or
++  variable-size rows. Alternatively `until END_OFFSET` reads exactly to an
++  absolute boundary. `from TABLE when CONDITION` traverses an earlier table
++  and exposes its physical record fields as `p.field`. Current fields
++  are `r.field`; reserved variables `r.pos` (file position), `r.ordinal`
++  (local index), `r.index` (global table index), `p.pos` and `p.ordinal`
++  are automatically supplied. `assert` checks each row before mapping.
++- `as section|symbol|relocation|segment|member` maps rows into canonical
++  entities. Numeric attributes use arbitrary identifiers. Conventional
++  attributes include `name`, `index`, `offset`, `size`, `file_size`,
++  `alignment`, `address`, `type`, `flags`, `section`, `symbol`,
++  `binding`, `visibility`, `addend`. The table and parent identifiers
++  remain available for table-local symbol indices.
++- Strings: `str(base, extent, index)` uses a bounded NUL-terminated
++  string table; `fixed(offset,length)` reads a bounded fixed-width field
++  and strips terminating NUL/space padding;
++  `choose_str(cond, base, extent, index, fixed_offset, fixed_length)`
++  selects one of the preceding representations. A zero-length table at
++  index zero denotes an absent name.
++- Expressions: C-like unsigned arithmetic, comparison, bitwise operators,
++  short-circuit logical operations, `if(condition,true,false)`,
++  `align(value,power_of_two)`, random-access `u8/u16/u32/u64(offset)`,
++  `uleb(offset)`, `uleb_len(offset)`, `decimal(offset,length)`,
++  `decimalz(offset,length)`, `hex(offset,digits)`,
++  `line_size(offset)`, `line_span(offset)`, `sum8(offset,count)`,
++  `hexsum(offset,digits)`. ASCII line processing is bounded to 1024 bytes.
++- Relocations have machine and type IDs and a full-field signed or unsigned
++  encoding width. Formula terms S, A, P can each occur once, with sign.
++  Overflow always fails; no implicit narrowing. Bitfield/pair fixups belong
++  to a higher-level EDIR/GED integration until declared here.
++- `layout` supports allocating aligned zeroed regions, appending supplied
++  named blobs, and writing typed scalar fields at calculated positions. Each
++  region exposes `name.offset` and `name.size`. The resulting file is decoded
++  before publication. Output parameters and named blob inputs are explicit.
++- `format derived extends base { ... }` inherits a descriptor using the
++  catalog or SDK resolver. `clear probe|validate|variables|records|tables|
++  relocations|layouts;` replaces a declaration family before redeclaring it.
++  Duplicate names are rejected and catalog inheritance cycles are rejected.
++  Source inheritance never opens arbitrary descriptor-specified paths.
++  Parameters are provided through layout inputs; adding general macros and
++  parametric grammar instantiation is future work.
++
++`ArchBFO.asdl` supplies an exchange schema for the surface AST. The parser
++is currently handwritten, not generated by Tria or NeoTMG; no dependency
++on their runtime is needed to open an object.
++
++## C++20 SDK
++
++```cpp
++#include <archbfo/archbfo.hpp>
++auto registry = archbfo::load_catalog("formats");
++auto object = registry.open(archbfo::load_file("example.o"));
++auto text = object.contents(object.section(".text"));
++// View remains valid while the object snapshot is alive.
++archbfo::Editor editor(object);
++// A same-extent replacement validates the final file before publication.
++editor.replace(object.section(".text"), text);
++auto result = editor.finish();
++archbfo::save_file("copy.o", *result.native);
++```
++
++Registry replacement and provider registration preserve existing object
++snapshots. Registry mutation itself is not synchronized. Limits are
++configurable through `Limits`; these bound input bytes, descriptor bytes,
++rows, evaluated operations and decoded string bytes. The SDK avoids
++format-specific string-pointer casts and uses checked storage offsets.
++It is intended for bounded binary data, not for adversarial untrusted native
++plugins or as an operating-system sandbox.
++
++`Object::contents` returns the wire file-backed bytes, not a loaded virtual
++memory image. NOBITS has zero bytes. For a textual data record with
++`encoding=1`, `decoded_contents` decodes hexadecimal payload; logical address
++and size remain attributes. Native exact emission is byte-preserving.
++Output `Layout` can construct arbitrary explicit layouts and
++`build(descriptor, recipe, blobs, parameters)` uses the descriptor recipe.
++Current ELF recipes generate simple relocatable text-only objects. For a
++general object, a caller must supply a complete format-specific recipe.
++
++`relocation_value` and `apply_relocation` implement checked full-field
++relocations. The caller must supply the actual place, symbol, signed addend,
++and offset appropriate to the file ABI. REL addends aren't automatically
++extracted or resolved: they may be encoded in instruction fields.
++
++## C ABI and plugin SDK
++
++`archbfo.h` contains opaque registry/object handles. A registry copies
++source or BFOIR; opening copies the supplied bytes. Object pointers returned
++by getters are borrowed until object destruction. Destroy registries and
++objects with their respective functions. Error strings are per-thread,
++borrowed until the next guarded operation. The API does not expose C++
++exceptions.
++
++`abfo_provider_v1` is a size/version-checked trusted provider table,
++returning a borrowed descriptor and explicitly specifying whether the
++payload is source or BFOIR. The runtime validates it before installation.
++Native code can also implement the C++ `Provider` interface.
++
++## Libstone optional bridges
++
++- `ARCHBFO_GED`: includes the real GED session API, validates machine/width/
++  endian, uses GED relocation and EDIR symbolic bindings. This is an
++  instruction-level bridge, not a replacement for object-level ABI handling.
++- `ARCHBFO_OBJCHAIN`: passes an unrelocated, file-backed ELF64LE section to an
++  existing ObjChain object using its actual SDK.
++- `ARCHBFO_WEIGHSTONE`: compares full-field evaluation with CCINT BigInt,
++  requiring Boost multiprecision (optional, outside lean build).
++- `tourchstone/dynload/dynload_archbfo.hpp`: descriptor-backed inspect-only
++  adapter, including ELF `.interface`, PE `.krnidl` and Mach-O
++  `__interface` reading, no native constructors. DynIDL/KernCC can use
++  these bytes as an IDL input. The existing DynLOAD/qBFD native loader
++  remains unchanged; this adapter is not a full qBFD API replacement.
++- `qbfd_compat.hpp`: lightweight adapter with common open, sections,
++  symbols, relocations and section-byte operations for clients migrating
++  to ArchBFO. No dependency on qBFD itself.
++
++## BFOIR binary format
++
++Magic: 8 bytes `BFOIR\x01\r\n`. The body is a deterministic positional
++encoding of the typed descriptor, not the contents of an object file.
++All integer/count/length values are little-endian uint64; strings are
++length-prefixed byte sequences; expressions recursively encode op name,
++literal and children. The body contains format flags, probes, checks,
++variables, records, tables, layouts and relocation rules. The decoder
++validates arities, shapes, bounds, counts, depth and trailing data. BFOIR
++does not authenticate the descriptor or certify it against an ABI standard.
+diff --git a/archstone/ArchBFO/formats/aout_i386.abfo b/archstone/ArchBFO/formats/aout_i386.abfo
+new file mode 100644
+index 0000000..0871e66
+--- /dev/null
++++ b/archstone/ArchBFO/formats/aout_i386.abfo
+@@ -0,0 +1,25 @@
++format aout_i386 {
++ endian little; address_width 32;
++ probe { ((u32(0)>>16)&255)==100; (u16(0)==263 || u16(0)==264 || u16(0)==267 || u16(0)==204); }
++ let magic=u16(0); let entry=u32(20); let machine=100;
++ let textsize=u32(4); let datasize=u32(8); let bsssize=u32(12); let symsize=u32(16);
++ let textoff=if(magic==267,1024,if(magic==204,0,32));
++ let dataoff=textoff+textsize; let textrel=dataoff+datasize; let datarel=textrel+u32(24); let symoff=datarel+u32(28);
++ let stroff=symoff+symsize;
++ validate { size>=32; stroff<=size; symsize%12==0; u32(24)%8==0; u32(28)%8==0; }
++ record Header 32 { magic:u32@0; }
++ record Symbol 12 { name:u32@0; type:u8@4; other:u8@5; desc:u16@6; value:u32@8; }
++ record Relocation 8 { address:u32@0; info:u32@4; }
++ table text Header at 0 count 1 stride 32 as section { index=1; offset=textoff; size=textsize; }
++ table data Header at 0 count 1 stride 32 as section { index=2; offset=dataoff; size=datasize; }
++ table bss Header at 0 count 1 stride 32 as section { index=3; offset=0; size=bsssize; file_size=0; }
++ table symbols Symbol at symoff count symsize/12 stride 12 as symbol {
++    name=str(stroff,u32(stroff),r.name); value=r.value; type=r.type; desc=r.desc; index=r.ordinal;
++ }
++ table text_reloc Relocation at textrel count u32(24)/8 stride 8 as relocation {
++    offset=r.address; symbol=r.info&0xffffff; pcrel=(r.info>>24)&1; width=1<<((r.info>>25)&3); external=(r.info>>27)&1; section=1;
++ }
++ table data_reloc Relocation at datarel count u32(28)/8 stride 8 as relocation {
++    offset=r.address; symbol=r.info&0xffffff; pcrel=(r.info>>24)&1; width=1<<((r.info>>25)&3); external=(r.info>>27)&1; section=2;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/coff32.abfo b/archstone/ArchBFO/formats/coff32.abfo
+new file mode 100644
+index 0000000..5dfae71
+--- /dev/null
++++ b/archstone/ArchBFO/formats/coff32.abfo
+@@ -0,0 +1,25 @@
++format coff32 {
++ endian little; address_width 32;
++ probe { (u16(0)==0x14c || u16(0)==0x1c4); u16(16)==0; }
++ let coff = 0;
++ let machine=u16(coff); let count=u16(coff+2); let symoff=u32(coff+8); let symcount=u32(coff+12);
++ let optsize=u16(coff+16); let sectoff=coff+20+optsize;
++ validate { count>0; count<=65535; optsize==0; }
++ record Section 40 { vsize:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
++ record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
++ record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
++ table sections Section at sectoff count count stride 40 as section {
++  assert (r.flags&0x01000000)==0;
++  name=choose_str(u8(r.pos)==47,symoff+symcount*18,u32(symoff+symcount*18),decimalz(r.pos+1,7),r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=if(r.offset==0,0,r.size);
++  offset=if(r.size==0 || r.offset==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
++ }
++ table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
++   offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;
++ }
++ table symbols Symbol at symoff until symoff+symcount*18 stride 18*(1+r.aux) as symbol {
++    name=choose_str(r.zero==0,symoff+symcount*18,u32(symoff+symcount*18),r.strindex,r.pos,8);
++    index=(r.pos-symoff)/18; value=r.value; section=r.section; type=r.type; binding=r.storage;
++ }
++ reloc IMAGE_REL_AMD64_ADDR64 machine 0x8664 id 1 encoding unsigned u64 expression S + A;
++ reloc IMAGE_REL_AMD64_ADDR32 machine 0x8664 id 2 encoding unsigned u32 expression S + A;
++}
+diff --git a/archstone/ArchBFO/formats/coff.abfo b/archstone/ArchBFO/formats/coff64.abfo
+similarity index 76%
+rename from archstone/ArchBFO/formats/coff.abfo
+rename to archstone/ArchBFO/formats/coff64.abfo
+index 2fd68b7..e59b89e 100644
+--- a/archstone/ArchBFO/formats/coff.abfo
++++ b/archstone/ArchBFO/formats/coff64.abfo
+@@ -1,6 +1,6 @@
+-format coff {
++format coff64 {
+  endian little; address_width 64;
+- probe { (u16(0)==0x14c || u16(0)==0x8664 || u16(0)==0xaa64 || u16(0)==0x1c4); u16(16)==0; }
++ probe { (u16(0)==0x8664 || u16(0)==0xaa64); u16(16)==0; }
+  let coff = 0;
+  let machine=u16(coff); let count=u16(coff+2); let symoff=u32(coff+8); let symcount=u32(coff+12);
+  let optsize=u16(coff+16); let sectoff=coff+20+optsize;
+@@ -9,8 +9,9 @@ format coff {
+  record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
+  record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
+  table sections Section at sectoff count count stride 40 as section {
+-  name=fixed(r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=r.size;
+-  offset=if(r.size==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
++  assert (r.flags&0x01000000)==0;
++  name=choose_str(u8(r.pos)==47,symoff+symcount*18,u32(symoff+symcount*18),decimalz(r.pos+1,7),r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=if(r.offset==0,0,r.size);
++  offset=if(r.size==0 || r.offset==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
+  }
+  table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
+    offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;
+diff --git a/archstone/ArchBFO/formats/ecoff_big.abfo b/archstone/ArchBFO/formats/ecoff_big.abfo
+new file mode 100644
+index 0000000..47d72ac
+--- /dev/null
++++ b/archstone/ArchBFO/formats/ecoff_big.abfo
+@@ -0,0 +1,9 @@
++format ecoff_big {
++ endian big; address_width 32;
++ probe { u16(0)==0x0160; }
++ let count=u16(2); let optsize=u16(16); let symoff=u32(8);
++ record Section 40 { paddr:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
++ table sections Section at 20+optsize count count stride 40 as section {
++   name=fixed(r.pos,8); index=r.ordinal+1; address=r.address; offset=r.offset; size=r.size; file_size=if(r.offset==0,0,r.size); flags=r.flags;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/ecoff_little.abfo b/archstone/ArchBFO/formats/ecoff_little.abfo
+new file mode 100644
+index 0000000..bafa068
+--- /dev/null
++++ b/archstone/ArchBFO/formats/ecoff_little.abfo
+@@ -0,0 +1,9 @@
++format ecoff_little {
++ endian little; address_width 32;
++ probe { u16(0)==0x0162; }
++ let count=u16(2); let optsize=u16(16); let symoff=u32(8);
++ record Section 40 { paddr:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
++ table sections Section at 20+optsize count count stride 40 as section {
++   name=fixed(r.pos,8); index=r.ordinal+1; address=r.address; offset=r.offset; size=r.size; file_size=if(r.offset==0,0,r.size); flags=r.flags;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/elf32be.abfo b/archstone/ArchBFO/formats/elf32be.abfo
+index 87cd902..0d25617 100644
+--- a/archstone/ArchBFO/formats/elf32be.abfo
++++ b/archstone/ArchBFO/formats/elf32be.abfo
+@@ -31,7 +31,7 @@ format elf32be {
+     size=r.memsz; file_size=r.filesz; alignment=r.alignment;
+  }
+  table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
+-    assert p.link<shcount; assert p.size%p.entsize==0;
++    assert p.link<shcount; assert u32(shoff+p.link*shstride+4)==3; assert p.size%p.entsize==0;
+     name=str(u32(shoff + (p.link) * shstride + 16),u32(shoff + (p.link) * shstride + 20),r.name);
+     value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
+  }
+diff --git a/archstone/ArchBFO/formats/elf32le.abfo b/archstone/ArchBFO/formats/elf32le.abfo
+index 15e29cb..9b59447 100644
+--- a/archstone/ArchBFO/formats/elf32le.abfo
++++ b/archstone/ArchBFO/formats/elf32le.abfo
+@@ -31,7 +31,7 @@ format elf32le {
+     size=r.memsz; file_size=r.filesz; alignment=r.alignment;
+  }
+  table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
+-    assert p.link<shcount; assert p.size%p.entsize==0;
++    assert p.link<shcount; assert u32(shoff+p.link*shstride+4)==3; assert p.size%p.entsize==0;
+     name=str(u32(shoff + (p.link) * shstride + 16),u32(shoff + (p.link) * shstride + 20),r.name);
+     value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
+  }
+diff --git a/archstone/ArchBFO/formats/elf64be.abfo b/archstone/ArchBFO/formats/elf64be.abfo
+index bbf5ae8..bbd789e 100644
+--- a/archstone/ArchBFO/formats/elf64be.abfo
++++ b/archstone/ArchBFO/formats/elf64be.abfo
+@@ -31,7 +31,7 @@ format elf64be {
+     size=r.memsz; file_size=r.filesz; alignment=r.alignment;
+  }
+  table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
+-    assert p.link<shcount; assert p.size%p.entsize==0;
++    assert p.link<shcount; assert u32(shoff+p.link*shstride+4)==3; assert p.size%p.entsize==0;
+     name=str(u64(shoff + (p.link) * shstride + 24),u64(shoff + (p.link) * shstride + 32),r.name);
+     value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
+  }
+diff --git a/archstone/ArchBFO/formats/elf64le.abfo b/archstone/ArchBFO/formats/elf64le.abfo
+index 23e2730..8a1c9c4 100644
+--- a/archstone/ArchBFO/formats/elf64le.abfo
++++ b/archstone/ArchBFO/formats/elf64le.abfo
+@@ -31,7 +31,7 @@ format elf64le {
+     size=r.memsz; file_size=r.filesz; alignment=r.alignment;
+  }
+  table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
+-    assert p.link<shcount; assert p.size%p.entsize==0;
++    assert p.link<shcount; assert u32(shoff+p.link*shstride+4)==3; assert p.size%p.entsize==0;
+     name=str(u64(shoff + (p.link) * shstride + 24),u64(shoff + (p.link) * shstride + 32),r.name);
+     value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
+  }
+diff --git a/archstone/ArchBFO/formats/fat_macho64.abfo b/archstone/ArchBFO/formats/fat_macho64.abfo
+new file mode 100644
+index 0000000..7bb4399
+--- /dev/null
++++ b/archstone/ArchBFO/formats/fat_macho64.abfo
+@@ -0,0 +1,8 @@
++format fat_macho64 {
++ endian big; address_width 64;
++ probe { u32(0)==0xcafebabf; }
++ record Member 32 { machine:u32@0; subtype:u32@4; offset:u64@8; size:u64@16; alignment:u32@24; }
++ table members Member at 8 count u32(4) stride 32 as member {
++   machine=r.machine; subtype=r.subtype; offset=r.offset; size=r.size; alignment=1<<r.alignment;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/goff.abfo b/archstone/ArchBFO/formats/goff.abfo
+new file mode 100644
+index 0000000..209a30b
+--- /dev/null
++++ b/archstone/ArchBFO/formats/goff.abfo
+@@ -0,0 +1,9 @@
++format goff {
++ endian big; address_width 64;
++ probe { size>=80 && size%80==0; u8(0)==3; u8(2)==0; }
++ record Card 80 { marker:u8@0; type_flags:u8@1; version:u8@2; }
++ table records Card at 0 count size/80 stride 80 as member {
++    assert r.marker==3 && r.version==0;
++    type=r.type_flags>>4; flags=r.type_flags&15; offset=r.pos+3; size=77;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/ihex.abfo b/archstone/ArchBFO/formats/ihex.abfo
+new file mode 100644
+index 0000000..ad5d6c0
+--- /dev/null
++++ b/archstone/ArchBFO/formats/ihex.abfo
+@@ -0,0 +1,13 @@
++format ihex {
++ endian big; address_width 32;
++ probe { u8(0)==58; }
++ record Line 1 { marker:u8@0; }
++ table records Line at 0 until size stride line_span(r.pos) as section {
++   assert r.marker==58;
++   assert line_size(r.pos)==11+2*hex(r.pos+1,2);
++   assert hexsum(r.pos+1,line_size(r.pos)-1)==0;
++   assert hex(r.pos+7,2)<=5;
++   type=hex(r.pos+7,2); address=hex(r.pos+3,4); size=hex(r.pos+1,2);
++   offset=r.pos+9; file_size=2*hex(r.pos+1,2); encoding=1;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/macho32be.abfo b/archstone/ArchBFO/formats/macho32be.abfo
+index 40f8235..fba5a5c 100644
+--- a/archstone/ArchBFO/formats/macho32be.abfo
++++ b/archstone/ArchBFO/formats/macho32be.abfo
+@@ -12,8 +12,20 @@ format macho32be {
+   name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
+  }
+  table sections Section at p.pos+56 count p.nsects stride 68 from segments as section {
+-  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
++  index=r.index; name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
+   file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
+   alignment=1<<r.alignment; flags=r.flags;
+  }
++ record SymCommand 24 { cmd:u32@0; size:u32@4; symoff:u32@8; count:u32@12; stroff:u32@16; strsize:u32@20; }
++ record Nlist 12 { strx:u32@0; type:u8@4; sect:u8@5; desc:u16@6; value:u32@8; }
++ record Relocation 8 { address:u32@0; info:u32@4; }
++ table symcmd SymCommand at p.pos count 1 stride p.size from commands when p.cmd==2 {}
++ table symbols Nlist at p.symoff count p.count stride 12 from symcmd as symbol {
++    name=str(p.stroff,p.strsize,r.strx); value=r.value; type=r.type; section=r.sect; desc=r.desc; index=r.ordinal;
++ }
++ table relocations Relocation at p.reloc count p.nreloc stride 8 from sections when p.nreloc!=0 as relocation {
++    offset=r.address; info=r.info; scattered=(r.address>>31);
++    symbol=r.info>>8; type=r.info&15; section=p.ordinal+1;
++    external=(r.info>>4)&1; pcrel=(r.info>>7)&1;
++ }
+ }
+diff --git a/archstone/ArchBFO/formats/macho32le.abfo b/archstone/ArchBFO/formats/macho32le.abfo
+index f661538..821a9fb 100644
+--- a/archstone/ArchBFO/formats/macho32le.abfo
++++ b/archstone/ArchBFO/formats/macho32le.abfo
+@@ -12,8 +12,20 @@ format macho32le {
+   name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
+  }
+  table sections Section at p.pos+56 count p.nsects stride 68 from segments as section {
+-  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
++  index=r.index; name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
+   file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
+   alignment=1<<r.alignment; flags=r.flags;
+  }
++ record SymCommand 24 { cmd:u32@0; size:u32@4; symoff:u32@8; count:u32@12; stroff:u32@16; strsize:u32@20; }
++ record Nlist 12 { strx:u32@0; type:u8@4; sect:u8@5; desc:u16@6; value:u32@8; }
++ record Relocation 8 { address:u32@0; info:u32@4; }
++ table symcmd SymCommand at p.pos count 1 stride p.size from commands when p.cmd==2 {}
++ table symbols Nlist at p.symoff count p.count stride 12 from symcmd as symbol {
++    name=str(p.stroff,p.strsize,r.strx); value=r.value; type=r.type; section=r.sect; desc=r.desc; index=r.ordinal;
++ }
++ table relocations Relocation at p.reloc count p.nreloc stride 8 from sections when p.nreloc!=0 as relocation {
++    offset=r.address; info=r.info; scattered=(r.address>>31);
++    symbol=r.info&0xffffff; type=r.info>>28; section=p.ordinal+1;
++    external=(r.info>>27)&1; pcrel=(r.info>>24)&1;
++ }
+ }
+diff --git a/archstone/ArchBFO/formats/macho64be.abfo b/archstone/ArchBFO/formats/macho64be.abfo
+index 85c0212..ad1f582 100644
+--- a/archstone/ArchBFO/formats/macho64be.abfo
++++ b/archstone/ArchBFO/formats/macho64be.abfo
+@@ -12,8 +12,20 @@ format macho64be {
+   name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
+  }
+  table sections Section at p.pos+72 count p.nsects stride 80 from segments as section {
+-  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
++  index=r.index; name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
+   file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
+   alignment=1<<r.alignment; flags=r.flags;
+  }
++ record SymCommand 24 { cmd:u32@0; size:u32@4; symoff:u32@8; count:u32@12; stroff:u32@16; strsize:u32@20; }
++ record Nlist 16 { strx:u32@0; type:u8@4; sect:u8@5; desc:u16@6; value:u64@8; }
++ record Relocation 8 { address:u32@0; info:u32@4; }
++ table symcmd SymCommand at p.pos count 1 stride p.size from commands when p.cmd==2 {}
++ table symbols Nlist at p.symoff count p.count stride 16 from symcmd as symbol {
++    name=str(p.stroff,p.strsize,r.strx); value=r.value; type=r.type; section=r.sect; desc=r.desc; index=r.ordinal;
++ }
++ table relocations Relocation at p.reloc count p.nreloc stride 8 from sections when p.nreloc!=0 as relocation {
++    offset=r.address; info=r.info; scattered=(r.address>>31);
++    symbol=r.info>>8; type=r.info&15; section=p.ordinal+1;
++    external=(r.info>>4)&1; pcrel=(r.info>>7)&1;
++ }
+ }
+diff --git a/archstone/ArchBFO/formats/macho64le.abfo b/archstone/ArchBFO/formats/macho64le.abfo
+index 20b8a21..9f6d8e7 100644
+--- a/archstone/ArchBFO/formats/macho64le.abfo
++++ b/archstone/ArchBFO/formats/macho64le.abfo
+@@ -12,8 +12,20 @@ format macho64le {
+   name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
+  }
+  table sections Section at p.pos+72 count p.nsects stride 80 from segments as section {
+-  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
++  index=r.index; name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
+   file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
+   alignment=1<<r.alignment; flags=r.flags;
+  }
++ record SymCommand 24 { cmd:u32@0; size:u32@4; symoff:u32@8; count:u32@12; stroff:u32@16; strsize:u32@20; }
++ record Nlist 16 { strx:u32@0; type:u8@4; sect:u8@5; desc:u16@6; value:u64@8; }
++ record Relocation 8 { address:u32@0; info:u32@4; }
++ table symcmd SymCommand at p.pos count 1 stride p.size from commands when p.cmd==2 {}
++ table symbols Nlist at p.symoff count p.count stride 16 from symcmd as symbol {
++    name=str(p.stroff,p.strsize,r.strx); value=r.value; type=r.type; section=r.sect; desc=r.desc; index=r.ordinal;
++ }
++ table relocations Relocation at p.reloc count p.nreloc stride 8 from sections when p.nreloc!=0 as relocation {
++    offset=r.address; info=r.info; scattered=(r.address>>31);
++    symbol=r.info&0xffffff; type=r.info>>28; section=p.ordinal+1;
++    external=(r.info>>27)&1; pcrel=(r.info>>24)&1;
++ }
+ }
+diff --git a/archstone/ArchBFO/formats/omf.abfo b/archstone/ArchBFO/formats/omf.abfo
+new file mode 100644
+index 0000000..a7e8a05
+--- /dev/null
++++ b/archstone/ArchBFO/formats/omf.abfo
+@@ -0,0 +1,10 @@
++format omf {
++ endian little; address_width 32;
++ probe { u8(0)==0x80 || u8(0)==0x82; }
++ record Record 3 { type:u8@0; length:u16@1; }
++ table records Record at 0 until size stride r.length+3 as member {
++   assert r.length>=1;
++   assert u8(r.pos+2+r.length)==0 || sum8(r.pos,r.length+3)==0;
++   type=r.type; offset=r.pos+3; size=r.length-1;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/pe32.abfo b/archstone/ArchBFO/formats/pe32.abfo
+index 458f89d..45265fa 100644
+--- a/archstone/ArchBFO/formats/pe32.abfo
++++ b/archstone/ArchBFO/formats/pe32.abfo
+@@ -9,8 +9,9 @@ format pe32 {
+  record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
+  record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
+  table sections Section at sectoff count count stride 40 as section {
+-  name=fixed(r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=r.size;
+-  offset=if(r.size==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
++  assert (r.flags&0x01000000)==0;
++  name=choose_str(u8(r.pos)==47,symoff+symcount*18,u32(symoff+symcount*18),decimalz(r.pos+1,7),r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=if(r.offset==0,0,r.size);
++  offset=if(r.size==0 || r.offset==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
+  }
+  table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
+    offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;
+diff --git a/archstone/ArchBFO/formats/pe64.abfo b/archstone/ArchBFO/formats/pe64.abfo
+index fcf2709..3052a41 100644
+--- a/archstone/ArchBFO/formats/pe64.abfo
++++ b/archstone/ArchBFO/formats/pe64.abfo
+@@ -9,8 +9,9 @@ format pe64 {
+  record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
+  record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
+  table sections Section at sectoff count count stride 40 as section {
+-  name=fixed(r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=r.size;
+-  offset=if(r.size==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
++  assert (r.flags&0x01000000)==0;
++  name=choose_str(u8(r.pos)==47,symoff+symcount*18,u32(symoff+symcount*18),decimalz(r.pos+1,7),r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=if(r.offset==0,0,r.size);
++  offset=if(r.size==0 || r.offset==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
+  }
+  table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
+    offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;
+diff --git a/archstone/ArchBFO/formats/srec.abfo b/archstone/ArchBFO/formats/srec.abfo
+new file mode 100644
+index 0000000..504f025
+--- /dev/null
++++ b/archstone/ArchBFO/formats/srec.abfo
+@@ -0,0 +1,16 @@
++format srec {
++ endian big; address_width 32;
++ probe { u8(0)==83; u8(1)>=48 && u8(1)<=57 && u8(1)!=52; }
++ record Line 2 { marker:u8@0; kind:u8@1; }
++ table records Line at 0 until size stride line_span(r.pos) as section {
++   assert r.marker==83 && r.kind>=48 && r.kind<=57 && r.kind!=52;
++   assert line_size(r.pos)==4+2*hex(r.pos+2,2);
++   assert hexsum(r.pos+2,line_size(r.pos)-2)==255;
++   assert hex(r.pos+2,2)>=if(r.kind==51 || r.kind==55,5,if(r.kind==50 || r.kind==54 || r.kind==56,4,3));
++   type=r.kind-48;
++   address=hex(r.pos+4,if(r.kind==51 || r.kind==55,8,if(r.kind==50 || r.kind==54 || r.kind==56,6,4)));
++   size=hex(r.pos+2,2)-if(r.kind==51 || r.kind==55,5,if(r.kind==50 || r.kind==54 || r.kind==56,4,3));
++   offset=r.pos+4+if(r.kind==51 || r.kind==55,8,if(r.kind==50 || r.kind==54 || r.kind==56,6,4));
++   file_size=2*(hex(r.pos+2,2)-if(r.kind==51 || r.kind==55,5,if(r.kind==50 || r.kind==54 || r.kind==56,4,3))); encoding=1;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/uefi_te.abfo b/archstone/ArchBFO/formats/uefi_te.abfo
+new file mode 100644
+index 0000000..c86fa11
+--- /dev/null
++++ b/archstone/ArchBFO/formats/uefi_te.abfo
+@@ -0,0 +1,12 @@
++format uefi_te {
++ endian little; address_width 64;
++ probe { u16(0)==0x5a56; }
++ let machine=u16(2); let count=u8(4); let stripped=u16(6);
++ let entry=u32(8); let image_base=u64(16);
++ validate { size>=40; stripped>=40; count>0; }
++ record Section 40 { vsize:u32@8; address:u32@12; size:u32@16; offset:u32@20; flags:u32@36; }
++ table sections Section at 40 count count stride 40 as section {
++   name=fixed(r.pos,8); address=r.address; size=if(r.vsize>r.size,r.vsize,r.size);
++   offset=if(r.size==0,0,r.offset+40-stripped); file_size=r.size; flags=r.flags;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/uf2.abfo b/archstone/ArchBFO/formats/uf2.abfo
+new file mode 100644
+index 0000000..7b92e96
+--- /dev/null
++++ b/archstone/ArchBFO/formats/uf2.abfo
+@@ -0,0 +1,14 @@
++format uf2 {
++ endian little; address_width 32;
++ probe { u32(0)==0x0a324655; u32(4)==0x9e5d5157; }
++ validate { size%512==0; }
++ record Block 512 {
++   magic0:u32@0; magic1:u32@4; flags:u32@8; address:u32@12; payload:u32@16;
++   block:u32@20; total:u32@24; family:u32@28; endmagic:u32@508;
++ }
++ table blocks Block at 0 count size/512 stride 512 as section {
++  assert r.magic0==0x0a324655 && r.magic1==0x9e5d5157 && r.endmagic==0x0ab16f30;
++  assert r.payload<=476 && r.block<r.total;
++  index=r.block; address=r.address; size=r.payload; offset=r.pos+32; flags=r.flags; family=r.family; total=r.total;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/xcoff32.abfo b/archstone/ArchBFO/formats/xcoff32.abfo
+new file mode 100644
+index 0000000..cd4140f
+--- /dev/null
++++ b/archstone/ArchBFO/formats/xcoff32.abfo
+@@ -0,0 +1,18 @@
++format xcoff32 {
++ endian big; address_width 32;
++ probe { u16(0)==0x01df; }
++ let count=u16(2); let symoff=u32(8); let symcount=u32(12); let optsize=u16(16);
++ record Section 40 { paddr:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
++ record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
++ record Reloc 10 { address:u32@0; symbol:u32@4; size:u8@8; type:u8@9; }
++ table sections Section at 20+optsize count count stride 40 as section {
++    name=fixed(r.pos,8); index=r.ordinal+1; address=r.address; size=r.size; offset=r.offset; file_size=if(r.offset==0,0,r.size); flags=r.flags;
++ }
++ table symbols Symbol at symoff until symoff+symcount*18 stride 18*(1+r.aux) as symbol {
++    name=choose_str(r.zero==0,symoff+symcount*18,u32(symoff+symcount*18),r.strindex,r.pos,8);
++    index=(r.pos-symoff)/18; value=r.value; section=r.section; type=r.type; binding=r.storage;
++ }
++ table relocations Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
++    offset=r.address; symbol=r.symbol; size=r.size; type=r.type; section=p.ordinal+1;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/xcoff64.abfo b/archstone/ArchBFO/formats/xcoff64.abfo
+new file mode 100644
+index 0000000..d143d71
+--- /dev/null
++++ b/archstone/ArchBFO/formats/xcoff64.abfo
+@@ -0,0 +1,18 @@
++format xcoff64 {
++ endian big; address_width 64;
++ probe { u16(0)==0x01f7; }
++ let count=u16(2); let symoff=u64(8); let optsize=u16(16); let symcount=u32(20);
++ record Section 72 { paddr:u64@8; address:u64@16; size:u64@24; offset:u64@32; reloc:u64@40; nreloc:u32@56; flags:u32@64; }
++ record Symbol 18 { value:u64@0; strindex:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
++ record Reloc 14 { address:u64@0; symbol:u32@8; size:u8@12; type:u8@13; }
++ table sections Section at 24+optsize count count stride 72 as section {
++    name=fixed(r.pos,8); index=r.ordinal+1; address=r.address; size=r.size; offset=r.offset; file_size=if(r.offset==0,0,r.size); flags=r.flags;
++ }
++ table symbols Symbol at symoff until symoff+symcount*18 stride 18*(1+r.aux) as symbol {
++    name=str(symoff+symcount*18,u32(symoff+symcount*18),r.strindex);
++    index=(r.pos-symoff)/18; value=r.value; section=r.section; type=r.type; binding=r.storage;
++ }
++ table relocations Reloc at p.reloc count p.nreloc stride 14 from sections when p.nreloc!=0 as relocation {
++    offset=r.address; symbol=r.symbol; size=r.size; type=r.type; section=p.ordinal+1;
++ }
++}
+diff --git a/archstone/ArchBFO/include/archbfo/archbfo.h b/archstone/ArchBFO/include/archbfo/archbfo.h
+index ce6bdc3..a59066f 100644
+--- a/archstone/ArchBFO/include/archbfo/archbfo.h
++++ b/archstone/ArchBFO/include/archbfo/archbfo.h
+@@ -15,6 +15,14 @@ const char *abfo_last_error(void);
+ abfo_registry *abfo_registry_create(void);
+ void abfo_registry_destroy(abfo_registry *);
+ abfo_status abfo_install(abfo_registry *,const char *source,size_t length);
++typedef struct abfo_provider_v1 {
++    uint32_t version;
++    size_t struct_size;
++    void *context;
++    /* Borrowed buffer remains valid until install_provider returns. */
++    abfo_status (*descriptor)(void *,const uint8_t **,size_t *,int *is_bfoir);
++} abfo_provider_v1;
++abfo_status abfo_install_provider(abfo_registry *,const abfo_provider_v1 *);
+ abfo_status abfo_install_bfoir(abfo_registry *,const uint8_t *,size_t);
+ abfo_status abfo_open(abfo_registry *,const uint8_t *,size_t,const char *format,abfo_object **);
+ void abfo_object_destroy(abfo_object *);
+diff --git a/archstone/ArchBFO/include/archbfo/archbfo.hpp b/archstone/ArchBFO/include/archbfo/archbfo.hpp
+index d2d393d..dabf331 100644
+--- a/archstone/ArchBFO/include/archbfo/archbfo.hpp
++++ b/archstone/ArchBFO/include/archbfo/archbfo.hpp
+@@ -4,11 +4,23 @@
+ #include "relocation.hpp"
+ namespace archbfo {
+ inline Registry load_catalog(const std::filesystem::path& dir,Limits l={}){
+-    Registry registry;
++    Registry registry;std::map<std::string,std::string,std::less<>> pending;
+     for(auto& x:std::filesystem::directory_iterator(dir)){
+-        if(x.is_regular_file()&&(x.path().extension()==".abfo"||x.path().extension()==".bfoir"))
+-            registry.install(load_descriptor(x.path(),l));
++        if(!x.is_regular_file())continue;
++        if(x.path().extension()==".bfoir")registry.install(load_descriptor(x.path(),l));
++        else if(x.path().extension()==".abfo"){
++            auto s=as_text(load_file(x.path(),l.descriptor));Parser parser(s,l);parser.expect("format");auto name=parser.id();
++            require(pending.emplace(std::move(name),std::move(s)).second,"duplicate source descriptor");
++        }
+     }
++    std::set<std::string> active,done;
++    std::function<Descriptor(std::string_view)> resolve=[&](std::string_view name)->Descriptor{
++        auto key=std::string(name);auto it=pending.find(key);
++        if(it==pending.end()||done.contains(key))return *registry.get(key);
++        require(active.size()<64&&active.insert(key).second,"cyclic descriptor inheritance");
++        auto d=derive(it->second,resolve,l);registry.install(d);active.erase(key);done.insert(key);return d;
++    };
++    for(auto& [key,source]:pending)(void)resolve(key);
+     require(!registry.formats().empty(),"empty format registry");return registry;
+ }
+ inline View interface_section(const Object& obj){
+diff --git a/archstone/ArchBFO/include/archbfo/bfoir.hpp b/archstone/ArchBFO/include/archbfo/bfoir.hpp
+index 0d1ee34..afee54b 100644
+--- a/archstone/ArchBFO/include/archbfo/bfoir.hpp
++++ b/archstone/ArchBFO/include/archbfo/bfoir.hpp
+@@ -49,12 +49,42 @@ inline Descriptor load_descriptor(const std::filesystem::path& path,Limits l={})
+     auto b=load_file(path,l.descriptor);
+     return path.extension()==".bfoir"?decode_bfoir(b,l):compile(as_text(b),l);
+ }
++inline std::string cpp_string(std::string_view value){
++    std::ostringstream o;o<<'"';
++    for(unsigned char c:value){ // octal escapes have a fixed width, unlike hexadecimal escapes
++        if(c>=32&&c<=126&&c!='"'&&c!='\\')o<<char(c);
++        else o<<'\\'<<char('0'+(c>>6))<<char('0'+((c>>3)&7))<<char('0'+(c&7));
++    }o<<'"';return o.str();
++}
++inline std::string cpp_expr(const Expr& expr){
++    std::string s="archbfo::Expr{"+cpp_string(expr.op)+","+std::to_string(expr.literal)+"ULL,{";
++    for(auto& x:expr.args)s+=cpp_expr(x)+",";
++    return s+"}}";
++}
+ inline std::string generate_header(const Descriptor& d,std::string_view name="descriptor"){
++    validate(d);
+     require(!name.empty()&&(std::isalpha(static_cast<unsigned char>(name[0]))||name[0]=='_'),"invalid native identifier");
+     for(unsigned char c:name)require(std::isalnum(c)||c=='_',"invalid native identifier");
+-    auto bytes=encode_bfoir(d);std::ostringstream o;
+-    o<<"#pragma once\n#include <archbfo/bfoir.hpp>\nnamespace archbfo_generated {\ninline archbfo::Descriptor "<<name<<"() {\n  static constexpr std::uint8_t data[] = {";
+-    for(std::size_t i=0;i<bytes.size();++i){if(i%24==0)o<<"\n  ";o<<unsigned(bytes[i])<<',';}
+-    o<<"\n  };\n  return archbfo::decode_bfoir(data);\n}\n}\n";return o.str();
++    std::ostringstream o;o<<"#pragma once\n#include <archbfo/descriptor.hpp>\nnamespace archbfo_generated {\ninline archbfo::Descriptor "<<name<<"() {\n  using namespace archbfo;\n  Descriptor d;\n";
++    auto q=[](std::string_view s){return cpp_string(s);};
++    auto x=[](const Expr& e){return cpp_expr(e);};
++    o<<"d.name="<<q(d.name)<<";d.endian=Endian::"<<(d.endian==Endian::little?"little":"big")<<";d.bits="<<d.bits<<";d.fallback="<<d.fallback<<";\n";
++    for(auto& p:d.probes)o<<"d.probes.push_back("<<x(p)<<");\n";
++    for(auto& p:d.checks)o<<"d.checks.push_back("<<x(p)<<");\n";
++    for(auto& [k,e]:d.variables)o<<"d.variables.emplace_back("<<q(k)<<","<<x(e)<<");\n";
++    for(auto& r:d.records){
++        o<<"d.records.push_back(Record{"<<q(r.name)<<","<<r.size<<"ULL,{";
++        for(auto& f:r.fields)o<<"Field{"<<q(f.name)<<","<<f.width<<","<<f.offset<<"ULL},";
++        o<<"}});\n";
++    }
++    for(auto& t:d.tables){
++        o<<"{Table t;t.name="<<q(t.name)<<";t.record="<<q(t.record)<<";t.parent="<<q(t.parent)<<";t.offset="<<x(t.offset)<<";t.count="<<x(t.count)<<";t.stride="<<x(t.stride)<<";t.when="<<x(t.when)<<";t.until="<<t.until<<";t.role=Role("<<unsigned(t.role)<<");\n";
++        for(auto& e:t.checks)o<<"t.checks.push_back("<<x(e)<<");\n";
++        for(auto& m:t.maps){o<<"t.maps.push_back(Mapping{"<<q(m.key)<<","<<m.string<<",{";for(auto& e:m.args)o<<x(e)<<",";o<<"}});\n";}
++        o<<"d.tables.push_back(std::move(t));}\n";
++    }
++    for(auto& r:d.relocations)o<<"d.relocations.push_back(Reloc{"<<r.machine<<"ULL,"<<r.id<<"ULL,"<<q(r.name)<<","<<r.width<<","<<r.sign<<","<<r.s<<","<<r.a<<","<<r.p<<"});\n";
++    for(auto& l:d.layouts){o<<"{LayoutRecipe r;r.name="<<q(l.name)<<";\n";for(auto& s:l.steps)o<<"r.steps.push_back(LayoutStep{LayoutStep::Kind("<<unsigned(s.kind)<<"),"<<q(s.name)<<","<<x(s.a)<<","<<x(s.b)<<","<<x(s.c)<<","<<s.width<<"});\n";o<<"d.layouts.push_back(std::move(r));}\n";}
++    o<<"validate(d);return d;\n}\n}\n";return o.str();
+ }
+ }
+diff --git a/archstone/ArchBFO/include/archbfo/core.hpp b/archstone/ArchBFO/include/archbfo/core.hpp
+index 6f57df5..f377188 100644
+--- a/archstone/ArchBFO/include/archbfo/core.hpp
++++ b/archstone/ArchBFO/include/archbfo/core.hpp
+@@ -14,6 +14,11 @@
+ #include <string>
+ #include <string_view>
+ #include <vector>
++#if defined(__unix__) || defined(__APPLE__)
++#include <cerrno>
++#include <cstdlib>
++#include <unistd.h>
++#endif
+ 
+ namespace archbfo {
+ using U = std::uint64_t;
+@@ -64,9 +69,23 @@ inline Bytes load_file(const std::filesystem::path& path,U max=Limits{}.file) {
+ }
+ inline std::string as_text(View v) { return v.empty()?std::string{}:std::string(reinterpret_cast<const char*>(v.data()),v.size()); }
+ inline void save_file(const std::filesystem::path& path,View v) {
+-    std::ofstream f(path,std::ios::binary|std::ios::trunc); require(bool(f),"cannot create output");
+-    if(!v.empty()) f.write(reinterpret_cast<const char*>(v.data()),v.size());
+-    f.close(); require(bool(f),"output write failed");
++#if defined(__unix__) || defined(__APPLE__)
++    std::string pattern=path.string()+".tmp.XXXXXX";
++    std::vector<char> temp(pattern.begin(),pattern.end());temp.push_back(0);
++    int fd=::mkstemp(temp.data());require(fd>=0,"cannot create exclusive temporary output");
++    try {
++        std::size_t written=0;
++        while(written<v.size()){
++            auto n=::write(fd,v.data()+written,std::min<std::size_t>(v.size()-written,1u<<20));
++            if(n<0&&errno==EINTR)continue;
++            require(n>0,"output write failed");written+=static_cast<std::size_t>(n);
++        }
++        int status=::close(fd);fd=-1;require(status==0,"output close failed");
++        std::filesystem::rename(temp.data(),path);
++    }catch(...){if(fd>=0)::close(fd);::unlink(temp.data());throw;}
++#else
++    (void)path;(void)v;throw Error("atomic publication unavailable on this host");
++#endif
+ }
+ inline bool power2_or_zero(U v) { return !v || !(v&(v-1)); }
+ struct Range { U offset=0,size=0; };
+diff --git a/archstone/ArchBFO/include/archbfo/descriptor.hpp b/archstone/ArchBFO/include/archbfo/descriptor.hpp
+index 5a89ba9..c054f93 100644
+--- a/archstone/ArchBFO/include/archbfo/descriptor.hpp
++++ b/archstone/ArchBFO/include/archbfo/descriptor.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "expression.hpp"
+ #include <set>
++#include <functional>
+ namespace archbfo {
+ struct Mapping { std::string key; unsigned string=0; std::vector<Expr> args; };
+ struct Table {
+@@ -39,9 +40,9 @@ inline void verify_expr(const Expr& e,unsigned depth=0) {
+     require(depth<128,"expression depth");auto op=e.op;
+     unsigned n=0;
+     if(op=="#"||op.starts_with("$"))n=0;
+-    else if(op=="!"||op=="u8"||op=="u16"||op=="u32"||op=="u64"||op=="uleb"||op=="uleb_len")n=1;
++    else if(op=="!"||op=="u8"||op=="u16"||op=="u32"||op=="u64"||op=="uleb"||op=="uleb_len"||op=="line_size"||op=="line_span")n=1;
+     else if(op=="if")n=3;
+-    else {require(Parser::precedence(op)||op=="align"||op=="decimal","unknown expression operator");n=2;}
++    else {require(Parser::precedence(op)||op=="align"||op=="decimal"||op=="decimalz"||op=="hex"||op=="sum8"||op=="hexsum","unknown expression operator");n=2;}
+     require(e.args.size()==n,"expression arity");
+     for(auto& child:e.args)verify_expr(child,depth+1);
+ }
+@@ -58,6 +59,7 @@ inline void validate(const Descriptor& d) {
+         std::set<std::string> fields;std::vector<Range> ranges;
+         for(auto& f:r.fields){
+             require(f.width==1||f.width==2||f.width==4||f.width==8,"invalid field width");
++            require(f.name!="pos"&&f.name!="ordinal"&&f.name!="index","reserved field name");
+             require(f.offset<=r.size&&f.width<=r.size-f.offset&&fields.insert(f.name).second,"invalid record field");
+             for(auto& x:ranges)require(f.offset>=x.offset+x.size||x.offset>=f.offset+f.width,"overlapping fields");
+             ranges.push_back({f.offset,f.width});
+@@ -128,11 +130,21 @@ class DescriptorParser:public Parser {
+     }
+ public:
+     using Parser::Parser;
+-    Descriptor parse(){
+-        Descriptor d;expect("format");d.name=id();expect("{");
++    Descriptor parse(const std::function<Descriptor(std::string_view)>& resolver={}){
++        Descriptor d;expect("format");auto name=id();
++        if(accept("extends")){require(bool(resolver),"descriptor inheritance requires resolver");d=resolver(id());}
++        d.name=std::move(name);expect("{");
+         while(!accept("}")){
+-            if(accept("endian")){if(accept("little"))d.endian=Endian::little;else{expect("big");d.endian=Endian::big;}expect(";");}
+-            else if(accept("address_width")){d.bits=unsigned(integer());expect(";");}
++            if(accept("clear")){
++                auto part=id();
++                if(part=="probe")d.probes.clear();else if(part=="validate")d.checks.clear();
++                else if(part=="variables")d.variables.clear();else if(part=="records")d.records.clear();
++                else if(part=="tables")d.tables.clear();else if(part=="relocations")d.relocations.clear();
++                else if(part=="layouts")d.layouts.clear();else throw Error("unknown clear group");
++                expect(";");
++            }
++            else if(accept("endian")){if(accept("little"))d.endian=Endian::little;else{expect("big");d.endian=Endian::big;}expect(";");}
++            else if(accept("address_width")){auto bits=integer();require(bits<=64,"address width overflow");d.bits=unsigned(bits);expect(";");}
+             else if(accept("fallback")){d.fallback=true;expect(";");}
+             else if(accept("probe"))block_expr(d.probes);
+             else if(accept("validate"))block_expr(d.checks);
+@@ -146,4 +158,7 @@ public:
+     }
+ };
+ inline Descriptor compile(std::string_view s,Limits l={}){return DescriptorParser(s,l).parse();}
++inline Descriptor derive(std::string_view s,const std::function<Descriptor(std::string_view)>& resolver,Limits l={}){
++    return DescriptorParser(s,l).parse(resolver);
++}
+ }
+diff --git a/archstone/ArchBFO/include/archbfo/expression.hpp b/archstone/ArchBFO/include/archbfo/expression.hpp
+index eac0506..b5f9155 100644
+--- a/archstone/ArchBFO/include/archbfo/expression.hpp
++++ b/archstone/ArchBFO/include/archbfo/expression.hpp
+@@ -93,6 +93,23 @@ inline U decimal(View v,U off,U size){
+     for(auto c:s){if(c==32){if(digit)ended=true;continue;}require(c>='0'&&c<='9'&&!ended,"invalid decimal");digit=true;n=add(mul(n,10),c-'0');}
+     require(digit,"empty decimal");return n;
+ }
++inline U hex_digit(unsigned c){
++    if(c>='0'&&c<='9')return c-'0';
++    if(c>='a'&&c<='f')return c-'a'+10;
++    if(c>='A'&&c<='F')return c-'A'+10;
++    throw Error("invalid hexadecimal digit");
++}
++inline U hex_number(View v,U off,U count){
++    require(count>0&&count<=16,"hexadecimal field width");
++    U out=0;for(auto c:slice(v,off,count))out=(out<<4)|hex_digit(c);return out;
++}
++inline U line_extent(View v,U off,bool include_newline){
++    require(off<v.size(),"line outside file");U end=off;
++    while(end<v.size()&&v[end]!='\n'){require(end-off<1024,"line length limit");++end;}
++    if(include_newline)return end-off+(end<v.size());
++    if(end>off&&v[end-1]=='\r')--end;
++    return end-off;
++}
+ struct Eval {
+     View bytes;Endian endian;const std::map<std::string,U,std::less<>>& env;U& gas;
+     U operator()(const Expr& e,unsigned depth=0)const {
+@@ -103,8 +120,21 @@ struct Eval {
+         if(op=="if"){require(e.args.size()==3,"if arity");return a(0)?a(1):a(2);}
+         if(op=="!"){require(e.args.size()==1,"not arity");return !a(0);}
+         if(op=="u8"||op=="u16"||op=="u32"||op=="u64"){require(e.args.size()==1,"read arity");return read(bytes,a(0),unsigned(number(op.substr(1)))/8,endian);}
++        if(op=="line_size"||op=="line_span"){require(e.args.size()==1,"line arity");auto n=line_extent(bytes,a(0),op=="line_span");require(n<=gas,"line scan budget");gas-=n;return n;}
++        if(op=="hex"){require(e.args.size()==2,"hex arity");auto off=a(0),n=a(1);return hex_number(bytes,off,n);}
++        if(op=="sum8"||op=="hexsum"){
++            require(e.args.size()==2,"checksum arity");auto off=a(0),n=a(1);require(n<=gas,"checksum budget");gas-=n;
++            U result=0;
++            if(op=="sum8"){for(auto c:slice(bytes,off,n))result=(result+c)&255;}
++            else {require(!(n&1),"hex checksum width");(void)slice(bytes,off,n);for(U j=0;j<n;j+=2)result=(result+hex_number(bytes,off+j,2))&255;}
++            return result;
++        }
+         if(op=="uleb"||op=="uleb_len"){require(e.args.size()==1,"ULEB arity");auto p=leb(bytes,a(0));return op=="uleb"?p.first:p.second;}
+-        if(op=="decimal"){require(e.args.size()==2,"decimal arity");return decimal(bytes,a(0),a(1));}
++        if(op=="decimal"||op=="decimalz"){
++            require(e.args.size()==2,"decimal arity");auto off=a(0),len=a(1);
++            if(op=="decimalz"){auto part=slice(bytes,off,len);len=static_cast<U>(std::find(part.begin(),part.end(),0)-part.begin());}
++            require(len<=32,"decimal field limit");return decimal(bytes,off,len);
++        }
+         require(e.args.size()==2,"binary operator arity");
+         U x=a(0);
+         if(op=="&&")return x&&a(1);
+diff --git a/archstone/ArchBFO/include/archbfo/object.hpp b/archstone/ArchBFO/include/archbfo/object.hpp
+index f78b344..27631bb 100644
+--- a/archstone/ArchBFO/include/archbfo/object.hpp
++++ b/archstone/ArchBFO/include/archbfo/object.hpp
+@@ -23,8 +23,14 @@ struct Object {
+         for(auto& x:entities)if(x.role==Role::section&&x.text("name")==name){require(!found,"ambiguous section name");found=&x;}
+         require(found,"section absent");return *found;
+     }
++    Bytes decoded_contents(const Entity& e)const{
++        auto raw=contents(e);if(e.get("encoding")==0)return Bytes(raw.begin(),raw.end());
++        require(e.get("encoding")==1&&!(raw.size()&1),"unknown payload encoding");
++        Bytes result;result.reserve(raw.size()/2);for(U i=0;i<raw.size();i+=2)result.push_back(static_cast<uint8_t>(hex_number(raw,i,2)));return result;
++    }
+     View contents(const Entity& e)const{
+-        return slice(*native,e.get("offset"),e.get("file_size",e.get("size")));
++        auto size=e.get("file_size",e.get("size"));
++        return size?slice(*native,e.get("offset"),size):View{};
+     }
+ };
+ }
+diff --git a/archstone/ArchBFO/include/archbfo/runtime.hpp b/archstone/ArchBFO/include/archbfo/runtime.hpp
+index e1ed1ae..72c93b3 100644
+--- a/archstone/ArchBFO/include/archbfo/runtime.hpp
++++ b/archstone/ArchBFO/include/archbfo/runtime.hpp
+@@ -43,12 +43,13 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
+             else require(count<=rows_left,"table row limit");
+             for(U i=0;t.until?off<count:i<count;++i){
+                 require(rows_left,"table row limit");--rows_left;
++                require(gas>=r.fields.size()+t.maps.size(),"record budget exhausted");gas-=r.fields.size()+t.maps.size();
+                 auto row=read_record(v,r,off,desc.endian);
+                 row.index=dst.size();row.parent=parent?parent->index:UINT64_MAX;
+                 // Record fields may themselves be called offset/index; reserved position
+                 // variables are spelled r.pos and r.ordinal.
+                 for(auto& [key,val]:row.values)env["r."+key]=val;
+-                env["r.pos"]=off;env["r.ordinal"]=i;
++                env["r.pos"]=off;env["r.ordinal"]=i;env["r.index"]=row.index;
+                 for(auto& test:t.checks)require(eval(test),"table constraint failed: "+t.name);
+                 if(t.role!=Role::none){
+                     Entity e;e.role=t.role;e.table=t.name;e.row=row.index;e.parent=row.parent;e.source_offset=off;
+diff --git a/archstone/ArchBFO/include/archbfo/writer.hpp b/archstone/ArchBFO/include/archbfo/writer.hpp
+index bdc0e82..63bf0d6 100644
+--- a/archstone/ArchBFO/include/archbfo/writer.hpp
++++ b/archstone/ArchBFO/include/archbfo/writer.hpp
+@@ -14,7 +14,7 @@ public:
+     }
+     void replace(const Entity& e,View bytes){
+         auto old=source_.contents(e);require(bytes.size()==old.size(),"replacement must preserve file extent");
+-        std::copy(bytes.begin(),bytes.end(),bytes_.begin()+e.get("offset"));
++        if(!bytes.empty())std::copy(bytes.begin(),bytes.end(),bytes_.begin()+e.get("offset"));
+     }
+     void patch(U off,View bytes){(void)slice(bytes_,off,bytes.size());std::copy(bytes.begin(),bytes.end(),bytes_.begin()+off);}
+     Object finish()const{return decode(source_.format,bytes_,limits_);}
+diff --git a/archstone/ArchBFO/src/abi.cpp b/archstone/ArchBFO/src/abi.cpp
+index 659298a..502cfbe 100644
+--- a/archstone/ArchBFO/src/abi.cpp
++++ b/archstone/ArchBFO/src/abi.cpp
+@@ -18,8 +18,16 @@ unsigned abfo_abi_version(void){return ARCHBFO_ABI_VERSION;}
+ const char* abfo_last_error(void){return error.c_str();}
+ abfo_registry* abfo_registry_create(void){abfo_registry* p=nullptr;guard([&]{p=new abfo_registry;});return p;}
+ void abfo_registry_destroy(abfo_registry* p){delete p;}
+-abfo_status abfo_install(abfo_registry* p,const char* s,size_t n){if(!p||!s)return ABFO_INVALID;return guard([&]{p->value.install(archbfo::compile({s,n}));});}
++abfo_status abfo_install(abfo_registry* p,const char* s,size_t n){if(!p||!s)return ABFO_INVALID;return guard([&]{p->value.install(archbfo::derive({s,n},[&](auto name){return *p->value.get(name);}));});}
+ abfo_status abfo_install_bfoir(abfo_registry* p,const uint8_t* s,size_t n){if(!p||!s)return ABFO_INVALID;return guard([&]{p->value.install(archbfo::decode_bfoir({s,n}));});}
++abfo_status abfo_install_provider(abfo_registry* p,const abfo_provider_v1* plugin){
++    if(!p||!plugin||plugin->version!=ARCHBFO_ABI_VERSION||plugin->struct_size<sizeof(*plugin)||!plugin->descriptor)return ABFO_INVALID;
++    return guard([&]{
++        const uint8_t* bytes=nullptr;size_t n=0;int bfoir=0;
++        archbfo::require(plugin->descriptor(plugin->context,&bytes,&n,&bfoir)==ABFO_OK&&bytes&&n<=archbfo::Limits{}.descriptor,"provider descriptor failed");
++        p->value.install(bfoir?archbfo::decode_bfoir({bytes,n}):archbfo::compile({reinterpret_cast<const char*>(bytes),n}));
++    });
++}
+ abfo_status abfo_open(abfo_registry* p,const uint8_t* s,size_t n,const char* format,abfo_object** out){
+     if(!out)return ABFO_INVALID;
+     *out=nullptr;if(!p||(!s&&n)||n>archbfo::Limits{}.file)return ABFO_INVALID;
+diff --git a/archstone/ArchBFO/tests/abi.c b/archstone/ArchBFO/tests/abi.c
+new file mode 100644
+index 0000000..f052dfd
+--- /dev/null
++++ b/archstone/ArchBFO/tests/abi.c
+@@ -0,0 +1,18 @@
++#include <archbfo/archbfo.h>
++#include <assert.h>
++#include <string.h>
++static const char src[]="format tiny { address_width 32; probe { size==4; } record Byte 1 { v:u8@0; } table bytes Byte at 0 count 1 stride 4 as section { offset=0; size=size; } }";
++static abfo_status provider(void* ctx,const uint8_t** bytes,size_t* n,int* binary){
++    (void)ctx;*bytes=(const uint8_t*)src;*n=strlen(src);*binary=0;return ABFO_OK;
++}
++int main(void){
++    assert(abfo_abi_version()==1);abfo_registry* r=abfo_registry_create();assert(r);
++    abfo_provider_v1 plug={1,sizeof(plug),0,provider};assert(abfo_install_provider(r,&plug)==ABFO_OK);
++    uint8_t bytes[]={1,2,3,4};abfo_object* o=0;assert(abfo_open(r,bytes,4,0,&o)==ABFO_OK);
++    abfo_registry_destroy(r);bytes[0]=255;assert(!strcmp(abfo_object_format(o),"tiny"));
++    assert(abfo_entity_count(o,ABFO_SECTION)==1);
++    uint64_t size=0;assert(abfo_entity_uint(o,ABFO_SECTION,0,"size",&size)==ABFO_OK&&size==4);
++    const uint8_t* result=0;size_t n=0;assert(abfo_entity_bytes(o,ABFO_SECTION,0,&result,&n)==ABFO_OK&&n==4&&result[0]==1);
++    assert(abfo_entity_uint(o,ABFO_SECTION,1,"size",&size)==ABFO_ERROR);
++    abfo_object_destroy(o);return 0;
++}
+diff --git a/archstone/ArchBFO/tests/check.sh b/archstone/ArchBFO/tests/check.sh
+new file mode 100644
+index 0000000..4c80326
+--- /dev/null
++++ b/archstone/ArchBFO/tests/check.sh
+@@ -0,0 +1,57 @@
++#!/bin/sh
++set -eu
++build=$1
++cc=$2
++cxx=$3
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT HUP INT TERM
++python3 tests/fixtures.py "$tmp/fixtures"
++cat > "$tmp/sample.c" <<'C'
++extern int external(int);
++int sample(int x) { return external(x)+3; }
++C
++"$cc" -c "$tmp/sample.c" -o "$tmp/sample.o"
++"$build/test" "$tmp/fixtures" "$tmp/sample.o"
++"$build/abi-test"
++export ARCHBFO_FORMAT_PATH="$PWD/formats"
++"$build/archbfo" sections "$tmp/sample.o" | grep 'name=.text'
++"$build/archbfo" symbols "$tmp/sample.o" | grep 'name=sample'
++"$build/archbfo" relocations "$tmp/sample.o" | grep 'symbol='
++"$build/archbfo" convert "$tmp/sample.o" --format elf64le -o "$tmp/copy.o"
++cmp "$tmp/sample.o" "$tmp/copy.o"
++"$build/archbfo" extract "$tmp/sample.o" .text -o "$tmp/text"
++objcopy -O binary --only-section=.text "$tmp/sample.o" "$tmp/text.expected"
++cmp "$tmp/text" "$tmp/text.expected"
++printf '\000.text\000.shstrtab\000' > "$tmp/names"
++"$build/archbfo" build elf64le relocatable_text --param machine=62 --blob names="$tmp/names" --blob text="$tmp/text" -o "$tmp/built.o"
++readelf -h "$tmp/built.o" | grep 'REL (Relocatable file)'
++readelf -S "$tmp/built.o" | grep '\.text'
++ld -r "$tmp/built.o" -o "$tmp/link.o"
++ar rcs "$tmp/real.a" "$tmp/sample.o"
++"$build/archbfo" inspect "$tmp/real.a" | grep 'sample.o'
++"$build/archbfo" compile formats/elf64le.abfo -o "$tmp/elf.bfoir"
++"$build/archbfo" compile "$tmp/elf.bfoir" --native -o "$tmp/elf.hpp"
++cat > "$tmp/native.cpp" <<'CPP'
++#include "elf.hpp"
++#include <archbfo/archbfo.hpp>
++int main(int argc,char** argv) {
++    if(argc!=3)return 1;
++    auto d=archbfo_generated::descriptor();
++    if(archbfo::encode_bfoir(d)!=archbfo::load_file(argv[1]))return 2;
++    auto o=archbfo::decode(d,archbfo::load_file(argv[2]));return o.select(archbfo::Role::section).size()<3;
++}
++CPP
++"$cxx" -std=c++20 -Wall -Wextra -Werror -Iinclude "$tmp/native.cpp" -o "$tmp/native"
++"$tmp/native" "$tmp/elf.bfoir" "$tmp/sample.o"
++echo "CLI, ELF writer/linker, archive, generated C++ and C ABI checks passed"
++cat > "$tmp/interface.c" <<'C'
++__attribute__((section(".interface"),used))
++static const char data[15]="hello-interface";
++int visible(void) { return data[0]; }
++C
++"$cc" -shared -fPIC "$tmp/interface.c" -o "$tmp/interface.so"
++"$cxx" -std=c++20 -Wall -Wextra -Werror -Iinclude -I../../tourchstone/dynload tests/dynload.cpp -o "$tmp/dynload"
++"$tmp/dynload" formats "$tmp/interface.so"
++printf keep > "$tmp/preserved"
++if "$build/archbfo" convert "$tmp/sample.o" --format elf32le -o "$tmp/preserved"; then exit 1; fi
++test "$(cat "$tmp/preserved")" = keep
+diff --git a/archstone/ArchBFO/tests/dynload.cpp b/archstone/ArchBFO/tests/dynload.cpp
+new file mode 100644
+index 0000000..3174229
+--- /dev/null
++++ b/archstone/ArchBFO/tests/dynload.cpp
+@@ -0,0 +1,9 @@
++#include "dynload_archbfo.hpp"
++#include <cassert>
++int main(int argc,char** argv){
++    assert(argc==3);
++    auto registry=archbfo::load_catalog(argv[1]);
++    auto library=tourchstone::dynload::DescriptorInspection::open(registry,argv[2]);
++    auto bytes=library.interface_bytes();
++    assert(archbfo::as_text(bytes)=="hello-interface");
++}
+diff --git a/archstone/ArchBFO/tests/fixtures.py b/archstone/ArchBFO/tests/fixtures.py
+new file mode 100644
+index 0000000..4c5e79f
+--- /dev/null
++++ b/archstone/ArchBFO/tests/fixtures.py
+@@ -0,0 +1,59 @@
++"""Independent struct-packed fixtures; no ArchBFO writer used."""
++import struct,sys,pathlib
++out=pathlib.Path(sys.argv[1]);out.mkdir(exist_ok=True)
++def write(n,b): (out/n).write_bytes(b)
++def pack(b,off,fmt,*args): struct.pack_into(fmt,b,off,*args)
++for bits in (32,64):
++ for en in ('le','be'):
++  e='<' if en=='le' else '>';x=bits==64
++  h,sh=(64,64) if x else (52,40);data=b'ABCD';names=b'\0.text\0.shstrtab\0'
++  table=(h+len(data)+len(names)+7)&~7;b=bytearray(table+3*sh);b[:16]=bytes([127,69,76,70,2 if x else 1,1 if en=='le' else 2,1]+[0]*9)
++  pack(b,16,e+('HHIQQQIHHHHHH' if x else 'HHIIIIIHHHHHH'),1,62 if x else 3,1,0,0,table,0,h,56 if x else 32,0,sh,3,2)
++  b[h:h+4]=data;b[h+4:h+4+len(names)]=names
++  fmt=e+('IIQQQQIIQQ' if x else 'IIIIIIIIII')
++  pack(b,table+sh,fmt,1,1,6,0,h,4,0,0,4,0);pack(b,table+2*sh,fmt,7,3,0,0,h+4,len(names),0,0,1,0)
++  write(f'elf{bits}{en}',b)
++  # Thin Mach-O with LC_SEGMENT[_64], one section and LC_SYMTAB.
++  h,seg,sec,ns=(32,72,80,16) if x else (28,56,68,12)
++  cmds=seg+sec+24;payload=h+cmds;nlist=payload+4;strings=nlist+ns;b=bytearray(strings+5)
++  pack(b,0,e+'IIIIIII',0xfeedfacf if x else 0xfeedface,0x1000007 if x else 7,3,1,2,cmds,0)
++  pack(b,h,e+'II',25 if x else 1,seg+sec);b[h+8:h+14]=b'__TEXT'
++  pack(b,h+24,e+('QQQQIIII' if x else 'IIIIIIII'),0,4,payload,4,7,5,1,0)
++  off=h+seg;b[off:off+6]=b'__text';b[off+16:off+22]=b'__TEXT'
++  pack(b,off+32,e+('QQIIIIIIII' if x else 'IIIIIIIII'),0,4,payload,2,0,0,0,0,0,*([0] if x else []))
++  pack(b,h+seg+sec,e+'IIIIII',2,24,nlist,1,strings,5)
++  b[payload:payload+4]=data;pack(b,nlist,e+('IBBHQ' if x else 'IBBHI'),1,15,1,0,0);b[strings:]=b'\0foo\0'
++  write(f'macho{bits}{en}',b)
++for bits in (32,64):
++ for pe in (False,True):
++  optsize=(240 if bits==64 else 224) if pe else 0;coff=68 if pe else 0;section=coff+20+optsize;payload=section+40;symbol=payload+4
++  b=bytearray(symbol+18+4)
++  if pe:
++   b[:2]=b'MZ';pack(b,60,'<I',64);b[64:68]=b'PE\0\0';pack(b,coff+20,'<H',0x20b if bits==64 else 0x10b)
++  pack(b,coff,'<HHIIIHH',0x8664 if bits==64 else 0x14c,1,0,symbol,1,optsize,0)
++  b[section:section+5]=b'.text';pack(b,section+8,'<IIIIIIHHI',4,0,4,payload,0,0,0,0,0x60000020)
++  b[payload:payload+4]=b'ABCD';b[symbol:symbol+3]=b'foo';pack(b,symbol+8,'<IHHBB',0,1,0x20,2,0);pack(b,symbol+18,'<I',4)
++  write(('pe' if pe else 'coff')+str(bits),b)
++for bits in (32,64):
++ h,sh=(20,40) if bits==32 else (24,72);payload=h+sh;b=bytearray(payload+4)
++ pack(b,0,'>HH',0x1df if bits==32 else 0x1f7,1);b[h:h+5]=b'.text'
++ pack(b,h+8,'>IIIIIIHHI' if bits==32 else '>QQQQQQIII',0,0,4,payload,0,0,0,0,0x20);b[payload:]=b'ABCD';write('xcoff'+str(bits),b)
++for en,magic,fmt in [('little',0x162,'<'),('big',0x160,'>')]:
++ b=bytearray(64);pack(b,0,fmt+'HH',magic,1);b[20:25]=b'.text';pack(b,28,fmt+'IIIIIIHHI',0,0,4,60,0,0,0,0,0x20);b[60:]=b'ABCD';write('ecoff_'+en,b)
++for bits in (32,64):
++ h=8+(20 if bits==32 else 32);b=bytearray(h+4);pack(b,0,'>II',0xcafebabe if bits==32 else 0xcafebabf,1)
++ if bits==32:pack(b,8,'>IIIII',7,3,h,4,2)
++ else:pack(b,8,'>IIQQII',7,3,h,4,3,0)
++ b[h:]=b'ABCD';write('fat_macho'+('64' if bits==64 else ''),b)
++b=bytearray(512);pack(b,0,'<IIIIIIII',0x0a324655,0x9e5d5157,0,0x1000,4,0,1,0);b[32:36]=b'ABCD';pack(b,508,'<I',0x0ab16f30);write('uf2',b)
++b=bytearray(84);pack(b,0,'<HHBBHIIQ',0x5a56,0x8664,1,10,40,0,0,0);b[40:45]=b'.text';pack(b,48,'<IIIIIIHHI',4,0,4,80,0,0,0,0,0x20);b[80:]=b'ABCD';write('uefi_te',b)
++b=bytearray(36);pack(b,0,'<IIIIIIII',263|(100<<16),4,0,0,0,0,0,0);b[32:]=b'ABCD';write('aout_i386',b)
++write('raw',b'ABCD')
++write('wasm',b'\0asm\1\0\0\0\0\x04ABCD')
++header=b'member/         '+b'0           '+b'0     '+b'0     '+b'100644  '+b'4         '+b'`\n'
++assert len(header)==60
++write('ar',b'!<arch>\n'+header+b'ABCD')
++write('goff',b'\x03\xf0\0'+b'ABCD'+bytes(73))
++payload=bytes([0x80,5,0])+b'ABCD';write('omf',payload+bytes([(-sum(payload))&255]))
++body=bytes([4,0,0,0])+b'ABCD';write('ihex',b':'+(body+bytes([(-sum(body))&255])).hex().upper().encode()+b'\n:00000001FF\n')
++body=bytes([7,0,0])+b'ABCD';write('srec',b'S1'+(body+bytes([(255-sum(body))&255])).hex().upper().encode()+b'\nS9030000FC\n')
+diff --git a/archstone/ArchBFO/tests/integrations.cpp b/archstone/ArchBFO/tests/integrations.cpp
+new file mode 100644
+index 0000000..b4c5f29
+--- /dev/null
++++ b/archstone/ArchBFO/tests/integrations.cpp
+@@ -0,0 +1,27 @@
++#include <archbfo/integrations.hpp>
++#include <array>
++#include <cassert>
++int main(int argc,char** argv){
++    using namespace archbfo;
++    require(argc==2,"format catalog required");
++    auto registry=load_catalog(argv[1]);
++    std::map<std::string,Bytes,std::less<>> blobs{{"text",{1,2,3,4}},{"names",{0,'.','t','e','x','t',0,'.','s','h','s','t','r','t','a','b',0}}};
++    auto obj=build(registry.get("elf64le"),"relocatable_text",blobs,{{"machine",243}});
++#ifdef ARCHBFO_OBJCHAIN
++    ObjChainError error{};auto* target=objchain_object_create(243,0,&error);assert(target);
++    uint32_t section;assert(!objchain_section_create(target,".text",SHT_PROGBITS,SHF_ALLOC|SHF_EXECINSTR,16,&section,&error));
++    append_to_objchain(obj,obj.section(".text"),target,section);ObjChainSectionInfo info{};
++    assert(!objchain_section_get(target,section,&info)&&info.size==4&&info.data[2]==3);
++    objchain_object_destroy(target);
++#endif
++#ifdef ARCHBFO_GED
++    ged::Runtime runtime;auto p=edir::reference_profile("rv64-mini");runtime.install(p);auto session=runtime.open(p.name);
++    std::array<ged::Binding,3> bindings{uint64_t(1),uint64_t(2),edir::Symbol{"loop",0}};
++    auto artifact=session.encode_symbolic("rv64.beq",bindings);
++    auto bytes=resolve_instruction(obj,session,artifact,bindings,0x1000,[](std::string_view n)->std::optional<U>{return n=="loop"?std::optional<U>{0x1008}:std::nullopt;});
++    auto decoded=session.decode(bytes);assert(decoded&&decoded.operands[2]==8);
++#endif
++#ifdef ARCHBFO_WEIGHSTONE
++    for(I i=-100;i<=100;++i){auto& rel=relocation(*registry.get("elf64le"),62,2);assert(relocation_value(rel,100,i,100)==checked_relocation(rel,100,i,100));}
++#endif
++}
+diff --git a/archstone/ArchBFO/tests/test.cpp b/archstone/ArchBFO/tests/test.cpp
+new file mode 100644
+index 0000000..0047b37
+--- /dev/null
++++ b/archstone/ArchBFO/tests/test.cpp
+@@ -0,0 +1,60 @@
++#include <archbfo/archbfo.hpp>
++#include <archbfo/qbfd_compat.hpp>
++#include <random>
++#include <iostream>
++using namespace archbfo;
++static unsigned checks=0;
++void check(bool value){++checks;require(value,"test failed at check "+std::to_string(checks));}
++template<class F> void reject(F f){bool failed=false;try{f();}catch(const Error&){failed=true;}check(failed);}
++void compare(const Object& a,const Object& b){
++    check(a.metadata==b.metadata&&a.entities.size()==b.entities.size());
++    for(std::size_t i=0;i<a.entities.size();++i){auto& x=a.entities[i];auto& y=b.entities[i];check(x.integers==y.integers&&x.strings==y.strings&&x.role==y.role);}
++}
++int main(int argc,char** argv){
++    require(argc==3,"fixture dir and object required");auto registry=load_catalog("formats");
++    check(registry.formats().size()==28);
++    std::mt19937 rng(777);
++    for(auto& name:registry.formats()){
++        auto d=registry.get(name);auto binary=encode_bfoir(*d);auto compiled=decode_bfoir(binary);check(encode_bfoir(compiled)==binary);
++        auto input=load_file(std::filesystem::path(argv[1])/name);
++        auto a=registry.open(input,name);auto b=decode(compiled,input,Limits{},false);
++        compare(a,b);check(emit_exact(a)==input);
++        if(name!="raw")check(registry.open(input).format->name==name);
++        if(name=="ihex"||name=="srec")check(a.decoded_contents(a.entities.front())==Bytes({'A','B','C','D'}));
++        if(name.starts_with("elf")||name.starts_with("coff")||name.starts_with("pe")||name.starts_with("xcoff")||name.starts_with("ecoff")||name=="uefi_te")check(a.contents(a.section(".text")).size()==4);
++        for(unsigned j=0;j<20;++j){auto truncated=binary;truncated.resize(rng()%binary.size());reject([&]{(void)decode_bfoir(truncated);});}
++        for(unsigned j=0;j<60;++j){auto mutant=input;if(mutant.empty())continue;mutant[rng()%mutant.size()]^=uint8_t(1u<<(rng()%8));
++            try{auto c=decode(*d,mutant);check(emit_exact(c)==mutant);}catch(const Error&){}
++        }
++    }
++    for(unsigned n=0;n<8192;++n){
++        Bytes v(n%513,255);if(!v.empty()&&n%3)v[rng()%v.size()]=0;
++        check(nul_index(v,true)==nul_index(v,false));
++    }
++    auto d=registry.get("elf64le");auto o=registry.open(load_file(argv[2]));
++    check(o.format->name=="elf64le");check(o.section(".text").get("size")>0);
++    check(!o.select(Role::symbol).empty()&&!o.select(Role::relocation).empty());
++    auto data=o.contents(o.section(".text"));auto edited=Bytes(data.begin(),data.end());edited[0]^=1;Editor editor(o);editor.replace(o.section(".text"),edited);auto changed=editor.finish();check(changed.contents(changed.section(".text"))[0]==edited[0]);check(o.contents(o.section(".text"))[0]!=edited[0]);
++    reject([&]{editor.replace(o.section(".text"),{});});
++    check(relocation_value(relocation(*d,62,2),100,-4,102)==0xfffffffa);
++    for(I i=-200;i<=200;++i)for(I j=-32;j<=32;++j){
++        auto x=relocation_value(relocation(*d,62,2),1000,i,U(1000+j));check(signed_value(x,32)==i-j);
++    }
++    reject([&]{(void)relocation_value(relocation(*d,62,2),UINT64_MAX,0,0);});
++    reject([&]{(void)relocation_value(relocation(*d,62,1),0,-1,0);});
++    auto patched=apply_relocation(*d,Bytes(8),0,62,1,0x123456,2,0);check(read(patched,0,8,Endian::little)==0x123458);
++    std::map<std::string,Bytes,std::less<>> blobs{{"text",Bytes{1,2,3,4}},{"names",Bytes{0,'.','t','e','x','t',0,'.','s','h','s','t','r','t','a','b',0}}};
++    for(auto& name:registry.formats())if(name.starts_with("elf")){
++        auto generated=build(registry.get(name),"relocatable_text",blobs,{{"machine",62}});
++        check(generated.contents(generated.section(".text")).size()==4);
++    }
++    auto derived=derive("format inherited extends elf64le { clear probe; probe {u8(0)==127;} }",[&](auto n){return *registry.get(n);});
++    check(derived.records.size()==d->records.size()&&derived.name=="inherited");
++    reject([&]{(void)compile("format x { address_width 64; probe { 1; } record X 1 { a:u64@0; } }");});
++    reject([&]{(void)compile("format x { address_width 64; probe { nofunc(0); } }");});
++    auto small=Limits{};small.rows=1;reject([&]{(void)decode(*d,*o.native,small);});
++    auto compatibility=compat::File::open(registry,argv[2]);check(compatibility.section_bytes(".text").size()==data.size());
++    reject([&]{(void)convert(o,*registry.get("elf32le"));});
++    reject([&]{(void)registry.open(Bytes{0,1,2,3});});
++    std::cout<<checks<<" checks passed\n";
++}
+diff --git a/archstone/ArchBFO/tools/archbfo.cpp b/archstone/ArchBFO/tools/archbfo.cpp
+index b63c364..c5591bd 100644
+--- a/archstone/ArchBFO/tools/archbfo.cpp
++++ b/archstone/ArchBFO/tools/archbfo.cpp
+@@ -48,7 +48,12 @@ int main(int argc,char** argv){
+         require(!positional.empty(),"missing command");auto cmd=positional[0];
+         if(cmd=="compile"){
+             require(positional.size()==2,"compile requires descriptor");
+-            auto d=load_descriptor(positional[1]);
++            Descriptor d;
++            if(std::filesystem::path(positional[1]).extension()==".bfoir")d=load_descriptor(positional[1]);
++            else {
++                auto source_text=as_text(load_file(positional[1],Limits{}.descriptor));
++                d=derive(source_text,[&](auto name){return *load_catalog(catalog).get(name);});
++            }
+             if(output.empty()){auto p=std::filesystem::path(positional[1]);p.replace_extension(native?".hpp":".bfoir");output=p.string();}
+             require(std::filesystem::path(output)!=std::filesystem::path(positional[1]),"refusing to overwrite descriptor");
+             if(native){auto s=generate_header(d);save_file(output,View(reinterpret_cast<const uint8_t*>(s.data()),s.size()));}
+diff --git a/tourchstone/dynload/CMakeLists.txt b/tourchstone/dynload/CMakeLists.txt
+index 2453df4..4143151 100644
+--- a/tourchstone/dynload/CMakeLists.txt
++++ b/tourchstone/dynload/CMakeLists.txt
+@@ -102,7 +102,7 @@ install(TARGETS tdynload EXPORT TourchstoneTargets
+ if(TARGET tdynload_cli)
+   install(TARGETS tdynload_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+ endif()
+-install(FILES dynload.h dynload.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dynload)
++install(FILES dynload.h dynload.hpp dynload_archbfo.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dynload)
+ 
+ if(DYNLOAD_BUILD_TESTS)
+   enable_testing()
+diff --git a/tourchstone/dynload/dynload_archbfo.hpp b/tourchstone/dynload/dynload_archbfo.hpp
+new file mode 100644
+index 0000000..f436569
+--- /dev/null
++++ b/tourchstone/dynload/dynload_archbfo.hpp
+@@ -0,0 +1,22 @@
++#pragma once
++#include <archbfo/archbfo.hpp>
++namespace tourchstone::dynload {
++// Inspect independently of qBFD and independently of native loading.
++// The returned object owns the immutable input snapshot.
++class DescriptorInspection {
++    archbfo::Object object_;
++public:
++    explicit DescriptorInspection(archbfo::Object object):object_(std::move(object)){}
++    static DescriptorInspection open(const archbfo::Registry& formats,const std::filesystem::path& path){
++        return DescriptorInspection(formats.open(archbfo::load_file(path)));
++    }
++    const archbfo::Object& object()const noexcept{return object_;}
++    archbfo::View section(std::string_view name)const{return object_.contents(object_.section(name));}
++    archbfo::View interface_bytes()const{
++        auto name=object_.format->name;
++        if(name.starts_with("pe"))return section(".krnidl");
++        if(name.starts_with("macho"))return section("__interface");
++        return section(".interface");
++    }
++};
++}
+-- 
+2.56.1
+

@@ -42,19 +42,19 @@ struct Binary {
 const auto &operations()
 {
     using enum Result;
-    static const std::map<ArchonMIROpcode, Binary> ops = {
-        {ARCHON_MIR_ADD, {"add", [](Word a, Word b) { return a + b; },
+    static const std::map<ArchMLMIROpcode, Binary> ops = {
+        {ARCHML_MIR_ADD, {"add", [](Word a, Word b) { return a + b; },
                           {{"?x (k 0)", left}, {"(k 0) ?x", right}}}},
-        {ARCHON_MIR_SUB, {"sub", [](Word a, Word b) { return a - b; },
+        {ARCHML_MIR_SUB, {"sub", [](Word a, Word b) { return a - b; },
                           {{"?x (k 0)", left}, {"?x ?x", zero}}}},
-        {ARCHON_MIR_MUL, {"mul", [](Word a, Word b) { return a * b; },
+        {ARCHML_MIR_MUL, {"mul", [](Word a, Word b) { return a * b; },
                           {{"?x (k 1)", left}, {"(k 1) ?x", right},
                            {"?x (k 0)", zero}, {"(k 0) ?x", zero}}}},
-        {ARCHON_MIR_AND, {"and", [](Word a, Word b) { return a & b; },
+        {ARCHML_MIR_AND, {"and", [](Word a, Word b) { return a & b; },
                           {{"?x ?x", left}, {"?x (k 0)", zero}, {"(k 0) ?x", zero}}}},
-        {ARCHON_MIR_OR,  {"or", [](Word a, Word b) { return a | b; },
+        {ARCHML_MIR_OR,  {"or", [](Word a, Word b) { return a | b; },
                           {{"?x ?x", left}, {"?x (k 0)", left}, {"(k 0) ?x", right}}}},
-        {ARCHON_MIR_XOR, {"xor", [](Word a, Word b) { return a ^ b; },
+        {ARCHML_MIR_XOR, {"xor", [](Word a, Word b) { return a ^ b; },
                           {{"?x ?x", zero}, {"?x (k 0)", left}, {"(k 0) ?x", right}}}},
     };
     return ops;
@@ -70,21 +70,21 @@ struct Replacement {
 // other literal. Memoize the *rule*, never a binding or a folded result.
 struct Matcher {
     std::uint64_t passes;
-    Result decisions[ARCHON_MIR_XOR + 1][4][4][2]{};
+    Result decisions[ARCHML_MIR_XOR + 1][4][4][2]{};
 
     static unsigned kind(const Word *k)
     {
         return !k ? 0 : *k == 0 ? 1 : *k == 1 ? 2 : 3;
     }
 
-    static Term operand(ArchonValue id, const Word *literal)
+    static Term operand(ArchMLValue id, const Word *literal)
     {
         if (literal)
             return {"k", {Term(std::to_string(*literal))}};
         return {"v", {Term(std::to_string(id))}};
     }
 
-    Result select(const Binary &binary, const ArchonMIRInst &i, const Word *a, const Word *b)
+    Result select(const Binary &binary, const ArchMLMIRInst &i, const Word *a, const Word *b)
     {
         const bool same = i.a == i.b || (a && b && *a == *b);
         auto &result = decisions[i.op][kind(a)][kind(b)][same];
@@ -104,43 +104,43 @@ struct Matcher {
     }
 };
 
-// The input has passed Archon's SSA, dominance and type verifier. Keep facts
+// The input has passed ArchML's SSA, dominance and type verifier. Keep facts
 // block-local; block parameters and all unmodeled definitions are opaque.
 struct Block {
-    const ArchonMIRFunction &function;
+    const ArchMLMIRFunction &function;
     Matcher &matcher;
-    std::unordered_map<ArchonValue, Word> literals;
+    std::unordered_map<ArchMLValue, Word> literals;
 
-    bool i64(ArchonValue id) const
+    bool i64(ArchMLValue id) const
     {
-        return id < function.value_count && function.types[id] == ARCHON_MIR_I64;
+        return id < function.value_count && function.types[id] == ARCHML_MIR_I64;
     }
 
-    const Word *literal(ArchonValue id) const
+    const Word *literal(ArchMLValue id) const
     {
         auto it = literals.find(id);
         return it != literals.end() ? &it->second : nullptr;
     }
 
-    std::optional<Replacement> visit(const ArchonMIRInst &i)
+    std::optional<Replacement> visit(const ArchMLMIRInst &i)
     {
         if (!i64(i.dst))
             return {};
-        if (i.op == ARCHON_MIR_CONST) {
+        if (i.op == ARCHML_MIR_CONST) {
             literals.emplace(i.dst, i.imm);
             return {};
         }
         if (!i64(i.a))
             return {};
-        if (i.op == ARCHON_MIR_COPY || i.op == ARCHON_MIR_SEXT ||
-            i.op == ARCHON_MIR_ZEXT || i.op == ARCHON_MIR_TRUNC) {
+        if (i.op == ARCHML_MIR_COPY || i.op == ARCHML_MIR_SEXT ||
+            i.op == ARCHML_MIR_ZEXT || i.op == ARCHML_MIR_TRUNC) {
             if (auto src = literals.find(i.a); src != literals.end()) {
                 Word bits = src->second;
-                if (i.op != ARCHON_MIR_COPY && i.imm < 64) {
+                if (i.op != ARCHML_MIR_COPY && i.imm < 64) {
                     // The verifier enforces width in [1,64].
                     const Word mask = (Word{1} << i.imm) - 1;
                     bits &= mask;
-                    if (i.op == ARCHON_MIR_SEXT && bits > (mask >> 1))
+                    if (i.op == ARCHML_MIR_SEXT && bits > (mask >> 1))
                         bits |= ~mask;
                 }
                 literals.emplace(i.dst, bits);
@@ -206,22 +206,22 @@ struct Rewriter {
         pos = end;
     }
 
-    void run(const ArchonMIRModule &m, const size_t *starts, const size_t *ends)
+    void run(const ArchMLMIRModule &m, const size_t *starts, const size_t *ends)
     {
         Matcher matcher{passes};
         const bool coalesce = pass_enabled(passes, BlackstonePass::coalesce_copies);
         const bool prune = pass_enabled(passes, BlackstonePass::remove_dead_constants);
         for (int n = 0; n < 6; ++n)
-            token(); // archon-mir version module functions imports globals
+            token(); // archml-mir version module functions imports globals
         std::size_t span = 0;
         for (std::size_t f = 0; f < m.function_count; ++f) {
             const auto &fn = m.functions[f];
-            std::vector<ArchonValue> alias(fn.value_count), id(fn.value_count);
-            std::iota(alias.begin(), alias.end(), ArchonValue{0});
+            std::vector<ArchMLValue> alias(fn.value_count), id(fn.value_count);
+            std::iota(alias.begin(), alias.end(), ArchMLValue{0});
             std::vector<std::optional<Replacement>> rewrites(fn.value_count);
             std::vector<std::size_t> removed(fn.block_count);
-            auto root = [&](ArchonValue v) {
-                if (v != ARCHON_MIR_NONE)
+            auto root = [&](ArchMLValue v) {
+                if (v != ARCHML_MIR_NONE)
                     while (v != alias[v]) {
                         alias[v] = alias[alias[v]];
                         v = alias[v];
@@ -238,13 +238,13 @@ struct Rewriter {
                     i.a = root(i.a);
                     i.b = root(i.b);
                     auto r = block.visit(i);
-                    if (coalesce && (i.op == ARCHON_MIR_COPY || (i.imm == 64 &&
-                        (i.op == ARCHON_MIR_ZEXT || i.op == ARCHON_MIR_SEXT ||
-                         i.op == ARCHON_MIR_TRUNC))))
+                    if (coalesce && (i.op == ARCHML_MIR_COPY || (i.imm == 64 &&
+                        (i.op == ARCHML_MIR_ZEXT || i.op == ARCHML_MIR_SEXT ||
+                         i.op == ARCHML_MIR_TRUNC))))
                         r = Replacement{false, i.a};
                     if (r && !r->literal) {
                         // Every link is a verified, dominating i64 SSA def.
-                        alias[i.dst] = static_cast<ArchonValue>(r->value);
+                        alias[i.dst] = static_cast<ArchMLValue>(r->value);
                         ++removed[b];
                     }
                     rewrites[i.dst] = r;
@@ -256,15 +256,15 @@ struct Rewriter {
             std::vector<bool> dead(fn.value_count);
             if (prune) {
                 std::vector<bool> used(fn.value_count);
-                auto use = [&](ArchonValue v) {
-                    if (v != ARCHON_MIR_NONE)
+                auto use = [&](ArchMLValue v) {
+                    if (v != ARCHML_MIR_NONE)
                         used[root(v)] = true;
                 };
                 for (std::size_t b = 0; b < fn.block_count; ++b) {
                     const auto &bb = fn.blocks[b];
                     for (std::size_t n = 0; n < bb.inst_count; ++n) {
                         const auto &i = bb.insts[n];
-                        if (i.dst != ARCHON_MIR_NONE && rewrites[i.dst])
+                        if (i.dst != ARCHML_MIR_NONE && rewrites[i.dst])
                             continue;
                         use(i.a); use(i.b);
                         for (std::size_t j = 0; j < i.arg_count; ++j) use(i.args[j]);
@@ -277,8 +277,8 @@ struct Rewriter {
                     const auto &bb = fn.blocks[b];
                     for (std::size_t n = 0; n < bb.inst_count; ++n) {
                         const auto &i = bb.insts[n];
-                        if (i.dst != ARCHON_MIR_NONE && !used[i.dst] &&
-                            (i.op == ARCHON_MIR_CONST || (rewrites[i.dst] && rewrites[i.dst]->literal))) {
+                        if (i.dst != ARCHML_MIR_NONE && !used[i.dst] &&
+                            (i.op == ARCHML_MIR_CONST || (rewrites[i.dst] && rewrites[i.dst]->literal))) {
                             dead[i.dst] = true;
                             ++removed[b];
                         }
@@ -286,15 +286,15 @@ struct Rewriter {
                 }
             }
             std::size_t kept = 0;
-            for (ArchonValue v = 0; v < fn.value_count; ++v)
+            for (ArchMLValue v = 0; v < fn.value_count; ++v)
                 if (alias[v] == v && !dead[v])
                     id[v] = kept++;
             const bool compact = kept != fn.value_count;
-            auto rename = [&](ArchonValue v) {
+            auto rename = [&](ArchMLValue v) {
                 return id[root(v)];
             };
-            auto value = [&](ArchonValue v) {
-                if (compact && v != ARCHON_MIR_NONE && rename(v) != v)
+            auto value = [&](ArchMLValue v) {
+                if (compact && v != ARCHML_MIR_NONE && rename(v) != v)
                     token(rename(v));
                 else
                     token();
@@ -302,7 +302,7 @@ struct Rewriter {
             token(); token(); token(); token(); // function name result arity
             token(compact ? std::optional(kept) : std::nullopt);
             token(); token(); token(); // block/local counts, types
-            for (ArchonValue v = 0; v < fn.value_count; ++v)
+            for (ArchMLValue v = 0; v < fn.value_count; ++v)
                 token({}, v != alias[v] || dead[v]);
             for (std::size_t n = 0; n < fn.local_count; ++n) {
                 token(); token(); token();
@@ -316,9 +316,9 @@ struct Rewriter {
                     value(bb.params[n]);
                 for (std::size_t n = 0; n < bb.inst_count; ++n, ++span) {
                     const auto &i = bb.insts[n];
-                    if (i.dst != ARCHON_MIR_NONE && dead[i.dst]) {
+                    if (i.dst != ARCHML_MIR_NONE && dead[i.dst]) {
                         edit(pos, ends[span], {});
-                    } else if (i.dst != ARCHON_MIR_NONE && rewrites[i.dst]) {
+                    } else if (i.dst != ARCHML_MIR_NONE && rewrites[i.dst]) {
                         auto r = *rewrites[i.dst];
                         if (!r.literal)
                             edit(pos, ends[span], {});
@@ -327,10 +327,10 @@ struct Rewriter {
                                  std::to_string(id[i.dst]) + " " + std::to_string(r.value));
                     } else if (compact) {
                         token(); // opcode
-                        const bool call = i.op == ARCHON_MIR_CALL || i.op == ARCHON_MIR_CALL_INDIRECT;
-                        if (i.dst != ARCHON_MIR_NONE || call) value(i.dst);
-                        if (i.a != ARCHON_MIR_NONE) value(i.a);
-                        if (i.b != ARCHON_MIR_NONE) value(i.b);
+                        const bool call = i.op == ARCHML_MIR_CALL || i.op == ARCHML_MIR_CALL_INDIRECT;
+                        if (i.dst != ARCHML_MIR_NONE || call) value(i.dst);
+                        if (i.a != ARCHML_MIR_NONE) value(i.a);
+                        if (i.b != ARCHML_MIR_NONE) value(i.b);
                         if (call) {
                             token(); token(); // signature symbol, argument count
                             for (std::size_t j = 0; j < i.arg_count; ++j)
@@ -341,16 +341,16 @@ struct Rewriter {
                 }
                 const auto &t = bb.term;
                 token();
-                if (t.kind == ARCHON_MIR_RETURN || t.kind == ARCHON_MIR_CBR)
+                if (t.kind == ARCHML_MIR_RETURN || t.kind == ARCHML_MIR_CBR)
                     value(t.value);
-                auto edge = [&](const ArchonMIREdge &e) {
+                auto edge = [&](const ArchMLMIREdge &e) {
                     token(); token(); // target, argument count
                     for (std::size_t j = 0; j < e.arg_count; ++j)
                         value(e.args[j]);
                 };
-                if (t.kind == ARCHON_MIR_BR || t.kind == ARCHON_MIR_CBR) {
+                if (t.kind == ARCHML_MIR_BR || t.kind == ARCHML_MIR_CBR) {
                     edge(t.yes);
-                    if (t.kind == ARCHON_MIR_CBR)
+                    if (t.kind == ARCHML_MIR_CBR)
                         edge(t.no);
                 }
             }
@@ -360,7 +360,7 @@ struct Rewriter {
     }
 };
 
-void visit(void *user, const ArchonMIRModule *module, const size_t *starts,
+void visit(void *user, const ArchMLMIRModule *module, const size_t *starts,
            const size_t *ends) noexcept
 {
     auto &rewriter = *static_cast<Rewriter *>(user);
@@ -377,9 +377,9 @@ bool rewrite(std::string &mir, Diagnostics &diag, std::string_view input, bool &
              std::uint64_t passes)
 {
     changed = false;
-    ArchonBackendDiagnostic native{};
+    ArchMLBackendDiagnostic native{};
     Rewriter rewriter{mir, passes, {}, 0, {}};
-    if (cephyr_visit_mir(mir.data(), mir.size(), visit, &rewriter, &native) != ARCHON_BACKEND_OK) {
+    if (cephyr_visit_mir(mir.data(), mir.size(), visit, &rewriter, &native) != ARCHML_BACKEND_OK) {
         diag.error("cephyr.blackstone.input", native.message, {std::string(input)});
         return false;
     }
@@ -395,9 +395,9 @@ bool rewrite(std::string &mir, Diagnostics &diag, std::string_view input, bool &
     }
     // A large folded literal can take more bytes than the original expression.
     // Do not reject a valid module merely because its optimized form is larger.
-    if (!rewriter.cursor || rewriter.output.size() > ARCHON_MIR_TEXT_MAX_BYTES)
+    if (!rewriter.cursor || rewriter.output.size() > ARCHML_MIR_TEXT_MAX_BYTES)
         return true;
-    if (cephyr_verify_mir(rewriter.output.data(), rewriter.output.size(), &native) != ARCHON_BACKEND_OK) {
+    if (cephyr_verify_mir(rewriter.output.data(), rewriter.output.size(), &native) != ARCHML_BACKEND_OK) {
         diag.error("cephyr.blackstone.output", native.message, {std::string(input)});
         return false;
     }

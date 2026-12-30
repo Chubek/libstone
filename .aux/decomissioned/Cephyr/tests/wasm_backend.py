@@ -248,7 +248,7 @@ with tempfile.TemporaryDirectory() as work:
             _fields_ = [
                 ("struct_size", size), ("argc", size), ("argv", ctypes.POINTER(text)),
                 ("stdin_data", text), ("stdin_size", size), ("resource_root", text),
-                ("archon_root", text), ("sdk", pointer), ("reserved", pointer),
+                ("archml_root", text), ("sdk", pointer), ("reserved", pointer),
             ]
 
         library.cephyr_compile.argtypes = [ctypes.POINTER(Request), ctypes.POINTER(pointer)]

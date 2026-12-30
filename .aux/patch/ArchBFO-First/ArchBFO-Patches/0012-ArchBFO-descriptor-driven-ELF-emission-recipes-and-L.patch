@@ -1,0 +1,400 @@
+From c1dfdfbc50de5a155227a37a0530f5702931b446 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Wed, 30 Dec 2026 14:51:19 +0200
+Subject: [PATCH 12/14] ArchBFO: descriptor-driven ELF emission recipes and
+ Libstone integration SDK
+
+---
+ archstone/ArchBFO/formats/elf32be.abfo        | 34 +++++++++++++++
+ archstone/ArchBFO/formats/elf32le.abfo        | 34 +++++++++++++++
+ archstone/ArchBFO/formats/elf64be.abfo        | 34 +++++++++++++++
+ archstone/ArchBFO/formats/elf64le.abfo        | 34 +++++++++++++++
+ archstone/ArchBFO/include/archbfo/bfoir.hpp   |  2 +
+ .../ArchBFO/include/archbfo/descriptor.hpp    | 28 ++++++++++++
+ .../ArchBFO/include/archbfo/integrations.hpp  | 43 +++++++++++++++++++
+ .../ArchBFO/include/archbfo/qbfd_compat.hpp   | 15 +++++++
+ archstone/ArchBFO/include/archbfo/runtime.hpp |  4 +-
+ archstone/ArchBFO/include/archbfo/writer.hpp  | 17 ++++++++
+ 10 files changed, 243 insertions(+), 2 deletions(-)
+ create mode 100644 archstone/ArchBFO/include/archbfo/integrations.hpp
+ create mode 100644 archstone/ArchBFO/include/archbfo/qbfd_compat.hpp
+
+diff --git a/archstone/ArchBFO/formats/elf32be.abfo b/archstone/ArchBFO/formats/elf32be.abfo
+index 9312164..87cd902 100644
+--- a/archstone/ArchBFO/formats/elf32be.abfo
++++ b/archstone/ArchBFO/formats/elf32be.abfo
+@@ -47,4 +47,38 @@ format elf32be {
+  reloc R_386_PC32 machine 3 id 2 encoding signed u32 expression S + A - P;
+  reloc R_ARM_ABS32 machine 40 id 2 encoding unsigned u32 expression S + A;
+  reloc R_RISCV_32 machine 243 id 1 encoding unsigned u32 expression S + A;
++ layout relocatable_text {
++  reserve header size 52 align 1;
++  blob text align 16;
++  blob names align 1;
++  reserve table size 120 align 4;
++  field u8 at 0 = 127;
++  field u8 at 1 = 69;
++  field u8 at 2 = 76;
++  field u8 at 3 = 70;
++  field u8 at 4 = 1;
++  field u8 at 5 = 2;
++  field u8 at 6 = 1;
++  field u16 at 16 = 1;
++  field u16 at 18 = machine;
++  field u32 at 20 = 1;
++  field u32 at 32 = table.offset;
++  field u16 at 40 = 52;
++  field u16 at 42 = 32;
++  field u16 at 46 = 40;
++  field u16 at 48 = 3;
++  field u16 at 50 = 2;
++  field u32 at table.offset+40 = 1;
++  field u32 at table.offset+40+4 = 1;
++  field u32 at table.offset+40+8 = 6;
++  field u32 at table.offset+40+16 = text.offset;
++  field u32 at table.offset+40+20 = text.size;
++  field u32 at table.offset+40+32 = 16;
++  field u32 at table.offset+80 = 7;
++  field u32 at table.offset+80+4 = 3;
++  field u32 at table.offset+80+8 = 0;
++  field u32 at table.offset+80+16 = names.offset;
++  field u32 at table.offset+80+20 = names.size;
++  field u32 at table.offset+80+32 = 1;
++ }
+ }
+diff --git a/archstone/ArchBFO/formats/elf32le.abfo b/archstone/ArchBFO/formats/elf32le.abfo
+index 49bf6e6..15e29cb 100644
+--- a/archstone/ArchBFO/formats/elf32le.abfo
++++ b/archstone/ArchBFO/formats/elf32le.abfo
+@@ -47,4 +47,38 @@ format elf32le {
+  reloc R_386_PC32 machine 3 id 2 encoding signed u32 expression S + A - P;
+  reloc R_ARM_ABS32 machine 40 id 2 encoding unsigned u32 expression S + A;
+  reloc R_RISCV_32 machine 243 id 1 encoding unsigned u32 expression S + A;
++ layout relocatable_text {
++  reserve header size 52 align 1;
++  blob text align 16;
++  blob names align 1;
++  reserve table size 120 align 4;
++  field u8 at 0 = 127;
++  field u8 at 1 = 69;
++  field u8 at 2 = 76;
++  field u8 at 3 = 70;
++  field u8 at 4 = 1;
++  field u8 at 5 = 1;
++  field u8 at 6 = 1;
++  field u16 at 16 = 1;
++  field u16 at 18 = machine;
++  field u32 at 20 = 1;
++  field u32 at 32 = table.offset;
++  field u16 at 40 = 52;
++  field u16 at 42 = 32;
++  field u16 at 46 = 40;
++  field u16 at 48 = 3;
++  field u16 at 50 = 2;
++  field u32 at table.offset+40 = 1;
++  field u32 at table.offset+40+4 = 1;
++  field u32 at table.offset+40+8 = 6;
++  field u32 at table.offset+40+16 = text.offset;
++  field u32 at table.offset+40+20 = text.size;
++  field u32 at table.offset+40+32 = 16;
++  field u32 at table.offset+80 = 7;
++  field u32 at table.offset+80+4 = 3;
++  field u32 at table.offset+80+8 = 0;
++  field u32 at table.offset+80+16 = names.offset;
++  field u32 at table.offset+80+20 = names.size;
++  field u32 at table.offset+80+32 = 1;
++ }
+ }
+diff --git a/archstone/ArchBFO/formats/elf64be.abfo b/archstone/ArchBFO/formats/elf64be.abfo
+index b2bbd4d..bbf5ae8 100644
+--- a/archstone/ArchBFO/formats/elf64be.abfo
++++ b/archstone/ArchBFO/formats/elf64be.abfo
+@@ -50,4 +50,38 @@ format elf64be {
+  reloc R_AARCH64_ABS64 machine 183 id 257 encoding unsigned u64 expression S + A;
+  reloc R_AARCH64_PREL32 machine 183 id 261 encoding signed u32 expression S + A - P;
+  reloc R_RISCV_64 machine 243 id 2 encoding unsigned u64 expression S + A;
++ layout relocatable_text {
++  reserve header size 64 align 1;
++  blob text align 16;
++  blob names align 1;
++  reserve table size 192 align 8;
++  field u8 at 0 = 127;
++  field u8 at 1 = 69;
++  field u8 at 2 = 76;
++  field u8 at 3 = 70;
++  field u8 at 4 = 2;
++  field u8 at 5 = 2;
++  field u8 at 6 = 1;
++  field u16 at 16 = 1;
++  field u16 at 18 = machine;
++  field u32 at 20 = 1;
++  field u64 at 40 = table.offset;
++  field u16 at 52 = 64;
++  field u16 at 54 = 56;
++  field u16 at 58 = 64;
++  field u16 at 60 = 3;
++  field u16 at 62 = 2;
++  field u32 at table.offset+64 = 1;
++  field u32 at table.offset+64+4 = 1;
++  field u64 at table.offset+64+8 = 6;
++  field u64 at table.offset+64+24 = text.offset;
++  field u64 at table.offset+64+32 = text.size;
++  field u64 at table.offset+64+48 = 16;
++  field u32 at table.offset+128 = 7;
++  field u32 at table.offset+128+4 = 3;
++  field u64 at table.offset+128+8 = 0;
++  field u64 at table.offset+128+24 = names.offset;
++  field u64 at table.offset+128+32 = names.size;
++  field u64 at table.offset+128+48 = 1;
++ }
+ }
+diff --git a/archstone/ArchBFO/formats/elf64le.abfo b/archstone/ArchBFO/formats/elf64le.abfo
+index 1689606..23e2730 100644
+--- a/archstone/ArchBFO/formats/elf64le.abfo
++++ b/archstone/ArchBFO/formats/elf64le.abfo
+@@ -50,4 +50,38 @@ format elf64le {
+  reloc R_AARCH64_ABS64 machine 183 id 257 encoding unsigned u64 expression S + A;
+  reloc R_AARCH64_PREL32 machine 183 id 261 encoding signed u32 expression S + A - P;
+  reloc R_RISCV_64 machine 243 id 2 encoding unsigned u64 expression S + A;
++ layout relocatable_text {
++  reserve header size 64 align 1;
++  blob text align 16;
++  blob names align 1;
++  reserve table size 192 align 8;
++  field u8 at 0 = 127;
++  field u8 at 1 = 69;
++  field u8 at 2 = 76;
++  field u8 at 3 = 70;
++  field u8 at 4 = 2;
++  field u8 at 5 = 1;
++  field u8 at 6 = 1;
++  field u16 at 16 = 1;
++  field u16 at 18 = machine;
++  field u32 at 20 = 1;
++  field u64 at 40 = table.offset;
++  field u16 at 52 = 64;
++  field u16 at 54 = 56;
++  field u16 at 58 = 64;
++  field u16 at 60 = 3;
++  field u16 at 62 = 2;
++  field u32 at table.offset+64 = 1;
++  field u32 at table.offset+64+4 = 1;
++  field u64 at table.offset+64+8 = 6;
++  field u64 at table.offset+64+24 = text.offset;
++  field u64 at table.offset+64+32 = text.size;
++  field u64 at table.offset+64+48 = 16;
++  field u32 at table.offset+128 = 7;
++  field u32 at table.offset+128+4 = 3;
++  field u64 at table.offset+128+8 = 0;
++  field u64 at table.offset+128+24 = names.offset;
++  field u64 at table.offset+128+32 = names.size;
++  field u64 at table.offset+128+48 = 1;
++ }
+ }
+diff --git a/archstone/ArchBFO/include/archbfo/bfoir.hpp b/archstone/ArchBFO/include/archbfo/bfoir.hpp
+index acbc0ab..0d1ee34 100644
+--- a/archstone/ArchBFO/include/archbfo/bfoir.hpp
++++ b/archstone/ArchBFO/include/archbfo/bfoir.hpp
+@@ -28,6 +28,7 @@ inline Bytes encode_bfoir(const Descriptor& d,Limits l={}){
+     w.vec(d.variables,[&](auto& x){w.s(x.first);w.expr(x.second);});
+     w.vec(d.records,[&](auto& r){w.s(r.name);w.u(r.size);w.vec(r.fields,[&](auto& f){w.s(f.name);w.u(f.width);w.u(f.offset);});});
+     w.vec(d.tables,[&](auto& t){w.s(t.name);w.s(t.record);w.s(t.parent);w.expr(t.offset);w.expr(t.count);w.expr(t.stride);w.expr(t.when);w.u(t.until);w.u(unsigned(t.role));w.expressions(t.checks);w.vec(t.maps,[&](auto& m){w.s(m.key);w.u(m.string);w.expressions(m.args);});});
++    w.vec(d.layouts,[&](auto& x){w.s(x.name);w.vec(x.steps,[&](auto& s){w.u(unsigned(s.kind));w.s(s.name);w.expr(s.a);w.expr(s.b);w.expr(s.c);w.u(s.width);});});
+     w.vec(d.relocations,[&](auto& r){w.s(r.name);w.u(r.machine);w.u(r.id);w.u(r.width);w.u(r.sign);w.u(r.s+1);w.u(r.a+1);w.u(r.p+1);});
+     require(w.out.size()<=l.descriptor,"BFOIR size limit");return std::move(w.out);
+ }
+@@ -40,6 +41,7 @@ inline Descriptor decode_bfoir(View v,Limits l={}){
+     d.variables=r.vec<std::pair<std::string,Expr>>([&]{auto key=r.s();auto expr=r.expr();return std::make_pair(std::move(key),std::move(expr));});
+     d.records=r.vec<Record>([&]{Record x;x.name=r.s();x.size=r.u();x.fields=r.vec<Field>([&]{Field f;f.name=r.s();f.width=r.small(8);f.offset=r.u();return f;});return x;});
+     d.tables=r.vec<Table>([&]{Table t;t.name=r.s();t.record=r.s();t.parent=r.s();t.offset=r.expr();t.count=r.expr();t.stride=r.expr();t.when=r.expr();t.until=r.small(1)!=0;t.role=Role(r.small(unsigned(Role::member)));t.checks=r.expressions();t.maps=r.vec<Mapping>([&]{Mapping m;m.key=r.s();m.string=r.small(3);m.args=r.expressions();return m;});return t;});
++    d.layouts=r.vec<LayoutRecipe>([&]{LayoutRecipe x;x.name=r.s();x.steps=r.vec<LayoutStep>([&]{LayoutStep s;s.kind=LayoutStep::Kind(r.small(2));s.name=r.s();s.a=r.expr();s.b=r.expr();s.c=r.expr();s.width=r.small(8);return s;});return x;});
+     d.relocations=r.vec<Reloc>([&]{Reloc x;x.name=r.s();x.machine=r.u();x.id=r.u();x.width=r.small(8);x.sign=r.small(1)!=0;x.s=int(r.small(2))-1;x.a=int(r.small(2))-1;x.p=int(r.small(2))-1;return x;});
+     require(r.pos==v.size(),"trailing BFOIR data");validate(d);return d;
+ }
+diff --git a/archstone/ArchBFO/include/archbfo/descriptor.hpp b/archstone/ArchBFO/include/archbfo/descriptor.hpp
+index 5cff091..5a89ba9 100644
+--- a/archstone/ArchBFO/include/archbfo/descriptor.hpp
++++ b/archstone/ArchBFO/include/archbfo/descriptor.hpp
+@@ -13,10 +13,16 @@ struct Reloc {
+     U machine=0,id=0;std::string name;
+     unsigned width=0;bool sign=false;int s=0,a=0,p=0;
+ };
++struct LayoutStep {
++    enum class Kind { reserve, blob, field };
++    Kind kind=Kind::reserve;std::string name;Expr a,b,c;unsigned width=0;
++};
++struct LayoutRecipe { std::string name;std::vector<LayoutStep> steps; };
+ struct Descriptor {
+     std::string name;Endian endian=Endian::little;unsigned bits=0;bool fallback=false;
+     std::vector<Expr> probes,checks;
+     std::vector<std::pair<std::string,Expr>> variables;
++    std::vector<LayoutRecipe> layouts;
+     std::vector<Record> records;std::vector<Table> tables;std::vector<Reloc> relocations;
+     const Record& record(std::string_view n)const {for(auto& r:records)if(r.name==n)return r;throw Error("unknown record "+std::string(n));}
+ };
+@@ -66,6 +72,16 @@ inline void validate(const Descriptor& d) {
+         std::set<std::string> keys;
+         for(auto& m:t.maps){require(keys.insert(m.key).second&&m.args.size()==(m.string==1?3u:m.string==2?2u:m.string==3?6u:1u),"bad mapping");for(auto& e:m.args)verify_expr(e);}
+     }
++    names.clear();
++    for(auto& layout:d.layouts){
++        require(names.insert(layout.name).second,"duplicate layout");
++        std::set<std::string> regions;
++        for(auto& step:layout.steps){
++            verify_expr(step.a);verify_expr(step.b);verify_expr(step.c);
++            if(step.kind==LayoutStep::Kind::field)require(step.width==1||step.width==2||step.width==4||step.width==8,"invalid layout field");
++            else require(regions.insert(step.name).second,"duplicate layout region");
++        }
++    }
+     std::set<std::pair<U,U>> ids;
+     for(auto& r:d.relocations)require(ids.emplace(r.machine,r.id).second&&(r.width==1||r.width==2||r.width==4||r.width==8)&&r.s>=-1&&r.s<=1&&r.a>=-1&&r.a<=1&&r.p>=-1&&r.p<=1,"bad relocation");
+ }
+@@ -90,6 +106,17 @@ class DescriptorParser:public Parser {
+             expect(";");t.maps.push_back(std::move(m));
+         }return t;
+     }
++    LayoutRecipe layout(){
++        LayoutRecipe x;x.name=id();expect("{");
++        while(!accept("}")){
++            LayoutStep s;s.a=constant(0);s.b=constant(0);s.c=constant(0);
++            if(accept("reserve")){s.kind=LayoutStep::Kind::reserve;s.name=id();expect("size");s.a=expression();expect("align");s.b=expression();}
++            else if(accept("blob")){s.kind=LayoutStep::Kind::blob;s.name=id();expect("align");s.b=expression();}
++            else if(accept("field")){s.kind=LayoutStep::Kind::field;s.width=width();expect("at");s.a=expression();expect("=");s.c=expression();}
++            else throw Error("unknown layout step");
++            expect(";");x.steps.push_back(std::move(s));
++        }return x;
++    }
+     Reloc reloc(){
+         Reloc r;r.name=id();expect("machine");r.machine=integer();expect("id");r.id=integer();expect("encoding");r.sign=accept("signed");if(!r.sign)expect("unsigned");r.width=width();
+         expect("expression");int sign=1;
+@@ -112,6 +139,7 @@ public:
+             else if(accept("let")){auto n=id();expect("=");auto e=expression();expect(";");d.variables.emplace_back(std::move(n),std::move(e));}
+             else if(accept("record"))d.records.push_back(record());
+             else if(accept("table"))d.tables.push_back(table());
++            else if(accept("layout"))d.layouts.push_back(layout());
+             else if(accept("reloc"))d.relocations.push_back(reloc());
+             else throw Error("unknown declaration "+std::string(peek()));
+         }require(peek().empty(),"trailing descriptor tokens");validate(d);return d;
+diff --git a/archstone/ArchBFO/include/archbfo/integrations.hpp b/archstone/ArchBFO/include/archbfo/integrations.hpp
+new file mode 100644
+index 0000000..e71d571
+--- /dev/null
++++ b/archstone/ArchBFO/include/archbfo/integrations.hpp
+@@ -0,0 +1,43 @@
++#pragma once
++#include "archbfo.hpp"
++#ifdef ARCHBFO_WEIGHSTONE
++#include <Weighstone/CCINT/BigInt.hpp>
++namespace archbfo {
++inline U checked_relocation(const Reloc& r,U symbol,I addend,U place){
++    using namespace weighstone::ccint;
++    BigInt value=BigInt(r.s)*symbol+BigInt(r.a)*addend+BigInt(r.p)*place;
++    unsigned bits=8*r.width;
++    require(bits==8||bits==16||bits==32||bits==64,"invalid relocation width");
++    BigInt low=0,high=power_of_two(bits)-1;
++    if(r.sign){low=-power_of_two(bits-1);high=power_of_two(bits-1)-1;}
++    require(value>=low&&value<=high,"relocation overflow");
++    return euclidean_mod(value,power_of_two(bits)).convert_to<U>();
++}
++}
++#endif
++#ifdef ARCHBFO_GED
++#include <ged/runtime.hpp>
++namespace archbfo {
++inline Bytes resolve_instruction(const Object& obj,const ged::Session& session,
++     const ged::EncodeResult& artifact,std::span<const ged::Binding> bindings,U pc,const edir::SymbolResolver& resolve){
++    auto machine=obj.metadata.at("machine");auto arch=session.profile().architecture;
++    require((machine==62&&(arch=="x86_64"||arch=="amd64"||arch=="x86-64"))||
++            (machine==183&&arch=="aarch64")||(machine==243&&arch=="riscv64"),"GED target mismatch");
++    require(obj.format->bits==64&&obj.format->endian==Endian::little&&session.profile().byte_order==edir::ByteOrder::little,"GED object ABI mismatch");
++    auto result=session.relocate(artifact,bindings,pc,resolve);require(bool(result)&&result.fixups.empty(),"unresolved GED instruction");return result.bytes;
++}
++}
++#endif
++#ifdef ARCHBFO_OBJCHAIN
++#include <objchain_sdk.h>
++namespace archbfo {
++inline void append_to_objchain(const Object& obj,const Entity& section,ObjChainObject* out,uint32_t target){
++    require(out&&section.role==Role::section&&obj.format->name=="elf64le","ObjChain requires ELF64LE section");
++    ObjChainTarget t{};require(!objchain_object_target(out,&t,nullptr)&&t.machine==obj.metadata.at("machine")&&t.bits==64,"ObjChain target mismatch");
++    // Only copy unrelocated bytes. ObjChain still owns linking.
++    for(auto* r:obj.select(Role::relocation))require(r->get("section")!=section.get("index"),"section has relocations");
++    auto v=obj.contents(section);require(v.size()==section.get("size"),"non-file-backed section");
++    ObjChainError error{};require(objchain_section_append(out,target,v.data(),v.size(),&error)==0,error.message);
++}
++}
++#endif
+diff --git a/archstone/ArchBFO/include/archbfo/qbfd_compat.hpp b/archstone/ArchBFO/include/archbfo/qbfd_compat.hpp
+new file mode 100644
+index 0000000..fd2f2e5
+--- /dev/null
++++ b/archstone/ArchBFO/include/archbfo/qbfd_compat.hpp
+@@ -0,0 +1,15 @@
++#pragma once
++#include "archbfo.hpp"
++namespace archbfo::compat {
++class File {
++    Object object_;
++public:
++    explicit File(Object object):object_(std::move(object)){}
++    static File open(const Registry& r,const std::filesystem::path& path){return File(r.open(load_file(path)));}
++    std::vector<const Entity*> sections()const{return object_.select(Role::section);}
++    std::vector<const Entity*> symbols()const{return object_.select(Role::symbol);}
++    std::vector<const Entity*> relocs()const{return object_.select(Role::relocation);}
++    View section_bytes(std::string_view name)const{return object_.contents(object_.section(name));}
++    const Object& object()const{return object_;}
++};
++}
+diff --git a/archstone/ArchBFO/include/archbfo/runtime.hpp b/archstone/ArchBFO/include/archbfo/runtime.hpp
+index f3d6736..e1ed1ae 100644
+--- a/archstone/ArchBFO/include/archbfo/runtime.hpp
++++ b/archstone/ArchBFO/include/archbfo/runtime.hpp
+@@ -15,7 +15,7 @@ inline std::size_t nul_index(View v,bool simd=true) {
+ inline bool matches(const Descriptor& d,View bytes,Limits l={}) {
+     try {std::map<std::string,U,std::less<>> env{{"size",bytes.size()}};U gas=l.operations;Eval eval{bytes,d.endian,env,gas};for(auto& p:d.probes)if(!eval(p))return false;return true;}catch(const Error&){return false;}
+ }
+-inline void bind(std::map<std::string,U,std::less<>>& env,const Row& row,std::string_view prefix){
++inline void bind_row(std::map<std::string,U,std::less<>>& env,const Row& row,std::string_view prefix){
+     for(auto& [key,v]:row.values)env[std::string(prefix)+key]=v;
+     env[std::string(prefix)+"pos"]=row.offset;
+     env[std::string(prefix)+"ordinal"]=row.index;
+@@ -35,7 +35,7 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
+         auto run=[&](const Row* parent){
+             require(gas,"table budget exhausted");--gas;
+             auto env=global;
+-            if(parent)bind(env,*parent,"p.");
++            if(parent)bind_row(env,*parent,"p.");
+             Eval eval{v,desc.endian,env,gas};
+             if(!eval(t.when))return;
+             U count=eval(t.count),off=eval(t.offset);
+diff --git a/archstone/ArchBFO/include/archbfo/writer.hpp b/archstone/ArchBFO/include/archbfo/writer.hpp
+index 203c3dd..bdc0e82 100644
+--- a/archstone/ArchBFO/include/archbfo/writer.hpp
++++ b/archstone/ArchBFO/include/archbfo/writer.hpp
+@@ -41,6 +41,23 @@ public:
+     }
+     const Bytes& bytes()const{return bytes_;}
+ };
++inline Object build(std::shared_ptr<const Descriptor> d,std::string_view recipe,
++                    const std::map<std::string,Bytes,std::less<>>& blobs,
++                    std::map<std::string,U,std::less<>> parameters={},Limits l={}){
++    require(bool(d),"missing output descriptor");validate(*d);
++    auto it=std::find_if(d->layouts.begin(),d->layouts.end(),[&](auto& x){return x.name==recipe;});
++    require(it!=d->layouts.end(),"unknown layout recipe");Layout output(d->endian,l);U gas=l.operations;
++    for(auto& s:it->steps){
++        Eval eval{output.bytes(),d->endian,parameters,gas};
++        if(s.kind==LayoutStep::Kind::field){auto off=eval(s.a),value=eval(s.c);output.field(off,s.width,value);}
++        else {
++            U off=0,length=0,alignment=eval(s.b);
++            if(s.kind==LayoutStep::Kind::reserve){length=eval(s.a);off=output.reserve(length,alignment);}
++            else{auto b=blobs.find(s.name);require(b!=blobs.end(),"missing layout blob");length=b->second.size();off=output.append(b->second,alignment);}
++            require(parameters.emplace(s.name+".offset",off).second&&parameters.emplace(s.name+".size",length).second,"layout parameter collision");
++        }
++    }return output.finish(std::move(d));
++}
+ inline Bytes emit_exact(const Object& obj){return *obj.native;}
+ inline Bytes convert(const Object& obj,const Descriptor& target){
+     require(target.name==obj.format->name,"cross-format conversion requires explicit loss/ABI policy");
+-- 
+2.56.1
+

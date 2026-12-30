@@ -139,7 +139,7 @@ def manifest(hir: Path, combos: list[dict], repetitions: int) -> dict:
             {
                 "id": "cephyr-hir",
                 "kind": "custom-command",
-                "description": "Cephyr HIR analyser, rewriter and Archon MachineIR lowerer",
+                "description": "Cephyr HIR analyser, rewriter and ArchML MachineIR lowerer",
                 "parameters": [
                     {"name": "opt", "values": values["opt"]},
                     {"name": "window", "values": values["window"]},
@@ -407,7 +407,7 @@ def main() -> int:
         "",
         "The wall metric covers analysis, rewriting, scheduling and MachineIR",
         "lowering with the memo cache disabled. Storage is the actual emitted",
-        "`archon-mir 1` byte count, not a model estimate. Measurements are",
+        "`archml-mir 1` byte count, not a model estimate. Measurements are",
         "repeated in fresh processes; only observations Mahak marked valid are",
         "aggregated.",
     ]

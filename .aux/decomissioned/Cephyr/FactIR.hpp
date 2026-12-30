@@ -33,7 +33,7 @@ inline constexpr dl::Limits relation_limits{150'000, 1'500'000};
 using Bits = weighstone::support::KnownBitMasks<std::uint64_t>;
 struct KnownBitsRow {
     std::size_t function;
-    ArchonValue value;
+    ArchMLValue value;
     Bits bits;
 };
 
@@ -142,7 +142,7 @@ struct LoopHeaderRow {
 struct InductionVariableRow {
     std::size_t function = 0;
     std::uint32_t header = 0;
-    ArchonValue phi = ARCHON_MIR_NONE;
+    ArchMLValue phi = ARCHML_MIR_NONE;
     std::int64_t step = 0;
     bool constant_step = false;
     ProofStatus status = ProofStatus::conservative;
@@ -169,7 +169,7 @@ struct InductionVariableRow {
 struct CallTargetRow {
     std::size_t function = 0;
     std::uint32_t block = 0;
-    ArchonValue dst = ARCHON_MIR_NONE;
+    ArchMLValue dst = ARCHML_MIR_NONE;
     std::string callee;
     CallKind kind = CallKind::direct;
     ProofStatus status = ProofStatus::proven;
@@ -224,7 +224,7 @@ struct FunctionEffectRow {
 // A value that leaves the function's local SSA scope.
 struct EscapingValueRow {
     std::size_t function = 0;
-    ArchonValue value = ARCHON_MIR_NONE;
+    ArchMLValue value = ARCHML_MIR_NONE;
     EscapeKind kind = EscapeKind::returned;
     ProofStatus status = ProofStatus::conservative;
 
@@ -481,9 +481,9 @@ private:
 
 struct Result {
     // Sorted by (function ordinal, SSA value). IDs are unique within a function.
-    std::vector<std::pair<std::size_t, ArchonValue>> preferred;
+    std::vector<std::pair<std::size_t, ArchMLValue>> preferred;
     std::vector<KnownBitsRow> known_bits;
-    std::vector<std::tuple<ArchonBackendFactKind, std::size_t, std::size_t, std::uint32_t>> coordinates;
+    std::vector<std::tuple<ArchMLBackendFactKind, std::size_t, std::size_t, std::uint32_t>> coordinates;
     // Typed relations for this translation unit. Immutable once published.
     RelationSet relations;
     std::string source_mir, triple, architecture, abi;
@@ -492,13 +492,13 @@ struct Result {
     std::size_t rewrites = 0;
     bool budget_exceeded = false;
 
-    static int prefer(const void *user, std::size_t function, std::size_t, ArchonValue dst) noexcept
+    static int prefer(const void *user, std::size_t function, std::size_t, ArchMLValue dst) noexcept
     {
         const auto &rows = static_cast<const Result *>(user)->preferred;
         return std::binary_search(rows.begin(), rows.end(), std::pair{function, dst});
     }
 
-    static int query_known_bits(const void *user, std::size_t function, ArchonValue value,
+    static int query_known_bits(const void *user, std::size_t function, ArchMLValue value,
                                 std::uint64_t *zero, std::uint64_t *one) noexcept
     {
         const auto &rows = static_cast<const Result *>(user)->known_bits;
@@ -518,14 +518,14 @@ struct Result {
             specification == target.specification;
     }
 
-    bool contains(ArchonBackendFactKind kind, std::size_t function, std::size_t block,
+    bool contains(ArchMLBackendFactKind kind, std::size_t function, std::size_t block,
                   std::uint32_t key) const noexcept
     {
         switch (kind) {
-        case ARCHON_BACKEND_FACT_OBSERVABLE_INPUT:
+        case ARCHML_BACKEND_FACT_OBSERVABLE_INPUT:
             return prefer(this, function, block, key);
-        case ARCHON_BACKEND_FACT_CONTROL_EDGE:
-        case ARCHON_BACKEND_FACT_RETURN_VALUE:
+        case ARCHML_BACKEND_FACT_CONTROL_EDGE:
+        case ARCHML_BACKEND_FACT_RETURN_VALUE:
             return std::binary_search(coordinates.begin(), coordinates.end(),
                                       std::tuple{kind, function, block, key});
         }
@@ -596,15 +596,15 @@ inline dl::Program rules()
     return program;
 }
 
-inline bool pure(ArchonMIROpcode op)
+inline bool pure(ArchMLMIROpcode op)
 {
     switch (op) {
-    case ARCHON_MIR_CONST: case ARCHON_MIR_COPY:
-    case ARCHON_MIR_ADD: case ARCHON_MIR_SUB: case ARCHON_MIR_MUL:
-    case ARCHON_MIR_AND: case ARCHON_MIR_OR: case ARCHON_MIR_XOR:
-    case ARCHON_MIR_SHL: case ARCHON_MIR_LSHR: case ARCHON_MIR_ASHR:
-    case ARCHON_MIR_EQ: case ARCHON_MIR_SLT: case ARCHON_MIR_ULT:
-    case ARCHON_MIR_TRUNC: case ARCHON_MIR_ZEXT: case ARCHON_MIR_SEXT:
+    case ARCHML_MIR_CONST: case ARCHML_MIR_COPY:
+    case ARCHML_MIR_ADD: case ARCHML_MIR_SUB: case ARCHML_MIR_MUL:
+    case ARCHML_MIR_AND: case ARCHML_MIR_OR: case ARCHML_MIR_XOR:
+    case ARCHML_MIR_SHL: case ARCHML_MIR_LSHR: case ARCHML_MIR_ASHR:
+    case ARCHML_MIR_EQ: case ARCHML_MIR_SLT: case ARCHML_MIR_ULT:
+    case ARCHML_MIR_TRUNC: case ARCHML_MIR_ZEXT: case ARCHML_MIR_SEXT:
         return true;
     default:
         return false; // Includes checked arithmetic, calls, memory, and all unmodeled ops.
@@ -612,51 +612,51 @@ inline bool pure(ArchonMIROpcode op)
 }
 
 namespace detail {
-inline bool reads_memory(ArchonMIROpcode op) noexcept
+inline bool reads_memory(ArchMLMIROpcode op) noexcept
 {
     switch (op) {
-    case ARCHON_MIR_LOAD: case ARCHON_MIR_LOAD_S8: case ARCHON_MIR_LOAD_U8:
-    case ARCHON_MIR_LOAD_S16: case ARCHON_MIR_LOAD_U16: case ARCHON_MIR_LOAD_S32:
-    case ARCHON_MIR_LOAD_U32: case ARCHON_MIR_LOAD_PTR: case ARCHON_MIR_LOAD_FUNC_PTR:
-    case ARCHON_MIR_FLOAD:
+    case ARCHML_MIR_LOAD: case ARCHML_MIR_LOAD_S8: case ARCHML_MIR_LOAD_U8:
+    case ARCHML_MIR_LOAD_S16: case ARCHML_MIR_LOAD_U16: case ARCHML_MIR_LOAD_S32:
+    case ARCHML_MIR_LOAD_U32: case ARCHML_MIR_LOAD_PTR: case ARCHML_MIR_LOAD_FUNC_PTR:
+    case ARCHML_MIR_FLOAD:
         return true;
     default:
         return false;
     }
 }
 
-inline bool writes_memory(ArchonMIROpcode op) noexcept
+inline bool writes_memory(ArchMLMIROpcode op) noexcept
 {
     switch (op) {
-    case ARCHON_MIR_STORE: case ARCHON_MIR_STORE8: case ARCHON_MIR_STORE16:
-    case ARCHON_MIR_STORE32: case ARCHON_MIR_STORE_PTR: case ARCHON_MIR_STORE_FUNC_PTR:
-    case ARCHON_MIR_FSTORE:
+    case ARCHML_MIR_STORE: case ARCHML_MIR_STORE8: case ARCHML_MIR_STORE16:
+    case ARCHML_MIR_STORE32: case ARCHML_MIR_STORE_PTR: case ARCHML_MIR_STORE_FUNC_PTR:
+    case ARCHML_MIR_FSTORE:
         return true;
     default:
         return false;
     }
 }
 
-inline bool stores_value(ArchonMIROpcode op) noexcept
+inline bool stores_value(ArchMLMIROpcode op) noexcept
 {
     return writes_memory(op);
 }
 
-inline bool may_trap_op(ArchonMIROpcode op) noexcept
+inline bool may_trap_op(ArchMLMIROpcode op) noexcept
 {
     switch (op) {
-    case ARCHON_MIR_DIV_S: case ARCHON_MIR_REM_S: case ARCHON_MIR_DIV_U: case ARCHON_MIR_REM_U:
-    case ARCHON_MIR_ADD_CHECKED_S: case ARCHON_MIR_SUB_CHECKED_S:
-    case ARCHON_MIR_DIV_CHECKED_S: case ARCHON_MIR_MUL_CHECKED_S:
+    case ARCHML_MIR_DIV_S: case ARCHML_MIR_REM_S: case ARCHML_MIR_DIV_U: case ARCHML_MIR_REM_U:
+    case ARCHML_MIR_ADD_CHECKED_S: case ARCHML_MIR_SUB_CHECKED_S:
+    case ARCHML_MIR_DIV_CHECKED_S: case ARCHML_MIR_MUL_CHECKED_S:
         return true;
     default:
         return false;
     }
 }
 
-inline bool is_call(ArchonMIROpcode op) noexcept
+inline bool is_call(ArchMLMIROpcode op) noexcept
 {
-    return op == ARCHON_MIR_CALL || op == ARCHON_MIR_CALL_INDIRECT;
+    return op == ARCHML_MIR_CALL || op == ARCHML_MIR_CALL_INDIRECT;
 }
 } // namespace detail
 
@@ -665,38 +665,38 @@ inline bool is_call(ArchonMIROpcode op) noexcept
 // Loop headers and induction variables require an exactly converged dominator
 // computation; if the bounded fixed point does not converge, no loop facts are
 // emitted at all rather than an unsound approximation.
-inline RelationSet build_relations(const ArchonMIRModule &module)
+inline RelationSet build_relations(const ArchMLMIRModule &module)
 {
     RelationSetBuilder builder;
     for (std::size_t f = 0; f < module.function_count; ++f) {
-        const ArchonMIRFunction &fn = module.functions[f];
+        const ArchMLMIRFunction &fn = module.functions[f];
         const auto function = static_cast<std::size_t>(f);
 
         bool reads = false, writes = false, traps = false;
         bool direct = false, indirect = false, returns = false, all_pure = true;
         for (std::size_t b = 0; b < fn.block_count; ++b) {
-            const ArchonMIRBlock &block = fn.blocks[b];
+            const ArchMLMIRBlock &block = fn.blocks[b];
             for (std::size_t i = 0; i < block.inst_count; ++i) {
-                const ArchonMIRInst &ins = block.insts[i];
+                const ArchMLMIRInst &ins = block.insts[i];
                 reads = reads || detail::reads_memory(ins.op);
                 writes = writes || detail::writes_memory(ins.op);
                 traps = traps || detail::may_trap_op(ins.op);
-                if (ins.op == ARCHON_MIR_CALL)
+                if (ins.op == ARCHML_MIR_CALL)
                     direct = true;
-                if (ins.op == ARCHON_MIR_CALL_INDIRECT)
+                if (ins.op == ARCHML_MIR_CALL_INDIRECT)
                     indirect = true;
                 if (!pure(ins.op))
                     all_pure = false;
-                if (detail::stores_value(ins.op) && ins.b != ARCHON_MIR_NONE)
+                if (detail::stores_value(ins.op) && ins.b != ARCHML_MIR_NONE)
                     builder.add(EscapingValueRow{function, ins.b, EscapeKind::stored,
                                                  ProofStatus::conservative});
                 if (detail::is_call(ins.op)) {
                     for (std::size_t a = 0; a < ins.arg_count; ++a)
-                        if (ins.args[a] != ARCHON_MIR_NONE)
+                        if (ins.args[a] != ARCHML_MIR_NONE)
                             builder.add(EscapingValueRow{function, ins.args[a],
                                                          EscapeKind::call_argument,
                                                          ProofStatus::conservative});
-                    const bool is_direct = ins.op == ARCHON_MIR_CALL;
+                    const bool is_direct = ins.op == ARCHML_MIR_CALL;
                     builder.add(CallTargetRow{function, static_cast<std::uint32_t>(b), ins.dst,
                                               is_direct && ins.symbol ? std::string(ins.symbol)
                                                                       : std::string(),
@@ -705,10 +705,10 @@ inline RelationSet build_relations(const ArchonMIRModule &module)
                                                         : ProofStatus::conservative});
                 }
             }
-            if (block.term.kind == ARCHON_MIR_TRAP)
+            if (block.term.kind == ARCHML_MIR_TRAP)
                 traps = true;
-            if (block.term.kind == ARCHON_MIR_RETURN) {
-                if (block.term.value != ARCHON_MIR_NONE) {
+            if (block.term.kind == ARCHML_MIR_RETURN) {
+                if (block.term.value != ARCHML_MIR_NONE) {
                     returns = true;
                     builder.add(EscapingValueRow{function, block.term.value,
                                                  EscapeKind::returned,
@@ -726,17 +726,17 @@ inline RelationSet build_relations(const ArchonMIRModule &module)
             continue;
 
         std::vector<std::vector<std::uint32_t>> preds(n), succs(n);
-        const auto link = [&](std::size_t from, const ArchonMIREdge &edge) {
+        const auto link = [&](std::size_t from, const ArchMLMIREdge &edge) {
             if (edge.target < n) {
                 succs[from].push_back(edge.target);
                 preds[edge.target].push_back(static_cast<std::uint32_t>(from));
             }
         };
         for (std::size_t b = 0; b < n; ++b) {
-            const ArchonMIRTerm &term = fn.blocks[b].term;
-            if (term.kind == ARCHON_MIR_BR)
+            const ArchMLMIRTerm &term = fn.blocks[b].term;
+            if (term.kind == ARCHML_MIR_BR)
                 link(b, term.yes);
-            else if (term.kind == ARCHON_MIR_CBR) {
+            else if (term.kind == ARCHML_MIR_CBR) {
                 link(b, term.yes);
                 link(b, term.no);
             }
@@ -861,13 +861,13 @@ inline RelationSet build_relations(const ArchonMIRModule &module)
             // lowering keeps most loop-carried values in locals, so this only
             // matches MIR that actually uses block parameters.
             const LoopInfo &info = loops[h];
-            const ArchonMIREdge *back = nullptr;
+            const ArchMLMIREdge *back = nullptr;
             if (info.latches.size() == 1) {
                 const auto latch = info.latches.front();
-                const ArchonMIRTerm &term = fn.blocks[latch].term;
-                if (term.kind == ARCHON_MIR_BR && term.yes.target == h)
+                const ArchMLMIRTerm &term = fn.blocks[latch].term;
+                if (term.kind == ARCHML_MIR_BR && term.yes.target == h)
                     back = &term.yes;
-                else if (term.kind == ARCHON_MIR_CBR) {
+                else if (term.kind == ARCHML_MIR_CBR) {
                     if (term.yes.target == h)
                         back = &term.yes;
                     else if (term.no.target == h)
@@ -881,28 +881,28 @@ inline RelationSet build_relations(const ArchonMIRModule &module)
             for (const auto p : preds[h])
                 if (!info.body[p])
                     ++preheaders;
-            const ArchonMIRBlock &header = fn.blocks[h];
+            const ArchMLMIRBlock &header = fn.blocks[h];
             for (std::size_t i = 0; i < header.param_count && i < back->arg_count; ++i) {
-                const ArchonValue phi = header.params[i];
-                const ArchonValue update = back->args[i];
-                if (phi == ARCHON_MIR_NONE || update == ARCHON_MIR_NONE)
+                const ArchMLValue phi = header.params[i];
+                const ArchMLValue update = back->args[i];
+                if (phi == ARCHML_MIR_NONE || update == ARCHML_MIR_NONE)
                     continue;
-                const ArchonMIRInst *definition = nullptr;
+                const ArchMLMIRInst *definition = nullptr;
                 for (std::size_t k = 0; k < fn.blocks[latch].inst_count; ++k)
                     if (fn.blocks[latch].insts[k].dst == update)
                         definition = &fn.blocks[latch].insts[k];
                 if (!definition ||
-                    (definition->op != ARCHON_MIR_ADD && definition->op != ARCHON_MIR_SUB))
+                    (definition->op != ARCHML_MIR_ADD && definition->op != ARCHML_MIR_SUB))
                     continue;
                 const bool left = definition->a == phi && definition->b != phi;
                 const bool right = definition->b == phi && definition->a != phi;
                 if (!left && !right)
                     continue;
-                const ArchonValue other = left ? definition->b : definition->a;
-                const ArchonMIRInst *constant = nullptr;
+                const ArchMLValue other = left ? definition->b : definition->a;
+                const ArchMLMIRInst *constant = nullptr;
                 for (std::size_t k = 0; k < fn.blocks[latch].inst_count; ++k)
                     if (fn.blocks[latch].insts[k].dst == other &&
-                        fn.blocks[latch].insts[k].op == ARCHON_MIR_CONST)
+                        fn.blocks[latch].insts[k].op == ARCHML_MIR_CONST)
                         constant = &fn.blocks[latch].insts[k];
                 if (!constant) {
                     builder.add(InductionVariableRow{function, static_cast<std::uint32_t>(h),
@@ -910,7 +910,7 @@ inline RelationSet build_relations(const ArchonMIRModule &module)
                                                      ProofStatus::conservative});
                     continue;
                 }
-                const std::int64_t step = definition->op == ARCHON_MIR_SUB
+                const std::int64_t step = definition->op == ARCHML_MIR_SUB
                     ? static_cast<std::int64_t>(0 - constant->imm)
                     : static_cast<std::int64_t>(constant->imm);
                 builder.add(InductionVariableRow{function, static_cast<std::uint32_t>(h), phi,
@@ -923,35 +923,35 @@ inline RelationSet build_relations(const ArchonMIRModule &module)
     return builder.freeze();
 }
 
-inline Bits infer_bits(const ArchonMIRInst &ins, Bits a, Bits b)
+inline Bits infer_bits(const ArchMLMIRInst &ins, Bits a, Bits b)
 {
     switch (ins.op) {
-    case ARCHON_MIR_CONST: return {~ins.imm, ins.imm};
-    case ARCHON_MIR_COPY: return a;
-    case ARCHON_MIR_AND: return a.bit_and(b);
-    case ARCHON_MIR_OR: return a.bit_or(b);
-    case ARCHON_MIR_XOR: return a.bit_xor(b);
-    case ARCHON_MIR_LOAD_U8: return {~UINT64_C(0xff), 0};
-    case ARCHON_MIR_LOAD_U16: return {~UINT64_C(0xffff), 0};
-    case ARCHON_MIR_LOAD_U32: return {~UINT64_C(0xffffffff), 0};
-    case ARCHON_MIR_EQ: case ARCHON_MIR_SLT: case ARCHON_MIR_ULT:
+    case ARCHML_MIR_CONST: return {~ins.imm, ins.imm};
+    case ARCHML_MIR_COPY: return a;
+    case ARCHML_MIR_AND: return a.bit_and(b);
+    case ARCHML_MIR_OR: return a.bit_or(b);
+    case ARCHML_MIR_XOR: return a.bit_xor(b);
+    case ARCHML_MIR_LOAD_U8: return {~UINT64_C(0xff), 0};
+    case ARCHML_MIR_LOAD_U16: return {~UINT64_C(0xffff), 0};
+    case ARCHML_MIR_LOAD_U32: return {~UINT64_C(0xffffffff), 0};
+    case ARCHML_MIR_EQ: case ARCHML_MIR_SLT: case ARCHML_MIR_ULT:
         return {~UINT64_C(1), 0};
-    case ARCHON_MIR_SHL: case ARCHON_MIR_LSHR:
+    case ARCHML_MIR_SHL: case ARCHML_MIR_LSHR:
         if (b.all_known(UINT64_MAX) && b.one < 64) {
             if (b.one == 0)
                 return a;
-            if (ins.op == ARCHON_MIR_SHL)
+            if (ins.op == ARCHML_MIR_SHL)
                 return {(a.zero << b.one) | ((UINT64_C(1) << b.one) - 1), a.one << b.one};
             return {(a.zero >> b.one) | (UINT64_MAX << (64 - b.one)), a.one >> b.one};
         }
         return {};
-    case ARCHON_MIR_TRUNC: case ARCHON_MIR_ZEXT: case ARCHON_MIR_SEXT: {
+    case ARCHML_MIR_TRUNC: case ARCHML_MIR_ZEXT: case ARCHML_MIR_SEXT: {
         if (ins.imm == 64)
             return a;
         const auto sign = UINT64_C(1) << (ins.imm - 1); // Verified width 1..63.
         const auto upper = ~(sign * 2 - 1);
-        return {(a.zero & ~upper) | ((ins.op != ARCHON_MIR_SEXT || (a.zero & sign)) ? upper : 0),
-                (a.one & ~upper) | ((ins.op == ARCHON_MIR_SEXT && (a.one & sign)) ? upper : 0)};
+        return {(a.zero & ~upper) | ((ins.op != ARCHML_MIR_SEXT || (a.zero & sign)) ? upper : 0),
+                (a.one & ~upper) | ((ins.op == ARCHML_MIR_SEXT && (a.one & sign)) ? upper : 0)};
     }
     default:
         return {};
@@ -962,31 +962,31 @@ inline Bits infer_bits(const ArchonMIRInst &ins, Bits a, Bits b)
 // Initialize to unknown (including every loop backedge) and only refine by
 // sound local transfers and intersection across ALL incoming edges. Each
 // partial solution is sound, so bounding sweeps only loses precision.
-inline std::vector<Bits> function_known_bits(const ArchonMIRFunction &fn)
+inline std::vector<Bits> function_known_bits(const ArchMLMIRFunction &fn)
 {
     std::vector<Bits> bits(fn.value_count);
-    std::vector<std::vector<const ArchonMIREdge *>> incoming(fn.block_count);
+    std::vector<std::vector<const ArchMLMIREdge *>> incoming(fn.block_count);
     for (std::size_t b = 0; b < fn.block_count; ++b) {
         const auto &term = fn.blocks[b].term;
-        if (term.kind == ARCHON_MIR_BR || term.kind == ARCHON_MIR_CBR)
+        if (term.kind == ARCHML_MIR_BR || term.kind == ARCHML_MIR_CBR)
             incoming[term.yes.target].push_back(&term.yes);
-        if (term.kind == ARCHON_MIR_CBR)
+        if (term.kind == ARCHML_MIR_CBR)
             incoming[term.no.target].push_back(&term.no);
     }
     for (unsigned sweep = 0; sweep < 8; ++sweep) {
         bool changed = false;
-        const auto set = [&](ArchonValue v, Bits next) {
+        const auto set = [&](ArchMLValue v, Bits next) {
             if (bits[v].zero != next.zero || bits[v].one != next.one) {
                 bits[v] = next;
                 changed = true;
             }
         };
-        const auto get = [&](ArchonValue v) { return v == ARCHON_MIR_NONE ? Bits{} : bits[v]; };
+        const auto get = [&](ArchMLValue v) { return v == ARCHML_MIR_NONE ? Bits{} : bits[v]; };
         for (std::size_t b = 0; b < fn.block_count; ++b) {
             const auto &block = fn.blocks[b];
             for (std::size_t i = 0; i < block.param_count; ++i) {
                 const auto &pred = incoming[b];
-                if (fn.types[block.params[i]] != ARCHON_MIR_I64 || pred.empty())
+                if (fn.types[block.params[i]] != ARCHML_MIR_I64 || pred.empty())
                     continue;
                 auto joined = get(pred.front()->args[i]);
                 for (std::size_t e = 1; e < pred.size(); ++e)
@@ -995,7 +995,7 @@ inline std::vector<Bits> function_known_bits(const ArchonMIRFunction &fn)
             }
             for (std::size_t i = 0; i < block.inst_count; ++i) {
                 const auto &ins = block.insts[i];
-                if (ins.dst != ARCHON_MIR_NONE && fn.types[ins.dst] == ARCHON_MIR_I64)
+                if (ins.dst != ARCHML_MIR_NONE && fn.types[ins.dst] == ARCHML_MIR_I64)
                     set(ins.dst, infer_bits(ins, get(ins.a), get(ins.b)));
             }
         }
@@ -1008,7 +1008,7 @@ inline std::vector<Bits> function_known_bits(const ArchonMIRFunction &fn)
 enum class Identity { add_zero, boolize };
 struct Edit {
     std::size_t begin, end;
-    ArchonValue dst, source;
+    ArchMLValue dst, source;
     Identity identity;
 };
 
@@ -1033,7 +1033,7 @@ struct Scan {
         }
     }
 
-    void collect(const ArchonMIRModule &module, const std::size_t *starts, const std::size_t *ends)
+    void collect(const ArchMLMIRModule &module, const std::size_t *starts, const std::size_t *ends)
     {
         std::size_t span = 0;
         if (!over_budget)
@@ -1045,23 +1045,23 @@ struct Scan {
             std::vector<Bits> bits;
             if (!over_budget) {
                 bits = function_known_bits(fn);
-                for (ArchonValue v = 0; v < bits.size(); ++v)
+                for (ArchMLValue v = 0; v < bits.size(); ++v)
                     if (bits[v].zero || bits[v].one)
                         known_bits.push_back({f, v, bits[v]});
             }
             std::vector<std::size_t> zero_in_block(passes ? fn.value_count : 0);
-            std::vector<ArchonValue> negated(
-                pass_enabled(passes, FactIRPass::boolize) ? bits.size() : 0, ARCHON_MIR_NONE);
+            std::vector<ArchMLValue> negated(
+                pass_enabled(passes, FactIRPass::boolize) ? bits.size() : 0, ARCHML_MIR_NONE);
             for (std::size_t b = 0; b < fn.block_count; ++b) {
                 const auto &block = fn.blocks[b];
-                const auto sink = [&](ArchonValue v) {
-                    if (v != ARCHON_MIR_NONE)
+                const auto sink = [&](ArchMLValue v) {
+                    if (v != ARCHML_MIR_NONE)
                         insert("sink", {fid, std::int64_t{v}});
                 };
-                const auto flow = [&](ArchonValue from, ArchonValue to) {
+                const auto flow = [&](ArchMLValue from, ArchMLValue to) {
                     insert("flow", {fid, std::int64_t{from}, std::int64_t{to}});
                 };
-                const auto edge = [&](const ArchonMIREdge &e) {
+                const auto edge = [&](const ArchMLMIREdge &e) {
                     insert("control_edge", {fid, static_cast<std::int64_t>(b), std::int64_t{e.target}});
                     for (std::size_t k = 0; k < e.arg_count; ++k)
                         flow(e.args[k], fn.blocks[e.target].params[k]);
@@ -1069,28 +1069,28 @@ struct Scan {
                 for (std::size_t i = 0; i < block.inst_count; ++i, ++span) {
                     const auto &ins = block.insts[i];
                     if (passes) {
-                        const auto known_zero = [&](ArchonValue v) {
+                        const auto known_zero = [&](ArchMLValue v) {
                             return v < zero_in_block.size() && zero_in_block[v] == b + 1;
                         };
                         // A known zero is a literal or the result of a total,
                         // zero-preserving i64 operation on such a value.
                         // The shared verifier validates conversion widths and types.
-                        if ((ins.op == ARCHON_MIR_CONST && ins.imm == 0) ||
-                            ((ins.op == ARCHON_MIR_COPY || ins.op == ARCHON_MIR_TRUNC ||
-                              ins.op == ARCHON_MIR_ZEXT || ins.op == ARCHON_MIR_SEXT) &&
+                        if ((ins.op == ARCHML_MIR_CONST && ins.imm == 0) ||
+                            ((ins.op == ARCHML_MIR_COPY || ins.op == ARCHML_MIR_TRUNC ||
+                              ins.op == ARCHML_MIR_ZEXT || ins.op == ARCHML_MIR_SEXT) &&
                              known_zero(ins.a))) {
                             zero_in_block[ins.dst] = b + 1;
                         } else if (pass_enabled(passes, FactIRPass::add_zero) &&
-                                   ins.op == ARCHON_MIR_ADD && fn.types[ins.dst] == ARCHON_MIR_I64 &&
-                                   fn.types[ins.a] == ARCHON_MIR_I64 && fn.types[ins.b] == ARCHON_MIR_I64 &&
+                                   ins.op == ARCHML_MIR_ADD && fn.types[ins.dst] == ARCHML_MIR_I64 &&
+                                   fn.types[ins.a] == ARCHML_MIR_I64 && fn.types[ins.b] == ARCHML_MIR_I64 &&
                                    (known_zero(ins.a) || known_zero(ins.b))) {
                             edits.push_back({starts[span], ends[span], ins.dst,
                                              known_zero(ins.b) ? ins.a : ins.b, Identity::add_zero});
-                        } else if (ins.op == ARCHON_MIR_EQ && !negated.empty() &&
-                                   fn.types[ins.a] == ARCHON_MIR_I64 && fn.types[ins.b] == ARCHON_MIR_I64 &&
+                        } else if (ins.op == ARCHML_MIR_EQ && !negated.empty() &&
+                                   fn.types[ins.a] == ARCHML_MIR_I64 && fn.types[ins.b] == ARCHML_MIR_I64 &&
                                    (known_zero(ins.a) || known_zero(ins.b))) {
                             const auto v = known_zero(ins.b) ? ins.a : ins.b;
-                            if (negated[v] != ARCHON_MIR_NONE)
+                            if (negated[v] != ARCHML_MIR_NONE)
                                 edits.push_back({starts[span], ends[span], ins.dst, negated[v], Identity::boolize});
                             // Remember !v only when v itself is a canonical boolean.
                             if ((bits[v].zero | UINT64_C(1)) == UINT64_MAX)
@@ -1099,10 +1099,10 @@ struct Scan {
                     }
                     if (over_budget)
                         continue;
-                    const auto operand = [&](ArchonValue v) {
-                        if (v == ARCHON_MIR_NONE)
+                    const auto operand = [&](ArchMLValue v) {
+                        if (v == ARCHML_MIR_NONE)
                             return;
-                        if (ins.dst != ARCHON_MIR_NONE)
+                        if (ins.dst != ARCHML_MIR_NONE)
                             flow(v, ins.dst);
                         if (!pure(ins.op))
                             sink(v);
@@ -1111,24 +1111,24 @@ struct Scan {
                     operand(ins.b);
                     for (std::size_t a = 0; a < ins.arg_count; ++a)
                         operand(ins.args[a]);
-                    if (ins.op == ARCHON_MIR_CALL)
+                    if (ins.op == ARCHML_MIR_CALL)
                         insert("direct_call", {fid, std::string(ins.symbol)});
                 }
                 if (!over_budget) {
                     sink(block.term.value);
-                    if (block.term.kind == ARCHON_MIR_RETURN && block.term.value != ARCHON_MIR_NONE)
+                    if (block.term.kind == ARCHML_MIR_RETURN && block.term.value != ARCHML_MIR_NONE)
                         insert("return_value", {fid, static_cast<std::int64_t>(b),
                                                 std::int64_t{block.term.value}});
-                    if (block.term.kind == ARCHON_MIR_BR || block.term.kind == ARCHON_MIR_CBR)
+                    if (block.term.kind == ARCHML_MIR_BR || block.term.kind == ARCHML_MIR_CBR)
                         edge(block.term.yes);
-                    if (block.term.kind == ARCHON_MIR_CBR)
+                    if (block.term.kind == ARCHML_MIR_CBR)
                         edge(block.term.no);
                 }
             }
         }
     }
 
-    static void visit(void *user, const ArchonMIRModule *module, const std::size_t *starts,
+    static void visit(void *user, const ArchMLMIRModule *module, const std::size_t *starts,
                       const std::size_t *ends) noexcept
     {
         auto &self = *static_cast<Scan *>(user);
@@ -1142,8 +1142,8 @@ struct Scan {
 
 inline bool scan(std::string_view input, Scan &scan, Diagnostics &diag, const std::string &name)
 {
-    ArchonBackendDiagnostic diagnostic{};
-    if (cephyr_visit_mir(input.data(), input.size(), Scan::visit, &scan, &diagnostic) != ARCHON_BACKEND_OK) {
+    ArchMLBackendDiagnostic diagnostic{};
+    if (cephyr_visit_mir(input.data(), input.size(), Scan::visit, &scan, &diagnostic) != ARCHML_BACKEND_OK) {
         diag.error("cephyr.factir.mir", diagnostic.message, Location{name});
         return false;
     }
@@ -1230,11 +1230,11 @@ inline std::optional<Result> run(std::string &mir, const Target &target, const s
             dump << '[' << relation << "]\n" << dl::dump(rows);
         }
         for (const auto &[relation, rows] : relations.facts) {
-            const unsigned kind = relation == "control_edge" ? ARCHON_BACKEND_FACT_CONTROL_EDGE :
-                relation == "return_value" ? ARCHON_BACKEND_FACT_RETURN_VALUE : 0;
+            const unsigned kind = relation == "control_edge" ? ARCHML_BACKEND_FACT_CONTROL_EDGE :
+                relation == "return_value" ? ARCHML_BACKEND_FACT_RETURN_VALUE : 0;
             if (kind)
                 for (const auto &row : rows)
-                    result.coordinates.emplace_back(static_cast<ArchonBackendFactKind>(kind),
+                    result.coordinates.emplace_back(static_cast<ArchMLBackendFactKind>(kind),
                         std::get<std::int64_t>(row[0]), std::get<std::int64_t>(row[1]),
                         std::get<std::int64_t>(row[2]));
             dump << '[' << relation << "]\n" << dl::dump(rows);

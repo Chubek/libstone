@@ -1424,7 +1424,7 @@ Expr conditional(Function &function, cparser::CondExprASTNode *node) {
   return {result_type, result, std::nullopt, sign_exponent};
 }
 
-// Opaque impure calls preserve memory ordering on the existing Archon wire.
+// Opaque impure calls preserve memory ordering on the existing ArchML wire.
 // Integer bits travel as u64; the runtime touches exactly the named width.
 Expr atomic_runtime(Function &function, std::string_view operation, unsigned bytes,
                     const CType &result, std::vector<Expr> args, Node *at) {
@@ -1802,7 +1802,7 @@ Expr direct_call(Function &function, cparser::CallExprASTNode *node,
     function.error(node, "function call has the wrong number of arguments");
     return invalid_expr();
   }
-  if (arguments.size() > ARCHON_MIR_MAX_PARAMS) {
+  if (arguments.size() > ARCHML_MIR_MAX_PARAMS) {
     function.error(node, "function call exceeds the native argument limit");
     return invalid_expr();
   }
@@ -1862,7 +1862,7 @@ Expr direct_call(Function &function, cparser::CallExprASTNode *node,
   // A variadic declaration has no single native signature. Each promoted
   // call shape uses a fixed-signature import aliased to the actual symbol.
   if (type.variadic) {
-    if (adjusted.size() > ARCHON_MIR_MAX_PARAMS) {
+    if (adjusted.size() > ARCHML_MIR_MAX_PARAMS) {
       function.error(node, "variadic call exceeds the native argument limit after ABI alignment");
       return invalid_expr();
     }
@@ -1916,7 +1916,7 @@ Expr indirect_call(Function &function, cparser::CallExprASTNode *node) {
     function.error(node, "function call has the wrong number of arguments");
     return invalid_expr();
   }
-  if (arguments.size() > ARCHON_MIR_MAX_PARAMS) {
+  if (arguments.size() > ARCHML_MIR_MAX_PARAMS) {
     function.error(node, "function call exceeds the native argument limit");
     return invalid_expr();
   }

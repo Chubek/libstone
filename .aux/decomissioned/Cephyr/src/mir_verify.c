@@ -8,10 +8,10 @@
  * supported Cephyr native LP64 providers have 16-byte stack alignment. */
 const ANABI an_abi = {.stack_align = 16};
 
-int an_error(ANContext *ctx, ArchonBackendStatus status, const char *message)
+int an_error(ANContext *ctx, ArchMLBackendStatus status, const char *message)
 {
-    ArchonBackendDiagnostic *diagnostic = ctx->diag;
-    if (diagnostic->status == ARCHON_BACKEND_OK) {
+    ArchMLBackendDiagnostic *diagnostic = ctx->diag;
+    if (diagnostic->status == ARCHML_BACKEND_OK) {
         diagnostic->status = status;
         diagnostic->stage = ctx->stage;
         diagnostic->function = ctx->function;
@@ -25,7 +25,7 @@ int an_error(ANContext *ctx, ArchonBackendStatus status, const char *message)
 
 int an_continue(ANContext *ctx)
 {
-    return ctx->diag->status == ARCHON_BACKEND_OK;
+    return ctx->diag->status == ARCHML_BACKEND_OK;
 }
 
 const char *cephyr_mir_contract_name(CephyrMIRContract contract)
@@ -70,34 +70,34 @@ static int contract_error(ANContext *ctx, CephyrMIRContract contract,
     ctx->function = function;
     ctx->block = block;
     ctx->instruction = instruction;
-    return an_error(ctx, ARCHON_BACKEND_INVALID, message);
+    return an_error(ctx, ARCHML_BACKEND_INVALID, message);
 }
 
 /* Terminator data-input arity: br = 0, cbr = 1, ret <= 1, trap = 0. The wire
  * terminator carries at most one value, so the upper bounds hold by
  * construction and only presence has to be checked. */
-static int terminator_arity_ok(const ArchonMIRFunction *fn, const ArchonMIRTerm *term)
+static int terminator_arity_ok(const ArchMLMIRFunction *fn, const ArchMLMIRTerm *term)
 {
     switch (term->kind) {
-    case ARCHON_MIR_BR:
-    case ARCHON_MIR_TRAP:
-        return term->value == ARCHON_MIR_NONE;
-    case ARCHON_MIR_CBR:
-        return term->value != ARCHON_MIR_NONE;
-    case ARCHON_MIR_RETURN:
-        return fn->result == ARCHON_MIR_VOID ? term->value == ARCHON_MIR_NONE
-                                             : term->value != ARCHON_MIR_NONE;
+    case ARCHML_MIR_BR:
+    case ARCHML_MIR_TRAP:
+        return term->value == ARCHML_MIR_NONE;
+    case ARCHML_MIR_CBR:
+        return term->value != ARCHML_MIR_NONE;
+    case ARCHML_MIR_RETURN:
+        return fn->result == ARCHML_MIR_VOID ? term->value == ARCHML_MIR_NONE
+                                             : term->value != ARCHML_MIR_NONE;
     default:
         return 0;
     }
 }
 
-static size_t wire_edge_count(const ArchonMIRTerm *term)
+static size_t wire_edge_count(const ArchMLMIRTerm *term)
 {
-    return term->kind == ARCHON_MIR_CBR ? 2u : term->kind == ARCHON_MIR_BR ? 1u : 0u;
+    return term->kind == ARCHML_MIR_CBR ? 2u : term->kind == ARCHML_MIR_BR ? 1u : 0u;
 }
 
-static const ArchonMIREdge *wire_edge(const ArchonMIRTerm *term, size_t i)
+static const ArchMLMIREdge *wire_edge(const ArchMLMIRTerm *term, size_t i)
 {
     return i ? &term->no : &term->yes;
 }
@@ -105,26 +105,26 @@ static const ArchonMIREdge *wire_edge(const ArchonMIRTerm *term, size_t i)
 /* Structural contracts over the parsed wire model. The wire format has no
  * region nodes and no explicit effect edges, so BLOCK_SHAPE reduces to "one
  * known terminator per block" and EFFECT_CHAIN holds by construction. */
-static int check_contracts(ANContext *ctx, const ArchonMIRModule *module,
+static int check_contracts(ANContext *ctx, const ArchMLMIRModule *module,
     CephyrMIRContract *violated)
 {
     size_t f, b, i, j;
 
     *violated = CEPHYR_MIR_CONTRACT_OK;
     for (f = 0; f < module->function_count; ++f) {
-        const ArchonMIRFunction *fn = &module->functions[f];
+        const ArchMLMIRFunction *fn = &module->functions[f];
         if (!fn->block_count) {
             *violated = CEPHYR_MIR_CONTRACT_BLOCK_SHAPE;
             return contract_error(ctx, *violated, f, SIZE_MAX, SIZE_MAX,
                 "function has no blocks");
         }
         for (b = 0; b < fn->block_count; ++b) {
-            const ArchonMIRBlock *bb = &fn->blocks[b];
-            const ArchonMIRTerm *term = &bb->term;
+            const ArchMLMIRBlock *bb = &fn->blocks[b];
+            const ArchMLMIRTerm *term = &bb->term;
 
             /* BLOCK_SHAPE: exactly one terminator, of a known kind. */
-            if (term->kind != ARCHON_MIR_RETURN && term->kind != ARCHON_MIR_BR &&
-                term->kind != ARCHON_MIR_CBR && term->kind != ARCHON_MIR_TRAP) {
+            if (term->kind != ARCHML_MIR_RETURN && term->kind != ARCHML_MIR_BR &&
+                term->kind != ARCHML_MIR_CBR && term->kind != ARCHML_MIR_TRAP) {
                 *violated = CEPHYR_MIR_CONTRACT_BLOCK_SHAPE;
                 return contract_error(ctx, *violated, f, b, SIZE_MAX,
                     "block does not have exactly one known terminator");
@@ -173,7 +173,7 @@ static int check_contracts(ANContext *ctx, const ArchonMIRModule *module,
             /* SUCCESSOR_ARITY: every active successor passes exactly as many
              * arguments as the destination block declares parameters. */
             for (i = 0; i < wire_edge_count(term); ++i) {
-                const ArchonMIREdge *edge = wire_edge(term, i);
+                const ArchMLMIREdge *edge = wire_edge(term, i);
                 if (!edge->target || edge->target >= fn->block_count) {
                     *violated = CEPHYR_MIR_CONTRACT_SUCCESSOR_ARITY;
                     return contract_error(ctx, *violated, f, b, SIZE_MAX,
@@ -191,11 +191,11 @@ static int check_contracts(ANContext *ctx, const ArchonMIRModule *module,
     return 1;
 }
 
-ArchonBackendStatus cephyr_mir_check_contracts(const ArchonMIRModule *module,
-    CephyrMIRContract *violated, ArchonBackendDiagnostic *diagnostic)
+ArchMLBackendStatus cephyr_mir_check_contracts(const ArchMLMIRModule *module,
+    CephyrMIRContract *violated, ArchMLBackendDiagnostic *diagnostic)
 {
-    ArchonBackendDiagnostic local;
-    ANContext ctx = {.options = NULL, .diag = &local, .stage = ARCHON_BACKEND_VERIFY,
+    ArchMLBackendDiagnostic local;
+    ANContext ctx = {.options = NULL, .diag = &local, .stage = ARCHML_BACKEND_VERIFY,
         .function = SIZE_MAX, .block = SIZE_MAX, .instruction = SIZE_MAX, .flags = 0};
     CephyrMIRContract failed = CEPHYR_MIR_CONTRACT_OK;
     memset(&local, 0, sizeof(local));
@@ -204,7 +204,7 @@ ArchonBackendStatus cephyr_mir_check_contracts(const ArchonMIRModule *module,
         (void)contract_error(&ctx, CEPHYR_MIR_CONTRACT_BLOCK_SHAPE, SIZE_MAX,
             SIZE_MAX, SIZE_MAX, "missing MachineIR module");
         failed = CEPHYR_MIR_CONTRACT_BLOCK_SHAPE;
-    } else if (module->version != ARCHON_MIR_SCHEMA_VERSION) {
+    } else if (module->version != ARCHML_MIR_SCHEMA_VERSION) {
         (void)contract_error(&ctx, CEPHYR_MIR_CONTRACT_BLOCK_SHAPE, SIZE_MAX,
             SIZE_MAX, SIZE_MAX, "unsupported MachineIR version");
         failed = CEPHYR_MIR_CONTRACT_BLOCK_SHAPE;
@@ -238,23 +238,23 @@ int an_symbol(const char *name)
     return 0;
 }
 
-/* The shared MIR reader calls this private sink after parsing. The Archon
+/* The shared MIR reader calls this private sink after parsing. The ArchML
  * generated backend has a separate implementation in its own DSO. */
-ArchonBackendStatus archon_backend_compile_ex(const ArchonMIRModule *module,
-    const ArchonBackendOptions *options, unsigned flags,
-    ArchonBackendArtifact *artifact, ArchonBackendDiagnostic *diagnostic)
+ArchMLBackendStatus archml_backend_compile_ex(const ArchMLMIRModule *module,
+    const ArchMLBackendOptions *options, unsigned flags,
+    ArchMLBackendArtifact *artifact, ArchMLBackendDiagnostic *diagnostic)
 {
-    ANContext ctx = {.options = options, .diag = diagnostic, .stage = ARCHON_BACKEND_VERIFY,
+    ANContext ctx = {.options = options, .diag = diagnostic, .stage = ARCHML_BACKEND_VERIFY,
         .function = SIZE_MAX, .block = SIZE_MAX, .instruction = SIZE_MAX, .flags = flags};
     (void)artifact;
     if (!an_verify(&ctx, module) && !diagnostic->status)
-        an_error(&ctx, ARCHON_BACKEND_INTERNAL, "MachineIR verifier failed without a diagnostic");
+        an_error(&ctx, ARCHML_BACKEND_INTERNAL, "MachineIR verifier failed without a diagnostic");
     return diagnostic->status;
 }
 
-ArchonBackendStatus cephyr_verify_mir(const char *text, size_t size,
-                                      ArchonBackendDiagnostic *diagnostic)
+ArchMLBackendStatus cephyr_verify_mir(const char *text, size_t size,
+                                      ArchMLBackendDiagnostic *diagnostic)
 {
-    ArchonBackendArtifact unused = {0};
-    return archon_backend_compile_text(text, size, NULL, &unused, diagnostic);
+    ArchMLBackendArtifact unused = {0};
+    return archml_backend_compile_text(text, size, NULL, &unused, diagnostic);
 }

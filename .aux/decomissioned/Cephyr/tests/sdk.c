@@ -35,7 +35,7 @@ struct context {
     int malformed;
 };
 
-static const char *resource_root, *archon_root;
+static const char *resource_root, *archml_root;
 
 static int equals(cephyr_sdk_text text, const char *expected)
 {
@@ -282,7 +282,7 @@ static cephyr_result *run(const cephyr_sdk *sdk, const char *source, size_t argc
                           const char *const *args, int expected_status)
 {
     cephyr_request request = {
-        sizeof(request), argc, args, source, strlen(source), resource_root, archon_root, sdk
+        sizeof(request), argc, args, source, strlen(source), resource_root, archml_root, sdk
     };
     cephyr_result *result = NULL;
     const int status = cephyr_compile(&request, &result);
@@ -521,7 +521,7 @@ static void test_context_profile(void)
     const char source[] = "unsigned long f(void) { return 6UL * 7UL; }\n";
 
     cephyr_context_options options = {
-        sizeof(options), argc, args, resource_root, archon_root, NULL
+        sizeof(options), argc, args, resource_root, archml_root, NULL
     };
     cephyr_context *context = NULL;
     cephyr_result *result = NULL;
@@ -569,8 +569,8 @@ static void test_context_profile(void)
         size_t argc;
         const char *const *argv;
         const char *resource_root;
-        const char *archon_root;
-    } v1 = {sizeof(v1), argc, args, resource_root, archon_root};
+        const char *archml_root;
+    } v1 = {sizeof(v1), argc, args, resource_root, archml_root};
     CHECK(sizeof(v1) == offsetof(cephyr_context_options, profile));
     selected = NULL;
     CHECK(cephyr_context_create((const cephyr_context_options *)(const void *)&v1, &selected) ==
@@ -943,7 +943,7 @@ int main(int argc, char **argv)
 {
     CHECK(argc == 3);
     resource_root = argv[1];
-    archon_root = argv[2];
+    archml_root = argv[2];
     test_pipeline();
     test_invalid_registration();
     test_invalid_callbacks();

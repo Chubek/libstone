@@ -43,7 +43,7 @@ std::string text(const Diagnostics &diag)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 3); // Cephyr resources, Archon resources
+    assert(argc == 3); // Cephyr resources, ArchML resources
     auto config = default_config(argv[1], argv[2]);
     const auto mappings = host_target_mappings();
     const auto host = normalize_host({"RISCV64", "Linux", "riscv64", "GNU", "LP64", true, true});
@@ -54,7 +54,7 @@ int main(int argc, char **argv)
     assert(target && !success.error_count());
     assert(target->triple == "riscv64-linux-gnu" && target->architecture == "RISCV64IM" &&
            target->abi == "LP64" && target->is_linux);
-    assert(target->specification == config.archon_root / "stdspec/riscv/rv64im.arch");
+    assert(target->specification == config.archml_root / "stdspec/riscv/rv64im.arch");
 
     // Use fixed host facts, not the test machine or a configured tool's default triple.
     const auto x64 = normalize_host({"AMD64", "Linux", "x86_64", "GNU", "LP64", true, false});
@@ -64,12 +64,12 @@ int main(int argc, char **argv)
     assert(native_x64 && !success.error_count());
     assert(native_x64->triple == "x86_64-linux-gnu" && native_x64->architecture == "AMD64" &&
            native_x64->abi == "SysVAMD64" && native_x64->is_linux);
-    assert(native_x64->specification == config.archon_root / "stdspec/amd64/root.arch");
+    assert(native_x64->specification == config.archml_root / "stdspec/amd64/root.arch");
     const auto native_arm = load_host_target(arm, config, mappings, success);
     assert(native_arm && !success.error_count());
     assert(native_arm->triple == "aarch64-linux-gnu" && native_arm->architecture == "AArch64" &&
            native_arm->abi == "AAPCS64" && native_arm->is_linux);
-    assert(native_arm->specification == config.archon_root / "stdspec/aarch64/root.arch");
+    assert(native_arm->specification == config.archml_root / "stdspec/aarch64/root.arch");
     const HostPlatform unsupported[] = {
         normalize_host({"aarch64", "Linux", "aarch64", "gnu", "ilp32", true, false}),
         normalize_host({"aarch64", "Linux", "aarch64", "gnu", "lp64", false, false}),
@@ -122,7 +122,7 @@ int main(int argc, char **argv)
     const auto write_bank = [&](std::string_view arch, std::string_view abi, std::string_view spec) {
         std::ofstream(script)
             << "return {triple = 'riscv64-linux-gnu', architecture = '" << arch
-            << "', abi = '" << abi << "', os = 'linux', specification = '@archon/" << spec
+            << "', abi = '" << abi << "', os = 'linux', specification = '@archml/" << spec
             << "', assembler = {'as'}, linker = {'ld'}, archiver = {'ar'}, "
             << "assemble_flags = {}, link_flags = {}}\n";
         Diagnostics diag;

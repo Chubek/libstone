@@ -45,7 +45,7 @@ Consequences:
   incomplete input set.
 
 The only key shape that exists in the repository is illustrative, in the
-existing unit test: `archon-native:<64 hex chars>`
+existing unit test: `archml-native:<64 hex chars>`
 (`tests/cache.cpp:72-77`). No production call site computes such a key.
 
 ### 2.1 The driver never calls the cache
@@ -265,12 +265,12 @@ CMake Error at cmake/NativePackages.cmake:42 (message):
 | --- | --- | --- |
 | Linux host | driver is Linux-only | `CMakeLists.txt:13-15` |
 | CMake ≥ 3.20 | project minimum | `CMakeLists.txt:1` |
-| Python ≥ 3.10 | Archon/catalog generation | `CMakeLists.txt:72` |
+| Python ≥ 3.10 | ArchML/catalog generation | `CMakeLists.txt:72` |
 | Perl | generator support | `CMakeLists.txt:80` |
 | pkg-config + `yaml-0.1` | required dependency | `CMakeLists.txt:81-82` |
 | `third_party/valijson` | required headers | `CMakeLists.txt:83-85` |
 | `nlohmann/json.hpp` | required headers | `CMakeLists.txt:86-90` |
-| sibling `sandstone/sandslab`, `blackstone`, `moonstone/syren`, `weighstone`, `archstone/Archon` | added as subdirectories | `CMakeLists.txt:17-66` |
+| sibling `sandstone/sandslab`, `blackstone`, `moonstone/syren`, `weighstone`, `archstone/ArchML` | added as subdirectories | `CMakeLists.txt:17-66` |
 | `CEPHYR_PREBUILT_RUNTIME_ROOT`, or cross `gcc` for `aarch64-linux-gnu` and `riscv64-linux-gnu` | target CRT/libc packaging | `cmake/NativePackages.cmake:33-49`, `:55-59` |
 
 Options:

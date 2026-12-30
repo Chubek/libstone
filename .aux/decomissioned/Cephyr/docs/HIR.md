@@ -3,7 +3,7 @@
 Cephyr now has a standalone high-level IR tool, `cephyr-hir`, in
 `mortarstone/Cephyr/hir`. It is a typed SSA representation with explicit block
 arguments, target-independent analyses and rewrites, a resource-aware
-scheduler, and a verified Archon MachineIR v1 emitter.
+scheduler, and a verified ArchML MachineIR v1 emitter.
 
 The full specification, catalog schema and limits are in
 [`hir/README.md`](../hir/README.md).
@@ -13,7 +13,7 @@ The full specification, catalog schema and limits are in
 ```text
 C frontend -> (future) HIR emission
 HIR text   -> parse -> verify -> analyse -> rewrite -> schedule
-           -> legalise -> Archon MachineIR v1 -> existing backend
+           -> legalise -> ArchML MachineIR v1 -> existing backend
 ```
 
 The current C driver still lowers C directly to MachineIR. The HIR tool is

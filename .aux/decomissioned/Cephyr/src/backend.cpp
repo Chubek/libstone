@@ -168,19 +168,19 @@ bool read_file(const std::filesystem::path &path, std::string &output,
   return true;
 }
 
-const char *stage_name(ArchonBackendStage stage) {
+const char *stage_name(ArchMLBackendStage stage) {
   switch (stage) {
-  case ARCHON_BACKEND_INPUT:
+  case ARCHML_BACKEND_INPUT:
     return "input";
-  case ARCHON_BACKEND_VERIFY:
+  case ARCHML_BACKEND_VERIFY:
     return "verification";
-  case ARCHON_BACKEND_SELECT:
+  case ARCHML_BACKEND_SELECT:
     return "instruction selection";
-  case ARCHON_BACKEND_ALLOCATE:
+  case ARCHML_BACKEND_ALLOCATE:
     return "register allocation";
-  case ARCHON_BACKEND_EMIT:
+  case ARCHML_BACKEND_EMIT:
     return "assembly emission";
-  case ARCHON_BACKEND_SCHEDULE:
+  case ARCHML_BACKEND_SCHEDULE:
     return "scheduling";
   }
   return "unknown stage";
@@ -189,13 +189,13 @@ const char *stage_name(ArchonBackendStage stage) {
 } // namespace
 
 struct Backend::Impl {
-  using CompileText = ArchonBackendStatus (*)(const char *, std::size_t,
-                                              const ArchonBackendOptions *,
-                                              unsigned, ArchonBackendArtifact *,
-                                              ArchonBackendDiagnostic *);
-  using CompileWithHints = decltype(&archon_backend_compile_text_with_schedule_hints);
-  using CompileWithFacts = decltype(&archon_backend_compile_text_with_facts);
-  using DestroyArtifact = void (*)(ArchonBackendArtifact *);
+  using CompileText = ArchMLBackendStatus (*)(const char *, std::size_t,
+                                              const ArchMLBackendOptions *,
+                                              unsigned, ArchMLBackendArtifact *,
+                                              ArchMLBackendDiagnostic *);
+  using CompileWithHints = decltype(&archml_backend_compile_text_with_schedule_hints);
+  using CompileWithFacts = decltype(&archml_backend_compile_text_with_facts);
+  using DestroyArtifact = void (*)(ArchMLBackendArtifact *);
   using BackendTarget = const char *(*)();
 
   const Config &config;
@@ -234,7 +234,7 @@ struct Backend::Impl {
     const char *failure = dlerror();
     if (failure || !address) {
       error("cephyr.backend.load",
-            "generated Archon backend is missing " + std::string(name) +
+            "generated ArchML backend is missing " + std::string(name) +
                 (failure ? ": " + std::string(failure) : ""));
       return false;
     }
@@ -247,13 +247,13 @@ struct Backend::Impl {
     if (!library) {
       const char *failure = dlerror();
       error("cephyr.backend.load",
-            "cannot load generated Archon backend " + path.string() +
+            "cannot load generated ArchML backend " + path.string() +
                 (failure ? ": " + std::string(failure) : ""));
       return false;
     }
-    if (!symbol(compile_text, "archon_backend_compile_text_ex") ||
-        !symbol(destroy_artifact, "archon_backend_artifact_destroy") ||
-        !symbol(backend_target, "archon_backend_target")) {
+    if (!symbol(compile_text, "archml_backend_compile_text_ex") ||
+        !symbol(destroy_artifact, "archml_backend_artifact_destroy") ||
+        !symbol(backend_target, "archml_backend_target")) {
       dlclose(library);
       library = nullptr;
       return false;
@@ -262,7 +262,7 @@ struct Backend::Impl {
     const std::string expected = target.architecture + "/" + target.abi;
     if (!actual || actual != expected) {
       error("cephyr.backend.abi",
-            "generated Archon backend target mismatch (expected " + expected +
+            "generated ArchML backend target mismatch (expected " + expected +
                 ", got " + (actual ? actual : "(null)") + ")");
       dlclose(library);
       library = nullptr;
@@ -271,11 +271,11 @@ struct Backend::Impl {
       backend_target = nullptr;
       return false;
     }
-    // Optional additive Archon API; older configured packages still work.
+    // Optional additive ArchML API; older configured packages still work.
     compile_with_hints = reinterpret_cast<CompileWithHints>(
-        dlsym(library, "archon_backend_compile_text_with_schedule_hints"));
+        dlsym(library, "archml_backend_compile_text_with_schedule_hints"));
     compile_with_facts = reinterpret_cast<CompileWithFacts>(
-        dlsym(library, "archon_backend_compile_text_with_facts"));
+        dlsym(library, "archml_backend_compile_text_with_facts"));
     return true;
   }
 
@@ -287,7 +287,7 @@ struct Backend::Impl {
     }
     const auto directory = config.package_root / target.architecture;
     if (config.representation != "gated" ||
-        !std::filesystem::equivalent(target.specification, config.archon_root / provider->stdspec)) {
+        !std::filesystem::equivalent(target.specification, config.archml_root / provider->stdspec)) {
       error("cephyr.backend.target", "no packaged backend matches the selected specification and representation");
       return false;
     }
@@ -304,7 +304,7 @@ struct Backend::Impl {
       }
       const std::filesystem::path relative = line.substr(65);
       std::string bytes, failure;
-      if (!read_file(config.archon_root / relative, bytes, failure)) {
+      if (!read_file(config.archml_root / relative, bytes, failure)) {
         error("cephyr.backend.resources", failure); return false;
       }
       Sha256 hash;
@@ -320,7 +320,7 @@ struct Backend::Impl {
       return false;
     }
     if (config.verbose)
-      diagnostics.note("cephyr.backend", "loading packaged Archon backend " + directory.string());
+      diagnostics.note("cephyr.backend", "loading packaged ArchML backend " + directory.string());
     return load_library(directory / "libbackend.so");
   }
 
@@ -343,11 +343,11 @@ struct Backend::Impl {
                                      bool position_independent, const factir::Result *facts) {
     if (!prepare())
       return std::nullopt;
-    ArchonBackendArtifact artifact{};
-    ArchonBackendDiagnostic diagnostic{};
-    ArchonBackendOptions options{};
+    ArchMLBackendArtifact artifact{};
+    ArchMLBackendDiagnostic diagnostic{};
+    ArchMLBackendOptions options{};
     const unsigned flags =
-        position_independent ? static_cast<unsigned>(ARCHON_BACKEND_PIC) : 0u;
+        position_independent ? static_cast<unsigned>(ARCHML_BACKEND_PIC) : 0u;
     if (facts && !facts->matches(mir, target))
       facts = nullptr;
     const bool rv64 = target.architecture == "RISCV64IM" || target.architecture == "RISCV64I";
@@ -358,43 +358,43 @@ struct Backend::Impl {
       const factir::Result *facts;
       std::size_t accepted = 0;
     } hint_input{facts};
-    const ArchonBackendScheduleHints hints{
-        [](const void *user, std::size_t function, std::size_t block, ArchonValue dst) noexcept -> int {
+    const ArchMLBackendScheduleHints hints{
+        [](const void *user, std::size_t function, std::size_t block, ArchMLValue dst) noexcept -> int {
           auto &input = *static_cast<HintInput *>(const_cast<void *>(user));
           const int preferred = factir::Result::prefer(input.facts, function, block, dst);
           input.accepted += preferred;
           return preferred;
         }, &hint_input};
-    const ArchonBackendFactHints native_facts{
-        [](const void *user, ArchonBackendFactKind kind, std::size_t function,
+    const ArchMLBackendFactHints native_facts{
+        [](const void *user, ArchMLBackendFactKind kind, std::size_t function,
            std::size_t block, std::uint32_t key) noexcept -> int {
           auto &input = *static_cast<HintInput *>(const_cast<void *>(user));
           const bool found = input.facts->contains(kind, function, block, key);
-          if (kind == ARCHON_BACKEND_FACT_OBSERVABLE_INPUT)
+          if (kind == ARCHML_BACKEND_FACT_OBSERVABLE_INPUT)
             input.accepted += found;
           return found;
         },
-        [](const void *user, std::size_t function, ArchonValue value,
+        [](const void *user, std::size_t function, ArchMLValue value,
            std::uint64_t *zero, std::uint64_t *one) noexcept -> int {
           const auto &input = *static_cast<const HintInput *>(user);
           return factir::Result::query_known_bits(input.facts, function, value, zero, one);
         }, &hint_input};
     const auto status = use_facts ?
         compile_with_facts(mir.data(), mir.size(), &options,
-                           flags | (use_schedule ? static_cast<unsigned>(ARCHON_BACKEND_SCHEDULE_PURE) : 0u),
+                           flags | (use_schedule ? static_cast<unsigned>(ARCHML_BACKEND_SCHEDULE_PURE) : 0u),
                            &native_facts, &artifact, &diagnostic) :
         use_schedule && compile_with_hints ?
-        compile_with_hints(mir.data(), mir.size(), &options, flags | ARCHON_BACKEND_SCHEDULE_PURE,
+        compile_with_hints(mir.data(), mir.size(), &options, flags | ARCHML_BACKEND_SCHEDULE_PURE,
                            &hints, &artifact, &diagnostic) :
         compile_text(mir.data(), mir.size(), &options, flags, &artifact, &diagnostic);
     struct ArtifactGuard {
       DestroyArtifact destroy;
-      ArchonBackendArtifact *artifact;
+      ArchMLBackendArtifact *artifact;
       ~ArtifactGuard() { destroy(artifact); }
     } guard{destroy_artifact, &artifact};
-    if (status != ARCHON_BACKEND_OK) {
+    if (status != ARCHML_BACKEND_OK) {
       std::string message =
-          "Archon " + std::string(stage_name(diagnostic.stage)) + " failed";
+          "ArchML " + std::string(stage_name(diagnostic.stage)) + " failed";
       if (diagnostic.message[0]) {
         message += ": ";
         message += diagnostic.message;
@@ -412,16 +412,16 @@ struct Backend::Impl {
     }
     if (!artifact.data) {
       error("cephyr.backend.mir",
-            "Archon backend returned success without an assembly artifact",
+            "ArchML backend returned success without an assembly artifact",
             input_name);
       return std::nullopt;
     }
     if (use_schedule && config.verbose) {
       if (use_facts)
-        diagnostics.note("cephyr.factir.schedule", "Archon FactIR scheduling/allocation received " +
+        diagnostics.note("cephyr.factir.schedule", "ArchML FactIR scheduling/allocation received " +
             std::to_string(hint_input.accepted) + " positive observable-value answer(s)", Location{input_name});
       else if (compile_with_hints)
-        diagnostics.note("cephyr.factir.schedule", "Archon pure scheduler preferred " +
+        diagnostics.note("cephyr.factir.schedule", "ArchML pure scheduler preferred " +
             std::to_string(hint_input.accepted) + " FactIR value(s)", Location{input_name});
     }
     return std::string(artifact.data, artifact.size);

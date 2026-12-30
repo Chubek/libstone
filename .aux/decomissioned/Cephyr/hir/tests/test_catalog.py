@@ -92,7 +92,7 @@ def check_file(path: Path) -> tuple[str, str]:
         return "analysis", document["id"]
     assert document["kind"] in {
         "VerifyHIR", "AnalyzeHIR", "RewriteHIR", "Schedule", "LowerSelect",
-        "LegalizeTypes", "EmitArchonMIR",
+        "LegalizeTypes", "EmitArchMLMIR",
     }, path
     assert document["input"] and document["output"], path
     if "schedule" in document:

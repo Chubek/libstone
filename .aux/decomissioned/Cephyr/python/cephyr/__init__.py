@@ -61,7 +61,7 @@ class _Request(_ct.Structure):
         ("stdin_data", _ct.c_char_p),
         ("stdin_size", _ct.c_size_t),
         ("resource_root", _ct.c_char_p),
-        ("archon_root", _ct.c_char_p),
+        ("archml_root", _ct.c_char_p),
         ("sdk", _ct.POINTER(_Descriptor)),
     ]
 
@@ -208,7 +208,7 @@ class Compiler:
         *,
         format: str = "json",
         resource_root: _PathArg | None = None,
-        archon_root: _PathArg | None = None,
+        archml_root: _PathArg | None = None,
         sdk: Iterable[Hook] | None = None,
     ) -> Result:
         """Parse one C input and return its versioned AST without lowering."""
@@ -218,7 +218,7 @@ class Compiler:
             raise TypeError("argv must be an iterable of arguments, not a string or path")
         return self.compile(
             chain((f"--emit-ast={format}",), argv), source,
-            resource_root=resource_root, archon_root=archon_root, sdk=sdk,
+            resource_root=resource_root, archml_root=archml_root, sdk=sdk,
         )
 
     def emit_interface(
@@ -227,7 +227,7 @@ class Compiler:
         source: str | bytes | None = None,
         *,
         resource_root: _PathArg | None = None,
-        archon_root: _PathArg | None = None,
+        archml_root: _PathArg | None = None,
         sdk: Iterable[Hook] | None = None,
     ) -> Result:
         """Emit the resolved declarations of one C input as an S-expression."""
@@ -235,7 +235,7 @@ class Compiler:
             raise TypeError("argv must be an iterable of arguments, not a string or path")
         return self.compile(
             chain(("--emit-interface=sexp",), argv), source,
-            resource_root=resource_root, archon_root=archon_root, sdk=sdk,
+            resource_root=resource_root, archml_root=archml_root, sdk=sdk,
         )
 
     def emit_mir(
@@ -244,17 +244,17 @@ class Compiler:
         source: str | bytes | None = None,
         *,
         resource_root: _PathArg | None = None,
-        archon_root: _PathArg | None = None,
+        archml_root: _PathArg | None = None,
         sdk: Iterable[Hook] | None = None,
     ) -> Result:
-        """Emit Archon MachineIR v1 for one input, captured unless ``-o FILE`` is used."""
+        """Emit ArchML MachineIR v1 for one input, captured unless ``-o FILE`` is used."""
         # Resolve the additive API on demand so other methods still work with
         # an older ABI-v1 library.
         emit = _function(
             self._library, "cephyr_emit_mir", _ct.c_int,
             _ct.POINTER(_Request), _ct.POINTER(_ct.c_void_p),
         )
-        return self._run(emit, argv, source, resource_root, archon_root, sdk)
+        return self._run(emit, argv, source, resource_root, archml_root, sdk)
 
     def compile(
         self,
@@ -262,7 +262,7 @@ class Compiler:
         source: str | bytes | None = None,
         *,
         resource_root: _PathArg | None = None,
-        archon_root: _PathArg | None = None,
+        archml_root: _PathArg | None = None,
         sdk: Iterable[Hook] | None = None,
     ) -> Result:
         """Compile with driver arguments (no program name).
@@ -271,7 +271,7 @@ class Compiler:
         bytes. Paths and arguments use the filesystem encoding. ``sdk`` is
         an optional iterable of trusted hooks for this request only.
         """
-        return self._run(self._compile, argv, source, resource_root, archon_root, sdk)
+        return self._run(self._compile, argv, source, resource_root, archml_root, sdk)
 
     def _run(
         self,
@@ -279,7 +279,7 @@ class Compiler:
         argv: Iterable[_PathArg],
         source: str | bytes | None,
         resource_root: _PathArg | None,
-        archon_root: _PathArg | None,
+        archml_root: _PathArg | None,
         sdk: Iterable[Hook] | None,
     ) -> Result:
         if isinstance(argv, (str, bytes, os.PathLike)):
@@ -298,7 +298,7 @@ class Compiler:
             source,
             bytes.__len__(source) if source is not None else 0,
             None if resource_root is None else _c_string(resource_root, "resource_root"),
-            None if archon_root is None else _c_string(archon_root, "archon_root"),
+            None if archml_root is None else _c_string(archml_root, "archml_root"),
             None if registration is None else _ct.pointer(registration.descriptor),
         )
         result = _ct.c_void_p()
@@ -324,12 +324,12 @@ def compile(
     *,
     library: _PathArg | None = None,
     resource_root: _PathArg | None = None,
-    archon_root: _PathArg | None = None,
+    archml_root: _PathArg | None = None,
     sdk: Iterable[Hook] | None = None,
 ) -> Result:
     """Compile with Cephyr, resolving and ABI-checking the library on each call."""
     return Compiler(library).compile(
-        argv, source, resource_root=resource_root, archon_root=archon_root, sdk=sdk
+        argv, source, resource_root=resource_root, archml_root=archml_root, sdk=sdk
     )
 
 
@@ -340,12 +340,12 @@ def parse_c11(
     format: str = "json",
     library: _PathArg | None = None,
     resource_root: _PathArg | None = None,
-    archon_root: _PathArg | None = None,
+    archml_root: _PathArg | None = None,
     sdk: Iterable[Hook] | None = None,
 ) -> Result:
     """Parse with Cephyr, resolving and ABI-checking the library on each call."""
     return Compiler(library).parse_c11(
-        argv, source, format=format, resource_root=resource_root, archon_root=archon_root, sdk=sdk
+        argv, source, format=format, resource_root=resource_root, archml_root=archml_root, sdk=sdk
     )
 
 
@@ -355,12 +355,12 @@ def emit_interface(
     *,
     library: _PathArg | None = None,
     resource_root: _PathArg | None = None,
-    archon_root: _PathArg | None = None,
+    archml_root: _PathArg | None = None,
     sdk: Iterable[Hook] | None = None,
 ) -> Result:
     """Emit an interface with Cephyr, ABI-checking the library on each call."""
     return Compiler(library).emit_interface(
-        argv, source, resource_root=resource_root, archon_root=archon_root, sdk=sdk
+        argv, source, resource_root=resource_root, archml_root=archml_root, sdk=sdk
     )
 
 
@@ -370,10 +370,10 @@ def emit_mir(
     *,
     library: _PathArg | None = None,
     resource_root: _PathArg | None = None,
-    archon_root: _PathArg | None = None,
+    archml_root: _PathArg | None = None,
     sdk: Iterable[Hook] | None = None,
 ) -> Result:
     """Emit MIR with Cephyr, resolving and ABI-checking the library on each call."""
     return Compiler(library).emit_mir(
-        argv, source, resource_root=resource_root, archon_root=archon_root, sdk=sdk
+        argv, source, resource_root=resource_root, archml_root=archml_root, sdk=sdk
     )

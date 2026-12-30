@@ -14,7 +14,7 @@ namespace cephyr {
 
 struct CompileOptions {
     const char *resource_root = nullptr;
-    const char *archon_root = nullptr;
+    const char *archml_root = nullptr;
     const cephyr_sdk *sdk = nullptr;
 };
 
@@ -66,7 +66,7 @@ private:
         }
         return invoke(cephyr_request{sizeof(cephyr_request), argv.size(), argv.data(),
                                     stdin_data.data(), stdin_data.size(), options.resource_root,
-                                    options.archon_root, options.sdk, nullptr});
+                                    options.archml_root, options.sdk, nullptr});
     }
 
     std::string_view view(const char *(*get)(const cephyr_result *, size_t *)) const noexcept {

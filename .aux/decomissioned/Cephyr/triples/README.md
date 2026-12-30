@@ -22,7 +22,7 @@ are schema errors. `riscv64-unknown-elf.lua` uses
 override these fields for that resolved triple.
 
 `os` is either `linux` or `none`. `specification` is an absolute path, a path
-relative to the target script, or `@archon/...` relative to the `archon_root`
+relative to the target script, or `@archml/...` relative to the `archml_root`
 passed to `load_target`. Commands and flags are argv entries and are never
 evaluated by a shell. Built-in `@package/sandstone-as` and `@package/objchain`
 resolve relative to the loaded library's package, as do `@bank/*.symas`
@@ -42,11 +42,11 @@ not inherited: supply any required target options in the replacement command
 or TOML flags.
 
 The Lua state has a memory limit, an instruction limit, and no native
-file/process libraries. `script_dir` and `archon_root` are the only environment
+file/process libraries. `script_dir` and `archml_root` are the only environment
 values. Target scripts are still configuration code and must be treated as
 trusted project or installation data, not as a general security boundary.
 
-Cephyr uses Archon's reviewed `AMD64`/`SysVAMD64`, `AArch64`/`AAPCS64`, and
+Cephyr uses ArchML's reviewed `AMD64`/`SysVAMD64`, `AArch64`/`AAPCS64`, and
 `RISCV64IM`/`LP64` backends. The default triple is `x86_64-linux-gnu`.
 
 ## Automatic selection
@@ -57,15 +57,15 @@ Cephyr uses Archon's reviewed `AMD64`/`SysVAMD64`, `AArch64`/`AAPCS64`, and
 | `aarch64` (little-endian) | Linux / GNU (glibc) | AAPCS64 LP64 | Armv8-A | `aarch64-linux-gnu.lua` |
 | `riscv64` (little-endian) | Linux / GNU (glibc) | LP64 (soft float) | I and M | `riscv64-linux-gnu.lua` |
 
-Auto loads the named entry from the configured bank and checks its Archon
+Auto loads the named entry from the configured bank and checks its ArchML
 architecture, ABI, OS, and specification against the reviewed provider. An
-arbitrary Lua file, a bare-metal entry, or an Archon classic/VM generator
+arbitrary Lua file, a bare-metal entry, or an ArchML classic/VM generator
 artifact cannot enable host selection. Multiple reviewed matches are an
 error, not a filename-order preference.
 
-To enable another host, first integrate and test Cephyr C lowering and Archon's
+To enable another host, first integrate and test Cephyr C lowering and ArchML's
 native backend together for the ISA and ABI, with the relevant tools and
 runtime. Then register the reviewed stdspec/provider and host mapping in
-`src/host_target.cpp` and add the corresponding Lua bank entry. New Archon
+`src/host_target.cpp` and add the corresponding Lua bank entry. New ArchML
 stdspec or IRGen support alone does not activate auto selection or change the
 default.

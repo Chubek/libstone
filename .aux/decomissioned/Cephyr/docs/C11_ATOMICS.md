@@ -23,7 +23,7 @@ Pointer fetch operations, other compound updates, atomic floating-point,
 function-pointer and aggregate types, atomic record members, and by-value
 atomic parameters and results are not supported.
 
-Lowering uses impure calls on the existing Archon wire, so even discarded
+Lowering uses impure calls on the existing ArchML wire, so even discarded
 reads and fences survive optimization, and no new wire operations are
 required. The runtime uses width-specific lock-free machine operations and
 does not require `libatomic` or a thread library. Links that omit the bundled

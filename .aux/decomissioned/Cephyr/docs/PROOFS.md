@@ -125,7 +125,7 @@ What is **not** proved, and must not be inferred:
   dependency relations are SSA value flow within one function, not alias
   analysis and not an interprocedural closure.
 - **No concurrency, floating-point or checked-arithmetic reasoning.**
-- **No claim about the Archon backend's own lowering.** The backend
+- **No claim about the ArchML backend's own lowering.** The backend
   independently replays SSA bit transfers and uses only bits confirmed by both
   analyses, but that is a consistency check, not a proof of the emitted
   machine code.

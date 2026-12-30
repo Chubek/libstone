@@ -437,7 +437,7 @@ bool lower_to_mir(const Module &module, LowerResult &result, cephyr::Diagnostics
             continue;
         ++imports;
     }
-    out << "archon-mir 1\n";
+    out << "archml-mir 1\n";
     out << "module " << module.functions.size() << ' ' << imports << " 0\n";
 
     for (const auto &function : module.functions) {
@@ -482,7 +482,7 @@ bool lower_to_mir(const Module &module, LowerResult &result, cephyr::Diagnostics
         for (const auto &block : lower.block_lines)
             result.instructions += static_cast<unsigned>(block.size());
     }
-    // Archon MIR orders function definitions before imports.
+    // ArchML MIR orders function definitions before imports.
     for (const auto &declaration : module.declarations) {
         if (module.find_function(declaration.name))
             continue;

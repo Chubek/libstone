@@ -1,0 +1,14 @@
+6156cf0b7ebf4ad26c874a77c7acd894ccd650569765c55f22debf3011cde114  0001-ArchBFO-safe-byte-access-and-typed-record-core.patch
+b3e8c91d1c87dd730fba6092746ece67accc6ab8aa8ea5dd4a961afcf853c826  0002-ArchBFO-bounded-checked-layout-expression-language.patch
+2dfd37869714f90b04b419778b1de28ed372518c274195c0cfbea5494d833e75  0003-ArchBFO-descriptor-grammar-typed-declarations-and-ve.patch
+d7ef8d5bacb189148f06f2702313ee3c93b80ab5627b32bb2a029da39ac163f9  0004-ArchBFO-generic-table-interpreter-and-lossless-objec.patch
+347aebc0df79a0782cb828c573e0a09a296abcaefe6765a93470614fde079b54  0005-ArchBFO-transactional-exact-writer-bounded-layout-an.patch
+dce71e881e9d6828ba836622a0633fa8a5183217a1b5213b2c7016cf06f4b487  0006-ArchBFO-checked-declarative-relocation-arithmetic-an.patch
+7de4b254c8f2ce5ee76c1e1e261c18b630dd6f10a03f3996a12937115d4923bd  0007-ArchBFO-descriptor-only-ELF32-ELF64-little-and-big-e.patch
+c2edb230e01b37a8fb76de079f3e83bf63934a86d31727f9efcf9095541ad91c  0008-ArchBFO-PE-COFF-and-thin-Mach-O-object-layout-descri.patch
+1d9b402f4733377996b14806e6c83cdcc5a783c98c8c9cc0b8968de79d76c210  0009-ArchBFO-variable-tables-archive-and-Wasm-containers-.patch
+881316e38a923379f544aaf924e0d2cefa227221d5ac56a425ca47642aa005f9  0010-ArchBFO-portable-typed-BFOIR-binary-and-ahead-of-tim.patch
+489dd794c2cb3a177dc34ce96cabcc6270e11630d28aecd738e0972c40ebd09a  0011-ArchBFO-stable-C-ABI-C-catalog-and-versioned-provide.patch
+561483464910875f046d94ddfbf85fd2d2e85b8e20e07aeb0d18de178955638f  0012-ArchBFO-descriptor-driven-ELF-emission-recipes-and-L.patch
+9c4c31c5f2f8fa8ee7f11ea33acf1c393cdbc6b70ab42ec38209f181d92d917f  0013-ArchBFO-command-line-tools-Make-and-opt-in-CMake-int.patch
+1d8128bd0635ecdf067ab198cb316e8fa0173e0c62ad197138b71a780ff42b42  0014-ArchBFO-extended-profiles-descriptor-inheritance-nat.patch

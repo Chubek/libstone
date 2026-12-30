@@ -9,7 +9,7 @@ return {
     -- override fields (including [triples."riscv64-unknown-elf"]), as can the
     -- command line.
     environment = "freestanding",
-    specification = "@archon/stdspec/riscv/rv64im.arch",
+    specification = "@archml/stdspec/riscv/rv64im.arch",
 
     assembler = { "@package/sandstone-as" },
     assemble_flags = { "--bank", "@bank/rv64im.symas", "-f", "elf" },

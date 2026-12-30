@@ -308,29 +308,29 @@ class CacheLibrary(unittest.TestCase):
     def test_identical_key_hits_and_record_is_on_disk(self):
         files = {"IR.c": "int generated(void) { return 1; }\n",
                  "include/IR.h": "#pragma once\n"}
-        self.put("archon-native:aaaa", files)
-        self.assertTrue(record_path(self.cache, "archon-native:aaaa").is_file(),
+        self.put("archml-native:aaaa", files)
+        self.assertTrue(record_path(self.cache, "archml-native:aaaa").is_file(),
                         "record not stored at the documented path")
-        hit, warnings = self.get("archon-native:aaaa")
+        hit, warnings = self.get("archml-native:aaaa")
         self.assertEqual(hit, files)
         self.assertEqual(warnings, "", "a clean hit should not warn")
 
     def test_ordinary_miss_is_silent(self):
-        hit, warnings = self.get("archon-native:missing")
+        hit, warnings = self.get("archml-native:missing")
         self.assertIsNone(hit)
         self.assertEqual(warnings, "", "an ordinary miss must not warn")
 
     def test_changed_key_misses(self):
         """Changed source / target / config all surface as a different key."""
-        self.put("archon-native:source-a", {"IR.c": "a\n"})
-        self.put("archon-native:target-b", {"IR.c": "b\n"})
-        self.assertIsNone(self.get("archon-native:source-b")[0])
-        self.assertIsNone(self.get("archon-native:config-c")[0])
-        self.assertEqual(self.get("archon-native:source-a")[0], {"IR.c": "a\n"})
-        self.assertEqual(self.get("archon-native:target-b")[0], {"IR.c": "b\n"})
+        self.put("archml-native:source-a", {"IR.c": "a\n"})
+        self.put("archml-native:target-b", {"IR.c": "b\n"})
+        self.assertIsNone(self.get("archml-native:source-b")[0])
+        self.assertIsNone(self.get("archml-native:config-c")[0])
+        self.assertEqual(self.get("archml-native:source-a")[0], {"IR.c": "a\n"})
+        self.assertEqual(self.get("archml-native:target-b")[0], {"IR.c": "b\n"})
 
     def test_corrupted_checksum_is_a_warned_miss_then_rebuilt(self):
-        key = "archon-native:corrupt"
+        key = "archml-native:corrupt"
         files = {"IR.c": "original\n"}
         self.put(key, files)
         record = record_path(self.cache, key)
@@ -350,7 +350,7 @@ class CacheLibrary(unittest.TestCase):
         self.assertEqual(warnings, "")
 
     def test_truncated_record_is_rebuilt(self):
-        key = "archon-native:truncated"
+        key = "archml-native:truncated"
         files = {"IR.c": "payload\n"}
         self.put(key, files)
         record = record_path(self.cache, key)
@@ -362,7 +362,7 @@ class CacheLibrary(unittest.TestCase):
         self.assertEqual(self.get(key)[0], files)
 
     def test_invalid_payload_does_not_destroy_previous_entry(self):
-        key = "archon-native:keep"
+        key = "archml-native:keep"
         files = {"IR.c": "kept\n"}
         self.put(key, files)
         rejected = self.put(key, {"../escape": "nope\n"})
@@ -376,15 +376,15 @@ class CacheLibrary(unittest.TestCase):
         self.assertIsNone(self.get(key)[0])
 
     def test_empty_directory_is_a_silent_disable(self):
-        result = self.run_probe("put", "", "archon-native:x", "IR.c", "x\n")
+        result = self.run_probe("put", "", "archml-native:x", "IR.c", "x\n")
         self.assertEqual(result.stderr, b"")
-        hit, warnings = self.get("archon-native:x")
+        hit, warnings = self.get("archml-native:x")
         self.assertIsNone(hit)
         self.assertEqual(warnings, "")
 
     def test_private_permissions(self):
-        self.put("archon-native:perm", {"IR.c": "x\n"})
-        mode = record_path(self.cache, "archon-native:perm").stat().st_mode & 0o777
+        self.put("archml-native:perm", {"IR.c": "x\n"})
+        mode = record_path(self.cache, "archml-native:perm").stat().st_mode & 0o777
         self.assertEqual(mode & 0o077, 0, f"record is not private: {oct(mode)}")
         dir_mode = self.cache.stat().st_mode & 0o777
         self.assertEqual(dir_mode & 0o077, 0, f"cache dir is not private: {oct(dir_mode)}")

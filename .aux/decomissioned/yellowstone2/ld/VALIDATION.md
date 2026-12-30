@@ -20,8 +20,8 @@ image/map files on failure.
 | GCC Release, all bridges ON | `^qld-`: 10 passed |
 | Clang Debug, ASan/UBSan with leak detection | Frontend, script SDK, script executable, backend manifest and LTO script: 5 passed |
 
-Archon's `test_generated_yld_hook_drops_dead_function_across_objects` also
-passed with `ARCHON_YLD` pointing at the Debug build, including the generated
+ArchML's `test_generated_yld_hook_drops_dead_function_across_objects` also
+passed with `ARCHML_YLD` pointing at the Debug build, including the generated
 driver's separate Lua layout and its non-GC control case.
 
 Only Linux x86-64 execution of the hook-produced image was tested. The pass

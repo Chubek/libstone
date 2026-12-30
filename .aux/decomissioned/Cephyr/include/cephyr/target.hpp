@@ -45,7 +45,7 @@ struct Target {
 std::optional<Target> load_target(const std::string &triple,
                                   const std::filesystem::path &bank,
                                   const std::filesystem::path &script,
-                                  const std::filesystem::path &archon_root,
+                                  const std::filesystem::path &archml_root,
                                   Diagnostics &diagnostics);
 
 } // namespace cephyr

@@ -7,7 +7,7 @@
    integer constant domain and CFG reachability. Unreachable code still gets
    checked; unreachable blocks are omitted from native MachineIR. C data
    pointers, code pointers, and integers remain distinct in that interface.
-3. Archon generates native backend packages at build time. The driver loads
+3. ArchML generates native backend packages at build time. The driver loads
    the matching packaged module; its verified runtime lowers MachineIR to target assembly.
    A host or cross C compiler does not compile the user's C translation unit.
 4. Cephyr drives tools with argv, not a shell. The target assembler produces

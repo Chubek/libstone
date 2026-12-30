@@ -328,7 +328,7 @@ bool optional_bool(const kaguya::LuaRef &object, const char *name,
 std::optional<Target> parse_target(const kaguya::LuaRef &object,
                                    const std::string &requested,
                                    const std::filesystem::path &script,
-                                   const std::filesystem::path &archon_root,
+                                   const std::filesystem::path &archml_root,
                                    std::string &reason) {
     static const std::set<std::string> allowed{
         "triple",       "architecture", "abi",          "os",
@@ -439,17 +439,17 @@ std::optional<Target> parse_target(const kaguya::LuaRef &object,
         reason = "target setting 'os' is inconsistent with the target triple";
         return std::nullopt;
     }
-    constexpr std::string_view archon_prefix = "@archon/";
+    constexpr std::string_view archml_prefix = "@archml/";
     std::filesystem::path resolved;
-    if (std::string_view(specification).substr(0, archon_prefix.size()) ==
-        archon_prefix) {
+    if (std::string_view(specification).substr(0, archml_prefix.size()) ==
+        archml_prefix) {
         const std::filesystem::path suffix =
-            specification.substr(archon_prefix.size());
-        if (archon_root.empty() || suffix.empty() || suffix.is_absolute()) {
-            reason = "invalid @archon specification path";
+            specification.substr(archml_prefix.size());
+        if (archml_root.empty() || suffix.empty() || suffix.is_absolute()) {
+            reason = "invalid @archml specification path";
             return std::nullopt;
         }
-        auto normalized_root = archon_root.lexically_normal();
+        auto normalized_root = archml_root.lexically_normal();
         if (normalized_root != normalized_root.root_path() &&
             normalized_root.filename().empty())
             normalized_root = normalized_root.parent_path();
@@ -462,7 +462,7 @@ std::optional<Target> parse_target(const kaguya::LuaRef &object,
                 break;
         }
         if (root_it != normalized_root.end()) {
-            reason = "@archon specification path escapes the Archon root";
+            reason = "@archml specification path escapes the ArchML root";
             return std::nullopt;
         }
     } else {
@@ -490,7 +490,7 @@ std::optional<Target> parse_target(const kaguya::LuaRef &object,
 std::optional<Target> load_target(const std::string &triple,
                                   const std::filesystem::path &bank,
                                   const std::filesystem::path &script,
-                                  const std::filesystem::path &archon_root,
+                                  const std::filesystem::path &archml_root,
                                   Diagnostics &diagnostics) {
     std::filesystem::path selected_script;
     if (!script.empty()) {
@@ -554,9 +554,9 @@ std::optional<Target> load_target(const std::string &triple,
             lua_pushlstring(state, script_directory.data(),
                             script_directory.size());
             lua_setfield(state, -2, "script_dir");
-            const std::string archon = archon_root.string();
-            lua_pushlstring(state, archon.data(), archon.size());
-            lua_setfield(state, -2, "archon_root");
+            const std::string archml = archml_root.string();
+            lua_pushlstring(state, archml.data(), archml.size());
+            lua_setfield(state, -2, "archml_root");
             lua_setupvalue(state, -2, 1);
             status = lua_pcall(state, 0, 1, 0);
         }
@@ -570,7 +570,7 @@ std::optional<Target> load_target(const std::string &triple,
         } else {
             try {
                 kaguya::LuaRef object(state, kaguya::StackTop());
-                result = parse_target(object, triple, selected_script, archon_root,
+                result = parse_target(object, triple, selected_script, archml_root,
                                       reason);
                 if (!result)
                     report(diagnostics, "cephyr.target.schema", reason,

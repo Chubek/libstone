@@ -265,7 +265,7 @@ std::span<const Input> inputs(const Graph &graph, mir::InputRange range)
     return *slice;
 }
 
-// The Archon format uses only ASCII tokens and unsigned decimal words.
+// The ArchML format uses only ASCII tokens and unsigned decimal words.
 // Avoid locale-dependent stream formatting on the per-instruction hot path.
 class WireText {
 public:
@@ -315,7 +315,7 @@ public:
         for (std::size_t i = 0; i < graph_.nodes.size(); ++i)
             if (graph_.nodes[i].value != no_value) {
                 projected_[i] = mir::value_type_name(graph_.nodes[i].type);
-                require(!projected_[i].empty(), "invalid Archon MIR type projection");
+                require(!projected_[i].empty(), "invalid ArchML MIR type projection");
             }
     }
 
@@ -414,7 +414,7 @@ private:
 
     void operand(WireText &out, NodeId id) const
     {
-        require(ids_.at(id) != no_value, "missing Archon MIR value ID");
+        require(ids_.at(id) != no_value, "missing ArchML MIR value ID");
         out << ' ' << ids_[id];
     }
 
@@ -543,7 +543,7 @@ std::string lower_mir_function(const Function &f, std::string_view name,
             break;
         }
         case StageKind::AssignWireIds: wire.assign_ids(); break;
-        case StageKind::EmitArchonMir: text = wire.emit(f, name); break;
+        case StageKind::EmitArchMLMir: text = wire.emit(f, name); break;
         }
         return true;
     });

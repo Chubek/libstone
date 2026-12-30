@@ -113,7 +113,7 @@ CMake Error at .../cmake_install.cmake:150 (file):
 Cause: `install(TARGETS cephyr_sandas ...)` in `cmake/NativeTools.cmake` makes
 CMake install the *relinked* artifact from `CMakeFiles/CMakeRelink.dir/`, which
 only exists during `cmake --build`, never during `cmake --install`. Everything
-else installs correctly (the log shows the Archon stdspec tree, `libcephyr`,
+else installs correctly (the log shows the ArchML stdspec tree, `libcephyr`,
 `native-packages/{AMD64,AArch64,RISCV64IM}`, and the SymAS banks all staged
 successfully), so the defect is narrow: the packaged native tools.
 
@@ -196,7 +196,7 @@ executed in this environment. **REJECTED** = I ran it and it did not hold.
 | Worker | Claimed | Verified command (run by QA) | Observed | Verdict |
 | --- | --- | --- | --- | --- |
 | WorkerEdward | 22-assertion vectorisation-boundary test passes; `docs/VECTORIZATION.md` written | `python3 tests/test_vectorize_rejection.py` | `Ran 22 tests … OK`, exit 0 | **CONFIRMED** (test behaviour). Doc content not line-by-line reviewed. |
-| WorkerIrene | Rewritten `tests/factir_proof.cpp`: new proved/disproved/unknown cases, UNKNOWN never counted as proved | `g++ -std=c++20 tests/factir_proof.cpp third_party/satie/src/SatieMemory.cpp -Iinclude -Icornerstone/Archon/archon/irgen/native -I. -Ithird_party/satie/include -Ithird_party/satie/third_party/memtkx/include` then run | compiles clean; `proof status: proved=18 disproved=4 unknown=2`, exit 0; starved-budget cases report `unknown`; `mul_four_is_shl_three_i64` disproved with counterexample x=UINT64_MAX | **CONFIRMED** |
+| WorkerIrene | Rewritten `tests/factir_proof.cpp`: new proved/disproved/unknown cases, UNKNOWN never counted as proved | `g++ -std=c++20 tests/factir_proof.cpp third_party/satie/src/SatieMemory.cpp -Iinclude -Icornerstone/ArchML/archml/irgen/native -I. -Ithird_party/satie/include -Ithird_party/satie/third_party/memtkx/include` then run | compiles clean; `proof status: proved=18 disproved=4 unknown=2`, exit 0; starved-budget cases report `unknown`; `mul_four_is_shl_three_i64` disproved with counterexample x=UINT64_MAX | **CONFIRMED** |
 | WorkerJack | `tests/test_profile_flags.py`: 15 tests OK; all PGO flags rejected with `error[cephyr.option]` | `python3 tests/test_profile_flags.py` | `Ran 15 tests … OK`, exit 0 | **CONFIRMED** (test passes). Its `Progress.md` still contains stale template text ("Current work: Mission defined", "Modified files: _None yet_") despite claiming COMPLETE — documentation inconsistency, not a functional defect. |
 | WorkerKate | `tests/test_incremental_cache.py`: 13 tests OK; standalone configure needs `CEPHYR_PREBUILT_RUNTIME_ROOT` | `python3 tests/test_incremental_cache.py --cephyr build/cephyr-profiles-make/cephyr` | `Ran 13 tests … OK`, exit 0 | **CONFIRMED**, and its clean-configure finding independently reproduced by QA (§4). |
 | WorkerFred | Clause-indexed C11 conformance suite under `tests/c11_conformance/` | `python3 tests/test_c11_conformance.py --cephyr build/cephyr-profiles-make/cephyr` | `63 cases: 62 passed, 0 failed, 1 unsupported`, exit 0 | **CONFIRMED** (suite delivered late in the audit window; the 1 unsupported case is declared, not silently skipped) |

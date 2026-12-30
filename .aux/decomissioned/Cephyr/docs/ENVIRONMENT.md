@@ -114,7 +114,7 @@ return {
     -- startup = false,
     -- libraries = false,
     -- include_mode = "freestanding",
-    specification = "@archon/stdspec/riscv/rv64im.arch",
+    specification = "@archml/stdspec/riscv/rv64im.arch",
     assembler = { "@package/sandstone-as" },
     linker = { "@package/objchain", "host-link", "riscv64-unknown-elf-ld" },
     archiver = { "ar" },

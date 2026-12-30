@@ -1,0 +1,124 @@
+From e07a964602018581001f8d8f6ff7411e794aa7dd Mon Sep 17 00:00:00 2001
+From: KernCC development <kerncc@libstone.invalid>
+Date: Wed, 30 Dec 2026 11:16:11 +0200
+Subject: [PATCH 04/14] KernCC: add One-and-Done and Ever-Lasting presets and
+ ordered source filters
+
+---
+ millstone/kerncc/include/kerncc/kerncc.hpp | 51 ++++++++++++++++++++++
+ millstone/kerncc/src/options.cpp           | 48 ++++++++++++++++++++
+ 2 files changed, 99 insertions(+)
+ create mode 100644 millstone/kerncc/include/kerncc/kerncc.hpp
+ create mode 100644 millstone/kerncc/src/options.cpp
+
+diff --git a/millstone/kerncc/include/kerncc/kerncc.hpp b/millstone/kerncc/include/kerncc/kerncc.hpp
+new file mode 100644
+index 00000000..67db7a62
+--- /dev/null
++++ b/millstone/kerncc/include/kerncc/kerncc.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++#include <kernir/model.hpp>
++#include <functional>
++#include <filesystem>
++#include <optional>
++
++namespace millstone::kerncc {
++using am8::kernir::Module;
++using am8::kernir::Error;
++using am8::kernir::Json;
++enum class Preset { OneAndDone, EverLasting };
++struct Parameters {
++    Preset preset = Preset::OneAndDone;
++    am8::kernir::Limits limits;
++    bool collect_analysis = false;
++    bool retain_filter_history = false;
++    bool allow_system_includes = false;
++    bool allow_incomplete_semantics = false;
++    bool export_static_inline = true;
++    unsigned native_optimization = 0;
++    std::vector<std::string> includes, defines, exports;
++    static Parameters one_and_done();
++    static Parameters ever_lasting();
++};
++struct Input {
++    std::string name, filename, bytes;
++};
++struct Filter {
++    std::string name;
++    // Trusted host callback, executed in registration order. Throw to reject.
++    std::function<std::string(const Input&)> apply;
++};
++struct Filtered {
++    Input input;
++    Json history = Json::array();
++};
++Filtered apply_filters(Input, const Parameters&, const std::vector<Filter>&);
++class Compiler {
++    Parameters parameters_;
++    std::vector<Filter> filters_;
++public:
++    explicit Compiler(Parameters p = Parameters::one_and_done()) : parameters_(std::move(p)) {}
++    const Parameters& parameters() const noexcept { return parameters_; }
++    void parameters(Parameters p) { parameters_=std::move(p); }
++    void add_filter(Filter f);
++    Module compile(Input input) const;
++    Module compile_file(const std::filesystem::path&, std::string name = {}) const;
++};
++std::string read_file(const std::filesystem::path&, std::size_t limit);
++void write_file(const std::filesystem::path&, std::string_view);
++} // namespace millstone::kerncc
+diff --git a/millstone/kerncc/src/options.cpp b/millstone/kerncc/src/options.cpp
+new file mode 100644
+index 00000000..ab98136a
+--- /dev/null
++++ b/millstone/kerncc/src/options.cpp
+@@ -0,0 +1,48 @@
++#include <kerncc/kerncc.hpp>
++#include <fstream>
++#include <algorithm>
++namespace millstone::kerncc {
++Parameters Parameters::one_and_done() {
++    Parameters p; p.limits.bytes=32u*1024u*1024u; p.limits.nodes=150000;
++    p.limits.edges=600000; p.limits.depth=256; return p;
++}
++Parameters Parameters::ever_lasting() {
++    Parameters p; p.preset=Preset::EverLasting; p.collect_analysis=true;
++    p.retain_filter_history=true; p.native_optimization=2; return p;
++}
++void Compiler::add_filter(Filter f) {
++    if(f.name.empty()||!f.apply)throw Error("filter requires a name and callback");
++    if(std::any_of(filters_.begin(),filters_.end(),[&](const Filter& x){return x.name==f.name;}))
++        throw Error("duplicate filter: "+f.name);
++    filters_.push_back(std::move(f));
++}
++Filtered apply_filters(Input in, const Parameters& p, const std::vector<Filter>& fs) {
++    if(in.name.empty()||in.filename.empty()||in.bytes.size()>p.limits.bytes||in.bytes.find('\0')!=std::string::npos)
++        throw Error("invalid or oversized kernel source");
++    Filtered r{std::move(in),Json::array()};
++    for(const auto& f:fs) {
++        if(!f.apply||f.name.empty())throw Error("invalid filter");
++        auto before=p.retain_filter_history?am8::kernir::sha256(r.input.bytes):std::string{};
++        auto next=f.apply(r.input);
++        if(next.size()>p.limits.bytes||next.find('\0')!=std::string::npos)
++            throw Error("filter returned invalid or oversized source: "+f.name);
++        if(p.retain_filter_history)
++            r.history.push_back({{"name",f.name},{"before",before},{"after",am8::kernir::sha256(next)}});
++        else r.history.push_back({{"name",f.name}});
++        r.input.bytes=std::move(next);
++    }
++    return r;
++}
++std::string read_file(const std::filesystem::path& path,std::size_t limit) {
++    std::ifstream in(path,std::ios::binary);
++    if(!in)throw Error("cannot read "+path.string());
++    std::string s; char b[8192];
++    while(in) {
++        in.read(b,sizeof b); auto n=std::size_t(in.gcount());
++        if(n>limit-s.size())throw Error("input file exceeds budget");
++        s.append(b,n);
++    }
++    if(!in.eof())throw Error("read failed");
++    return s;
++}
++} // namespace millstone::kerncc

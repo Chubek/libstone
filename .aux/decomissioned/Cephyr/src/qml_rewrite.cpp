@@ -491,7 +491,7 @@ bool read_module(Lines &lines, std::vector<Function> &module)
         return Tokens{line};
     };
     auto header = next();
-    if (header.take() != "archon-mir" || header.take() != "1" || !header.done())
+    if (header.take() != "archml-mir" || header.take() != "1" || !header.done())
         return false;
     auto module_line = next();
     unsigned functions, imports, globals;
@@ -791,12 +791,12 @@ bool render(const std::vector<Function> &module, std::string &mir,
                     for (unsigned i = 0; i < arity(site.inst.op); ++i)
                         result += ' ' + std::to_string(site.inst.use[i]);
                 copied = site.offset + site.length;
-                if (result.size() > ARCHON_MIR_TEXT_MAX_BYTES)
+                if (result.size() > ARCHML_MIR_TEXT_MAX_BYTES)
                     return too_large();
             }
     if (copied == 0)
         return true;
-    if (mir.size() - copied > ARCHON_MIR_TEXT_MAX_BYTES - result.size())
+    if (mir.size() - copied > ARCHML_MIR_TEXT_MAX_BYTES - result.size())
         return too_large();
     result.append(mir, copied);
     mir.swap(result);
@@ -971,13 +971,13 @@ bool Pipeline::rewrite_impl(std::string &mir, Diagnostics &diag, std::string_vie
         return false;
     }
     if (verify_input) {
-        ArchonBackendDiagnostic native{};
-        if (cephyr_verify_mir(mir.data(), mir.size(), &native) != ARCHON_BACKEND_OK) {
+        ArchMLBackendDiagnostic native{};
+        if (cephyr_verify_mir(mir.data(), mir.size(), &native) != ARCHML_BACKEND_OK) {
             diag.error("cephyr.qml.mir", "invalid input MachineIR: " + std::string(native.message),
                        {std::string(input)});
             return false;
         }
-    } else if (mir.size() > ARCHON_MIR_TEXT_MAX_BYTES) {
+    } else if (mir.size() > ARCHML_MIR_TEXT_MAX_BYTES) {
         diag.error("cephyr.qml.limit", "MachineIR text exceeds native size limit",
                    {std::string(input)});
         return false;

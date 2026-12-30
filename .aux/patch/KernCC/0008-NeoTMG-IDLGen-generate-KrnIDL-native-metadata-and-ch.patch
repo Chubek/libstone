@@ -1,0 +1,129 @@
+From 9a50460b722409343313c85ec0ce9d7ec7d05374 Mon Sep 17 00:00:00 2001
+From: KernCC development <kerncc@libstone.invalid>
+Date: Wed, 30 Dec 2026 11:19:09 +0200
+Subject: [PATCH 08/14] NeoTMG IDLGen: generate KrnIDL native metadata and
+ checked portable scalar projections
+
+---
+ cornerstone/Amalgam8/KernIR/src/interface.cpp | 26 ++++++++
+ cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl   |  2 +
+ cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl   | 64 +++++++++++++++++++
+ 3 files changed, 92 insertions(+)
+ create mode 100644 cornerstone/Amalgam8/KernIR/src/interface.cpp
+ create mode 100644 cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl
+
+diff --git a/cornerstone/Amalgam8/KernIR/src/interface.cpp b/cornerstone/Amalgam8/KernIR/src/interface.cpp
+new file mode 100644
+index 00000000..fa600e16
+--- /dev/null
++++ b/cornerstone/Amalgam8/KernIR/src/interface.cpp
+@@ -0,0 +1,26 @@
++#include <kernir/backend.hpp>
++namespace am8::kernir {
++Artifact interface_model(const Module& m) {
++    verify(m);
++    if(m.evidence.value("semantic_status",std::string{})!="checked")
++        throw Error("KrnIDL requires checked frontend semantics");
++    Json functions=Json::array(),types=Json::array();
++    for(const auto& e:m.exports) {
++        if(!e.definition)continue;
++        if(e.variadic)throw Error("KrnIDL cannot expose an unprototyped/variadic function: "+e.name);
++        Json f=e; f["return_type"]=m.nodes[e.node].type;
++        functions.push_back(std::move(f));
++    }
++    for(auto i:m.nodes[m.root].children) {
++        const auto& n=m.nodes[i];
++        if(n.origin.file!=m.filename)continue;
++        if(n.kind=="typedef"||n.kind=="declaration")
++            types.push_back({{"kind",n.kind},{"source",source(m,n)}});
++    }
++    if(functions.empty())throw Error("KrnIDL requires at least one defined export");
++    Json out={{"format","KrnIDL-input/1"},{"kernel",m.name},{"target",m.target},
++        {"functions",functions},{"types",types},{"dependencies",m.dependencies},
++        {"prepared_sha256",sha256(m.prepared)},{"contracts","unknown"}};
++    return {"application/json",out.dump()};
++}
++} // namespace am8::kernir
+diff --git a/cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl b/cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl
+index 4e9a4bed..b3d07d86 100644
+--- a/cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl
++++ b/cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl
+@@ -81,6 +81,8 @@ sub {
+     my ($sdk,$dir)=@_;
+     weaken($sdk);
+     my $scanner=NeoTMG::read_file("$dir/tokens.t");
++    require "$dir/KrnIDL.pl";
++    NeoTMG::KrnIDL::install($sdk);
+     $sdk->register(frontend=>neo=>sub { NeoTMG::IDL::parse($sdk,$scanner,$_[0]) });
+     $sdk->register(frontend=>json=>sub { decode_json($_[0]) });
+     $sdk->register(validator=>idl=>\&NeoTMG::IDL::validate);
+diff --git a/cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl b/cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl
+new file mode 100644
+index 00000000..83b5ca90
+--- /dev/null
++++ b/cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl
+@@ -0,0 +1,64 @@
++package NeoTMG::KrnIDL;
++use strict;
++use warnings;
++use JSON::PP;
++use Digest::SHA qw(sha256_hex);
++use NeoTMG::IDL;
++sub ident { defined($_[0]) && !ref($_[0]) && $_[0] =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/ }
++sub wire {
++    my ($t,$target)=@_;
++    return undef unless ref($t) eq "HASH" && !$t->{pointers} && !$t->{has_extent};
++    my $s=$t->{spelling}//"";
++    return 'bool' if $s eq '_Bool' || $s eq 'bool';
++    return 'f32' if $s eq 'float';
++    return 'f64' if $s eq 'double';
++    my $bits = $s =~ /\blong long\b/ ? $target->{long_long_bits}
++              : $s =~ /\blong\b/ ? $target->{long_bits}
++              : $s =~ /\bint\b/ ? $target->{int_bits} : undef;
++    return undef unless defined($bits) && ($bits==32 || $bits==64)
++        && $s =~ /\A(?:(?:unsigned|signed) )?(?:int|long(?: long)?(?: int)?)\z/;
++    return ($t->{unsigned}?'u':'i').$bits;
++}
++sub generate {
++    my ($text)=@_;
++    die "KrnIDL input exceeds limit\n" if length($text)>16*1024*1024;
++    my $m=JSON::PP->new->max_depth(32)->decode($text);
++    die "invalid KrnIDL input\n" unless ref($m) eq 'HASH' && ($m->{format}//'') eq 'KrnIDL-input/1'
++        && ref($m->{functions}) eq 'ARRAY' && ref($m->{target}) eq 'HASH'
++        && ref($m->{types}) eq 'ARRAY' && defined($m->{kernel});
++    my %names; my %symbols; my @portable; my @excluded;
++    for my $fn (@{$m->{functions}}) {
++        die "invalid KrnIDL function\n" unless ref($fn) eq 'HASH' && ident($fn->{name})
++            && ident($fn->{symbol}) && !$names{$fn->{name}}++ && !$symbols{$fn->{symbol}}++
++            && $fn->{definition} && !$fn->{variadic} && ref($fn->{parameters}) eq 'ARRAY';
++        my $result=wire($fn->{return_type},$m->{target});
++        my @args; my $ok=defined $result;
++        my %params; my $index=0;
++        for my $p (@{$fn->{parameters}}) {
++            my $n=$p->{name} || "arg".$index++;
++            die "invalid parameter name\n" unless ident($n) && !$params{$n}++;
++            my $w=wire($p->{type},$m->{target});
++            $ok=0 unless defined $w;
++            push @args,{name=>$n,type=>$w};
++        }
++        if($ok){push @portable,{name=>$fn->{name},type=>$result,args=>\@args}}
++        else {push @excluded,{name=>$fn->{name},reason=>'requires explicit portable adapter'};}
++    }
++    my $name=$m->{kernel}; $name=~s/[^A-Za-z0-9_]/_/g; $name="kernel_$name" unless ident($name);
++    my $neo={name=>$name,records=>[],methods=>\@portable};
++    NeoTMG::IDL::validate($neo);
++    my $json=JSON::PP->new->canonical->utf8;
++    $m->{format}='KrnIDL/1'; $m->{portable}=$neo; $m->{portable_excluded}=\@excluded;
++    $m->{interface_sha256}=sha256_hex($json->encode($m));
++    return $json->encode($m);
++}
++sub install {
++    my ($sdk)=@_;
++    $sdk->register(pass=>'krnidl'=>sub {
++        my ($a)=@_; return {kind=>'krnidl',data=>generate($a->{data})};
++    });
++    if($sdk->can('register_pass_contract')) {
++        $sdk->register_pass_contract('krnidl',input=>['*'],output=>['krnidl']);
++    }
++}
++1;

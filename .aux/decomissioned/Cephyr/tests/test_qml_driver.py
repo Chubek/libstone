@@ -330,16 +330,16 @@ parameters = { canonicalize = { unknown = 3 } }
         args = ("-S", "-o", "-", "-v", "--cache", "--qml-pass=local",
                 "--qml-file=rules.qpass", "input.c")
         first = self.run_cephyr(*args)
-        self.assertIn("loading packaged Archon backend", first.stderr)
+        self.assertIn("loading packaged ArchML backend", first.stderr)
         self.file("rules.qpass", rule.format(8))
         second = self.run_cephyr(*args)
         # Packaged backends bypass the generated-source cache. Both invocations
         # should reuse the same provider but still emit the edited QML rule.
-        package = re.search(r"loading packaged Archon backend [^\n]+", first.stderr)
+        package = re.search(r"loading packaged ArchML backend [^\n]+", first.stderr)
         if package:
             self.assertIn(package[0], second.stderr)
         else:
-            self.assertIn("loading packaged Archon backend", second.stderr)
+            self.assertIn("loading packaged ArchML backend", second.stderr)
         self.assertNotEqual(first.stdout, second.stdout)
 
     def test_multifile_configuration_and_timing(self):

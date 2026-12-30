@@ -4,8 +4,8 @@
 
 #ifdef CEPHYR_HIR_HAVE_MIR_VERIFY
 #include <Backend.h>
-extern "C" ArchonBackendStatus cephyr_verify_mir(const char *text, size_t size,
-                                                 ArchonBackendDiagnostic *diagnostic);
+extern "C" ArchMLBackendStatus cephyr_verify_mir(const char *text, size_t size,
+                                                 ArchMLBackendDiagnostic *diagnostic);
 #endif
 
 #include <algorithm>
@@ -73,7 +73,7 @@ bool read_cache(const std::string &path, std::string &mir)
     std::ostringstream buffer;
     buffer << input.rdbuf();
     mir = buffer.str();
-    return mir.rfind("archon-mir 1\n", 0) == 0;
+    return mir.rfind("archml-mir 1\n", 0) == 0;
 }
 
 bool write_cache(const std::string &path, std::string_view mir)
@@ -455,10 +455,10 @@ PipelineResult run_pipeline(std::string_view source, std::string_view filename,
 
 #ifdef CEPHYR_HIR_HAVE_MIR_VERIFY
     if (effective.verify_mir && !result.mir.empty()) {
-        ArchonBackendDiagnostic diagnostic{};
-        const ArchonBackendStatus status =
+        ArchMLBackendDiagnostic diagnostic{};
+        const ArchMLBackendStatus status =
             cephyr_verify_mir(result.mir.data(), result.mir.size(), &diagnostic);
-        if (status != ARCHON_BACKEND_OK) {
+        if (status != ARCHML_BACKEND_OK) {
             diagnostics.error("hir.lower.mir-verification",
                               "generated MachineIR failed verification: " +
                                   std::string(diagnostic.message),

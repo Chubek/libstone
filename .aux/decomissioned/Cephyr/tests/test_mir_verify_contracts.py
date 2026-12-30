@@ -3,7 +3,7 @@
 
 Two independent harnesses are compiled from the real sources:
 
-* the wire model (``ArchonMIRModule``) through ``cephyr_mir_check_contracts``
+* the wire model (``ArchMLMIRModule``) through ``cephyr_mir_check_contracts``
   in ``src/mir_verify.c``;
 * the Sea-of-Nodes graph through ``cephyr::mir::verify_contracts`` in
   ``src/mir_verify.h``.
@@ -27,7 +27,7 @@ ROOT = CEPHYR.parents[1]
 ACSEM = ROOT / "scripts/acsem/acsem.pl"
 SCHEMA = CEPHYR / "MIR.acsem"
 GENERATE = CEPHYR / "cmake/generate_mir_model.py"
-NATIVE = ROOT / "archstone/Archon/archon/irgen/native"
+NATIVE = ROOT / "archstone/ArchML/archml/irgen/native"
 
 
 WIRE_HARNESS = r"""
@@ -40,33 +40,33 @@ WIRE_HARNESS = r"""
 
 /* The wire harness exercises only the structural contract checker, so the
  * full verifier and the text front end are stubbed out. */
-int an_verify(ANContext *ctx, const ArchonMIRModule *module)
+int an_verify(ANContext *ctx, const ArchMLMIRModule *module)
 {
     (void)ctx;
     (void)module;
     return 1;
 }
 
-ArchonBackendStatus archon_backend_compile_text(const char *text, size_t size,
-    const ArchonBackendOptions *options, ArchonBackendArtifact *artifact,
-    ArchonBackendDiagnostic *diagnostic)
+ArchMLBackendStatus archml_backend_compile_text(const char *text, size_t size,
+    const ArchMLBackendOptions *options, ArchMLBackendArtifact *artifact,
+    ArchMLBackendDiagnostic *diagnostic)
 {
     (void)text;
     (void)size;
     (void)options;
     (void)artifact;
     (void)diagnostic;
-    return ARCHON_BACKEND_OK;
+    return ARCHML_BACKEND_OK;
 }
 
 static int failures;
 
-static void expect(const char *name, const ArchonMIRModule *module,
+static void expect(const char *name, const ArchMLMIRModule *module,
     CephyrMIRContract want)
 {
     CephyrMIRContract got = CEPHYR_MIR_CONTRACT_OK;
-    ArchonBackendDiagnostic diagnostic;
-    ArchonBackendStatus status;
+    ArchMLBackendDiagnostic diagnostic;
+    ArchMLBackendStatus status;
     memset(&diagnostic, 0, sizeof(diagnostic));
     status = cephyr_mir_check_contracts(module, &got, &diagnostic);
     if (got != want) {
@@ -75,13 +75,13 @@ static void expect(const char *name, const ArchonMIRModule *module,
         return;
     }
     if (want == CEPHYR_MIR_CONTRACT_OK) {
-        if (status != ARCHON_BACKEND_OK) {
+        if (status != ARCHML_BACKEND_OK) {
             fprintf(stderr, "%s: rejected: %s\n", name, diagnostic.message);
             ++failures;
         }
         return;
     }
-    if (status == ARCHON_BACKEND_OK) {
+    if (status == ARCHML_BACKEND_OK) {
         fprintf(stderr, "%s: accepted\n", name);
         ++failures;
         return;
@@ -92,7 +92,7 @@ static void expect(const char *name, const ArchonMIRModule *module,
             diagnostic.message, cephyr_mir_contract_name(want));
         ++failures;
     }
-    if (diagnostic.stage != ARCHON_BACKEND_VERIFY) {
+    if (diagnostic.stage != ARCHML_BACKEND_VERIFY) {
         fprintf(stderr, "%s: stage %d\n", name, (int)diagnostic.stage);
         ++failures;
     }
@@ -102,50 +102,50 @@ static void expect(const char *name, const ArchonMIRModule *module,
  *   block 0: const 1; br 1 (1)
  *   block 1: param 2; ret 2
  */
-static ArchonMIRType types[3] = {ARCHON_MIR_I64, ARCHON_MIR_I64, ARCHON_MIR_I64};
-static ArchonMIRInst entry_insts[1];
-static ArchonValue entry_params[1];
-static ArchonValue edge_args[1];
-static ArchonValue block1_params[1];
-static ArchonValue repeated_params[2];
-static ArchonValue repeated_args[2];
-static ArchonMIRBlock blocks[2];
-static ArchonMIRFunction functions[1];
-static ArchonMIRModule module;
+static ArchMLMIRType types[3] = {ARCHML_MIR_I64, ARCHML_MIR_I64, ARCHML_MIR_I64};
+static ArchMLMIRInst entry_insts[1];
+static ArchMLValue entry_params[1];
+static ArchMLValue edge_args[1];
+static ArchMLValue block1_params[1];
+static ArchMLValue repeated_params[2];
+static ArchMLValue repeated_args[2];
+static ArchMLMIRBlock blocks[2];
+static ArchMLMIRFunction functions[1];
+static ArchMLMIRModule module;
 
 static void build(void)
 {
-    entry_insts[0] = (ArchonMIRInst){.op = ARCHON_MIR_CONST, .dst = 1, .a = ARCHON_MIR_NONE,
-        .b = ARCHON_MIR_NONE, .imm = 7, .symbol = NULL, .args = NULL, .arg_count = 0};
+    entry_insts[0] = (ArchMLMIRInst){.op = ARCHML_MIR_CONST, .dst = 1, .a = ARCHML_MIR_NONE,
+        .b = ARCHML_MIR_NONE, .imm = 7, .symbol = NULL, .args = NULL, .arg_count = 0};
     edge_args[0] = 1;
     block1_params[0] = 2;
-    blocks[0] = (ArchonMIRBlock){.params = entry_params, .param_count = 0,
+    blocks[0] = (ArchMLMIRBlock){.params = entry_params, .param_count = 0,
         .insts = entry_insts, .inst_count = 1,
-        .term = {.kind = ARCHON_MIR_BR, .value = ARCHON_MIR_NONE,
+        .term = {.kind = ARCHML_MIR_BR, .value = ARCHML_MIR_NONE,
             .yes = {.target = 1, .args = edge_args, .arg_count = 1},
             .no = {.target = 0, .args = NULL, .arg_count = 0}}};
-    blocks[1] = (ArchonMIRBlock){.params = block1_params, .param_count = 1,
+    blocks[1] = (ArchMLMIRBlock){.params = block1_params, .param_count = 1,
         .insts = NULL, .inst_count = 0,
-        .term = {.kind = ARCHON_MIR_RETURN, .value = 2,
+        .term = {.kind = ARCHML_MIR_RETURN, .value = 2,
             .yes = {.target = 0, .args = NULL, .arg_count = 0},
             .no = {.target = 0, .args = NULL, .arg_count = 0}}};
-    functions[0] = (ArchonMIRFunction){.name = "f", .result = ARCHON_MIR_I64,
+    functions[0] = (ArchMLMIRFunction){.name = "f", .result = ARCHML_MIR_I64,
         .types = types, .value_count = 3, .param_count = 1, .blocks = blocks,
         .block_count = 2, .locals = NULL, .local_count = 0};
-    module = (ArchonMIRModule){.version = ARCHON_MIR_SCHEMA_VERSION, .functions = functions,
+    module = (ArchMLMIRModule){.version = ARCHML_MIR_SCHEMA_VERSION, .functions = functions,
         .function_count = 1, .imports = NULL, .import_count = 0, .globals = NULL,
         .global_count = 0};
 }
 
 int main(void)
 {
-    ArchonMIRModule saved;
+    ArchMLMIRModule saved;
 
     build();
     expect("well-formed", &module, CEPHYR_MIR_CONTRACT_OK);
 
     build();
-    blocks[1].term.kind = (ArchonMIRTermKind)0;
+    blocks[1].term.kind = (ArchMLMIRTermKind)0;
     expect("unknown terminator", &module, CEPHYR_MIR_CONTRACT_BLOCK_SHAPE);
 
     build();
@@ -161,21 +161,21 @@ int main(void)
     expect("br with a value", &module, CEPHYR_MIR_CONTRACT_TERMINATOR_ARITY);
 
     build();
-    blocks[0].term.kind = ARCHON_MIR_CBR;
-    blocks[0].term.value = ARCHON_MIR_NONE;
+    blocks[0].term.kind = ARCHML_MIR_CBR;
+    blocks[0].term.value = ARCHML_MIR_NONE;
     expect("cbr without a condition", &module, CEPHYR_MIR_CONTRACT_TERMINATOR_ARITY);
 
     build();
-    blocks[1].term.value = ARCHON_MIR_NONE;
+    blocks[1].term.value = ARCHML_MIR_NONE;
     expect("ret without a value", &module, CEPHYR_MIR_CONTRACT_TERMINATOR_ARITY);
 
     build();
-    functions[0].result = ARCHON_MIR_VOID;
+    functions[0].result = ARCHML_MIR_VOID;
     expect("void ret with a value", &module, CEPHYR_MIR_CONTRACT_TERMINATOR_ARITY);
 
     build();
-    functions[0].result = ARCHON_MIR_VOID;
-    blocks[1].term.value = ARCHON_MIR_NONE;
+    functions[0].result = ARCHML_MIR_VOID;
+    blocks[1].term.value = ARCHML_MIR_NONE;
     expect("void ret", &module, CEPHYR_MIR_CONTRACT_OK);
 
     build();
@@ -242,23 +242,23 @@ GRAPH_HARNESS = r"""
  * the verifier and text front end are stubbed. The declarations use C linkage
  * with opaque pointers because NativeInternal.h is a C header. */
 extern "C" {
-int an_verify(void *ctx, const ArchonMIRModule *module)
+int an_verify(void *ctx, const ArchMLMIRModule *module)
 {
     (void)ctx;
     (void)module;
     return 1;
 }
 
-ArchonBackendStatus archon_backend_compile_text(const char *text, size_t size,
-    const ArchonBackendOptions *options, ArchonBackendArtifact *artifact,
-    ArchonBackendDiagnostic *diagnostic)
+ArchMLBackendStatus archml_backend_compile_text(const char *text, size_t size,
+    const ArchMLBackendOptions *options, ArchMLBackendArtifact *artifact,
+    ArchMLBackendDiagnostic *diagnostic)
 {
     (void)text;
     (void)size;
     (void)options;
     (void)artifact;
     (void)diagnostic;
-    return ARCHON_BACKEND_OK;
+    return ARCHML_BACKEND_OK;
 }
 }
 

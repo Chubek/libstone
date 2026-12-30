@@ -108,7 +108,7 @@ inline bool no_result(const Node &node)
 
 // Validate graph-wide structure and produce a stable local topological order.
 // Block parameters and terminators have their own wire positions. The caller
-// retains responsibility for Archon's target-specific verifier/legality.
+// retains responsibility for ArchML's target-specific verifier/legality.
 inline std::optional<std::vector<std::vector<NodeId>>> schedule(const Graph &graph)
 {
     using namespace schedule_detail;

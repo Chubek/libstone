@@ -1,0 +1,249 @@
+From 1d1fc6c56ee40b656da33dea1c3ad585a218ee2f Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Wed, 30 Dec 2026 14:49:00 +0200
+Subject: [PATCH 08/14] ArchBFO: PE/COFF and thin Mach-O object layout
+ descriptors
+
+---
+ archstone/ArchBFO/formats/coff.abfo           | 21 +++++++++++++++++++
+ archstone/ArchBFO/formats/macho32be.abfo      | 18 ++++++++++++++++
+ archstone/ArchBFO/formats/macho32le.abfo      | 18 ++++++++++++++++
+ archstone/ArchBFO/formats/macho64be.abfo      | 18 ++++++++++++++++
+ archstone/ArchBFO/formats/macho64le.abfo      | 18 ++++++++++++++++
+ archstone/ArchBFO/formats/pe32.abfo           | 21 +++++++++++++++++++
+ archstone/ArchBFO/formats/pe64.abfo           | 21 +++++++++++++++++++
+ .../ArchBFO/include/archbfo/descriptor.hpp    |  5 +++--
+ archstone/ArchBFO/include/archbfo/runtime.hpp |  3 ++-
+ 9 files changed, 140 insertions(+), 3 deletions(-)
+ create mode 100644 archstone/ArchBFO/formats/coff.abfo
+ create mode 100644 archstone/ArchBFO/formats/macho32be.abfo
+ create mode 100644 archstone/ArchBFO/formats/macho32le.abfo
+ create mode 100644 archstone/ArchBFO/formats/macho64be.abfo
+ create mode 100644 archstone/ArchBFO/formats/macho64le.abfo
+ create mode 100644 archstone/ArchBFO/formats/pe32.abfo
+ create mode 100644 archstone/ArchBFO/formats/pe64.abfo
+
+diff --git a/archstone/ArchBFO/formats/coff.abfo b/archstone/ArchBFO/formats/coff.abfo
+new file mode 100644
+index 0000000..d1f6127
+--- /dev/null
++++ b/archstone/ArchBFO/formats/coff.abfo
+@@ -0,0 +1,21 @@
++format coff {
++ endian little; address_width 64;
++ probe { (u16(0)==0x14c || u16(0)==0x8664 || u16(0)==0xaa64 || u16(0)==0x1c4); u16(16)==0; }
++ let coff = 0;
++ let machine=u16(coff); let count=u16(coff+2); let symoff=u32(coff+8); let symcount=u32(coff+12);
++ let optsize=u16(coff+16); let sectoff=coff+20+optsize;
++ validate { count>0; count<=65535; optsize==0; }
++ record Section 40 { vsize:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
++ record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
++ record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
++ table sections Section at sectoff count count stride 40 as section {
++  name=fixed(r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=r.size;
++  offset=if(r.size==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
++ }
++ table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
++   offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;
++ }
++ table raw_symbols Symbol at symoff count symcount stride 18 {}
++ reloc IMAGE_REL_AMD64_ADDR64 machine 0x8664 id 1 encoding unsigned u64 expression S + A;
++ reloc IMAGE_REL_AMD64_ADDR32 machine 0x8664 id 2 encoding unsigned u32 expression S + A;
++}
+diff --git a/archstone/ArchBFO/formats/macho32be.abfo b/archstone/ArchBFO/formats/macho32be.abfo
+new file mode 100644
+index 0000000..f900ad7
+--- /dev/null
++++ b/archstone/ArchBFO/formats/macho32be.abfo
+@@ -0,0 +1,18 @@
++format macho32be {
++ endian big; address_width 32;
++ probe { u32(0)==4277009102; }
++ let machine=u32(4); let type=u32(12); let ncmds=u32(16); let cmds_size=u32(20);
++ validate { size>=28; cmds_size<=size-28; ncmds<=cmds_size/8; }
++ record Command 8 { cmd:u32@0; size:u32@4; }
++ record Segment 56 { cmd:u32@0; size:u32@4; address:u32@24; memsz:u32@28; offset:u32@32; filesz:u32@36; nsects:u32@48; }
++ record Section 68 { address:u32@32; size:u32@36; offset:u32@40; alignment:u32@44; reloc:u32@48; nreloc:u32@52; flags:u32@56; }
++ table commands Command at 28 count ncmds stride r.size {}
++ table segments Segment at p.pos count 1 stride p.size from commands when p.cmd==1 as segment {
++  name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
++ }
++ table sections Section at p.pos+56 count p.nsects stride 68 from segments as section {
++  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
++  file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
++  alignment=1<<r.alignment; flags=r.flags;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/macho32le.abfo b/archstone/ArchBFO/formats/macho32le.abfo
+new file mode 100644
+index 0000000..16ec012
+--- /dev/null
++++ b/archstone/ArchBFO/formats/macho32le.abfo
+@@ -0,0 +1,18 @@
++format macho32le {
++ endian little; address_width 32;
++ probe { u32(0)==4277009102; }
++ let machine=u32(4); let type=u32(12); let ncmds=u32(16); let cmds_size=u32(20);
++ validate { size>=28; cmds_size<=size-28; ncmds<=cmds_size/8; }
++ record Command 8 { cmd:u32@0; size:u32@4; }
++ record Segment 56 { cmd:u32@0; size:u32@4; address:u32@24; memsz:u32@28; offset:u32@32; filesz:u32@36; nsects:u32@48; }
++ record Section 68 { address:u32@32; size:u32@36; offset:u32@40; alignment:u32@44; reloc:u32@48; nreloc:u32@52; flags:u32@56; }
++ table commands Command at 28 count ncmds stride r.size {}
++ table segments Segment at p.pos count 1 stride p.size from commands when p.cmd==1 as segment {
++  name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
++ }
++ table sections Section at p.pos+56 count p.nsects stride 68 from segments as section {
++  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
++  file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
++  alignment=1<<r.alignment; flags=r.flags;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/macho64be.abfo b/archstone/ArchBFO/formats/macho64be.abfo
+new file mode 100644
+index 0000000..56e1649
+--- /dev/null
++++ b/archstone/ArchBFO/formats/macho64be.abfo
+@@ -0,0 +1,18 @@
++format macho64be {
++ endian big; address_width 64;
++ probe { u32(0)==4277009103; }
++ let machine=u32(4); let type=u32(12); let ncmds=u32(16); let cmds_size=u32(20);
++ validate { size>=32; cmds_size<=size-32; ncmds<=cmds_size/8; }
++ record Command 8 { cmd:u32@0; size:u32@4; }
++ record Segment 72 { cmd:u32@0; size:u32@4; address:u64@24; memsz:u64@32; offset:u64@40; filesz:u64@48; nsects:u32@64; }
++ record Section 80 { address:u64@32; size:u64@40; offset:u32@48; alignment:u32@52; reloc:u32@56; nreloc:u32@60; flags:u32@64; }
++ table commands Command at 32 count ncmds stride r.size {}
++ table segments Segment at p.pos count 1 stride p.size from commands when p.cmd==25 as segment {
++  name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
++ }
++ table sections Section at p.pos+72 count p.nsects stride 80 from segments as section {
++  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
++  file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
++  alignment=1<<r.alignment; flags=r.flags;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/macho64le.abfo b/archstone/ArchBFO/formats/macho64le.abfo
+new file mode 100644
+index 0000000..a37d8df
+--- /dev/null
++++ b/archstone/ArchBFO/formats/macho64le.abfo
+@@ -0,0 +1,18 @@
++format macho64le {
++ endian little; address_width 64;
++ probe { u32(0)==4277009103; }
++ let machine=u32(4); let type=u32(12); let ncmds=u32(16); let cmds_size=u32(20);
++ validate { size>=32; cmds_size<=size-32; ncmds<=cmds_size/8; }
++ record Command 8 { cmd:u32@0; size:u32@4; }
++ record Segment 72 { cmd:u32@0; size:u32@4; address:u64@24; memsz:u64@32; offset:u64@40; filesz:u64@48; nsects:u32@64; }
++ record Section 80 { address:u64@32; size:u64@40; offset:u32@48; alignment:u32@52; reloc:u32@56; nreloc:u32@60; flags:u32@64; }
++ table commands Command at 32 count ncmds stride r.size {}
++ table segments Segment at p.pos count 1 stride p.size from commands when p.cmd==25 as segment {
++  name=fixed(r.pos+8,16); address=r.address; size=r.memsz; offset=r.offset; file_size=r.filesz;
++ }
++ table sections Section at p.pos+72 count p.nsects stride 80 from segments as section {
++  name=fixed(r.pos,16); segment=fixed(r.pos+16,16); address=r.address; size=r.size; offset=r.offset;
++  file_size=if((r.flags&255)==1 || (r.flags&255)==12 || (r.flags&255)==18,0,r.size);
++  alignment=1<<r.alignment; flags=r.flags;
++ }
++}
+diff --git a/archstone/ArchBFO/formats/pe32.abfo b/archstone/ArchBFO/formats/pe32.abfo
+new file mode 100644
+index 0000000..50e9f16
+--- /dev/null
++++ b/archstone/ArchBFO/formats/pe32.abfo
+@@ -0,0 +1,21 @@
++format pe32 {
++ endian little; address_width 32;
++ probe { u16(0)==0x5a4d; u32(u32(60))==0x4550; u16(u32(60)+24)==267; }
++ let coff = u32(60)+4;
++ let machine=u16(coff); let count=u16(coff+2); let symoff=u32(coff+8); let symcount=u32(coff+12);
++ let optsize=u16(coff+16); let sectoff=coff+20+optsize;
++ validate { count>0; count<=65535; optsize>=96; }
++ record Section 40 { vsize:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
++ record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
++ record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
++ table sections Section at sectoff count count stride 40 as section {
++  name=fixed(r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=r.size;
++  offset=if(r.size==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
++ }
++ table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
++   offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;
++ }
++ table raw_symbols Symbol at symoff count symcount stride 18 {}
++ reloc IMAGE_REL_AMD64_ADDR64 machine 0x8664 id 1 encoding unsigned u64 expression S + A;
++ reloc IMAGE_REL_AMD64_ADDR32 machine 0x8664 id 2 encoding unsigned u32 expression S + A;
++}
+diff --git a/archstone/ArchBFO/formats/pe64.abfo b/archstone/ArchBFO/formats/pe64.abfo
+new file mode 100644
+index 0000000..d5d53b5
+--- /dev/null
++++ b/archstone/ArchBFO/formats/pe64.abfo
+@@ -0,0 +1,21 @@
++format pe64 {
++ endian little; address_width 64;
++ probe { u16(0)==0x5a4d; u32(u32(60))==0x4550; u16(u32(60)+24)==523; }
++ let coff = u32(60)+4;
++ let machine=u16(coff); let count=u16(coff+2); let symoff=u32(coff+8); let symcount=u32(coff+12);
++ let optsize=u16(coff+16); let sectoff=coff+20+optsize;
++ validate { count>0; count<=65535; optsize>=112; }
++ record Section 40 { vsize:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
++ record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
++ record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
++ table sections Section at sectoff count count stride 40 as section {
++  name=fixed(r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=r.size;
++  offset=if(r.size==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
++ }
++ table relocs Reloc at p.reloc count p.nreloc stride 10 from sections when p.nreloc!=0 as relocation {
++   offset=r.offset; symbol=r.symbol; type=r.type; section=p.ordinal+1; explicit_addend=0;
++ }
++ table raw_symbols Symbol at symoff count symcount stride 18 {}
++ reloc IMAGE_REL_AMD64_ADDR64 machine 0x8664 id 1 encoding unsigned u64 expression S + A;
++ reloc IMAGE_REL_AMD64_ADDR32 machine 0x8664 id 2 encoding unsigned u32 expression S + A;
++}
+diff --git a/archstone/ArchBFO/include/archbfo/descriptor.hpp b/archstone/ArchBFO/include/archbfo/descriptor.hpp
+index 3b6a1f8..b74033a 100644
+--- a/archstone/ArchBFO/include/archbfo/descriptor.hpp
++++ b/archstone/ArchBFO/include/archbfo/descriptor.hpp
+@@ -2,7 +2,7 @@
+ #include "expression.hpp"
+ #include <set>
+ namespace archbfo {
+-struct Mapping { std::string key; bool string=false; std::vector<Expr> args; };
++struct Mapping { std::string key; unsigned string=0; std::vector<Expr> args; };
+ struct Table {
+     std::string name,record,parent;
+     Expr offset,count,stride,when=constant(1);
+@@ -63,7 +63,7 @@ inline void validate(const Descriptor& d) {
+         require(names.insert(t.name).second,"duplicate table");
+         verify_expr(t.offset);verify_expr(t.count);verify_expr(t.stride);verify_expr(t.when);
+         std::set<std::string> keys;
+-        for(auto& m:t.maps){require(keys.insert(m.key).second&&m.args.size()==(m.string?3u:1u),"bad mapping");for(auto& e:m.args)verify_expr(e);}
++        for(auto& m:t.maps){require(keys.insert(m.key).second&&m.args.size()==(m.string==1?3u:m.string==2?2u:1u),"bad mapping");for(auto& e:m.args)verify_expr(e);}
+     }
+     std::set<std::pair<U,U>> ids;
+     for(auto& r:d.relocations)require(ids.emplace(r.machine,r.id).second&&(r.width==1||r.width==2||r.width==4||r.width==8)&&r.s>=-1&&r.s<=1&&r.a>=-1&&r.a<=1&&r.p>=-1&&r.p<=1,"bad relocation");
+@@ -82,6 +82,7 @@ class DescriptorParser:public Parser {
+         if(accept("as"))t.role=role(id());
+         expect("{");while(!accept("}")){
+             Mapping m;m.key=id();expect("=");if(accept("str")){m.string=true;expect("(");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(")");}
++            else if(accept("fixed")){m.string=2;expect("(");m.args.push_back(expression());expect(",");m.args.push_back(expression());expect(")");}
+             else m.args.push_back(expression());
+             expect(";");t.maps.push_back(std::move(m));
+         }return t;
+diff --git a/archstone/ArchBFO/include/archbfo/runtime.hpp b/archstone/ArchBFO/include/archbfo/runtime.hpp
+index 096ae9a..cc070a1 100644
+--- a/archstone/ArchBFO/include/archbfo/runtime.hpp
++++ b/archstone/ArchBFO/include/archbfo/runtime.hpp
+@@ -51,7 +51,8 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
+                 if(t.role!=Role::none){
+                     Entity e;e.role=t.role;e.table=t.name;e.row=row.index;e.parent=row.parent;e.source_offset=off;
+                     for(auto& m:t.maps){
+-                        if(m.string){
++                        if(m.string==2){auto str=slice(v,eval(m.args[0]),eval(m.args[1]));auto n=nul_index(str,simd);while(n&&str[n-1]==32)--n;require(n<=string_left,"string budget");string_left-=n;e.strings.emplace(m.key,as_text(str.first(n)));}
++                        else if(m.string==1){
+                             U start=eval(m.args[0]),length=eval(m.args[1]),index=eval(m.args[2]);
+                             if(!length && !index){e.strings.emplace(m.key,"");continue;}
+                             auto base=slice(v,start,length);require(index<length,"string offset outside table");
+-- 
+2.56.1
+

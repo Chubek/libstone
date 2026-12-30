@@ -1,0 +1,186 @@
+From 8ed5668fef193025cc46d13cba4144153e06abec Mon Sep 17 00:00:00 2001
+From: KernCC development <kerncc@libstone.invalid>
+Date: Wed, 30 Dec 2026 11:14:59 +0200
+Subject: [PATCH 01/14] KernIR: introduce typed kernel module and structural
+ verifier
+
+---
+ .../Amalgam8/KernIR/include/kernir/model.hpp  | 117 ++++++++++++++++++
+ cornerstone/Amalgam8/KernIR/src/model.cpp     |  44 +++++++
+ 2 files changed, 161 insertions(+)
+ create mode 100644 cornerstone/Amalgam8/KernIR/include/kernir/model.hpp
+ create mode 100644 cornerstone/Amalgam8/KernIR/src/model.cpp
+
+diff --git a/cornerstone/Amalgam8/KernIR/include/kernir/model.hpp b/cornerstone/Amalgam8/KernIR/include/kernir/model.hpp
+new file mode 100644
+index 00000000..a52bfb51
+--- /dev/null
++++ b/cornerstone/Amalgam8/KernIR/include/kernir/model.hpp
+@@ -0,0 +1,117 @@
++#pragma once
++#include <nlohmann/json.hpp>
++#include <cstddef>
++#include <cstdint>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace am8::kernir {
++using Json = nlohmann::json;
++struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
++inline constexpr std::string_view format = "KernIR/1";
++struct Limits {
++    std::size_t bytes = 64u * 1024u * 1024u;
++    std::size_t nodes = 500000;
++    std::size_t edges = 2000000;
++    std::size_t depth = 512;
++};
++struct Type {
++    std::string spelling;
++    unsigned pointers = 0;
++    bool is_unsigned = false, read_only = false, has_extent = false;
++    std::size_t extent = 0;
++};
++struct Origin {
++    std::size_t begin = 0, end = 0, line = 0;
++    std::string file;
++};
++struct Node {
++    std::string kind, text;
++    Origin origin;
++    std::vector<std::uint32_t> children; // Post-order: children precede parents.
++    Json type = nullptr;                // Checked frontend fact, or unknown.
++    std::int64_t declaration = -1;      // Semantic binding, independent of tree edges.
++};
++struct Parameter {
++    std::string name, declaration;
++    Json type = nullptr;
++};
++struct Export {
++    std::string name, symbol, declaration, result;
++    std::vector<Parameter> parameters;
++    std::uint32_t node = 0;
++    bool definition = false, local = false, variadic = false;
++    std::string contract = "unknown";
++};
++struct Module {
++    std::string name, filename, prepared;
++    Json options = Json::object(), target = Json::object(), evidence = Json::object();
++    std::vector<Node> nodes;
++    std::vector<Export> exports;
++    std::vector<std::string> dependencies;
++    std::uint32_t root = 0;
++};
++inline void to_json(Json& j, const Origin& o) {
++    j = {{"begin",o.begin},{"end",o.end},{"line",o.line},{"file",o.file}};
++}
++inline void from_json(const Json& j, Origin& o) {
++    j.at("begin").get_to(o.begin); j.at("end").get_to(o.end);
++    j.at("line").get_to(o.line); j.at("file").get_to(o.file);
++}
++inline void to_json(Json& j, const Node& n) {
++    j = {{"kind",n.kind},{"text",n.text},{"origin",n.origin},{"children",n.children},
++         {"type",n.type},{"declaration",n.declaration}};
++}
++inline void from_json(const Json& j, Node& n) {
++    j.at("kind").get_to(n.kind); j.at("text").get_to(n.text); j.at("origin").get_to(n.origin);
++    j.at("children").get_to(n.children); n.type=j.at("type"); j.at("declaration").get_to(n.declaration);
++}
++inline void to_json(Json& j, const Parameter& p) {
++    j={{"name",p.name},{"declaration",p.declaration},{"type",p.type}};
++}
++inline void from_json(const Json& j, Parameter& p) {
++    j.at("name").get_to(p.name); j.at("declaration").get_to(p.declaration); p.type=j.at("type");
++}
++inline void to_json(Json& j, const Export& e) {
++    j={{"name",e.name},{"symbol",e.symbol},{"declaration",e.declaration},{"result",e.result},
++       {"parameters",e.parameters},{"node",e.node},{"definition",e.definition},
++       {"local",e.local},{"variadic",e.variadic},{"contract",e.contract}};
++}
++inline void from_json(const Json& j, Export& e) {
++    j.at("name").get_to(e.name); j.at("symbol").get_to(e.symbol);
++    j.at("declaration").get_to(e.declaration); j.at("result").get_to(e.result);
++    j.at("parameters").get_to(e.parameters); j.at("node").get_to(e.node);
++    j.at("definition").get_to(e.definition); j.at("local").get_to(e.local);
++    j.at("variadic").get_to(e.variadic); j.at("contract").get_to(e.contract);
++}
++inline void to_json(Json& j, const Module& m) {
++    j={{"format",format},{"name",m.name},{"filename",m.filename},{"prepared",m.prepared},
++       {"options",m.options},{"target",m.target},{"evidence",m.evidence},{"nodes",m.nodes},
++       {"exports",m.exports},{"dependencies",m.dependencies},{"root",m.root}};
++}
++inline void from_json(const Json& j, Module& m) {
++    if(j.at("format") != format) throw Error("unsupported KernIR format");
++    j.at("name").get_to(m.name); j.at("filename").get_to(m.filename);
++    j.at("prepared").get_to(m.prepared); m.options=j.at("options"); m.target=j.at("target");
++    m.evidence=j.at("evidence"); j.at("nodes").get_to(m.nodes); j.at("exports").get_to(m.exports);
++    j.at("dependencies").get_to(m.dependencies); j.at("root").get_to(m.root);
++}
++inline std::string_view source(const Module& m, const Node& n) {
++    if(n.origin.begin > n.origin.end || n.origin.end > m.prepared.size()) throw Error("invalid source span");
++    return std::string_view(m.prepared).substr(n.origin.begin,n.origin.end-n.origin.begin);
++}
++inline bool identifier(std::string_view s) {
++    const auto alpha=[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';};
++    if(s.empty()||!alpha(s.front()))return false;
++    for(char c:s)if(!alpha(c)&&!(c>='0'&&c<='9'))return false;
++    return true;
++}
++void verify(const Module&, Limits = {});
++std::string encode(const Module&, Limits = {});
++Module decode(std::string_view, Limits = {});
++std::string encode_binary(const Module&, Limits = {});
++Module decode_binary(std::string_view, Limits = {});
++std::string sha256(std::string_view);
++} // namespace am8::kernir
+diff --git a/cornerstone/Amalgam8/KernIR/src/model.cpp b/cornerstone/Amalgam8/KernIR/src/model.cpp
+new file mode 100644
+index 00000000..7357eb94
+--- /dev/null
++++ b/cornerstone/Amalgam8/KernIR/src/model.cpp
+@@ -0,0 +1,44 @@
++#include <kernir/model.hpp>
++#include <algorithm>
++#include <unordered_set>
++namespace am8::kernir {
++void verify(const Module& m, Limits l) {
++    if(m.name.empty() || m.name.size()>256 || m.filename.empty() || m.prepared.size()>l.bytes ||
++       m.nodes.empty() || m.nodes.size()>l.nodes || m.root>=m.nodes.size() ||
++       !m.options.is_object() || !m.target.is_object() || !m.evidence.is_object())
++        throw Error("invalid KernIR module header");
++    if(m.nodes[m.root].kind!="translation-unit") throw Error("invalid KernIR root");
++    std::vector<std::size_t> depth(m.nodes.size());
++    std::size_t edges=0;
++    for(std::size_t i=0;i<m.nodes.size();++i) {
++        const auto& n=m.nodes[i];
++        if(n.kind.empty() || n.kind.size()>256 || (!n.type.is_null() && !n.type.is_object()) ||
++           n.declaration < -1 || (n.declaration>=0 && std::uint64_t(n.declaration)>=m.nodes.size()))
++            throw Error("invalid KernIR node metadata");
++        (void)source(m,n);
++        if(n.children.size()>l.edges-edges)throw Error("KernIR edge budget exceeded");
++        edges+=n.children.size();
++        depth[i]=1;
++        for(auto c:n.children) {
++            if(c>=i) throw Error("KernIR child must precede its parent");
++            depth[i]=std::max(depth[i],depth[c]+1);
++        }
++        if(depth[i]>l.depth)throw Error("KernIR depth exceeded");
++    }
++    std::vector<bool> reached(m.nodes.size());
++    reached[m.root]=true;
++    for(std::size_t i=m.nodes.size();i--;)if(reached[i])for(auto c:m.nodes[i].children)reached[c]=true;
++    if(std::find(reached.begin(),reached.end(),false)!=reached.end())throw Error("unreachable KernIR node");
++    std::unordered_set<std::string> symbols,names;
++    for(const auto& e:m.exports) {
++        if(!identifier(e.name)||!identifier(e.symbol)||e.node>=m.nodes.size()||
++           !names.insert(e.name).second||!symbols.insert(e.symbol).second||
++           e.declaration.empty()||e.result.empty()||
++           (m.nodes[e.node].kind!="function"&&m.nodes[e.node].kind!="binding"))
++            throw Error("invalid or duplicate KernIR export");
++        for(const auto& p:e.parameters)
++            if((!p.name.empty()&&!identifier(p.name))||p.declaration.empty())
++                throw Error("invalid KernIR parameter");
++    }
++}
++} // namespace am8::kernir

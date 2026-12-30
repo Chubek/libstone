@@ -3,7 +3,7 @@
 
 The test compiles a small consumer against ``FactIR.hpp`` with
 ``-std=c++20 -I mortarstone/Cephyr`` and runs it. The consumer builds an
-Archon MIR module (the same struct the verified MIR visitor hands out) and
+ArchML MIR module (the same struct the verified MIR visitor hands out) and
 checks:
 
   * deterministic, status-first export ordering;
@@ -51,56 +51,56 @@ void check(bool condition, const char *what)
 // --- module under test -----------------------------------------------------
 // function 0 "loop": a self-loop block 1 with a block-parameter induction
 // variable, a constant step, one latch and one preheader.
-const ArchonMIRType loop_types[] = {ARCHON_MIR_I64, ARCHON_MIR_I64, ARCHON_MIR_I64,
-                                    ARCHON_MIR_I64, ARCHON_MIR_I64, ARCHON_MIR_I64};
-const ArchonValue loop_b1_params[] = {1};
-const ArchonValue loop_edge0_args[] = {0};
-const ArchonValue loop_edge1_args[] = {3};
-const ArchonMIRInst loop_b0[] = {
-    {ARCHON_MIR_CONST, 0, ARCHON_MIR_NONE, ARCHON_MIR_NONE, 0, nullptr, nullptr, 0},
+const ArchMLMIRType loop_types[] = {ARCHML_MIR_I64, ARCHML_MIR_I64, ARCHML_MIR_I64,
+                                    ARCHML_MIR_I64, ARCHML_MIR_I64, ARCHML_MIR_I64};
+const ArchMLValue loop_b1_params[] = {1};
+const ArchMLValue loop_edge0_args[] = {0};
+const ArchMLValue loop_edge1_args[] = {3};
+const ArchMLMIRInst loop_b0[] = {
+    {ARCHML_MIR_CONST, 0, ARCHML_MIR_NONE, ARCHML_MIR_NONE, 0, nullptr, nullptr, 0},
 };
-const ArchonMIRInst loop_b1[] = {
-    {ARCHON_MIR_CONST, 2, ARCHON_MIR_NONE, ARCHON_MIR_NONE, 1, nullptr, nullptr, 0},
-    {ARCHON_MIR_ADD, 3, 1, 2, 0, nullptr, nullptr, 0},
-    {ARCHON_MIR_CONST, 5, ARCHON_MIR_NONE, ARCHON_MIR_NONE, 10, nullptr, nullptr, 0},
-    {ARCHON_MIR_ULT, 4, 3, 5, 0, nullptr, nullptr, 0},
+const ArchMLMIRInst loop_b1[] = {
+    {ARCHML_MIR_CONST, 2, ARCHML_MIR_NONE, ARCHML_MIR_NONE, 1, nullptr, nullptr, 0},
+    {ARCHML_MIR_ADD, 3, 1, 2, 0, nullptr, nullptr, 0},
+    {ARCHML_MIR_CONST, 5, ARCHML_MIR_NONE, ARCHML_MIR_NONE, 10, nullptr, nullptr, 0},
+    {ARCHML_MIR_ULT, 4, 3, 5, 0, nullptr, nullptr, 0},
 };
-const ArchonMIRTerm loop_t0 = {ARCHON_MIR_BR, ARCHON_MIR_NONE, {1, loop_edge0_args, 1},
+const ArchMLMIRTerm loop_t0 = {ARCHML_MIR_BR, ARCHML_MIR_NONE, {1, loop_edge0_args, 1},
                                {0, nullptr, 0}};
-const ArchonMIRTerm loop_t1 = {ARCHON_MIR_CBR, 4, {1, loop_edge1_args, 1}, {2, nullptr, 0}};
-const ArchonMIRTerm loop_t2 = {ARCHON_MIR_RETURN, 3, {0, nullptr, 0}, {0, nullptr, 0}};
-const ArchonMIRBlock loop_blocks[] = {
+const ArchMLMIRTerm loop_t1 = {ARCHML_MIR_CBR, 4, {1, loop_edge1_args, 1}, {2, nullptr, 0}};
+const ArchMLMIRTerm loop_t2 = {ARCHML_MIR_RETURN, 3, {0, nullptr, 0}, {0, nullptr, 0}};
+const ArchMLMIRBlock loop_blocks[] = {
     {nullptr, 0, loop_b0, 1, loop_t0},
     {loop_b1_params, 1, loop_b1, 4, loop_t1},
     {nullptr, 0, nullptr, 0, loop_t2},
 };
 
 // function 1 "caller": one direct call and one indirect call.
-const ArchonMIRType caller_types[] = {ARCHON_MIR_PTR, ARCHON_MIR_I64, ARCHON_MIR_I64};
-const ArchonValue caller_arg0[] = {0};
-const ArchonValue caller_arg1[] = {1};
-const ArchonMIRInst caller_b0[] = {
-    {ARCHON_MIR_CALL, 1, ARCHON_MIR_NONE, ARCHON_MIR_NONE, 0, "witness", caller_arg0, 1},
-    {ARCHON_MIR_CALL_INDIRECT, 2, 0, ARCHON_MIR_NONE, 0, nullptr, caller_arg1, 1},
+const ArchMLMIRType caller_types[] = {ARCHML_MIR_PTR, ARCHML_MIR_I64, ARCHML_MIR_I64};
+const ArchMLValue caller_arg0[] = {0};
+const ArchMLValue caller_arg1[] = {1};
+const ArchMLMIRInst caller_b0[] = {
+    {ARCHML_MIR_CALL, 1, ARCHML_MIR_NONE, ARCHML_MIR_NONE, 0, "witness", caller_arg0, 1},
+    {ARCHML_MIR_CALL_INDIRECT, 2, 0, ARCHML_MIR_NONE, 0, nullptr, caller_arg1, 1},
 };
-const ArchonMIRTerm caller_t0 = {ARCHON_MIR_RETURN, 1, {0, nullptr, 0}, {0, nullptr, 0}};
-const ArchonMIRBlock caller_blocks[] = {{nullptr, 0, caller_b0, 2, caller_t0}};
+const ArchMLMIRTerm caller_t0 = {ARCHML_MIR_RETURN, 1, {0, nullptr, 0}, {0, nullptr, 0}};
+const ArchMLMIRBlock caller_blocks[] = {{nullptr, 0, caller_b0, 2, caller_t0}};
 
 // function 2 "writer": stores its second parameter.
-const ArchonMIRType writer_types[] = {ARCHON_MIR_PTR, ARCHON_MIR_I64};
-const ArchonMIRInst writer_b0[] = {
-    {ARCHON_MIR_STORE, ARCHON_MIR_NONE, 0, 1, 0, nullptr, nullptr, 0},
+const ArchMLMIRType writer_types[] = {ARCHML_MIR_PTR, ARCHML_MIR_I64};
+const ArchMLMIRInst writer_b0[] = {
+    {ARCHML_MIR_STORE, ARCHML_MIR_NONE, 0, 1, 0, nullptr, nullptr, 0},
 };
-const ArchonMIRTerm writer_t0 = {ARCHON_MIR_RETURN, ARCHON_MIR_NONE, {0, nullptr, 0},
+const ArchMLMIRTerm writer_t0 = {ARCHML_MIR_RETURN, ARCHML_MIR_NONE, {0, nullptr, 0},
                                  {0, nullptr, 0}};
-const ArchonMIRBlock writer_blocks[] = {{nullptr, 0, writer_b0, 1, writer_t0}};
+const ArchMLMIRBlock writer_blocks[] = {{nullptr, 0, writer_b0, 1, writer_t0}};
 
-const ArchonMIRFunction functions[] = {
-    {"loop", ARCHON_MIR_I64, loop_types, 6, 0, loop_blocks, 3, nullptr, 0},
-    {"caller", ARCHON_MIR_I64, caller_types, 3, 1, caller_blocks, 1, nullptr, 0},
-    {"writer", ARCHON_MIR_VOID, writer_types, 2, 2, writer_blocks, 1, nullptr, 0},
+const ArchMLMIRFunction functions[] = {
+    {"loop", ARCHML_MIR_I64, loop_types, 6, 0, loop_blocks, 3, nullptr, 0},
+    {"caller", ARCHML_MIR_I64, caller_types, 3, 1, caller_blocks, 1, nullptr, 0},
+    {"writer", ARCHML_MIR_VOID, writer_types, 2, 2, writer_blocks, 1, nullptr, 0},
 };
-const ArchonMIRModule module = {ARCHON_MIR_SCHEMA_VERSION, functions, 3, nullptr, 0,
+const ArchMLMIRModule module = {ARCHML_MIR_SCHEMA_VERSION, functions, 3, nullptr, 0,
                                 nullptr, 0};
 
 const FunctionEffectRow *effect_of(const Relation<FunctionEffectRow> &relation,
@@ -273,7 +273,7 @@ def include_flags():
     return [
         "-I", str(CEPHYR),
         "-I", str(CEPHYR / "include"),
-        "-I", str(REPO / "archstone" / "Archon" / "archon" / "irgen" / "native"),
+        "-I", str(REPO / "archstone" / "ArchML" / "archml" / "irgen" / "native"),
         "-I", str(REPO),
         "-I", str(REPO / "third_party" / "satie" / "include"),
         "-I", str(REPO / "third_party" / "satie" / "third_party" / "memtkx" / "include"),

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "emit-archml-mir",
+  "kind": "EmitArchMLMir",
+  "input": "numbered-blocks",
+  "output": "archml-mir-v1",
+  "summary": "Serialize typed instructions, terminators and simultaneous edge arguments as ArchML MachineIR v1 records."
+}

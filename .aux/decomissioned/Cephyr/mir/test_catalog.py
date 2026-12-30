@@ -62,7 +62,7 @@ static_assert(lowering_stages[0].kind == StageKind::VerifyGraph);
 static_assert(lowering_stages[1].kind == StageKind::ProjectTypes);
 static_assert(lowering_stages[2].kind == StageKind::LinearizeBlocks);
 static_assert(lowering_stages[3].kind == StageKind::AssignWireIds);
-static_assert(lowering_stages[4].kind == StageKind::EmitArchonMir);
+static_assert(lowering_stages[4].kind == StageKind::EmitArchMLMir);
 
 constexpr std::uint64_t only(std::string_view name)
 {

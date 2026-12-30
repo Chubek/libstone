@@ -437,7 +437,7 @@ int target_characters_ok;
                     architecture = family .. "IM",
                     abi = "LP64",
                     os = "none",
-                    specification = "@archon/stdspec/riscv/rv64im.arch",
+                    specification = "@archml/stdspec/riscv/rv64im.arch",
                     assembler = {{ "unused-assembler" }},
                     linker = {{ "unused-linker" }},
                     archiver = {{ "unused-archiver" }},
@@ -706,7 +706,7 @@ int target_characters_ok;
             env={"PATH": str(poison)},
         )
         text = mir.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("archon-mir 1\n"), text[:200])
+        self.assertTrue(text.startswith("archml-mir 1\n"), text[:200])
         self.assertRegex(text, r"(?m)^function\s+main\b")
         self.assertRegex(text, r"(?m)^global\s+\S*cephyr_cli_values\b")
         for operation in (
@@ -723,7 +723,7 @@ int target_characters_ok;
         result = self.invoke("--emit-mir", source)
         self.assertEqual(result.stdout, b"")
         text = (self.work / "mir_output.mir").read_bytes()
-        self.assertTrue(text.startswith(b"archon-mir 1\n"))
+        self.assertTrue(text.startswith(b"archml-mir 1\n"))
         self.assertIn(b"\nfunction cli_mir ", text)
         self.assertEqual(self.invoke("--emit-mir", "-o", "-", source).stdout, text)
 
@@ -740,7 +740,7 @@ int target_characters_ok;
                     self.invoke("--target", triple, *(() if stage == "link" else (stage,)), source,
                                 "-o", output, env=env)
                     data = output.read_bytes()
-                    if stage == "--emit-mir": self.assertTrue(data.startswith(b"archon-mir"))
+                    if stage == "--emit-mir": self.assertTrue(data.startswith(b"archml-mir"))
                     elif stage == "-S": self.assertIn(b"main:", data)
                     else:
                         self.assertEqual(data[:4], b"\x7fELF")
@@ -780,11 +780,11 @@ int target_characters_ok;
         self.assertEqual(output.read_bytes(), original)
 
     def test_41_backend_checks_imported_spec_without_generator(self) -> None:
-        root = self.work / "archon"
+        root = self.work / "archml"
         spec = root / "stdspec" / "amd64"
-        shutil.copytree(Path(__file__).resolve().parents[3] / "archstone/Archon/stdspec/amd64", spec)
+        shutil.copytree(Path(__file__).resolve().parents[3] / "archstone/ArchML/stdspec/amd64", spec)
         config = self.work / "target.toml"
-        config.write_text(f'[paths]\narchon_root = {toml_string(root)}\n')
+        config.write_text(f'[paths]\narchml_root = {toml_string(root)}\n')
         args = ("--config", config, "--target=x86_64-linux-gnu", "-S", "-o", "-", "-")
         source = b"int verified(void) { return 42; }\n"
         env = {"PATH": "/nonexistent"}
@@ -806,7 +806,7 @@ int target_characters_ok;
         )
         text = assembly.read_text(encoding="utf-8")
         self.assertIn("main:", text)
-        self.assertNotIn("archon-mir 1", text)
+        self.assertNotIn("archml-mir 1", text)
 
         obj = self.work / "semantics.o"
         self.invoke("-std=c11", "-c", FIXTURES / "cephyr_cli_semantics.c", "-o", obj)
@@ -1341,14 +1341,14 @@ def main() -> int:
     QEMU = (
         arguments.qemu
         or os.environ.get("CEPHYR_TEST_QEMU")
-        or os.environ.get("ARCHON_QEMU_RISCV64")
+        or os.environ.get("ARCHML_QEMU_RISCV64")
         or shutil.which("qemu-riscv64")
         or shutil.which("qemu-riscv64-static")
     )
     QEMU_AARCH64 = (
         arguments.qemu_aarch64
         or os.environ.get("CEPHYR_TEST_QEMU_AARCH64")
-        or os.environ.get("ARCHON_QEMU_AARCH64")
+        or os.environ.get("ARCHML_QEMU_AARCH64")
         or shutil.which("qemu-aarch64")
         or shutil.which("qemu-aarch64-static")
     )

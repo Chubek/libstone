@@ -482,9 +482,9 @@ int main(void) {
 }
 """, encoding="ascii")
         patterns = {
-            "x86_64": r"(?m)^\tjmp \.Larchon_0_([123])$",
-            "aarch64": r"(?m)^\tb \.Larchon_0_([123])$",
-            "riscv64": r"(?m)^\tauipc x28, %pcrel_hi\(\.Larchon0_([123])\)$",
+            "x86_64": r"(?m)^\tjmp \.Larchml_0_([123])$",
+            "aarch64": r"(?m)^\tb \.Larchml_0_([123])$",
+            "riscv64": r"(?m)^\tauipc x28, %pcrel_hi\(\.Larchml0_([123])\)$",
         }
         for arch, pattern in patterns.items():
             with self.subTest(target=arch):

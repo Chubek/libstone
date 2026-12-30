@@ -1,0 +1,138 @@
+From 40a93efb603ea699d38a8654f513389456b7c344 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Wed, 30 Dec 2026 14:47:34 +0200
+Subject: [PATCH 02/14] ArchBFO: bounded checked layout expression language
+
+---
+ .../ArchBFO/include/archbfo/expression.hpp    | 119 ++++++++++++++++++
+ 1 file changed, 119 insertions(+)
+ create mode 100644 archstone/ArchBFO/include/archbfo/expression.hpp
+
+diff --git a/archstone/ArchBFO/include/archbfo/expression.hpp b/archstone/ArchBFO/include/archbfo/expression.hpp
+new file mode 100644
+index 0000000..2ced841
+--- /dev/null
++++ b/archstone/ArchBFO/include/archbfo/expression.hpp
+@@ -0,0 +1,119 @@
++#pragma once
++#include "core.hpp"
++#include <charconv>
++#include <cctype>
++namespace archbfo {
++struct Token { std::string text; U line=1; };
++inline std::vector<Token> lex(std::string_view s,Limits l={}) {
++    require(s.size()<=l.descriptor,"descriptor size limit");
++    std::vector<Token> out; U line=1;
++    for(std::size_t i=0;i<s.size();) {
++        unsigned char c=s[i];
++        if(std::isspace(c)){line+=c=='\n';++i;continue;}
++        if(c=='#'||(c=='/'&&i+1<s.size()&&s[i+1]=='/')){
++            while(i<s.size()&&s[i]!='\n')++i;
++            continue;
++        }
++        auto start=i++;
++        if(std::isalnum(c)||c=='_') {
++            while(i<s.size()&&(std::isalnum(static_cast<unsigned char>(s[i]))||s[i]=='_'||s[i]=='.'))++i;
++        } else if(i<s.size()){
++            auto pair=s.substr(start,2);
++            if(pair=="=="||pair=="!="||pair=="<="||pair==">="||pair=="<<"||pair==">>"||pair=="&&"||pair=="||")++i;
++        }
++        out.push_back({std::string(s.substr(start,i-start)),line});
++    }
++    out.push_back({"",line});return out;
++}
++inline U number(std::string_view s) {
++    U n=0;int base=10;if(s.starts_with("0x")){s.remove_prefix(2);base=16;}
++    auto r=std::from_chars(s.data(),s.data()+s.size(),n,base);
++    require(r.ec==std::errc{}&&r.ptr==s.data()+s.size(),"invalid integer");return n;
++}
++struct Expr {
++    std::string op;
++    U literal=0;
++    std::vector<Expr> args;
++};
++class Parser {
++protected:
++    std::vector<Token> tokens_;std::size_t at_=0;
++public:
++    explicit Parser(std::string_view s,Limits l={}):tokens_(lex(s,l)){}
++    std::string_view peek()const{return tokens_.at(at_).text;}
++    bool accept(std::string_view s){if(peek()!=s)return false;++at_;return true;}
++    std::string take(){require(!peek().empty(),"unexpected end of descriptor");return tokens_[at_++].text;}
++    void expect(std::string_view s){require(accept(s),"line "+std::to_string(tokens_[at_].line)+": expected "+std::string(s));}
++    std::string id(){auto s=take();require(std::isalpha(static_cast<unsigned char>(s[0]))||s[0]=='_',"expected identifier");return s;}
++    U integer(){return number(take());}
++    static int precedence(std::string_view s){
++        if(s=="||")return 1;
++        if(s=="&&")return 2;
++        if(s=="|")return 3;
++        if(s=="^")return 4;
++        if(s=="&")return 5;
++        if(s=="=="||s=="!=")return 6;
++        if(s=="<"||s==">"||s=="<="||s==">=")return 7;
++        if(s=="<<"||s==">>")return 8;
++        if(s=="+"||s=="-")return 9;
++        if(s=="*"||s=="/"||s=="%")return 10;
++        return 0;
++    }
++    Expr expression(int min=1,unsigned depth=0){
++        require(depth<64,"expression nesting limit");Expr x;
++        if(accept("(")){x=expression(1,depth+1);expect(")");}
++        else if(accept("!"))x={"!",0,{expression(11,depth+1)}};
++        else {
++            auto t=take();
++            if(std::isdigit(static_cast<unsigned char>(t[0])))x={"#",number(t),{}};
++            else {
++                require(std::isalpha(static_cast<unsigned char>(t[0]))||t[0]=='_', "invalid expression");
++                if(accept("(")){x.op=t;if(!accept(")")){do{x.args.push_back(expression(1,depth+1));require(x.args.size()<=3,"too many function arguments");}while(accept(","));expect(")");}}
++                else x={"$"+t,0,{}};
++            }
++        }
++        unsigned chain=0;
++        while(precedence(peek())>=min){
++            require(++chain<=32,"expression chain limit");
++            auto op=take();auto y=expression(precedence(op)+1,depth+1);x={op,0,{std::move(x),std::move(y)}};
++        }
++        return x;
++    }
++};
++struct Eval {
++    View bytes;Endian endian;const std::map<std::string,U,std::less<>>& env;U& gas;
++    U operator()(const Expr& e,unsigned depth=0)const {
++        require(depth<128&&gas,"expression budget exhausted");--gas;
++        auto& op=e.op;auto a=[&](unsigned i){return (*this)(e.args.at(i),depth+1);};
++        if(op=="#")return e.literal;
++        if(op.starts_with("$")){auto i=env.find(op.substr(1));require(i!=env.end(),"unknown variable "+op);return i->second;}
++        if(op=="if"){require(e.args.size()==3,"if arity");return a(0)?a(1):a(2);}
++        if(op=="!"){require(e.args.size()==1,"not arity");return !a(0);}
++        if(op=="u8"||op=="u16"||op=="u32"||op=="u64"){require(e.args.size()==1,"read arity");return read(bytes,a(0),unsigned(number(op.substr(1)))/8,endian);}
++        require(e.args.size()==2,"binary operator arity");
++        U x=a(0);
++        if(op=="&&")return x&&a(1);
++        if(op=="||")return x||a(1);
++        U y=a(1);
++        if(op=="+")return add(x,y);
++        if(op=="-")return sub(x,y);
++        if(op=="*")return mul(x,y);
++        if(op=="/")return div(x,y);
++        if(op=="%"){require(y,"modulo zero");return x%y;}
++        if(op=="align")return align(x,y);
++        if(op=="<<"){require(y<64&&x<=(UINT64_MAX>>y),"shift overflow");return x<<y;}
++        if(op==">>"){require(y<64,"shift range");return x>>y;}
++        if(op=="&")return x&y;
++        if(op=="|")return x|y;
++        if(op=="^")return x^y;
++        if(op=="==")return x==y;
++        if(op=="!=")return x!=y;
++        if(op=="<")return x<y;
++        if(op==">")return x>y;
++        if(op=="<=")return x<=y;
++        if(op==">=")return x>=y;
++        throw Error("unknown operator "+op);
++    }
++};
++inline Expr constant(U n){return {"#",n,{}};}
++}
+-- 
+2.56.1
+

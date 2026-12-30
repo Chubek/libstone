@@ -7,15 +7,15 @@
 extern "C" {
 #endif
 
-/* Check bounded Archon MIR v1 text and the native LP64 IR invariants without
+/* Check bounded ArchML MIR v1 text and the native LP64 IR invariants without
  * selecting instructions, allocating registers, or emitting code. */
-ArchonBackendStatus cephyr_verify_mir(const char *text, size_t size,
-                                      ArchonBackendDiagnostic *diagnostic);
+ArchMLBackendStatus cephyr_verify_mir(const char *text, size_t size,
+                                      ArchMLBackendDiagnostic *diagnostic);
 /* Calls the visitor only on verified input. Spans are [start, end), in
  * function/block/instruction order. All pointers expire at return. */
-typedef void (*CephyrMIRVisitor)(void *, const ArchonMIRModule *, const size_t *, const size_t *);
-ArchonBackendStatus cephyr_visit_mir(const char *, size_t, CephyrMIRVisitor, void *,
-                                    ArchonBackendDiagnostic *);
+typedef void (*CephyrMIRVisitor)(void *, const ArchMLMIRModule *, const size_t *, const size_t *);
+ArchMLBackendStatus cephyr_visit_mir(const char *, size_t, CephyrMIRVisitor, void *,
+                                    ArchMLBackendDiagnostic *);
 
 /* Structural verification contracts.
  *
@@ -37,7 +37,7 @@ ArchonBackendStatus cephyr_visit_mir(const char *, size_t, CephyrMIRVisitor, voi
  *   SUCCESSOR_ARITY    a successor's argument count equals the destination
  *                      block's parameter count.
  *
- * The wire model (ArchonMIRModule) has no region nodes and no explicit effect
+ * The wire model (ArchMLMIRModule) has no region nodes and no explicit effect
  * edges: block ownership and the effect chain are implicit in instruction
  * order. cephyr_mir_check_contracts therefore enforces BLOCK_SHAPE (one
  * known terminator per block), TERMINATOR_ARITY, BLOCK_PARAMETERS and
@@ -61,8 +61,8 @@ const char *cephyr_mir_contract_name(CephyrMIRContract contract);
  * behaviour. On rejection the diagnostic message begins with the contract
  * name and *violated names the contract that failed; on acceptance *violated
  * is CEPHYR_MIR_CONTRACT_OK. Either out pointer may be NULL. */
-ArchonBackendStatus cephyr_mir_check_contracts(const ArchonMIRModule *module,
-    CephyrMIRContract *violated, ArchonBackendDiagnostic *diagnostic);
+ArchMLBackendStatus cephyr_mir_check_contracts(const ArchMLMIRModule *module,
+    CephyrMIRContract *violated, ArchMLBackendDiagnostic *diagnostic);
 
 #ifdef __cplusplus
 }

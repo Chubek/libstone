@@ -59,7 +59,7 @@ resize/populate the vectors directly to reserve forward references.
 `schedule(const Graph&)` in `cephyr/mir_schedule.hpp` returns an optional
 vector of per-block operation IDs in deterministic data/control/effect
 dependency order, or empty on invalid/missing dependencies. Serialize only a
-successful schedule, then apply the Archon validation appropriate to the
+successful schedule, then apply the ArchML validation appropriate to the
 backend. `OpcodeInfo` is graph/operand metadata, not an equivalence proof;
 an unknown or unproved rewrite must not run. “Pure” alone does not authorize
 reassociation, speculation, or deletion.
@@ -67,7 +67,7 @@ reassociation, speculation, or deletion.
 Cephyr uses this graph by default for C code generation. The
 [optimization and lowering catalogs](../mir/README.md) are compiled into the
 compiler. `--mir-opt` enables the integer rewrite catalog; `--no-mir-opt` (the
-default) still runs the five lowering stages and emits Archon MachineIR v1.
+default) still runs the five lowering stages and emits ArchML MachineIR v1.
 
 The standalone `--emit cpp` acsem backend is a bounded command-line interpreter,
 not a graph library. Its descriptor result protocol can be tested with
@@ -75,7 +75,7 @@ not a graph library. Its descriptor result protocol can be tested with
 `completed token:optional 1 token:call token:call 0`. Compilation does not run
 this interpreter and does not inherit its 32-bit values or term/depth limits.
 
-When Archon adds a wire operation, add its nullary `Opcode` constructor and
+When ArchML adds a wire operation, add its nullary `Opcode` constructor and
 descriptor rule in `MIR.acsem`. The five descriptor fields are listed next to
 the rules. Each currently supported payload is either absent, a 64-bit word,
 a symbol, a symbol followed by variadic data inputs, or the optional return
@@ -84,7 +84,7 @@ Classify operations with observable effects or non-total behavior as ordered;
 new operations do not enable any rewrite on their own.
 
 Run `python3 mortarstone/Cephyr/tests/test_mir_model.py` to check the
-descriptor table against Archon's native wire operations and to compile and
+descriptor table against ArchML's native wire operations and to compile and
 test both the generated native header and the standalone acsem C++ interpreter.
 
 ## Verification contracts
@@ -111,12 +111,12 @@ It is header-only and available wherever the generated `CephyrMIRModel.hpp`
 is on the include path; it does not replace `schedule()`, which still returns
 only an empty optional.
 
-The Archon wire model (`ArchonMIRModule`) has no region nodes and no explicit
+The ArchML wire model (`ArchMLMIRModule`) has no region nodes and no explicit
 effect edges: block ownership and the effect chain are implicit in block and
 instruction order. `cephyr_mir_check_contracts(module, &violated, &diagnostic)`
 therefore checks `block-shape` (exactly one known terminator per block),
 `terminator-arity`, `block-parameters` and `successor-arity`, and reports
-`effect-chain` as satisfied by construction. `archon_backend_compile_ex` runs
+`effect-chain` as satisfied by construction. `archml_backend_compile_ex` runs
 these checks before the SSA verifier, so `cephyr_verify_mir`,
 `cephyr_visit_mir`, the rewrite paths and the driver all reject a malformed
 wire module with the contract name in the diagnostic.

@@ -153,11 +153,11 @@ std::optional<Target> load_host_target(const HostPlatform &host, const Config &c
         return std::nullopt;
     }
 
-    auto target = load_target(std::string(selected->triple), config.triple_dir, {}, config.archon_root, diag);
+    auto target = load_target(std::string(selected->triple), config.triple_dir, {}, config.archml_root, diag);
     if (!target)
         return std::nullopt;
     const auto &provider = selected->provider;
-    const auto spec = (config.archon_root / provider.stdspec).lexically_normal();
+    const auto spec = (config.archml_root / provider.stdspec).lexically_normal();
     if (target->architecture != provider.architecture || target->abi != provider.abi ||
         target->is_linux != (selected->os == "linux") || target->specification != spec) {
         auto_error(diag, "target-bank entry '" + target->triple +

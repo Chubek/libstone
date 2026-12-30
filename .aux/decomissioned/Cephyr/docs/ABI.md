@@ -22,7 +22,7 @@ pass).
 
 | Concern | Implementation |
 | --- | --- |
-| Integer argument/result registers, stack alignment, caller/callee-saved sets | `archstone/Archon/stdspec/{amd64,aarch64}/root.arch` (`abi_facts_v2`) |
+| Integer argument/result registers, stack alignment, caller/callee-saved sets | `archstone/ArchML/stdspec/{amd64,aarch64}/root.arch` (`abi_facts_v2`) |
 | Which targets enable scalar FP and aggregate lowering | `src/main.cpp` (`native_scalar_fp`, `native_rv64_lp64`, `native_rv64_record_abi`) |
 | Aggregate classification and rejection diagnostics | `src/lower.cpp` (`record_abi`, `record_abi_error`, `abi_parameter_types`) |
 | Variadic `va_list` machinery | `src/lower_expr.cpp`, `src/lower_stmt.cpp`, `src/lower.cpp` |
@@ -205,7 +205,7 @@ through it.
 | incomplete record | `requires a complete structure or union` |
 | `_Alignas(>8)` | `does not support records aligned above 8 bytes` |
 | non-integer/pointer member (e.g. `double`), `volatile`, or flexible array | `requires integer or pointer members, without volatile members or flexible arrays` |
-| more slots than `ARCHON_MIR_MAX_PARAMS` | `exceeds the native argument slot limit` |
+| more slots than `ARCHML_MIR_MAX_PARAMS` | `exceeds the native argument slot limit` |
 
 `Amd64AggregateRejection::test_rv64_overaligned_aggregate_rejected` and
 `test_rv64_float_member_aggregate_rejected` execute these checks directly

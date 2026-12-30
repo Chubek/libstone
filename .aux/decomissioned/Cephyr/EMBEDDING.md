@@ -66,12 +66,12 @@ auto result = cephyr::emit_mir({"-"}, "int answer(void) { return 42; }\n");
   `strlen`. Use `--diagnostics-format=sarif` for SARIF instead of text.
   Destroy all results before unloading the library.
 - `resource_root` selects the directory with `triples/` and `stdlib/`;
-  `archon_root` selects the Archon package and `stdspec/` root. Explicit roots
+  `archml_root` selects the ArchML package and `stdspec/` root. Explicit roots
   override the corresponding configured paths. Default installed resources
   are found relative to the loaded library even in an unrelated executable.
   Build-tree binaries use configured source and package directories. Installed
   libraries use their own packaged backend modules and target runtimes; preserve
-  the `share/cephyr/native-packages` and Archon resource trees when relocating.
+  the `share/cephyr/native-packages` and ArchML resource trees when relocating.
   File arguments, `Cephyr.toml`, and environment variables such as
   `CEPHYR_CONFIG` retain their normal driver meanings.
 - Cephyr does not change the process working directory, environment, or
@@ -236,7 +236,7 @@ Use `cephyr_emit_mir(&request, &result)`, `cephyr::emit_mir(args, source)`,
 `Compiler.emit_mir(args, source)`, or `cephyr.emit_mir(args, source)`. Pass
 one C, preprocessed C, or serialized C11 AST input. Use `"-"` as the input
 argument if supplying source bytes directly. All four entry points return
-Archon MachineIR v1 text in the result by default. Pass `-o FILE` to write to
+ArchML MachineIR v1 text in the result by default. Pass `-o FILE` to write to
 a file instead.
 
 This is the same text as `cephyr --emit-mir -o - input.c`, with the selected

@@ -36,13 +36,13 @@ bool diagnosed(const Diagnostics &diag, std::string_view text)
 
 void valid(const std::string &mir, const Diagnostics &diag)
 {
-    ArchonBackendDiagnostic native{};
-    check(cephyr_verify_mir(mir.data(), mir.size(), &native) == ARCHON_BACKEND_OK,
+    ArchMLBackendDiagnostic native{};
+    check(cephyr_verify_mir(mir.data(), mir.size(), &native) == ARCHML_BACKEND_OK,
           native.message, diag);
 }
 
 // Exact Cephyr output for int f(int x) { return (x + 0) * 2; }.
-constexpr std::string_view promoted_int = R"(archon-mir 1
+constexpr std::string_view promoted_int = R"(archml-mir 1
 module 1 0 0
 function f i64 1 17 1 1
 types i64 ptr i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -150,7 +150,7 @@ R opt right n sub 2 m x m y n add 2 m x m y
 
 void run_constants()
 {
-    constexpr std::string_view text = R"(archon-mir 1
+    constexpr std::string_view text = R"(archml-mir 1
 module 1 0 0
 function f i64 1 12 1 0
 types i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -212,7 +212,7 @@ P second
 
 void run_block_and_type_isolation()
 {
-    constexpr std::string_view text = R"(archon-mir 1
+    constexpr std::string_view text = R"(archml-mir 1
 module 2 1 1
 function f i64 2 7 2 0
 types i64 ptr i64 ptr i64 i64 i64
@@ -251,7 +251,7 @@ end
 
 void run_bitwise_and_shifts()
 {
-    constexpr std::string_view text = R"(archon-mir 1
+    constexpr std::string_view text = R"(archml-mir 1
 module 1 0 0
 function f i64 1 7 1 0
 types i64 i64 i64 i64 i64 i64 i64
@@ -286,7 +286,7 @@ R opt ashr_zero n ashr 2 m x i 0 m x
 
 void run_canonical_flag()
 {
-    constexpr std::string_view text = R"(archon-mir 1
+    constexpr std::string_view text = R"(archml-mir 1
 module 1 0 0
 function f i64 1 2 1 0
 types i64 i64
@@ -312,7 +312,7 @@ P backward
           "report exact final byte changes rather than intermediate edits", diag);
 
     Diagnostics limit_diag;
-    constexpr std::string_view oversized = "archon-mir 1\nmodule 4294967295 0 0\nend\n";
+    constexpr std::string_view oversized = "archml-mir 1\nmodule 4294967295 0 0\nend\n";
     mir = oversized;
     changed = true;
     check(!pipeline.rewrite_canonical(mir, limit_diag, "large.mir", &changed) &&
@@ -327,7 +327,7 @@ P backward
 
 void run_integer_guards()
 {
-    constexpr std::string_view text = R"(archon-mir 1
+    constexpr std::string_view text = R"(archml-mir 1
 module 1 0 0
 function f i64 2 21 2 0
 types i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -385,7 +385,7 @@ R opt mask_left n and 2 m mask n masked_by 2 m x m mask m x
 
 void run_bit_mask_guards()
 {
-    constexpr std::string_view text = R"(archon-mir 1
+    constexpr std::string_view text = R"(archml-mir 1
 module 1 1 0
 function f i64 2 20 2 0
 types i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64
@@ -494,7 +494,7 @@ void run_malformed_inputs()
     std::string mir(promoted_int);
     check(pipeline.rewrite(mir, prior_diag, "example.c"), "old plan survives bad changes", prior_diag);
 
-    constexpr std::string_view split_call = R"(archon-mir 1
+    constexpr std::string_view split_call = R"(archml-mir 1
 module 1 1 0
 function f i64 1 3 1 0
 types i64 i64 i64

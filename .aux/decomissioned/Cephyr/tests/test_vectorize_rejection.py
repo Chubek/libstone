@@ -106,7 +106,7 @@ ERROR_LEVEL_MARKERS = ("error[", "warning[")
 
 
 def mir_opcodes(text: str) -> set[str]:
-    """First token of each instruction line in Archon MachineIR text."""
+    """First token of each instruction line in ArchML MachineIR text."""
     return {line.split()[0] for line in text.splitlines() if line.strip()}
 
 
@@ -169,7 +169,7 @@ class VectorizeBoundary(unittest.TestCase):
         mir = self.driver.run("--emit-mir", "-Overify", "reduce.c", "-o", "-")
         self.assertEqual(mir.returncode, 0, mir.stderr)
         self.assertNoErrorOrWarning(mir.stderr, "-Overify --emit-mir")
-        self.assertIn("archon-mir 1", mir.stdout)
+        self.assertIn("archml-mir 1", mir.stdout)
         for token in ("vector", "simd", "<4 x", "<8 x"):
             self.assertNotIn(token, mir.stdout.lower(), f"-Overify MIR contains {token!r}")
 
@@ -187,7 +187,7 @@ class VectorizeBoundary(unittest.TestCase):
 
                 mir = self.driver.run("--emit-mir", level, "reduce.c", "-o", "-")
                 self.assertEqual(mir.returncode, 0, mir.stderr)
-                self.assertIn("archon-mir 1", mir.stdout)
+                self.assertIn("archml-mir 1", mir.stdout)
                 for token in ("vector", "simd", "<4 x", "<8 x"):
                     self.assertNotIn(
                         token, mir.stdout.lower(), f"{level}: MIR unexpectedly contains {token!r}"
@@ -443,7 +443,7 @@ class VectorizeBoundary(unittest.TestCase):
         result = self.driver.run("--emit-mir", "reduce.c", "-o", "-")
         self.assertEqual(result.returncode, 0, result.stderr)
         mir = result.stdout
-        self.assertIn("archon-mir 1", mir)
+        self.assertIn("archml-mir 1", mir)
         for token in ("vector", "vec", "simd", "<4 x", "<8 x"):
             self.assertNotIn(token, mir.lower(), f"MIR unexpectedly contains {token!r}")
         # The declared type table must be scalar only.

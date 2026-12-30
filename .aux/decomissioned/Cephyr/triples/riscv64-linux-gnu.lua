@@ -5,7 +5,7 @@ return {
     architecture = "RISCV64IM",
     abi = "LP64",
     os = "linux",
-    specification = "@archon/stdspec/riscv/rv64im.arch",
+    specification = "@archml/stdspec/riscv/rv64im.arch",
 
     assembler = { "@package/sandstone-as" },
     assemble_flags = { "--bank", "@bank/rv64im.symas", "-f", "elf" },

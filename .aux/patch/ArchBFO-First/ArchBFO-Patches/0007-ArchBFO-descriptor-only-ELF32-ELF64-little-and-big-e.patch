@@ -1,0 +1,251 @@
+From 1c3bb72188ffba83097517a6469eb6ffb34cc048 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Wed, 30 Dec 2026 14:48:59 +0200
+Subject: [PATCH 07/14] ArchBFO: descriptor-only ELF32/ELF64 little and big
+ endian models
+
+---
+ archstone/ArchBFO/formats/elf32be.abfo        | 47 +++++++++++++++++
+ archstone/ArchBFO/formats/elf32le.abfo        | 47 +++++++++++++++++
+ archstone/ArchBFO/formats/elf64be.abfo        | 50 +++++++++++++++++++
+ archstone/ArchBFO/formats/elf64le.abfo        | 50 +++++++++++++++++++
+ archstone/ArchBFO/include/archbfo/runtime.hpp |  1 +
+ 5 files changed, 195 insertions(+)
+ create mode 100644 archstone/ArchBFO/formats/elf32be.abfo
+ create mode 100644 archstone/ArchBFO/formats/elf32le.abfo
+ create mode 100644 archstone/ArchBFO/formats/elf64be.abfo
+ create mode 100644 archstone/ArchBFO/formats/elf64le.abfo
+
+diff --git a/archstone/ArchBFO/formats/elf32be.abfo b/archstone/ArchBFO/formats/elf32be.abfo
+new file mode 100644
+index 0000000..3c45e8c
+--- /dev/null
++++ b/archstone/ArchBFO/formats/elf32be.abfo
+@@ -0,0 +1,47 @@
++format elf32be {
++ endian big; address_width 32;
++ probe { size >= 16; u8(0)==0x7f; u8(1)==69; u8(2)==76; u8(3)==70; u8(4)==1; u8(5)==2; }
++ let machine = u16(18);
++ let type = u16(16);
++ let entry = u32(24);
++ let shoff = u32(32);
++ let shstride = u16(46);
++ let shcount = if(shoff==0,0,if(u16(48)==0,u32(shoff+20),u16(48)));
++ let shstr = if(u16(50)==65535,u32(shoff+24),u16(50));
++ let phoff = u32(28);
++ let phstride = u16(42);
++ let phcount = if(u16(44)==65535,u32(shoff+28),u16(44));
++ validate { size >= 52; u8(6)==1; u32(20)==1; u16(40)>=52; shcount==0 || shstride>=40; phcount==0 || phstride>=32; shstr==0 || shstr<shcount; }
++ record Header 52 { type:u16@16; machine:u16@18; entry:u32@24; phoff:u32@28; shoff:u32@32; ehsize:u16@40; phentsize:u16@42; phnum:u16@44; shentsize:u16@46; shnum:u16@48; shstr:u16@50; }
++ record Shdr 40 { name:u32@0; type:u32@4; flags:u32@8; address:u32@12; offset:u32@16; size:u32@20; link:u32@24; info:u32@28; alignment:u32@32; entsize:u32@36; }
++ record Phdr 32 { type:u32@0; flags:u32@24; offset:u32@4; address:u32@8; filesz:u32@16; memsz:u32@20; alignment:u32@28; }
++ record Sym 16 { name:u32@0; value:u32@4; size:u32@8; info:u8@12; other:u8@13; shndx:u16@14; }
++ record Rel 8 { offset:u32@0; info:u32@4; }
++ record Rela 12 { offset:u32@0; info:u32@4; addend:u32@8; }
++ table header Header at 0 count 1 stride 52 {}
++ table sections Shdr at shoff count shcount stride shstride as section {
++    name = str(if(shstr==0,0,u32(shoff + (shstr) * shstride + 16)),if(shstr==0,0,u32(shoff + (shstr) * shstride + 20)),if(shstr==0,0,r.name));
++    index=r.ordinal; type=r.type; flags=r.flags; address=r.address;
++    offset=if(r.type==0,0,r.offset); size=if(r.type==0,0,r.size);
++    file_size=if(r.type==0 || r.type==8,0,r.size);
++    alignment=r.alignment; link=r.link; info=r.info; entsize=r.entsize;
++ }
++ table segments Phdr at phoff count phcount stride phstride as segment {
++    type=r.type; flags=r.flags; offset=r.offset; address=r.address;
++    size=r.memsz; file_size=r.filesz; alignment=r.alignment;
++ }
++ table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
++    name=str(u32(shoff + (p.link) * shstride + 16),u32(shoff + (p.link) * shstride + 20),r.name);
++    value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
++ }
++ table rel Rel at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==9 as relocation {
++     offset=r.offset; type=r.info&255; symbol=r.info>>8; symbol_table=p.link; section=p.info; explicit_addend=0; addend=0; addend_bits=32;
++ }
++ table rela Rela at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==4 as relocation {
++     offset=r.offset; type=r.info&255; symbol=r.info>>8; symbol_table=p.link; section=p.info; explicit_addend=1; addend=r.addend; addend_bits=32;
++ }
++ reloc R_386_32 machine 3 id 1 encoding unsigned u32 expression S + A;
++ reloc R_386_PC32 machine 3 id 2 encoding signed u32 expression S + A - P;
++ reloc R_ARM_ABS32 machine 40 id 2 encoding unsigned u32 expression S + A;
++ reloc R_RISCV_32 machine 243 id 1 encoding unsigned u32 expression S + A;
++}
+diff --git a/archstone/ArchBFO/formats/elf32le.abfo b/archstone/ArchBFO/formats/elf32le.abfo
+new file mode 100644
+index 0000000..8605f9b
+--- /dev/null
++++ b/archstone/ArchBFO/formats/elf32le.abfo
+@@ -0,0 +1,47 @@
++format elf32le {
++ endian little; address_width 32;
++ probe { size >= 16; u8(0)==0x7f; u8(1)==69; u8(2)==76; u8(3)==70; u8(4)==1; u8(5)==1; }
++ let machine = u16(18);
++ let type = u16(16);
++ let entry = u32(24);
++ let shoff = u32(32);
++ let shstride = u16(46);
++ let shcount = if(shoff==0,0,if(u16(48)==0,u32(shoff+20),u16(48)));
++ let shstr = if(u16(50)==65535,u32(shoff+24),u16(50));
++ let phoff = u32(28);
++ let phstride = u16(42);
++ let phcount = if(u16(44)==65535,u32(shoff+28),u16(44));
++ validate { size >= 52; u8(6)==1; u32(20)==1; u16(40)>=52; shcount==0 || shstride>=40; phcount==0 || phstride>=32; shstr==0 || shstr<shcount; }
++ record Header 52 { type:u16@16; machine:u16@18; entry:u32@24; phoff:u32@28; shoff:u32@32; ehsize:u16@40; phentsize:u16@42; phnum:u16@44; shentsize:u16@46; shnum:u16@48; shstr:u16@50; }
++ record Shdr 40 { name:u32@0; type:u32@4; flags:u32@8; address:u32@12; offset:u32@16; size:u32@20; link:u32@24; info:u32@28; alignment:u32@32; entsize:u32@36; }
++ record Phdr 32 { type:u32@0; flags:u32@24; offset:u32@4; address:u32@8; filesz:u32@16; memsz:u32@20; alignment:u32@28; }
++ record Sym 16 { name:u32@0; value:u32@4; size:u32@8; info:u8@12; other:u8@13; shndx:u16@14; }
++ record Rel 8 { offset:u32@0; info:u32@4; }
++ record Rela 12 { offset:u32@0; info:u32@4; addend:u32@8; }
++ table header Header at 0 count 1 stride 52 {}
++ table sections Shdr at shoff count shcount stride shstride as section {
++    name = str(if(shstr==0,0,u32(shoff + (shstr) * shstride + 16)),if(shstr==0,0,u32(shoff + (shstr) * shstride + 20)),if(shstr==0,0,r.name));
++    index=r.ordinal; type=r.type; flags=r.flags; address=r.address;
++    offset=if(r.type==0,0,r.offset); size=if(r.type==0,0,r.size);
++    file_size=if(r.type==0 || r.type==8,0,r.size);
++    alignment=r.alignment; link=r.link; info=r.info; entsize=r.entsize;
++ }
++ table segments Phdr at phoff count phcount stride phstride as segment {
++    type=r.type; flags=r.flags; offset=r.offset; address=r.address;
++    size=r.memsz; file_size=r.filesz; alignment=r.alignment;
++ }
++ table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
++    name=str(u32(shoff + (p.link) * shstride + 16),u32(shoff + (p.link) * shstride + 20),r.name);
++    value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
++ }
++ table rel Rel at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==9 as relocation {
++     offset=r.offset; type=r.info&255; symbol=r.info>>8; symbol_table=p.link; section=p.info; explicit_addend=0; addend=0; addend_bits=32;
++ }
++ table rela Rela at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==4 as relocation {
++     offset=r.offset; type=r.info&255; symbol=r.info>>8; symbol_table=p.link; section=p.info; explicit_addend=1; addend=r.addend; addend_bits=32;
++ }
++ reloc R_386_32 machine 3 id 1 encoding unsigned u32 expression S + A;
++ reloc R_386_PC32 machine 3 id 2 encoding signed u32 expression S + A - P;
++ reloc R_ARM_ABS32 machine 40 id 2 encoding unsigned u32 expression S + A;
++ reloc R_RISCV_32 machine 243 id 1 encoding unsigned u32 expression S + A;
++}
+diff --git a/archstone/ArchBFO/formats/elf64be.abfo b/archstone/ArchBFO/formats/elf64be.abfo
+new file mode 100644
+index 0000000..d0f34e5
+--- /dev/null
++++ b/archstone/ArchBFO/formats/elf64be.abfo
+@@ -0,0 +1,50 @@
++format elf64be {
++ endian big; address_width 64;
++ probe { size >= 16; u8(0)==0x7f; u8(1)==69; u8(2)==76; u8(3)==70; u8(4)==2; u8(5)==2; }
++ let machine = u16(18);
++ let type = u16(16);
++ let entry = u64(24);
++ let shoff = u64(40);
++ let shstride = u16(58);
++ let shcount = if(shoff==0,0,if(u16(60)==0,u64(shoff+32),u16(60)));
++ let shstr = if(u16(62)==65535,u32(shoff+40),u16(62));
++ let phoff = u64(32);
++ let phstride = u16(54);
++ let phcount = if(u16(56)==65535,u32(shoff+44),u16(56));
++ validate { size >= 64; u8(6)==1; u32(20)==1; u16(52)>=64; shcount==0 || shstride>=64; phcount==0 || phstride>=56; shstr==0 || shstr<shcount; }
++ record Header 64 { type:u16@16; machine:u16@18; entry:u64@24; phoff:u64@32; shoff:u64@40; ehsize:u16@52; phentsize:u16@54; phnum:u16@56; shentsize:u16@58; shnum:u16@60; shstr:u16@62; }
++ record Shdr 64 { name:u32@0; type:u32@4; flags:u64@8; address:u64@16; offset:u64@24; size:u64@32; link:u32@40; info:u32@44; alignment:u64@48; entsize:u64@56; }
++ record Phdr 56 { type:u32@0; flags:u32@4; offset:u64@8; address:u64@16; filesz:u64@32; memsz:u64@40; alignment:u64@48; }
++ record Sym 24 { name:u32@0; value:u64@8; size:u64@16; info:u8@4; other:u8@5; shndx:u16@6; }
++ record Rel 16 { offset:u64@0; info:u64@8; }
++ record Rela 24 { offset:u64@0; info:u64@8; addend:u64@16; }
++ table header Header at 0 count 1 stride 64 {}
++ table sections Shdr at shoff count shcount stride shstride as section {
++    name = str(if(shstr==0,0,u64(shoff + (shstr) * shstride + 24)),if(shstr==0,0,u64(shoff + (shstr) * shstride + 32)),if(shstr==0,0,r.name));
++    index=r.ordinal; type=r.type; flags=r.flags; address=r.address;
++    offset=if(r.type==0,0,r.offset); size=if(r.type==0,0,r.size);
++    file_size=if(r.type==0 || r.type==8,0,r.size);
++    alignment=r.alignment; link=r.link; info=r.info; entsize=r.entsize;
++ }
++ table segments Phdr at phoff count phcount stride phstride as segment {
++    type=r.type; flags=r.flags; offset=r.offset; address=r.address;
++    size=r.memsz; file_size=r.filesz; alignment=r.alignment;
++ }
++ table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
++    name=str(u64(shoff + (p.link) * shstride + 24),u64(shoff + (p.link) * shstride + 32),r.name);
++    value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
++ }
++ table rel Rel at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==9 as relocation {
++     offset=r.offset; type=r.info&4294967295; symbol=r.info>>32; symbol_table=p.link; section=p.info; explicit_addend=0; addend=0; addend_bits=64;
++ }
++ table rela Rela at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==4 as relocation {
++     offset=r.offset; type=r.info&4294967295; symbol=r.info>>32; symbol_table=p.link; section=p.info; explicit_addend=1; addend=r.addend; addend_bits=64;
++ }
++ reloc R_X86_64_64 machine 62 id 1 encoding unsigned u64 expression S + A;
++ reloc R_X86_64_PC32 machine 62 id 2 encoding signed u32 expression S + A - P;
++ reloc R_X86_64_32 machine 62 id 10 encoding unsigned u32 expression S + A;
++ reloc R_X86_64_32S machine 62 id 11 encoding signed u32 expression S + A;
++ reloc R_AARCH64_ABS64 machine 183 id 257 encoding unsigned u64 expression S + A;
++ reloc R_AARCH64_PREL32 machine 183 id 261 encoding signed u32 expression S + A - P;
++ reloc R_RISCV_64 machine 243 id 2 encoding unsigned u64 expression S + A;
++}
+diff --git a/archstone/ArchBFO/formats/elf64le.abfo b/archstone/ArchBFO/formats/elf64le.abfo
+new file mode 100644
+index 0000000..875f090
+--- /dev/null
++++ b/archstone/ArchBFO/formats/elf64le.abfo
+@@ -0,0 +1,50 @@
++format elf64le {
++ endian little; address_width 64;
++ probe { size >= 16; u8(0)==0x7f; u8(1)==69; u8(2)==76; u8(3)==70; u8(4)==2; u8(5)==1; }
++ let machine = u16(18);
++ let type = u16(16);
++ let entry = u64(24);
++ let shoff = u64(40);
++ let shstride = u16(58);
++ let shcount = if(shoff==0,0,if(u16(60)==0,u64(shoff+32),u16(60)));
++ let shstr = if(u16(62)==65535,u32(shoff+40),u16(62));
++ let phoff = u64(32);
++ let phstride = u16(54);
++ let phcount = if(u16(56)==65535,u32(shoff+44),u16(56));
++ validate { size >= 64; u8(6)==1; u32(20)==1; u16(52)>=64; shcount==0 || shstride>=64; phcount==0 || phstride>=56; shstr==0 || shstr<shcount; }
++ record Header 64 { type:u16@16; machine:u16@18; entry:u64@24; phoff:u64@32; shoff:u64@40; ehsize:u16@52; phentsize:u16@54; phnum:u16@56; shentsize:u16@58; shnum:u16@60; shstr:u16@62; }
++ record Shdr 64 { name:u32@0; type:u32@4; flags:u64@8; address:u64@16; offset:u64@24; size:u64@32; link:u32@40; info:u32@44; alignment:u64@48; entsize:u64@56; }
++ record Phdr 56 { type:u32@0; flags:u32@4; offset:u64@8; address:u64@16; filesz:u64@32; memsz:u64@40; alignment:u64@48; }
++ record Sym 24 { name:u32@0; value:u64@8; size:u64@16; info:u8@4; other:u8@5; shndx:u16@6; }
++ record Rel 16 { offset:u64@0; info:u64@8; }
++ record Rela 24 { offset:u64@0; info:u64@8; addend:u64@16; }
++ table header Header at 0 count 1 stride 64 {}
++ table sections Shdr at shoff count shcount stride shstride as section {
++    name = str(if(shstr==0,0,u64(shoff + (shstr) * shstride + 24)),if(shstr==0,0,u64(shoff + (shstr) * shstride + 32)),if(shstr==0,0,r.name));
++    index=r.ordinal; type=r.type; flags=r.flags; address=r.address;
++    offset=if(r.type==0,0,r.offset); size=if(r.type==0,0,r.size);
++    file_size=if(r.type==0 || r.type==8,0,r.size);
++    alignment=r.alignment; link=r.link; info=r.info; entsize=r.entsize;
++ }
++ table segments Phdr at phoff count phcount stride phstride as segment {
++    type=r.type; flags=r.flags; offset=r.offset; address=r.address;
++    size=r.memsz; file_size=r.filesz; alignment=r.alignment;
++ }
++ table symbols Sym at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==2 || p.type==11 as symbol {
++    name=str(u64(shoff + (p.link) * shstride + 24),u64(shoff + (p.link) * shstride + 32),r.name);
++    value=r.value; size=r.size; binding=r.info>>4; type=r.info&15; visibility=r.other&3; section=r.shndx; index=r.ordinal; symbol_table=p.ordinal;
++ }
++ table rel Rel at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==9 as relocation {
++     offset=r.offset; type=r.info&4294967295; symbol=r.info>>32; symbol_table=p.link; section=p.info; explicit_addend=0; addend=0; addend_bits=64;
++ }
++ table rela Rela at p.offset count p.size / p.entsize stride p.entsize from sections when p.type==4 as relocation {
++     offset=r.offset; type=r.info&4294967295; symbol=r.info>>32; symbol_table=p.link; section=p.info; explicit_addend=1; addend=r.addend; addend_bits=64;
++ }
++ reloc R_X86_64_64 machine 62 id 1 encoding unsigned u64 expression S + A;
++ reloc R_X86_64_PC32 machine 62 id 2 encoding signed u32 expression S + A - P;
++ reloc R_X86_64_32 machine 62 id 10 encoding unsigned u32 expression S + A;
++ reloc R_X86_64_32S machine 62 id 11 encoding signed u32 expression S + A;
++ reloc R_AARCH64_ABS64 machine 183 id 257 encoding unsigned u64 expression S + A;
++ reloc R_AARCH64_PREL32 machine 183 id 261 encoding signed u32 expression S + A - P;
++ reloc R_RISCV_64 machine 243 id 2 encoding unsigned u64 expression S + A;
++}
+diff --git a/archstone/ArchBFO/include/archbfo/runtime.hpp b/archstone/ArchBFO/include/archbfo/runtime.hpp
+index 6614c7f..096ae9a 100644
+--- a/archstone/ArchBFO/include/archbfo/runtime.hpp
++++ b/archstone/ArchBFO/include/archbfo/runtime.hpp
+@@ -53,6 +53,7 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
+                     for(auto& m:t.maps){
+                         if(m.string){
+                             U start=eval(m.args[0]),length=eval(m.args[1]),index=eval(m.args[2]);
++                            if(!length && !index){e.strings.emplace(m.key,"");continue;}
+                             auto base=slice(v,start,length);require(index<length,"string offset outside table");
+                             auto str=base.subspan(index);auto n=nul_index(str,simd);
+                             require(n<str.size()&&n<=string_left,"unterminated string or string budget");
+-- 
+2.56.1
+

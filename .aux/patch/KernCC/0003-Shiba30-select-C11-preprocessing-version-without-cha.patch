@@ -1,0 +1,71 @@
+From 155ee795f314ae610a2abc6d8fc2be4bb69b7119 Mon Sep 17 00:00:00 2001
+From: KernCC development <kerncc@libstone.invalid>
+Date: Wed, 30 Dec 2026 11:15:50 +0200
+Subject: [PATCH 03/14] Shiba30: select C11 preprocessing version without
+ changing the C23 parser
+
+---
+ cornerstone/Shiba30/include/shiba30.h  | 3 +++
+ cornerstone/Shiba30/src/core.cpp       | 3 +++
+ cornerstone/Shiba30/src/internal.hpp   | 1 +
+ cornerstone/Shiba30/src/preprocess.cpp | 7 ++++++-
+ 4 files changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/cornerstone/Shiba30/include/shiba30.h b/cornerstone/Shiba30/include/shiba30.h
+index 8f9f3f79..9d92cef9 100644
+--- a/cornerstone/Shiba30/include/shiba30.h
++++ b/cornerstone/Shiba30/include/shiba30.h
+@@ -61,6 +61,9 @@ const char *sh_error(const sh_context *);
+ int sh_fail(sh_context *, const char *);
+ int sh_include(sh_context *, const char *directory);
+ int sh_define(sh_context *, const char *name_and_value);
++/* Select the preprocessor C language version (201112 or 202311). The
++ * C23 parser remains a superset; this is not a strict C conformance checker. */
++int sh_set_c_standard(sh_context *, unsigned version);
+ int sh_register(sh_context *, sh_hook, const char *name, sh_handler, void *);
+ /* Register a pragma handler from a trusted native library. Export
+  * shiba30_pragma_v1 with the sh_handler signature; its user argument is NULL.
+diff --git a/cornerstone/Shiba30/src/core.cpp b/cornerstone/Shiba30/src/core.cpp
+index 5010c38d..d0ce3e71 100644
+--- a/cornerstone/Shiba30/src/core.cpp
++++ b/cornerstone/Shiba30/src/core.cpp
+@@ -162,6 +162,9 @@ int sh_define(sh_context *c, const char *d) {
+         c->defines.emplace_back(d);
+     });
+ }
++int sh_set_c_standard(sh_context *c, unsigned version) {
++    return configure(c,[&]{ require(version==201112 || version==202311, "unsupported C standard"); c->cStandard=version; });
++}
+ int sh_register(sh_context *c, sh_hook hook, const char *name, sh_handler fn, void *user) {
+     return configure(c, [&] {
+         require(inRange(hook, SH_DIRECTIVE, SH_LEXER) && name && *name && fn, "invalid hook");
+diff --git a/cornerstone/Shiba30/src/internal.hpp b/cornerstone/Shiba30/src/internal.hpp
+index 82d86c5a..5227e178 100644
+--- a/cornerstone/Shiba30/src/internal.hpp
++++ b/cornerstone/Shiba30/src/internal.hpp
+@@ -106,6 +106,7 @@ struct sh_context {
+     void emitSemantic(sh_id, const char *, const char *, bool);
+     std::optional<ShibaDiagnostics::Span> originalSpan(size_t, size_t) const;
+ 
++    unsigned cStandard = 202311;
+     vector<string> includes, defines;
+     std::map<std::pair<sh_hook, string>, Handler> hooks;
+     std::map<string, std::shared_ptr<Shard>> shards;
+diff --git a/cornerstone/Shiba30/src/preprocess.cpp b/cornerstone/Shiba30/src/preprocess.cpp
+index 669abda8..fe44870a 100644
+--- a/cornerstone/Shiba30/src/preprocess.cpp
++++ b/cornerstone/Shiba30/src/preprocess.cpp
+@@ -501,7 +501,12 @@ class Preprocessor : public Macros {
+     }
+ 
+   public:
+-    explicit Preprocessor(sh_context &ctx, sh_preprocess_options opt = {}) : c(ctx), options(opt) {}
++    explicit Preprocessor(sh_context &ctx, sh_preprocess_options opt = {}) : c(ctx), options(opt) {
++        if (c.cStandard == 201112) {
++            undefine("__STDC_VERSION__");
++            define(tokenize("__STDC_VERSION__ 201112L"));
++        }
++    }
+     void run() {
+         struct ActiveMacros {
+             sh_context &ctx;

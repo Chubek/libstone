@@ -180,7 +180,7 @@ class CephyrPythonAPITests(unittest.TestCase):
         )
         self.assertTrue(mir.ok, mir.diagnostics)
         self.assertEqual(events, [cephyr.Stage.ANALYZE])
-        self.assertTrue(mir.output.startswith(b"archon-mir 1\n"))
+        self.assertTrue(mir.output.startswith(b"archml-mir 1\n"))
         self.assertIn(b"\nfunction python_mir ", mir.output)
         self.assertNotIn(b"\nmul ", mir.output)
         cli_options = self.compiler.compile(("--emit-mir", "-o", "-", *args), source)
@@ -254,16 +254,16 @@ class CephyrPythonAPITests(unittest.TestCase):
                 self.assertEqual(result.output, b"")
                 self.assertIn(diagnostic, result.diagnostics)
 
-    def test_archon_does_not_replace_host_imports(self) -> None:
-        host_archon = ModuleType("archon")
+    def test_archml_does_not_replace_host_imports(self) -> None:
+        host_archml = ModuleType("archml")
         before = list(sys.path)
-        with patch.dict(sys.modules, {"archon": host_archon}):
+        with patch.dict(sys.modules, {"archml": host_archml}):
             result = self.compiler.compile(
                 (*self.config_args, "-x", "c", "-", "-S", "-o", "-"),
                 "int host_imports(void) { return 1; }\n",
             )
             self.assertTrue(result.ok, result.diagnostics)
-            self.assertIs(sys.modules["archon"], host_archon)
+            self.assertIs(sys.modules["archml"], host_archml)
             self.assertEqual(sys.path, before)
 
     def test_structured_diagnostics_and_repeated_calls(self) -> None:
@@ -320,7 +320,7 @@ class CephyrPythonAPITests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compiler.compile([b"--help\0"])
         with self.assertRaises(ValueError):
-            self.compiler.compile(["--help"], archon_root=b"archon\0")
+            self.compiler.compile(["--help"], archml_root=b"archml\0")
         result = self.compiler.compile(["--help"], resource_root=b"")
         self.assertEqual(result.status, cephyr.Status.INVALID_ARGUMENT)
         self.assertEqual((result.output, result.diagnostics), (b"", b""))

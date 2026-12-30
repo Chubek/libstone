@@ -103,7 +103,7 @@ static int test_emit_mir(void)
     CHECK(cephyr_emit_mir(&request, &mir) == CEPHYR_OK && mir);
     size_t size = 0;
     const char *text = cephyr_result_output(mir, &size);
-    CHECK(text && size == strlen(text) && !strncmp(text, "archon-mir 1\n", 13));
+    CHECK(text && size == strlen(text) && !strncmp(text, "archml-mir 1\n", 13));
     CHECK(strstr(text, "\nfunction embedding_mir ") && strstr(text, " 42\n"));
     request.argc = sizeof(driver_args) / sizeof(*driver_args);
     request.argv = driver_args;
@@ -590,7 +590,7 @@ int main(void)
     request.stdin_data = bytes;
     request.stdin_size = sizeof(bytes);
     CHECK(cephyr_compile(&request, &result) == CEPHYR_OK && result);
-    CHECK(strncmp(cephyr_result_output(result, NULL), "archon-mir 1\n", 13) == 0);
+    CHECK(strncmp(cephyr_result_output(result, NULL), "archml-mir 1\n", 13) == 0);
     CHECK(strstr(output, "347")); /* first result outlives later calls */
     cephyr_result_destroy(first);
     cephyr_result_destroy(result);
@@ -601,11 +601,11 @@ int main(void)
     cephyr_result_destroy(result);
     request.resource_root = NULL;
 
-    request.archon_root = "/proc/self/cephyr-nonexistent-root";
+    request.archml_root = "/proc/self/cephyr-nonexistent-root";
     CHECK(cephyr_compile(&request, &result) == CEPHYR_COMPILE_ERROR && result);
     CHECK(strstr(cephyr_result_diagnostics(result, NULL), "cephyr.target"));
     cephyr_result_destroy(result);
-    request.archon_root = NULL;
+    request.archml_root = NULL;
 
     bytes[3] = '\0';
     CHECK(cephyr_compile(&request, &result) == CEPHYR_COMPILE_ERROR && result);

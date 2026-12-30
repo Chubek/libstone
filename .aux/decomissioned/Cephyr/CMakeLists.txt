@@ -31,7 +31,7 @@ endif()
 
 get_filename_component(cephyr_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(cephyr_vendor "${cephyr_repo}/third_party")
-set(cephyr_archon "${cephyr_repo}/archstone/Archon")
+set(cephyr_archml "${cephyr_repo}/archstone/ArchML")
 # QML uses only Weighstone's dependency-free machine-word mask helper.
 set(cephyr_weighstone "${cephyr_repo}/weighstone")
 if(NOT TARGET Sandstone::sandslab)
@@ -80,10 +80,10 @@ if(CEPHYR_ENABLE_MOONSTONE AND NOT TARGET Moonstone::Core)
   cephyr_add_moonstone()
 endif()
 include("${cephyr_repo}/cmake/LibstoneLua.cmake")
-# The Archon generator is build-time Python; installed Cephyr checks the
+# The ArchML generator is build-time Python; installed Cephyr checks the
 # reviewed spec files directly and needs neither its C++ SDK nor libpython.
-install(DIRECTORY "${cephyr_archon}/stdspec" DESTINATION
-  "${CMAKE_INSTALL_DATADIR}/archon/cornerstone/Archon" FILES_MATCHING PATTERN "*.arch")
+install(DIRECTORY "${cephyr_archml}/stdspec" DESTINATION
+  "${CMAKE_INSTALL_DATADIR}/archml/cornerstone/ArchML" FILES_MATCHING PATTERN "*.arch")
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 # Keep catalog parsing out of the CLI startup path. No runtime data path.
 set(cephyr_x86_isa "${cephyr_repo}/sandstone/isa/x86.isa")
@@ -198,7 +198,7 @@ endif()
 set_target_properties(cephyr_cparser cephyr_ucpp cephyr_tomlc99 cephyr_diagnostics
   PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(cephyr_native "${cephyr_archon}/archon/irgen/native")
+set(cephyr_native "${cephyr_archml}/archml/irgen/native")
 set(cephyr_satie "${cephyr_vendor}/satie")
 add_library(cephyr_compiler SHARED
   src/main.cpp src/process.cpp src/config.cpp src/target.cpp src/host_target.cpp src/cache.cpp
@@ -307,7 +307,7 @@ include(cmake/NativePackages.cmake)
 include(cmake/NativeTools.cmake)
 
 # Cephyr HIR: target-independent typed SSA, analyses, rewrites, scheduling and
-# Archon MachineIR v1 lowering. The catalogs are data; the executable reads
+# ArchML MachineIR v1 lowering. The catalogs are data; the executable reads
 # them from the installed/source hir/ directory.
 add_library(cephyr_hir STATIC
   hir/src/HIR.cpp hir/src/Verify.cpp hir/src/Analysis.cpp hir/src/Catalog.cpp
@@ -350,8 +350,8 @@ install(DIRECTORY hir/tests/fixtures DESTINATION "${cephyr_data_dir}/hir/tests"
   FILES_MATCHING PATTERN "*.hir")
 file(RELATIVE_PATH cephyr_lib_relative_resources
   "${CMAKE_INSTALL_FULL_LIBDIR}" "${CMAKE_INSTALL_FULL_DATADIR}/cephyr")
-file(RELATIVE_PATH cephyr_lib_relative_archon
-  "${CMAKE_INSTALL_FULL_LIBDIR}" "${CMAKE_INSTALL_FULL_DATADIR}/archon/cornerstone/Archon")
+file(RELATIVE_PATH cephyr_lib_relative_archml
+  "${CMAKE_INSTALL_FULL_LIBDIR}" "${CMAKE_INSTALL_FULL_DATADIR}/archml/cornerstone/ArchML")
 file(RELATIVE_PATH cephyr_bin_relative_lib
   "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
 set_target_properties(cephyr PROPERTIES INSTALL_RPATH "$ORIGIN/${cephyr_bin_relative_lib}")
@@ -366,11 +366,11 @@ target_compile_definitions(cephyr_compiler PRIVATE
   CEPHYR_VERSION="${PROJECT_VERSION}"
   CEPHYR_BUILD_LIBDIR="$<TARGET_FILE_DIR:cephyr_compiler>"
   CEPHYR_SOURCE_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}"
-  CEPHYR_SOURCE_ARCHON="${cephyr_archon}"
+  CEPHYR_SOURCE_ARCHML="${cephyr_archml}"
   CEPHYR_BUILD_QML="${cephyr_qml_build}"
   CEPHYR_BUILD_PYTHON="${Python3_EXECUTABLE}"
   CEPHYR_LIB_RELATIVE_RESOURCES="${cephyr_lib_relative_resources}"
-  CEPHYR_LIB_RELATIVE_ARCHON="${cephyr_lib_relative_archon}")
+  CEPHYR_LIB_RELATIVE_ARCHML="${cephyr_lib_relative_archml}")
 
 set(cephyr_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Cephyr")
 configure_package_config_file(cmake/CephyrConfig.cmake.in
@@ -459,7 +459,7 @@ if(CEPHYR_BUILD_TESTS)
   target_link_libraries(cephyr-host-target-test PRIVATE
     cephyr_diagnostics libstone_kaguya cephyr_tomlc99)
   add_test(NAME cephyr.host-target COMMAND cephyr-host-target-test
-    "${CMAKE_CURRENT_SOURCE_DIR}" "${cephyr_archon}")
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${cephyr_archml}")
   find_package(Threads REQUIRED)
   add_executable(cephyr-c-api-test tests/embedding.c)
   target_compile_definitions(cephyr-c-api-test PRIVATE CEPHYR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
@@ -478,7 +478,7 @@ if(CEPHYR_BUILD_TESTS)
   add_executable(cephyr-sdk-test tests/sdk.c)
   set_target_properties(cephyr-sdk-test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
   target_link_libraries(cephyr-sdk-test PRIVATE Cephyr::Cephyr)
-  add_test(NAME cephyr.sdk COMMAND cephyr-sdk-test "${CMAKE_CURRENT_SOURCE_DIR}" "${cephyr_archon}")
+  add_test(NAME cephyr.sdk COMMAND cephyr-sdk-test "${CMAKE_CURRENT_SOURCE_DIR}" "${cephyr_archml}")
   add_test(NAME cephyr.config-extensions COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_config_extensions.py" "$<TARGET_FILE:cephyr>"
     "${CMAKE_C_COMPILER}")

@@ -16,7 +16,7 @@ struct NativeLoweringProvider {
     bool wchar_signed = true;
 };
 
-// Cephyr's own C lowering support, not a list of Archon IRGen targets.
+// Cephyr's own C lowering support, not a list of ArchML IRGen targets.
 const NativeLoweringProvider *native_lowering_provider(std::string_view architecture,
                                                        std::string_view abi);
 

@@ -60,7 +60,7 @@ enum {
 };
 
 /* Borrowed and immutable, valid only during the callback. `text` is raw C at
- * DESUGAR, the unexpanded pragma arguments at DIRECTIVE, and Archon MachineIR
+ * DESUGAR, the unexpanded pragma arguments at DIRECTIVE, and ArchML MachineIR
  * text at the other stages. The compiler supplies
  * canonical MIR; once replaced, later hooks see the submitted text as-is.
  * The MIR schema and flags are zero when inapplicable. An ASSEMBLY hook may

@@ -1,0 +1,1032 @@
+From feca38fec636915ff3877ae58e6e3688058e5446 Mon Sep 17 00:00:00 2001
+From: KernCC development <kerncc@libstone.invalid>
+Date: Wed, 30 Dec 2026 11:29:16 +0200
+Subject: [PATCH 14/14] KernCC: harden native replay, add Wasm and portable
+ projections, SDK integration tests and documentation
+
+---
+ cornerstone/Amalgam8/KernIR/README.md         |  23 ++
+ .../KernIR/include/kernir/backend.hpp         |   1 +
+ .../Amalgam8/KernIR/include/kernir/model.hpp  |  12 +-
+ cornerstone/Amalgam8/KernIR/src/model.cpp     |   2 +-
+ cornerstone/Amalgam8/KernIR/src/native.cpp    |  35 ++-
+ cornerstone/Amalgam8/KernIR/src/registry.cpp  |   2 +-
+ cornerstone/Amalgam8/KernIR/src/wasm.cpp      |  85 ++++++++
+ cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl   |  13 +-
+ cornerstone/NeoTMG/plugins/IDLGen/README.md   |  15 ++
+ millstone/kerncc/Makefile                     |  58 +++++
+ millstone/kerncc/README.md                    | 203 ++++++++++++++++++
+ millstone/kerncc/examples/arithmetic.h        |   9 +
+ millstone/kerncc/src/catalog.cpp              |   5 +-
+ millstone/kerncc/src/frontend.cpp             |  22 +-
+ millstone/kerncc/tests/c_api.c                |  27 +++
+ millstone/kerncc/tests/check.sh               |  86 ++++++++
+ millstone/kerncc/tests/sdk.cpp                |  52 +++++
+ millstone/kerncc/tools/kernir.cpp             |   2 +-
+ tourchstone/dynidl/README.md                  |  20 ++
+ tourchstone/dynidl/include/dynidl/krnidl.hpp  |   5 +-
+ tourchstone/dynload/README.md                 |  10 +
+ tourchstone/dynload/dynload.cpp               |   9 +-
+ 22 files changed, 677 insertions(+), 19 deletions(-)
+ create mode 100644 cornerstone/Amalgam8/KernIR/README.md
+ create mode 100644 cornerstone/Amalgam8/KernIR/src/wasm.cpp
+ create mode 100644 millstone/kerncc/Makefile
+ create mode 100644 millstone/kerncc/README.md
+ create mode 100644 millstone/kerncc/examples/arithmetic.h
+ create mode 100644 millstone/kerncc/tests/c_api.c
+ create mode 100755 millstone/kerncc/tests/check.sh
+ create mode 100644 millstone/kerncc/tests/sdk.cpp
+
+diff --git a/cornerstone/Amalgam8/KernIR/README.md b/cornerstone/Amalgam8/KernIR/README.md
+new file mode 100644
+index 00000000..4b3cd25d
+--- /dev/null
++++ b/cornerstone/Amalgam8/KernIR/README.md
+@@ -0,0 +1,23 @@
++# KernIR/1
++
++KernIR is the high-level representation and Amalgam8 plugin for configured
++Millstone headers. See [KernCC](../../../millstone/kerncc/README.md) for user
++workflows and scope.
++
++The JSON document stores a single translation unit. Nodes use dense post-order
++indices, children must precede parents, and semantic declaration references
++are separate from tree edges. Origins are half-open offsets into `prepared`
++and a logical filename/line; `original` is the filtered source. Type facts
++are explicit or null. Unknown native contracts are not inferred from syntax.
++
++The binary representation is the eight bytes `KRNIR\x01\r\n`, an unsigned
++little-endian 64-bit JSON byte count, 64 ASCII lowercase SHA-256 hex digits,
++and the exact canonical JSON. The digest detects corruption, not authenticity.
++Parsing bounds bytes, node/edge budgets, JSON nesting and AST depth.
++
++The backend registry separates input verification from emission. Built-ins:
++AMIR, C11 inspection source, Wasm32 scalar, KrnIDL input, analysis JSON,
++Markdown, and pending obligations. Native object/archive/shared-library
++publication is an explicit trusted file operation, not a pure backend callback.
++The shared-library path feeds the native interface input through the real
++NeoTMG IDLGen pass and checks the resulting exported symbols before publication.
+diff --git a/cornerstone/Amalgam8/KernIR/include/kernir/backend.hpp b/cornerstone/Amalgam8/KernIR/include/kernir/backend.hpp
+index 136b7fa9..6fe1f255 100644
+--- a/cornerstone/Amalgam8/KernIR/include/kernir/backend.hpp
++++ b/cornerstone/Amalgam8/KernIR/include/kernir/backend.hpp
+@@ -26,6 +26,7 @@ public:
+ };
+ Registry default_registry();
+ Artifact amir(const Module&,const BackendRequest& = {});
++Artifact wasm32(const Module&,const BackendRequest& = {});
+ Artifact c_source(const Module&,const BackendRequest& = {});
+ Artifact interface_model(const Module&);
+ Artifact analysis_report(const Module&);
+diff --git a/cornerstone/Amalgam8/KernIR/include/kernir/model.hpp b/cornerstone/Amalgam8/KernIR/include/kernir/model.hpp
+index a52bfb51..121a17fe 100644
+--- a/cornerstone/Amalgam8/KernIR/include/kernir/model.hpp
++++ b/cornerstone/Amalgam8/KernIR/include/kernir/model.hpp
+@@ -43,10 +43,10 @@ struct Export {
+     std::vector<Parameter> parameters;
+     std::uint32_t node = 0;
+     bool definition = false, local = false, variadic = false;
+-    std::string contract = "unknown";
++    std::string contract = "unknown", call_abi = "unknown";
+ };
+ struct Module {
+-    std::string name, filename, prepared;
++    std::string name, filename, original, prepared;
+     Json options = Json::object(), target = Json::object(), evidence = Json::object();
+     std::vector<Node> nodes;
+     std::vector<Export> exports;
+@@ -77,24 +77,24 @@ inline void from_json(const Json& j, Parameter& p) {
+ inline void to_json(Json& j, const Export& e) {
+     j={{"name",e.name},{"symbol",e.symbol},{"declaration",e.declaration},{"result",e.result},
+        {"parameters",e.parameters},{"node",e.node},{"definition",e.definition},
+-       {"local",e.local},{"variadic",e.variadic},{"contract",e.contract}};
++       {"local",e.local},{"variadic",e.variadic},{"contract",e.contract},{"call_abi",e.call_abi}};
+ }
+ inline void from_json(const Json& j, Export& e) {
+     j.at("name").get_to(e.name); j.at("symbol").get_to(e.symbol);
+     j.at("declaration").get_to(e.declaration); j.at("result").get_to(e.result);
+     j.at("parameters").get_to(e.parameters); j.at("node").get_to(e.node);
+     j.at("definition").get_to(e.definition); j.at("local").get_to(e.local);
+-    j.at("variadic").get_to(e.variadic); j.at("contract").get_to(e.contract);
++    j.at("variadic").get_to(e.variadic); j.at("contract").get_to(e.contract); j.at("call_abi").get_to(e.call_abi);
+ }
+ inline void to_json(Json& j, const Module& m) {
+-    j={{"format",format},{"name",m.name},{"filename",m.filename},{"prepared",m.prepared},
++    j={{"format",format},{"name",m.name},{"filename",m.filename},{"original",m.original},{"prepared",m.prepared},
+        {"options",m.options},{"target",m.target},{"evidence",m.evidence},{"nodes",m.nodes},
+        {"exports",m.exports},{"dependencies",m.dependencies},{"root",m.root}};
+ }
+ inline void from_json(const Json& j, Module& m) {
+     if(j.at("format") != format) throw Error("unsupported KernIR format");
+     j.at("name").get_to(m.name); j.at("filename").get_to(m.filename);
+-    j.at("prepared").get_to(m.prepared); m.options=j.at("options"); m.target=j.at("target");
++    j.at("original").get_to(m.original); j.at("prepared").get_to(m.prepared); m.options=j.at("options"); m.target=j.at("target");
+     m.evidence=j.at("evidence"); j.at("nodes").get_to(m.nodes); j.at("exports").get_to(m.exports);
+     j.at("dependencies").get_to(m.dependencies); j.at("root").get_to(m.root);
+ }
+diff --git a/cornerstone/Amalgam8/KernIR/src/model.cpp b/cornerstone/Amalgam8/KernIR/src/model.cpp
+index 7357eb94..752286f6 100644
+--- a/cornerstone/Amalgam8/KernIR/src/model.cpp
++++ b/cornerstone/Amalgam8/KernIR/src/model.cpp
+@@ -3,7 +3,7 @@
+ #include <unordered_set>
+ namespace am8::kernir {
+ void verify(const Module& m, Limits l) {
+-    if(m.name.empty() || m.name.size()>256 || m.filename.empty() || m.prepared.size()>l.bytes ||
++    if(m.name.empty() || m.name.size()>256 || m.filename.empty() || m.prepared.size()>l.bytes || m.original.size()>l.bytes ||
+        m.nodes.empty() || m.nodes.size()>l.nodes || m.root>=m.nodes.size() ||
+        !m.options.is_object() || !m.target.is_object() || !m.evidence.is_object())
+         throw Error("invalid KernIR module header");
+diff --git a/cornerstone/Amalgam8/KernIR/src/native.cpp b/cornerstone/Amalgam8/KernIR/src/native.cpp
+index 099c3692..3eeaa0bc 100644
+--- a/cornerstone/Amalgam8/KernIR/src/native.cpp
++++ b/cornerstone/Amalgam8/KernIR/src/native.cpp
+@@ -1,4 +1,5 @@
+ #include <kernir/backend.hpp>
++#include <dynidl/krnidl.hpp>
+ #include <fstream>
+ #include <sstream>
+ #include <system_error>
+@@ -24,7 +25,8 @@ std::string read_checked(const fs::path& p,std::size_t limit) {
+     while(in){in.read(b,sizeof b);auto n=std::size_t(in.gcount());
+         if(n>limit-out.size())throw Error("backend output exceeded limit");
+         out.append(b,n);}
+-    if(!in.eof())throw Error("backend output read failed");return out;
++    if(!in.eof())throw Error("backend output read failed");
++    return out;
+ }
+ #if defined(__unix__) || defined(__APPLE__)
+ struct Temp {
+@@ -52,6 +54,14 @@ std::string wrappers(const Module& m) {
+     for(const auto& e:m.exports) {
+         if(!e.definition)throw Error("native export lacks a definition: "+e.name);
+         if(e.variadic)throw Error("native export lacks a fixed prototype: "+e.name);
++        if(e.call_abi!="c-default")throw Error("unsupported native calling convention: "+e.name);
++        // Verify the actual host compiler sees the same prototype.
++        {
++            out+="\n_Static_assert(_Generic(&"+e.name+", "+e.result+" (*)(";
++            if(e.parameters.empty())out+="void";
++            for(std::size_t i=0;i<e.parameters.size();i++){if(i)out+=", ";out+=e.parameters[i].declaration;}
++            out+="): 1, default: 0), \"KrnIDL prototype mismatch\");\n";
++        }
+         if(!e.local)continue;
+         out+="\n"+e.result+" "+e.symbol+"(";
+         if(e.parameters.empty())out+="void";
+@@ -98,6 +108,20 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
+     if(r.optimization>3)throw Error("invalid optimization level");
+     if(m.evidence.value("semantic_status",std::string{})!="checked")throw Error("native backend requires checked semantics");
+     auto original=c_source(m,r).bytes;
++    // System-header preprocessing is compiler-sensitive: Shiba may expose
++    // different typedef guards than GCC. Replay the filtered source when
++    // physical dependencies are present and check signatures in the backend.
++    const bool replay=!m.dependencies.empty();
++    if(replay) {
++        if(m.evidence.value("filtered_sha256",std::string{})!=sha256(m.original))
++            throw Error("filtered-source digest mismatch");
++        if(m.evidence.contains("observed_dependency_sha256")) {
++            for(auto& [path,digest]:m.evidence["observed_dependency_sha256"].items())
++                if(sha256(read_checked(path,64u*1024u*1024u))!=digest.get<std::string>())
++                    throw Error("observed dependency changed: "+path);
++        }
++        original=m.original;
++    }
+     auto parent=fs::absolute(output).parent_path(); Temp temp(parent);
+     auto src=temp.path/"kernel.c",obj=temp.path/"kernel.o",result=temp.path/"result";
+     original+=abi_checks(m); original+=wrappers(m);
+@@ -113,6 +137,13 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
+     write_checked(src,original);
+     std::vector<std::string> args={r.compiler,"-x","c","-std=c11","-fPIC","-O"+std::to_string(r.optimization),
+         "-c",src.string(),"-o",obj.string()};
++    if(replay) {
++        args.insert(args.begin()+1,{"-iquote",fs::absolute(m.filename).parent_path().string()});
++        const auto includes=m.options.at("include_paths").get<std::vector<std::string>>();
++        const auto defines=m.options.at("defines").get<std::vector<std::string>>();
++        for(auto it=includes.rbegin();it!=includes.rend();++it)args.insert(args.begin()+1,"-I"+*it);
++        for(auto it=defines.rbegin();it!=defines.rend();++it)args.insert(args.begin()+1,"-D"+*it);
++    }
+     run(args);
+     if(kind=="archive")run({r.archiver,"rcs",result.string(),obj.string()});
+     else if(kind=="object")fs::rename(obj,result);
+@@ -124,6 +155,8 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
+         std::vector<std::string> link={r.compiler,"-shared","-Wl,-z,defs",
+             "-Wl,--version-script="+script.string(),obj.string(),"-o",result.string()};
+         link.insert(link.end(),r.link_arguments.begin(),r.link_arguments.end());run(link);
++        auto validated=tourchstone::dynidl::inspect(result);
++        validated.check_host();
+     }
+     fs::rename(result,fs::absolute(output));
+ #else
+diff --git a/cornerstone/Amalgam8/KernIR/src/registry.cpp b/cornerstone/Amalgam8/KernIR/src/registry.cpp
+index 67467e26..b920e95d 100644
+--- a/cornerstone/Amalgam8/KernIR/src/registry.cpp
++++ b/cornerstone/Amalgam8/KernIR/src/registry.cpp
+@@ -8,7 +8,7 @@ Artifact analysis_report(const Module& m) {
+ }
+ Registry default_registry() {
+     Registry r;
+-    r.add("amir",amir);r.add("c11",c_source);
++    r.add("amir",amir);r.add("c11",c_source);r.add("wasm32",wasm32);
+     r.add("krnidl-input",[](const Module& m,const BackendRequest&){return interface_model(m);});
+     r.add("analysis",[](const Module& m,const BackendRequest&){return analysis_report(m);});
+     r.add("markdown",[](const Module& m,const BackendRequest&) {
+diff --git a/cornerstone/Amalgam8/KernIR/src/wasm.cpp b/cornerstone/Amalgam8/KernIR/src/wasm.cpp
+new file mode 100644
+index 00000000..45c49044
+--- /dev/null
++++ b/cornerstone/Amalgam8/KernIR/src/wasm.cpp
+@@ -0,0 +1,85 @@
++#include <kernir/backend.hpp>
++#include <charconv>
++#include <map>
++namespace am8::kernir {
++namespace {
++void byte(std::string& s,unsigned x){s+=char(x&255);}
++void uleb(std::string& s,std::uint32_t x){do{auto b=x&127;x>>=7;byte(s,b|(x?128:0));}while(x);}
++void sleb(std::string& s,std::int32_t x){bool more;do{auto b=unsigned(x)&127;x>>=7;more=!((x==0&&!(b&64))||(x==-1&&(b&64)));byte(s,b|(more?128:0));}while(more);}
++void str(std::string& s,std::string_view x){if(x.size()>UINT32_MAX)throw Error("Wasm string too long");uleb(s,static_cast<std::uint32_t>(x.size()));s+=x;}
++void section(std::string& s,unsigned id,std::string_view payload){byte(s,id);str(s,payload);}
++bool i32(const Json& t){return t.is_object()&&!t.value("pointers",1u)&&!t.value("has_extent",false)&&
++    (t.value("spelling",std::string{})=="int"||t.value("spelling",std::string{})=="unsigned int");}
++struct Function {
++    const Module& m;
++    std::map<std::int64_t,unsigned> params;
++    std::string code;
++    [[noreturn]] void reject(const Node& n)const{throw Error("Wasm i32 subset rejects "+n.kind+" at "+n.origin.file+":"+std::to_string(n.origin.line));}
++    void expr(std::uint32_t id){
++        const auto& n=m.nodes[id];
++        if(n.kind=="group"&&n.children.size()==1){expr(n.children[0]);return;}
++        if(!i32(n.type))reject(n);
++        if(n.kind=="identifier"&&params.contains(n.declaration)){
++            byte(code,0x20);uleb(code,params.at(n.declaration));return;
++        }
++        if(n.kind=="number"){
++            std::int32_t x=0;auto r=std::from_chars(n.text.data(),n.text.data()+n.text.size(),x);
++            if(r.ec==std::errc{}&&r.ptr==n.text.data()+n.text.size()){
++                byte(code,0x41);sleb(code,x);return;
++            }
++        }
++        if(n.kind=="binary"&&n.children.size()==2) {
++            const auto& a=m.nodes[n.children[0]],&b=m.nodes[n.children[1]];
++            if(!i32(a.type)||!i32(b.type)||a.type.at("unsigned")!=b.type.at("unsigned"))reject(n);
++            bool u=a.type.at("unsigned").get<bool>();
++            std::map<std::string,unsigned> ops={{"+",0x6a},{"-",0x6b},{"*",0x6c},{"/",u?0x6eu:0x6du},{"%",u?0x70u:0x6fu},
++                {"&",0x71},{"|",0x72},{"^",0x73},{"<<",0x74},{">>",u?0x76u:0x75u},
++                {"==",0x46},{"!=",0x47},{"<",u?0x49u:0x48u},{">",u?0x4bu:0x4au},
++                {"<=",u?0x4du:0x4cu},{">=",u?0x4fu:0x4eu}};
++            auto op=ops.find(n.text);if(op==ops.end())reject(n);
++            expr(n.children[0]);expr(n.children[1]);byte(code,op->second);return;
++        }
++        reject(n);
++    }
++    std::string build(const Export& e){
++        const auto& n=m.nodes[e.node];
++        if(!e.definition||e.variadic||e.call_abi!="c-default"||!i32(n.type))reject(n);
++        for(auto& p:e.parameters)if(!i32(p.type))reject(n);
++        std::uint32_t body=UINT32_MAX;
++        for(auto i:n.children) {
++            const auto& c=m.nodes[i];if(c.kind=="compound")body=i;
++            if(c.kind=="declarator")for(auto j:c.children)if(m.nodes[j].kind=="parameters")
++                for(auto k:m.nodes[j].children)if(m.nodes[k].kind=="parameter") {
++                    if(m.nodes[k].text.empty())reject(m.nodes[k]);
++                    params[k]=unsigned(params.size());
++                }
++        }
++        if(body==UINT32_MAX||params.size()!=e.parameters.size())reject(n);
++        const auto& b=m.nodes[body];
++        if(b.children.size()!=1)reject(b);
++        const auto& ret=m.nodes[b.children[0]];
++        if(ret.kind!="return"||ret.children.size()!=1)reject(ret);
++        byte(code,0); // zero local groups
++        expr(ret.children[0]);byte(code,0x0b);return code;
++    }
++};
++}
++Artifact wasm32(const Module& m,const BackendRequest&) {
++    verify(m);
++    if(m.evidence.value("semantic_status",std::string{})!="checked"||m.target.at("int_bits")!=32||m.exports.empty())
++        throw Error("Wasm backend requires checked 32-bit C int semantics");
++    std::string output("\0asm\1\0\0\0",8),types,functions,exports,code;
++    auto n=static_cast<std::uint32_t>(m.exports.size());
++    uleb(types,n);uleb(functions,n);uleb(exports,n);uleb(code,n);
++    for(std::uint32_t i=0;i<n;i++) {
++        const auto& e=m.exports[i];Function f{m,{},{}};
++        auto body=f.build(e);
++        byte(types,0x60);uleb(types,static_cast<std::uint32_t>(e.parameters.size()));
++        for(std::size_t k=0;k<e.parameters.size();k++)byte(types,0x7f);
++        uleb(types,1);byte(types,0x7f);uleb(functions,i);
++        str(exports,e.name);byte(exports,0);uleb(exports,i);str(code,body);
++    }
++    section(output,1,types);section(output,3,functions);section(output,7,exports);section(output,10,code);
++    return {"application/wasm",std::move(output)};
++}
++} // namespace am8::kernir
+diff --git a/cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl b/cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl
+index 83b5ca90..6a17e107 100644
+--- a/cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl
++++ b/cornerstone/NeoTMG/plugins/IDLGen/KrnIDL.pl
+@@ -32,7 +32,7 @@ sub generate {
+             && ident($fn->{symbol}) && !$names{$fn->{name}}++ && !$symbols{$fn->{symbol}}++
+             && $fn->{definition} && !$fn->{variadic} && ref($fn->{parameters}) eq 'ARRAY';
+         my $result=wire($fn->{return_type},$m->{target});
+-        my @args; my $ok=defined $result;
++        my @args; my $ok=defined($result) && ($fn->{call_abi}//"") eq "c-default";
+         my %params; my $index=0;
+         for my $p (@{$fn->{parameters}}) {
+             my $n=$p->{name} || "arg".$index++;
+@@ -57,8 +57,19 @@ sub install {
+     $sdk->register(pass=>'krnidl'=>sub {
+         my ($a)=@_; return {kind=>'krnidl',data=>generate($a->{data})};
+     });
++    $sdk->register(pass=>'krnidl-portable'=>sub {
++        my ($a)=@_; my $json=JSON::PP->new->canonical->utf8->max_depth(32);
++        die "KrnIDL size limit\n" if length($a->{data})>16*1024*1024;
++        my $m=$json->decode($a->{data});
++        die "invalid KrnIDL\n" unless ref($m) eq 'HASH' && ($m->{format}//'') eq 'KrnIDL/1';
++        my $digest=delete $m->{interface_sha256};
++        die "KrnIDL digest mismatch\n" unless defined($digest) && sha256_hex($json->encode($m)) eq $digest;
++        my $portable=NeoTMG::IDL::validate($m->{portable});
++        return {kind=>'neo-ir',data=>NeoTMG::json($portable),model=>$portable};
++    });
+     if($sdk->can('register_pass_contract')) {
+         $sdk->register_pass_contract('krnidl',input=>['*'],output=>['krnidl']);
++        $sdk->register_pass_contract('krnidl-portable',input=>['*'],output=>['neo-ir']);
+     }
+ }
+ 1;
+diff --git a/cornerstone/NeoTMG/plugins/IDLGen/README.md b/cornerstone/NeoTMG/plugins/IDLGen/README.md
+index c0d63ee4..8c974037 100644
+--- a/cornerstone/NeoTMG/plugins/IDLGen/README.md
++++ b/cornerstone/NeoTMG/plugins/IDLGen/README.md
+@@ -185,3 +185,18 @@ shapes before evaluating anything, but permits extra metadata for external
+ frontends. These APIs validate canonical values, not serialized protobuf
+ or WIT binaries; integration with a specific transport still needs its
+ codec or generated bindings.
++
++## KernIR native IDL
++
++The built-in `krnidl` pass accepts a KernIR-derived `KrnIDL-input/1` JSON
++descriptor and emits versioned `KrnIDL/1`. Native types and declarations are
++retained independently of portable wire types. Only supported scalar
++signatures are projected through the genuine NeoIDL validator; all others
++are recorded in `portable_excluded`. No pointer ownership or marshaling
++contract is inferred. The `krnidl-portable` pass checks the descriptor digest
++and returns the validated NeoIDL projection for `idlgen:wit` or
++`idlgen:proto3`, for example:
++
++```sh
++bin/neotmg pipe arithmetic.krnidl.json --pass krnidl-portable --pass idlgen:wit
++```
+diff --git a/millstone/kerncc/Makefile b/millstone/kerncc/Makefile
+new file mode 100644
+index 00000000..473293c3
+--- /dev/null
++++ b/millstone/kerncc/Makefile
+@@ -0,0 +1,58 @@
++# POSIX-oriented build; Shiba30 and DynLOAD are explicit dependency builds.
++CXX ?= c++
++CC ?= cc
++CXXFLAGS ?= -O2
++CFLAGS ?= -O2
++ROOT ?= ../..
++BUILD ?= build
++PREFIX ?= /usr/local
++SHIBA_INCLUDE ?= $(ROOT)/cornerstone/Shiba30/include
++SHIBA_LIBDIR ?= $(PREFIX)/lib
++DYNLOAD_INCLUDE ?= $(ROOT)/tourchstone/dynload
++DYNLOAD_LIBDIR ?= $(PREFIX)/lib
++JSON_INCLUDE ?= $(ROOT)/third_party/openaipp/third_party/nlohmann-json/single_include
++KERNIR = $(ROOT)/cornerstone/Amalgam8/KernIR
++INCLUDES = -Iinclude -I$(KERNIR)/include -I$(JSON_INCLUDE) -I$(SHIBA_INCLUDE) \
++ -I$(DYNLOAD_INCLUDE) -I$(ROOT)/tourchstone/dynidl/include -I$(ROOT)/cornerstone/Amalgam8 \
++ -I$(ROOT)/firestone -I$(ROOT)/firestone/libdsl -I$(ROOT)/millstone/kernels
++KFILES = model codec amir interface native registry wasm
++CFILES = options frontend catalog c_api
++KOBJS = $(KFILES:%=$(BUILD)/kir_%.o)
++COBJS = $(CFILES:%=$(BUILD)/kcc_%.o)
++OBJS = $(KOBJS) $(COBJS) $(BUILD)/hash.o
++LINK = -L$(SHIBA_LIBDIR) -lshiba30 -L$(DYNLOAD_LIBDIR) -ldynload \
++ -Wl,-rpath,$(SHIBA_LIBDIR) -Wl,-rpath,$(DYNLOAD_LIBDIR)
++LOCAL = -L$(BUILD) -lkerncc -Wl,-rpath,'$$ORIGIN:$$ORIGIN/../lib'
++.PHONY: all clean check install
++all: $(BUILD)/kerncc $(BUILD)/kernir
++$(BUILD):
++	mkdir -p "$@"
++$(BUILD)/kir_%.o: $(KERNIR)/src/%.cpp | $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -fPIC -MMD -MP $(INCLUDES) -c "$<" -o "$@"
++$(BUILD)/kcc_%.o: src/%.cpp | $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -fPIC -MMD -MP $(INCLUDES) -c "$<" -o "$@"
++$(BUILD)/hash.o: $(KERNIR)/src/hash.c | $(BUILD)
++	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -fPIC -MMD -MP $(INCLUDES) -c "$<" -o "$@"
++$(BUILD)/libkerncc.so: $(OBJS)
++	$(CXX) -shared $(LDFLAGS) -o "$@" $(OBJS) $(LINK)
++$(BUILD)/kerncc: tools/kerncc.cpp $(BUILD)/libkerncc.so
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) -o "$@"
++$(BUILD)/kernir: tools/kernir.cpp $(BUILD)/libkerncc.so
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) $(LINK) -o "$@"
++install: all
++	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/lib" "$(DESTDIR)$(PREFIX)/include/kerncc" "$(DESTDIR)$(PREFIX)/include/kernir" "$(DESTDIR)$(PREFIX)/include/dynidl"
++	install -m 755 "$(BUILD)/kerncc" "$(BUILD)/kernir" "$(DESTDIR)$(PREFIX)/bin"
++	install -m 755 "$(BUILD)/libkerncc.so" "$(DESTDIR)$(PREFIX)/lib"
++	install -m 644 include/kerncc/* "$(DESTDIR)$(PREFIX)/include/kerncc/"
++	install -m 644 $(KERNIR)/include/kernir/* "$(DESTDIR)$(PREFIX)/include/kernir/"
++	install -m 644 $(ROOT)/tourchstone/dynidl/include/dynidl/* "$(DESTDIR)$(PREFIX)/include/dynidl/"
++clean:
++	rm -rf "$(BUILD)"
++-include $(OBJS:.o=.d)
++NEOTMG ?= $(abspath $(ROOT)/cornerstone/NeoTMG/bin/neotmg)
++$(BUILD)/sdk-test: tests/sdk.cpp $(BUILD)/libkerncc.so
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) $(LINK) -o "$@"
++$(BUILD)/abi-test: tests/c_api.c $(BUILD)/libkerncc.so
++	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 $(INCLUDES) "$<" $(LDFLAGS) $(LOCAL) -o "$@"
++check: all $(BUILD)/sdk-test $(BUILD)/abi-test
++	sh tests/check.sh "$(abspath $(BUILD)/kerncc)" "$(abspath $(BUILD)/kernir)" "$(abspath $(BUILD)/sdk-test)" "$(abspath $(BUILD)/abi-test)" "$(abspath $(ROOT)/millstone)" "$(NEOTMG)"
+diff --git a/millstone/kerncc/README.md b/millstone/kerncc/README.md
+new file mode 100644
+index 00000000..69b150df
+--- /dev/null
++++ b/millstone/kerncc/README.md
+@@ -0,0 +1,203 @@
++# KernCC: configured C11 header-only kernel compiler
++
++KernCC is a frontend client, not a native code generator. It captures the
++analyzed Shiba30 AST as a typed KernIR module and relinquishes before
++transform/adapt/serialize/deliver. The separate `kernir` executable consumes
++that module using Amalgam8's KernIR backend SDK.
++
++```text
++Millstone manifest + input + filters -> Shiba30 -> KernCC -> .krnir
++                                                          |
++                                                 Amalgam8 KernIR
++                       +-------------------+---------------+----------------+
++                       AMIR                C / object / .a / .so          Wasm32
++                                            |
++                                    NeoTMG IDLGen (KrnIDL)
++                                            |
++                                        .interface
++                                            |
++                                      DynLOAD / DynIDL
++```
++
++## Build
++
++Requirements: Linux, C11/C++20 compilers, GNU Make, nlohmann/json (the existing
++vendored copy is the default), Shiba30 and Tourchstone DynLOAD libraries built
++**from the patched checkout**, and Perl for NeoTMG. The standalone KernCC build
++does not compile every other Libstone project. For example, after building
++Shiba30 with its documented dependencies and DynLOAD with its documented
++qBFD/DSLtk dependencies:
++
++```sh
++make -C millstone/kerncc \
++  SHIBA_LIBDIR=/absolute/path/to/shiba/build \
++  DYNLOAD_LIBDIR=/absolute/path/to/dynload/build
++make -C millstone/kerncc check \
++  SHIBA_LIBDIR=/absolute/path/to/shiba/build \
++  DYNLOAD_LIBDIR=/absolute/path/to/dynload/build
++```
++
++Override `SHIBA_INCLUDE`, `DYNLOAD_INCLUDE`, `JSON_INCLUDE`, `BUILD`,
++`CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, and `NEOTMG` if needed. Install
++headers and both commands with `make install PREFIX=/desired/prefix` and
++the same library settings. The installed SDK uses the separately provided
++nlohmann/json and dynload.h headers. Set the runtime loader's search path
++for nonstandard Shiba30 and DynLOAD installs.
++
++## Presets
++
++| Property | One-and-Done | Ever-Lasting |
++|---|---|---|
++| C11 preprocessing + Shiba semantic analysis | required | required |
++| Typed tree, exports, source map | retained | retained |
++| SHA-256 of filtered and prepared source | yes | yes |
++| Filter history | names | input/output SHA-256 per filter |
++| Optional analysis | off | node counts, direct calls, binding edges |
++| Observed dependency hashes | off | on |
++| Default native optimization | -O0 | -O2 |
++| Default node/byte budget | 150000 / 32 MiB | 500000 / 64 MiB |
++
++Both modes check the frontend. One-and-Done omits optional indexing and
++dependency hashing, but does not bypass the semantic model. Ever-Lasting's
++analysis is structural, not a proof of memory safety, ownership or WCET.
++Each C++ parameter can be changed independently; choosing a preset is just
++a convenient starting configuration.
++
++## CLI examples
++
++```sh
++cd /path/to/libstone
++KCC=millstone/kerncc/build/kerncc
++KIR=millstone/kerncc/build/kernir
++NEO="$PWD/cornerstone/NeoTMG/bin/neotmg"
++
++"$KCC" --preset Ever-Lasting millstone/kerncc/examples/arithmetic.h -o arithmetic.krnir
++"$KIR" verify arithmetic.krnir
++"$KIR" emit arithmetic.krnir --target amir -o arithmetic.amir.json
++"$KIR" emit arithmetic.krnir --target wasm32 -o arithmetic.wasm
++"$KIR" emit arithmetic.krnir --target archive --trusted-native -o arithmetic.a
++"$KIR" emit arithmetic.krnir --target shared --trusted-native --neotmg "$NEO" -o arithmetic.so
++"$KIR" inspect arithmetic.so > arithmetic.krnidl.json
++"$NEO" pipe arithmetic.krnidl.json --pass krnidl-portable --pass idlgen:wit -o arithmetic.wit
++"$NEO" pipe arithmetic.krnidl.json --pass krnidl-portable --pass idlgen:proto3 -o arithmetic.proto
++```
++
++The catalog path resolves dependency closure and implementation switches from
++the repository's actual manifest. On a GCC/glibc host:
++
++```sh
++"$KCC" --catalog millstone --preset Ever-Lasting \
++  -I "$(cc -print-file-name=include)" \
++  -I "/usr/include/$(cc -dumpmachine)" -I /usr/include \
++  ring -o ring.krnir
++"$KIR" emit ring.krnir --target shared --trusted-native --neotmg "$NEO" -o ring.so
++"$KIR" inspect ring.so
++```
++
++Use `-D MULIB_IMPL_NAME` for direct header translation. Use
++`--export NAME` repeatedly for explicit function selection; automatic
++selection includes root external functions and root static-inline definitions.
++Headers with only static data produce a KernIR tree, not a callable library.
++`--binary` writes the framed binary representation. `--filter-prefix FILE`
++prepends a source fragment before Shiba receives the input. The C++ and C APIs
++also support fully general trusted source-filter callbacks.
++
++## C++ SDK
++
++```cpp
++#include <kerncc/kerncc.hpp>
++#include <kernir/backend.hpp>
++
++using namespace millstone::kerncc;
++auto p = Parameters::ever_lasting();
++p.collect_analysis = false;
++p.native_optimization = 3;
++p.defines.push_back("MULIB_IMPL_EXAMPLE=1");
++Compiler cc(p);
++cc.add_filter({"prefix", [](const Input& i) {
++    return "#define FEATURE 1\n" + i.bytes;
++}});
++auto m = cc.compile_file("example.h");
++auto portable = am8::kernir::encode(m);
++auto a = am8::kernir::default_registry().emit("amir", m);
++```
++
++Filters run in registration order. A filter receives an immutable Input and
++returns the subsequent source string. Reject a transformation by throwing.
++The filtered source is the compilation origin; arbitrary filters cannot
++claim original-source edit mappings. Filters are trusted in-process callbacks,
++not a programming-language sandbox. Native extensions register new named
++backends through `am8::kernir::Registry::add`; existing names cannot be
++silently replaced.
++
++## C ABI
++
++```c
++#include <kerncc/kerncc.h>
++#include <string.h>
++kerncc_context *ctx = kerncc_create(KERNCC_ONE_AND_DONE);
++kerncc_parameters params;
++kerncc_preset_parameters(KERNCC_EVER_LASTING, &params);
++params.collect_analysis = 0;
++kerncc_configure(ctx, &params);
++const char *src = "int f(int x) { return x + 1; }";
++kerncc_result *r = NULL;
++if (kerncc_compile(ctx, "f", "f.h", src, strlen(src), 0, &r)) {
++    /* kerncc_result_data(r), kerncc_result_size(r) */
++    kerncc_result_destroy(r);
++}
++kerncc_destroy(ctx);
++```
++
++The C ABI owns contexts and byte buffers explicitly. The result remains valid
++after freeing its context. Error strings are borrowed until the next call.
++Source callbacks use a bounded writer, with borrowed user state. No
++exceptions may cross the C boundary; contexts are not concurrently mutable.
++
++## Supported scope and boundaries
++
++* Shiba30's C23 parser is a superset used with its new C11 **preprocessing**
++  version. Semantic status means that the selected frontend checked its
++  supported rules, not complete ISO C11 conformance. The native compiler uses
++  -std=c11. No C11 feature or C library is silently emulated.
++* KernIR preserves all reachable AST nodes, semantic facts when available,
++  source slices, declarations and lexical bindings. It carries target width
++  and selected alignment facts. This is not a full C abstract-machine proof.
++  The source and interface metadata are not authenticated signatures.
++* Native Linux ELF builds use prepared source when independent; kernels with
++  physical dependencies replay the captured filtered source using the
++  configured include directories and macros. The native compiler checks
++  widths and prototypes. Ever-Lasting checks hashes of physical files
++  observed in the analyzed AST. Macro-only includes and compiler-specific
++  preprocessing may differ; this is not complete hermetic equivalence or
++  cross-compilation. Rebuild on the intended target with the appropriate
++  headers. Untrusted source and compiler executable choices are not sandboxed.
++* `c11` emits the Shiba-prepared source for inspection/reference. System
++  declarations synthesized by Shiba preprocessing may not be accepted by
++  a different C compiler, which is why the native replay path exists.
++* AMIR uses the actual Amalgam8 native-form SDK, then its checked lowering
++  pipeline. Its structured subset is scalar, non-variadic functions with
++  parameter references, simple arithmetic, conditionals and returns.
++  `--opaque` is an explicit C-only escape, not a portable adapter. A target
++  script must implement C integer, evaluation-order and undefined-behavior
++  rules rather than assuming generic AMIR syntax rendering proves equivalence.
++* Wasm32 emits actual core Wasm modules for single-return, pure i32 arithmetic
++  expressions, with same-signedness operands and no pointers or calls. It
++  does not expose a complete C memory model. C undefined inputs are not
++  assigned new guarantees (e.g. overflowing signed addition, invalid shifts).
++* Native metadata separates native signatures from checked NeoIDL scalar
++  projections. Pointer, record-by-value, void-result, variadic, and ambiguous
++  ABI cases are excluded from the portable subset; DynIDL scalar invocation
++  rejects unsupported signatures. Full pointer/resource adapters need manual
++  ownership and buffer contracts (the ring kernel is one such example).
++* DynLOAD section inspection accepts the corresponding ELF, PE and Mach-O
++  names, but the native emitter and end-to-end loader tests currently target
++  Linux ELF. Reading metadata never executes a constructor. Native loading
++  explicitly requires trusted, stable file paths; the descriptor's digest
++  is not authentication. Inspect and load are not an atomic security boundary.
++* The reporting and obligations targets support cataloging and downstream
++  verification work. Obligations are **unknown**, never proven; they are not
++  Henpeck proof certificates. Full MLVM/DSRTOS pipelines, automatic
++  specialization, remote RPC execution and unrestricted C-to-AMIR/Wasm
++  compilation require additional semantic providers/backends. IDL
++  generation for WIT/protobuf does not implement a component/RPC runtime.
+diff --git a/millstone/kerncc/examples/arithmetic.h b/millstone/kerncc/examples/arithmetic.h
+new file mode 100644
+index 00000000..9c2ab065
+--- /dev/null
++++ b/millstone/kerncc/examples/arithmetic.h
+@@ -0,0 +1,9 @@
++#ifndef KERNCC_ARITHMETIC_H
++#define KERNCC_ARITHMETIC_H
++#if __STDC_VERSION__ != 201112L
++#error KernCC example uses C11 preprocessing
++#endif
++int add(int a, int b);
++int add(int a, int b) { return a + b; }
++static inline unsigned sq(unsigned x) { return x * x; }
++#endif
+diff --git a/millstone/kerncc/src/catalog.cpp b/millstone/kerncc/src/catalog.cpp
+index 59d1634c..a2b6ce98 100644
+--- a/millstone/kerncc/src/catalog.cpp
++++ b/millstone/kerncc/src/catalog.cpp
+@@ -33,7 +33,9 @@ Catalog Catalog::read(const std::filesystem::path& dir) {
+         e={}; deps=false;
+     };
+     auto adddep=[&](std::string d) {
+-        d=trim(d); if(!simple(d)||std::find(e.dependencies.begin(),e.dependencies.end(),d)!=e.dependencies.end())
++        d=trim(d);
++        if(d.size()>=2&&((d.front()=='"'&&d.back()=='"')||(d.front()=='\''&&d.back()=='\'')))d=d.substr(1,d.size()-2);
++        if(!simple(d)||std::find(e.dependencies.begin(),e.dependencies.end(),d)!=e.dependencies.end())
+             throw Error("invalid or duplicate catalog dependency: "+d);
+         e.dependencies.push_back(d);
+     };
+@@ -42,6 +44,7 @@ Catalog Catalog::read(const std::filesystem::path& dir) {
+         if(line.starts_with("- name: ")){finish();e.name=trim(line.substr(8));continue;}
+         if(line.starts_with("  - ")&&deps){adddep(line.substr(4));continue;}
+         if(line.empty()||line[0]=='#')continue;
++        if(line=="project_files:")break;
+         if(!line.starts_with("  "))throw Error("unsupported manifest module syntax");
+         deps=false;
+         if(line.starts_with("  header: "))e.header=trim(line.substr(10));
+diff --git a/millstone/kerncc/src/frontend.cpp b/millstone/kerncc/src/frontend.cpp
+index 9be9de89..24dd7559 100644
+--- a/millstone/kerncc/src/frontend.cpp
++++ b/millstone/kerncc/src/frontend.cpp
+@@ -84,6 +84,13 @@ void make_export(Module& m,const Parameters& p,std::uint32_t id,const Node& spec
+     if(!same_file(node.origin.file,m.filename)&&p.exports.empty())return;
+     Export e; e.name=node.text; e.node=id; e.definition=def; e.local=local;
+     e.symbol=local?"krn_export_"+e.name:e.name;
++    e.call_abi="c-default";
++    auto unsafe=[&](auto&& self,const Node& n)->bool {
++        if(n.kind.find("attribute")!=std::string::npos||n.kind=="asm-name")return true;
++        for(auto c:n.children)if(self(self,m.nodes[c]))return true;
++        return false;
++    };
++    if(unsafe(unsafe,specs)||unsafe(unsafe,decl))e.call_abi="unknown";
+     e.result="";
+     for(auto i:specs.children) {
+         const auto& s=m.nodes[i];
+@@ -160,7 +167,7 @@ Module Compiler::compile(Input input) const {
+         throw Error("Shiba30 did not produce checked semantics");
+     if(!sh_pipeline_relinquished(c)||sh_pipeline_artifact(c)!=SH_ARTIFACT_ANALYZED)
+         throw Error("missing analyzed AST handoff");
+-    Module m; m.name=f.input.name; m.filename=f.input.filename;
++    Module m; m.name=f.input.name; m.filename=f.input.filename; m.original=f.input.bytes;
+     size_t bytes=0; auto s=sh_source(c,&bytes); if(!s||bytes>p.limits.bytes)throw Error("invalid prepared source");
+     m.prepared.assign(s,bytes);
+     m.options={{"preset",p.preset==Preset::OneAndDone?"One-and-Done":"Ever-Lasting"},
+@@ -177,12 +184,21 @@ Module Compiler::compile(Input input) const {
+     m.evidence={{"frontend","Shiba30"},{"semantic_status",status==SH_SEMANTIC_CHECKED?"checked":"incomplete"},
+         {"c_standard",201112},{"prepared_sha256",am8::kernir::sha256(m.prepared)},
+         {"filter_chain",std::move(f.history)}};
+-    if(p.retain_filter_history)m.evidence["filtered_sha256"]=am8::kernir::sha256(f.input.bytes);
++    m.evidence["filtered_sha256"]=am8::kernir::sha256(f.input.bytes);
+     Capture cap{c,m,p,{}, {},0}; m.root=cap.visit(sh_root(c,SH_AST)); cap.finish();
+     std::set<std::string> files;
+     for(const auto& n:m.nodes)if(!n.origin.file.empty()&&!same_file(n.origin.file,m.filename))files.insert(n.origin.file);
+     m.dependencies.assign(files.begin(),files.end());
+-    extract(m,p); if(p.collect_analysis)analyze(m);
++    extract(m,p);
++    if(p.collect_analysis) {
++        analyze(m); Json digests=Json::object();
++        for(const auto& dependency:m.dependencies) {
++            std::error_code ec;
++            if(std::filesystem::is_regular_file(dependency,ec))
++                digests[dependency]=am8::kernir::sha256(read_file(dependency,p.limits.bytes));
++        }
++        m.evidence["observed_dependency_sha256"]=std::move(digests);
++    }
+     am8::kernir::verify(m,p.limits); return m;
+ }
+ Module Compiler::compile_file(const std::filesystem::path& path,std::string name) const {
+diff --git a/millstone/kerncc/tests/c_api.c b/millstone/kerncc/tests/c_api.c
+new file mode 100644
+index 00000000..0752b2f0
+--- /dev/null
++++ b/millstone/kerncc/tests/c_api.c
+@@ -0,0 +1,27 @@
++#include <kerncc/kerncc.h>
++#include <assert.h>
++#include <string.h>
++#include <stdio.h>
++static int prefix(void* user,const char* file,const void* source,size_t size,kerncc_write write,void* w) {
++    (void)file;
++    const char* text=user;
++    return write(w,text,strlen(text))&&write(w,source,size);
++}
++int main(void) {
++    kerncc_parameters p;
++    assert(kerncc_abi_version()==KERNCC_ABI_VERSION);
++    assert(kerncc_preset_parameters(KERNCC_EVER_LASTING,&p)&&p.collect_analysis);
++    kerncc_context* c=kerncc_create(KERNCC_ONE_AND_DONE);assert(c);
++    p.collect_analysis=0;assert(kerncc_configure(c,&p));
++    assert(kerncc_add_filter(c,"prefix",prefix,"#define VALUE 9\n"));
++    const char* s="int value(void){return VALUE;}";
++    kerncc_result* out=NULL;
++    assert(kerncc_compile(c,"value","value.h",s,strlen(s),1,&out));
++    assert(kerncc_result_size(out)>80&&!memcmp(kerncc_result_data(out),"KRNIR\x01\r\n",8));
++    kerncc_result* bad=NULL;
++    assert(!kerncc_compile(c,"bad","bad.h","int (",5,0,&bad)&&!bad&&strlen(kerncc_error(c)));
++    kerncc_destroy(c);
++    assert(kerncc_result_size(out)>80);
++    kerncc_result_destroy(out);
++    puts("C11 ABI filter, custom preset, failure and ownership checks passed");
++}
+diff --git a/millstone/kerncc/tests/check.sh b/millstone/kerncc/tests/check.sh
+new file mode 100755
+index 00000000..7fe2c751
+--- /dev/null
++++ b/millstone/kerncc/tests/check.sh
+@@ -0,0 +1,86 @@
++#!/bin/sh
++set -eu
++KCC=$1
++KIR=$2
++SDK=$3
++CABI=$4
++MILLSTONE=$5
++NEOTMG=$6
++D=$(mktemp -d)
++trap 'rm -rf "$D"' EXIT HUP INT TERM
++"$KCC" --preset Ever-Lasting "$MILLSTONE/kerncc/examples/arithmetic.h" -o "$D/a.krnir"
++"$KIR" verify "$D/a.krnir"
++"$KIR" emit "$D/a.krnir" --target amir -o "$D/a.amir.json"
++"$KIR" emit "$D/a.krnir" --target wasm32 -o "$D/a.wasm"
++"$KIR" emit "$D/a.krnir" --target c11 -o "$D/a.c"
++"$KIR" emit "$D/a.krnir" --target analysis -o "$D/analysis.json"
++"$KIR" emit "$D/a.krnir" --target obligations -o "$D/obligations.json"
++"$KIR" emit "$D/a.krnir" --target markdown -o "$D/doc.md"
++"$KIR" emit "$D/a.krnir" --target object --trusted-native -o "$D/a.o"
++"$KIR" emit "$D/a.krnir" --target archive --trusted-native -o "$D/a.a"
++"$KIR" emit "$D/a.krnir" --target shared --trusted-native --neotmg "$NEOTMG" -o "$D/a.so"
++"$KIR" inspect "$D/a.so" > "$D/a.idl.json"
++"$NEOTMG" pipe "$D/a.idl.json" --pass krnidl-portable --pass idlgen:wit -o "$D/a.wit"
++"$NEOTMG" pipe "$D/a.idl.json" --pass krnidl-portable --pass idlgen:proto3 -o "$D/a.proto"
++grep -q 'add: func(a: s32, b: s32)' "$D/a.wit"
++readelf -S "$D/a.so" | grep -q '\.interface'
++"$SDK" "$MILLSTONE" "$D/a.so"
++"$CABI"
++# Native archive is usable without a KernCC runtime.
++printf 'extern int add(int,int); int main(void){return add(19,23)!=42;}\n' > "$D/static.c"
++cc -std=c11 "$D/static.c" "$D/a.a" -o "$D/static"
++"$D/static"
++# Independent WebAssembly runtime, if available.
++if command -v node >/dev/null 2>&1; then
++    node - "$D/a.wasm" <<'JS'
++const fs=require("fs"),assert=require("assert");
++const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
++for(let a=-100;a<=100;a++)for(let b=-100;b<=100;b++)assert.equal(e.add(a,b),a+b);
++for(let x=0;x<1000;x++)assert.equal(e.sq(x)>>>0,x*x);
++console.log("Wasm: 41401 differential calls");
++JS
++else
++    echo "SKIP: Node not available for Wasm execution"
++fi
++# Actual Millstone kernel: dependency-aware frontend, ABI metadata, native calls.
++"$KCC" --preset Ever-Lasting --catalog "$MILLSTONE" -I "$(cc -print-file-name=include)" \
++    -I "/usr/include/$(cc -dumpmachine)" -I /usr/include ring -o "$D/ring.krnir"
++"$KIR" emit "$D/ring.krnir" --target shared --trusted-native --neotmg "$NEOTMG" -o "$D/ring.so"
++"$KIR" inspect "$D/ring.so" > "$D/ring.idl.json"
++python3 - "$D/ring.so" "$D/ring.idl.json" <<'PY'
++import ctypes as C,json,sys
++data=json.load(open(sys.argv[2]))
++assert len(data['functions'])==4 and len(data['portable_excluded'])==4
++class Ring(C.Structure):
++    _fields_=[('data',C.c_void_p),('head',C.c_size_t),('length',C.c_size_t),
++              ('capacity',C.c_size_t),('stride',C.c_size_t)]
++lib=C.CDLL(sys.argv[1])
++lib.mulib_ring_init.argtypes=[C.POINTER(Ring),C.c_size_t,C.c_size_t]
++lib.mulib_ring_init.restype=C.c_int
++for name in ['write','read']:
++    fn=getattr(lib,'mulib_ring_'+name)
++    fn.argtypes=[C.POINTER(Ring),C.c_void_p];fn.restype=C.c_int
++lib.mulib_ring_free.argtypes=[C.POINTER(Ring)];lib.mulib_ring_free.restype=None
++r=Ring()
++assert lib.mulib_ring_init(C.byref(r),4,C.sizeof(C.c_int))
++for i in range(4): assert lib.mulib_ring_write(C.byref(r),C.byref(C.c_int(i)))
++assert not lib.mulib_ring_write(C.byref(r),C.byref(C.c_int(99)))
++for i in range(4):
++    result=C.c_int()
++    assert lib.mulib_ring_read(C.byref(r),C.byref(result)) and result.value==i
++assert not lib.mulib_ring_read(C.byref(r),None)
++lib.mulib_ring_free(C.byref(r)); assert r.length==0 and not r.data
++print("Millstone ring: allocation, FIFO, full/empty, free passed")
++PY
++# Invalid metadata and failed outputs must not silently pass.
++printf bad > "$D/bad.bin"
++objcopy --update-section ".interface=$D/bad.bin" "$D/a.so" "$D/bad.so"
++if "$KIR" inspect "$D/bad.so"; then echo "accepted corrupt section" >&2; exit 1; fi
++if "$KIR" emit "$D/a.krnir" --target shared --trusted-native --cc /bin/false --neotmg "$NEOTMG" -o "$D/a.so"; then
++    echo "accepted failed compiler" >&2; exit 1
++fi
++"$KIR" inspect "$D/a.so" >/dev/null
++if "$KIR" emit "$D/ring.krnir" --target amir -o "$D/no.amir"; then
++    echo "accepted unsupported pointer-heavy semantic transpilation" >&2; exit 1
++fi
++echo "KernCC end-to-end checks passed"
+diff --git a/millstone/kerncc/tests/sdk.cpp b/millstone/kerncc/tests/sdk.cpp
+new file mode 100644
+index 00000000..ff6bac1e
+--- /dev/null
++++ b/millstone/kerncc/tests/sdk.cpp
+@@ -0,0 +1,52 @@
++#include <kerncc/kerncc.hpp>
++#include <kerncc/catalog.hpp>
++#include <kernir/backend.hpp>
++#include <dynidl/krnidl.hpp>
++#include <cassert>
++#include <iostream>
++using namespace millstone::kerncc;
++using namespace am8::kernir;
++template<class F> void rejects(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}assert(failed);}
++int main(int argc,char** argv){
++    assert(argc==3);
++    const auto source=Input{"math","math.h","int f(int a){return a+VALUE;}"};
++    Compiler fast;fast.add_filter({"define",[](const Input& i){return "#define VALUE 4\n"+i.bytes;}});
++    auto a=fast.compile(source);
++    assert(a.options["preset"]=="One-and-Done"&&!a.evidence.contains("analysis"));
++    assert(a.exports.size()==1&&a.exports[0].name=="f");
++    auto p=Parameters::ever_lasting();
++    Compiler slow(p);slow.add_filter({"define",[](const Input&i){return "#define VALUE 4\n"+i.bytes;}});
++    auto b=slow.compile(source);
++    assert(b.options["preset"]=="Ever-Lasting"&&b.evidence.contains("analysis"));
++    assert(b.evidence["filter_chain"][0].contains("after"));
++    assert(a.prepared==b.prepared);
++    p.collect_analysis=false;slow.parameters(p);
++    assert(!slow.compile(source).evidence.contains("analysis"));
++    auto bytes=encode(b);auto bin=encode_binary(b);
++    assert(encode(decode(bytes))==bytes&&encode(decode_binary(bin))==bytes);
++    bin.back()^=1;rejects([&]{decode_binary(bin);});
++    auto bad=b;bad.nodes[bad.root].children.push_back(bad.root);rejects([&]{verify(bad);});
++    rejects([&]{fast.compile({"bad","bad.h","int a( {"});});
++    rejects([&]{fast.add_filter({"define",[](const Input&i){return i.bytes;}});});
++    Compiler reject;reject.add_filter({"bad",[](const Input&)->std::string{throw Error("rejected");}});
++    rejects([&]{reject.compile(source);});
++    auto catalog=Catalog::read(argv[1]);assert(catalog.records().size()>=2800&&catalog.closure("ring").size()==1);
++    auto reg=default_registry();assert(reg.emit("amir",b).bytes.find("f")!=std::string::npos);
++    assert(reg.emit("wasm32",b).bytes.substr(0,4)==std::string("\0asm",4));
++    rejects([&]{reg.emit("missing",b);});
++    auto interface=tourchstone::dynidl::inspect(argv[2]);
++    assert(interface.data()["format"]=="KrnIDL/1");
++    rejects([&]{tourchstone::dynidl::Library::load(argv[2],false);});
++    std::function<int(int,int)> add;
++    {
++        auto library=tourchstone::dynidl::Library::load(argv[2],true);
++        add=library.function<int,int,int>("add");
++        auto sq=library.function<unsigned,unsigned>("sq");
++        assert(sq(9)==81);
++        rejects([&]{library.function<double,int,int>("add");});
++        rejects([&]{library.function<int,int>("add");});
++        rejects([&]{library.function<int,int,int>("missing");});
++    }
++    for(int i=-100;i<=100;i++)for(int j=-100;j<=100;j++)assert(add(i,j)==i+j);
++    std::cout<<"C++ SDK: 40401 native differential calls, presets, filters, framing and rejection checks passed\n";
++}
+diff --git a/millstone/kerncc/tools/kernir.cpp b/millstone/kerncc/tools/kernir.cpp
+index 159b4371..a9cd60cd 100644
+--- a/millstone/kerncc/tools/kernir.cpp
++++ b/millstone/kerncc/tools/kernir.cpp
+@@ -9,7 +9,7 @@ int main(int argc,char** argv) {
+     try {
+         if(argc<2||std::string_view(argv[1])=="--help"){
+             std::cout<<"kernir targets | verify INPUT | inspect LIBRARY\n"
+-                       "kernir emit INPUT --target amir|c11|analysis|krnidl-input|markdown|obligations -o OUTPUT\n"
++                       "kernir emit INPUT --target amir|c11|wasm32|analysis|krnidl-input|markdown|obligations -o OUTPUT\n"
+                        "kernir emit INPUT --target object|archive|shared --trusted-native [--cc CC] [--neotmg FILE] [-O0..3] [-l LIB] -o OUTPUT\n";
+             return argc<2?2:0;
+         }
+diff --git a/tourchstone/dynidl/README.md b/tourchstone/dynidl/README.md
+index 4b75f6b1..56bd03ad 100644
+--- a/tourchstone/dynidl/README.md
++++ b/tourchstone/dynidl/README.md
+@@ -46,3 +46,23 @@ its declaration and reference it with e.g. `(type $checkAbi)` in a function
+ or import. The generated module declares types only.
+ 
+ Run the regeneration checks with `prove tourchstone/dynidl/t`.
++
++## KrnIDL native kernel interfaces
++
++Include `<dynidl/krnidl.hpp>` from the KernCC SDK. Link the KernCC core and
++DynLOAD. The C++20 `inspect(path)` operation checks the KrnIDL/1 metadata
++digest and declared native function exports without native loading.
++
++```cpp
++auto lib = tourchstone::dynidl::Library::load("arithmetic.so", true);
++auto add = lib.function<int, int, int>("add");
++assert(add(18, 24) == 42);
++```
++
++The second argument is explicit trust in the native library and stable path.
++The function object retains the library handle. The scalar signature must
++agree with the checked descriptor, and the target widths and alignments
++must match the host. Pointers, callbacks, records, varargs and unknown
++calling conventions are not reflectively called. The native descriptor
++and portable NeoIDL projection are distinct; the latter can generate
++WIT or Protobuf declarations through NeoTMG's `krnidl-portable` pass.
+diff --git a/tourchstone/dynidl/include/dynidl/krnidl.hpp b/tourchstone/dynidl/include/dynidl/krnidl.hpp
+index 0b83fd6d..4959ab3c 100644
+--- a/tourchstone/dynidl/include/dynidl/krnidl.hpp
++++ b/tourchstone/dynidl/include/dynidl/krnidl.hpp
+@@ -25,7 +25,8 @@ public:
+         try {
+             if(bytes.size()>16u*1024u*1024u)throw Error("KrnIDL size limit");
+             data_=Json::parse(bytes.begin(),bytes.end(),[](int depth,Json::parse_event_t,Json&){
+-                if(depth>32)throw Error("KrnIDL nesting limit");return true;});
++                if(depth>32)throw Error("KrnIDL nesting limit");
++                return true;});
+             if(data_.at("format")!="KrnIDL/1"||!data_.at("functions").is_array()||
+                 !data_.at("target").is_object()||!data_.at("portable").is_object())
+                 throw Error("invalid KrnIDL document");
+@@ -111,7 +112,7 @@ public:
+     const Interface& interface() const noexcept {return interface_;}
+     template<class R,class... A> std::function<R(A...)> function(std::string_view name) const {
+         const auto& m=interface_.function(name);const auto& args=m.at("parameters");
+-        if(!scalar<R>(m.at("return_type"))||args.size()!=sizeof...(A))
++        if(m.value("call_abi",std::string{})!="c-default"||!scalar<R>(m.at("return_type"))||args.size()!=sizeof...(A))
+             throw Error("KrnIDL return type or arity mismatch");
+         std::size_t i=0;
+         if(!((scalar<A>(args.at(i++).at("type")))&&...))throw Error("KrnIDL argument type mismatch");
+diff --git a/tourchstone/dynload/README.md b/tourchstone/dynload/README.md
+index 6f7652a3..38db33b5 100644
+--- a/tourchstone/dynload/README.md
++++ b/tourchstone/dynload/README.md
+@@ -132,3 +132,13 @@ backends: D, Go, Java, Lua, NodeJS, OCaml, Python, Ruby, and Rust. APIs that
+ return record structs (`tdyn_symbol_info_t`, `tdyn_section_info_t`,
+ `tdyn_relocation_info_t`) or require out-pointers remain deferred until XBind IR
+ supports records and out-parameter lowering.
++
++## Self-describing kernel interfaces
++
++`tdyn_library_section_bytes` returns borrowed, bounded section contents from
++the inspected file. `tdyn_library_krnidl` finds exactly one `.interface`
++(ELF), `.krnidl` (PE), or `__interface` (Mach-O) section and unwraps the
++KRNIDL1 frame: eight magic bytes, a little-endian 64-bit JSON size, and the
++length-delimited payload. Up to 16 MiB of metadata is accepted. Open using
++`TDYN_OPEN_INSPECT_ONLY`; this never executes library constructors. No
++declaration is considered authenticated by inspection alone.
+diff --git a/tourchstone/dynload/dynload.cpp b/tourchstone/dynload/dynload.cpp
+index 4f421166..70f2036e 100644
+--- a/tourchstone/dynload/dynload.cpp
++++ b/tourchstone/dynload/dynload.cpp
+@@ -1217,7 +1217,12 @@ tdyn_status_t tdyn_library_section_bytes(const tdyn_library_t* library,
+   if (!library->object) return fail(TDYN_INSPECT_ERROR, "library has no inspection data");
+   const auto& sections=library->object->sections();
+   if (index>=sections.size()) return fail(TDYN_NOT_FOUND, "section index out of range");
+-  const auto bytes=library->object->sectionContents(sections[index]);
++  const auto& section=sections[index];
++  const auto objectBytes=library->object->data();
++  if(section.fileOffset>objectBytes.size() ||
++     section.fileSize>objectBytes.size()-section.fileOffset)
++    return fail(TDYN_INSPECT_ERROR, "section outside inspected object");
++  const auto bytes=library->object->sectionContents(section);
+   if(!bytes) return fail(TDYN_INSPECT_ERROR, "cannot read section contents");
+   *size=bytes.value().size(); *data=bytes.value().data();
+   return ok();
+@@ -1242,7 +1247,7 @@ tdyn_status_t tdyn_library_krnidl(const tdyn_library_t* library,
+   const void* raw=nullptr; size_t length=0;
+   auto status=tdyn_library_section_bytes(library,found,&raw,&length);
+   if(status!=TDYN_OK) return status;
+-  if(length<16 || std::memcmp(raw,"KRNIDL1\0",8)!=0)
++  if(length<16 || length>16u*1024u*1024u+4096u || std::memcmp(raw,"KRNIDL1\0",8)!=0)
+     return fail(TDYN_INSPECT_ERROR,"invalid KrnIDL section signature");
+   const auto* bytes=static_cast<const unsigned char*>(raw);
+   uint64_t payload=0;

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "emit-archml-mir",
+  "kind": "EmitArchMLMIR",
+  "input": "legalized-hir",
+  "output": "archml-mir",
+  "summary": "Emit bounded ArchML MachineIR v1 text and verify it before publication."
+}

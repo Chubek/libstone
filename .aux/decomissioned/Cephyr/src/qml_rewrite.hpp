@@ -32,7 +32,7 @@ class Pipeline {
     bool configure(const std::vector<std::string> &phases, unsigned fuel, Diagnostics &diag,
                    const std::map<std::string, unsigned, std::less<>> &phase_fuel);
 
-    // Operates on Cephyr's line-oriented Archon MachineIR v1 output. On
+    // Operates on Cephyr's line-oriented ArchML MachineIR v1 output. On
     // failure, including a rejection or exhausted fuel, mir is unchanged.
     // Callers should still run the native verifier on changed output.
     bool rewrite(std::string &mir, Diagnostics &diag, std::string_view input) const;

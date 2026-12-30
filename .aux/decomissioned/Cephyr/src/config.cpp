@@ -453,7 +453,7 @@ bool read_paths(Config &config, const toml_table_t *table,
                 const std::filesystem::path &base, const SourceMap &source,
                 Diagnostics &diagnostics) {
     bool valid = known_keys(table,
-                            {"triple_dir", "triple_script", "archon_root",
+                            {"triple_dir", "triple_script", "archml_root",
                              "stdlib_root", "cache_path", "sysroot"},
                             "paths", source, diagnostics);
 
@@ -471,7 +471,7 @@ bool read_paths(Config &config, const toml_table_t *table,
 
     assign("triple_dir", config.triple_dir);
     assign("triple_script", config.triple_script);
-    assign("archon_root", config.archon_root);
+    assign("archml_root", config.archml_root);
     assign("stdlib_root", config.stdlib_root);
     assign("cache_path", config.cache_path);
     assign("sysroot", config.sysroot);
@@ -1161,11 +1161,11 @@ bool is_raw_linker_command(const std::vector<std::string> &argv) {
 }
 
 Config default_config(const std::filesystem::path &resources,
-                      const std::filesystem::path &archon_root) {
+                      const std::filesystem::path &archml_root) {
     Config config;
     config.triple_dir = (resources / "triples").lexically_normal();
     config.triple_script.clear();
-    config.archon_root = archon_root.lexically_normal();
+    config.archml_root = archml_root.lexically_normal();
     config.stdlib_root = (resources / "stdlib").lexically_normal();
 
     if (const char *xdg = std::getenv("XDG_CACHE_HOME");

@@ -19,7 +19,7 @@ typedef struct cephyr_request {
     const char *stdin_data;     /* Bytes used for an input operand of "-". */
     size_t stdin_size;          /* Zero for empty input; no terminator needed. */
     const char *resource_root;  /* Directory containing stdlib/ and triples/, or NULL. */
-    const char *archon_root;    /* Directory containing archon/ and stdspec/, or NULL. */
+    const char *archml_root;    /* Directory containing archml/ and stdspec/, or NULL. */
     const cephyr_sdk *sdk;      /* Optional borrowed SDK; see CephyrSDK.h. */
     const void *reserved;      /* Must be NULL. */
 } cephyr_request;
@@ -83,7 +83,7 @@ int cephyr_parse_c11(const cephyr_request *request, cephyr_ast_format format,
 int cephyr_emit_interface(const cephyr_request *request, cephyr_result **result);
 
 /*
- * Emit Archon MachineIR v1 text for one C, preprocessed C, or C11 AST input.
+ * Emit ArchML MachineIR v1 text for one C, preprocessed C, or C11 AST input.
  * Uses the same lowering, rewrite options, and result ownership as
  * cephyr_compile. Like --emit-mir, it stops before code generation. Output
  * defaults to the result buffer; pass -o FILE to write it to a file instead.
@@ -105,7 +105,7 @@ typedef struct cephyr_context_options {
     size_t argc;
     const char *const *argv;     /* Fixed driver arguments, including "-" to compile source bytes. */
     const char *resource_root;  /* As in cephyr_request. */
-    const char *archon_root;    /* As in cephyr_request. */
+    const char *archml_root;    /* As in cephyr_request. */
     /*
      * Optional compilation profile name, or NULL for the driver default.
      * This is the typed form of appending "--profile=NAME" to argv: the

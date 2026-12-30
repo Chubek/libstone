@@ -9,7 +9,7 @@
 | Metric | Meaning |
 | --- | --- |
 | `wall` | fresh-process wall time for HIR parsing, analyses, rewrites, scheduling and MachineIR lowering |
-| `mir_bytes` | exact byte count of the emitted `archon-mir 1` text |
+| `mir_bytes` | exact byte count of the emitted `archml-mir 1` text |
 | `hir_bytes` | input HIR byte count |
 | `scheduled_cycles` | sum of the per-block resource-constrained cycle estimate |
 | `rewrites` | root operations rewritten |

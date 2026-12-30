@@ -2,7 +2,7 @@
 
 `cephyr-hir` is a target-independent, typed SSA intermediate representation and
 tool for Cephyr. It sits between the C frontend's semantic lowering and the
-existing Archon MachineIR v1 backend:
+existing ArchML MachineIR v1 backend:
 
 ```text
 C source
@@ -12,7 +12,7 @@ C source
   -> rewrites            (canonicalisation, folding, strength reduction, ...)
   -> schedule            (dependency + resource list scheduling)
   -> legalisation        (narrow integers -> i64 carrier, select -> branchless)
-  -> Archon MachineIR v1 (cephyr::mir / Gated backend)
+  -> ArchML MachineIR v1 (cephyr::mir / Gated backend)
   -> assembler, linker, or another MIR consumer
 ```
 
@@ -159,7 +159,7 @@ Kinds: `use-def`, `dominance`, `liveness`, `constant-propagation`,
 
 The stages are fixed in responsibility even when their IDs are selected:
 `VerifyHIR`, `AnalyzeHIR`, `RewriteHIR`, `Schedule`, `LowerSelect`,
-`LegalizeTypes`, `EmitArchonMIR`.
+`LegalizeTypes`, `EmitArchMLMIR`.
 
 ## What the rewrites cover
 
@@ -228,7 +228,7 @@ Three layers are active:
    the right choice for benchmarking. Counters: `cache_hits`, `cache_misses`.
 
 The cache is a build artifact, not an equivalence proof. A cache hit is only
-returned when the stored payload starts with `archon-mir 1`.
+returned when the stored payload starts with `archml-mir 1`.
 
 ## QSynth probe
 
@@ -254,7 +254,7 @@ measures:
 
 - process wall time (optimizer/compile speed),
 - `MAHAK-METRIC` counters parsed from `cephyr-hir` stderr,
-- emitted `archon-mir 1` bytes (storage),
+- emitted `archml-mir 1` bytes (storage),
 - estimated scheduled cycles (a code-speed proxy).
 
 The search runs a full grid, then two coordinate-refinement rounds. It writes
@@ -284,7 +284,7 @@ output, statistics and cache behaviour.
 ## Explicit limits
 
 - Function value names are unique; block-local shadowing is not accepted.
-- The entry block has no parameters, matching Archon MachineIR.
+- The entry block has no parameters, matching ArchML MachineIR.
 - `select` lowers branchlessly only for integer results; pointer/float select is
   rejected rather than silently introducing a CFG.
 - Narrow integers are carried as canonical sign/zero-extended `i64` values with

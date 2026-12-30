@@ -32,7 +32,7 @@ const std::vector<std::uint64_t> *find_member_path(const CType &type, std::strin
     return path == type.record->member_paths.end() ? nullptr : &path->second;
 }
 
-constexpr std::size_t max_blocks = ARCHON_MIR_MAX_BLOCKS, max_values = 4096;
+constexpr std::size_t max_blocks = ARCHML_MIR_MAX_BLOCKS, max_values = 4096;
 constexpr std::size_t max_symbols = 256;
 constexpr std::size_t max_mir = 4u * 1024u * 1024u;
 constexpr std::string_view reserved_prefix = "__cephyr_tu_";
@@ -54,7 +54,7 @@ bool backend_signature(const Preprocessed &source, const CType &type)
     if (type.kind != CType::Kind::function || !type.element ||
         !(type.element->kind == CType::Kind::void_ || type.element->scalar() ||
           type.element->kind == CType::Kind::record) ||
-        type.variadic || type.params.size() > ARCHON_MIR_MAX_PARAMS ||
+        type.variadic || type.params.size() > ARCHML_MIR_MAX_PARAMS ||
         !record_abi_error(source, type).empty())
         return false;
     const auto params = abi_parameter_types(type);
@@ -672,12 +672,12 @@ std::string_view record_abi_error(const Preprocessed &source, const CType &signa
         aggregate |= abi != RecordABI::scalar;
         slots += abi == RecordABI::pair;
     }
-    if (aggregate && slots > ARCHON_MIR_MAX_PARAMS)
+    if (aggregate && slots > ARCHML_MIR_MAX_PARAMS)
         return "by-value aggregate ABI exceeds the native argument slot limit";
     if (result == RecordABI::pair) {
         // The assembly thunk uses 12-bit stack displacements for both
         // private parameters and the public argument area.
-        if (rv64_argument_words(abi_parameter_types(signature)) + 2 > ARCHON_MIR_MAX_PARAMS)
+        if (rv64_argument_words(abi_parameter_types(signature)) + 2 > ARCHML_MIR_MAX_PARAMS)
             return "by-value aggregate ABI exceeds the native argument slot limit";
     }
     return {};
@@ -757,7 +757,7 @@ public:
         text << "\t.text\n\t.p2align 2\n\t." << (local ? "local " : "globl ") << name
              << "\n\t.type " << name << ", @function\n" << name
              << ":\n\taddi sp, sp, -" << frame << "\n\tsd ra, " << frame - 8 << "(sp)\n";
-        static_assert(ARCHON_MIR_MAX_PARAMS <= 128, "thunk stack offsets must fit RV64 load/store immediates");
+        static_assert(ARCHML_MIR_MAX_PARAMS <= 128, "thunk stack offsets must fit RV64 load/store immediates");
         for (unsigned index = 8; index < args; ++index)
             move_stack_argument(index);
     }
@@ -2103,7 +2103,7 @@ static std::optional<LoweredUnit> lower_impl(cparser::ASTNode *root, const Prepr
 
         std::ostringstream out;
         out.imbue(std::locale::classic());
-        out << "archon-mir 1\nmodule " << functions.size() << ' ' << imports.size() << ' '
+        out << "archml-mir 1\nmodule " << functions.size() << ' ' << imports.size() << ' '
             << unit.globals.size() << '\n';
         for (const auto &function : functions)
             out << function;

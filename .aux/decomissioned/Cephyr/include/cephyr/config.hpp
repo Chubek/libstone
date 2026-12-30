@@ -59,7 +59,7 @@ struct Config {
 
     std::filesystem::path triple_dir;
     std::filesystem::path triple_script;
-    std::filesystem::path archon_root;
+    std::filesystem::path archml_root;
     std::filesystem::path stdlib_root;
     std::filesystem::path package_root; // Derived from the loaded library, never from the cache.
     std::filesystem::path cache_path;
@@ -102,7 +102,7 @@ struct Config {
 };
 
 Config default_config(const std::filesystem::path &resources,
-                      const std::filesystem::path &archon_root);
+                      const std::filesystem::path &archml_root);
 
 // Recognizes common raw ld-family commands. A system-libc link requires a
 // compiler driver; validate once after CLI overrides, not while parsing TOML.

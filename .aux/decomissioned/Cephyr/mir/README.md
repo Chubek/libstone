@@ -13,8 +13,8 @@ python3 mortarstone/Cephyr/mir/compile_catalog.py \
 
 A pass has `version: 1`, an `id` matching its filename stem, a `summary`,
 `min_opt` (1–3), and nonempty `rules`. A rule has `opcode`, `match`, and
-`replace`. Opcodes are the wire spellings in [Archon's MachineIR v1
-contract](../../../archstone/Archon/MachineIR.md); for example:
+`replace`. Opcodes are the wire spellings in [ArchML's MachineIR v1
+contract](../../../archstone/ArchML/MachineIR.md); for example:
 
 ```json
 {"opcode": "sub", "match": "RhsZero", "replace": "Lhs"}
@@ -40,7 +40,7 @@ catalog as permission to remove unused calls, loads, or checked operations.
 Catalog level 0 (`--no-mir-opt`, the Cephyr default) uses no rules.
 Level 1 describes local identities. Level 2 (`--mir-opt`) also evaluates
 two-literal arithmetic, bitwise operations, shifts,
-comparisons and unchecked division/remainder. The latter follow Archon's
+comparisons and unchecked division/remainder. The latter follow ArchML's
 64-bit wrap, masked shift, and total division semantics, not host or C
 source semantics. Floating-point, pointer, checked, and other unsupported
 opcodes do not match. A Cephyr configuration can select specific pass IDs
@@ -69,12 +69,12 @@ accumulated lowering state; they are not separately serialized formats.
 | `ProjectTypes` | Map Cephyr types to supported wire carriers without changing conversion semantics. |
 | `LinearizeBlocks` | Keep reachable blocks in entry-first source order, preserving each block's instruction order. |
 | `AssignWireIds` | Assign dense block and SSA IDs, with function parameters first. |
-| `EmitArchonMir` | Emit Archon MachineIR v1 records, preserving simultaneous CFG edge assignments. |
+| `EmitArchMLMir` | Emit ArchML MachineIR v1 records, preserving simultaneous CFG edge assignments. |
 
 `run_lowering_stages(callback)` invokes the generated stage table in
 order and stops on `false`. The graph integration binds every stage to
 its implementation and must not publish output if the complete wire
-module fails Archon verification.
+module fails ArchML verification.
 
 Run the catalog-local test suite with `python3 mortarstone/Cephyr/mir/test_catalog.py`
 (`CXX` selects the C++17 compiler; the default is `c++`).

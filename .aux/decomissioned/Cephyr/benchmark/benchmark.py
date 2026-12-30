@@ -41,8 +41,8 @@ def check_command(command: list[str], timeout: int, environment: dict) -> tuple[
 
 
 def count_mir(mir: bytes) -> dict:
-    if not mir.startswith(b'archon-mir 1\n'):
-        raise RuntimeError('expected Archon native MIR v1')
+    if not mir.startswith(b'archml-mir 1\n'):
+        raise RuntimeError('expected ArchML native MIR v1')
     histogram = Counter()
     for line in mir.splitlines():
         words = line.split()

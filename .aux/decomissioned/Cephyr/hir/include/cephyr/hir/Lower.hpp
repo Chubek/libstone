@@ -20,7 +20,7 @@ struct LowerResult {
     unsigned instructions = 0;
 };
 
-// Lower a verified, scheduled HIR module to bounded Archon MachineIR v1 text.
+// Lower a verified, scheduled HIR module to bounded ArchML MachineIR v1 text.
 // The module must be acyclic in its block reachability (unreachable blocks are
 // rejected here; the pipeline removes them before calling).
 [[nodiscard]] bool lower_to_mir(const Module &module, LowerResult &result,

@@ -1,7 +1,7 @@
 # Cephyr configuration. Unknown keys and wrong TOML types are errors.
 #
 # Relative paths are resolved from this file's directory. Built-in resource,
-# Archon, and XDG/HOME cache defaults are used when their entries are omitted.
+# ArchML, and XDG/HOME cache defaults are used when their entries are omitted.
 
 target = "x86_64-linux-gnu" # Or "auto" to require a supported native host/ABI.
 # profile = "rv64-checked"  # Optional default; --profile NAME overrides it.
@@ -42,7 +42,7 @@ static_link = true
 # [paths]
 # triple_dir = "triples"
 # triple_script = "triples/x86_64-linux-gnu.lua" # explicit script bypasses host detection
-# archon_root = "../../archstone/Archon"
+# archml_root = "../../archstone/ArchML"
 # stdlib_root = "stdlib"
 # cache_path = ".cephyr-cache"
 # sysroot = "/opt/target/sysroot"
