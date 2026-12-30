@@ -2,6 +2,7 @@
 #include "../../Extraction/ProofGen/ConstructivePipeline.hpp"
 #include "../../Extraction/ProofGen/Stages.hpp"
 #include "../../Extraction/ProofGen/Arguments.hpp"
+#include "../../Extraction/ProofGen/Extensions.hpp"
 namespace Henpeck::proofgen {
 // Embedders may extend target selection using the same registry. In-process
 // native callbacks are trusted host code, not proof-producing authorities.

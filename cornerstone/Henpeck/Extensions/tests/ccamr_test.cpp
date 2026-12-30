@@ -1,4 +1,5 @@
 #include "Extensions/CCAMR/LHenpeck.hpp"
+#include "Extraction/ProofGen/Extensions.hpp"
 #include <iostream>
 #include <cstdlib>
 using namespace Henpeck::sdk;
@@ -7,7 +8,8 @@ int main() {
     fp::Theory t;
     auto p = fp::Term::free("p", fp::Type::boolean());
     fp::Judgment goal{{}, fp::implies(p, p)};
-    Registry r;
+    auto registry = std::make_shared<Registry>();
+    auto& r = *registry;
     ccamr_adapter::add_script(r, "lua.prover", HENPECK_PLUGIN_PROVER, R"(
         assert(lhenpeck.role() == 'prover')
         assert(lhenpeck.claim():sub(1,5) == 'HPG1;')
@@ -17,6 +19,7 @@ int main() {
     auto result = r.prove("lua.prover", t, goal);
     if (!result) std::cerr << result.check.diagnostic.message << '\n';
     CHECK(result && result.check.theorem->judgment() == goal);
+    CHECK(fp::run_tactic(Henpeck::proofgen::extension_verifier(registry, "lua.prover"), t, goal));
     ccamr_adapter::add_script(r, "lua.filter", HENPECK_PLUGIN_FILTER, "return lhenpeck.presentation():upper()");
     auto filtered = r.filter("lua.filter", {*result.check.theorem, "test"});
     CHECK(filtered && filtered.presentation->text == "TEST" && filtered.presentation->theorem.judgment() == goal);

@@ -1,4 +1,5 @@
 #include "Extensions/Xtl/LHenpeck.hpp"
+#include "Extraction/ProofGen/Extensions.hpp"
 #include <iostream>
 #include <cstdlib>
 using namespace Henpeck::sdk;
@@ -7,7 +8,8 @@ int main() {
     fp::Theory t;
     auto p = fp::Term::free("p", fp::Type::boolean());
     fp::Judgment goal{{}, fp::implies(p, p)};
-    Registry r;
+    auto registry = std::make_shared<Registry>();
+    auto& r = *registry;
     xtl_adapter::add_trusted_script(r, "xtl.prover", HENPECK_PLUGIN_PROVER, R"(
         if {[henpeck_role] ne "prover"} {error wrong-role}
         set candidate [henpeck_prove auto]
@@ -16,6 +18,7 @@ int main() {
     auto checked = r.prove("xtl.prover", t, goal);
     if (!checked) std::cerr << checked.check.diagnostic.message << '\n';
     CHECK(checked && checked.check.theorem->judgment() == goal);
+    CHECK(fp::run_tactic(Henpeck::proofgen::extension_verifier(registry, "xtl.prover"), t, goal));
     xtl_adapter::add_trusted_script(r, "xtl.failed", HENPECK_PLUGIN_PROVER,
                                    "return -code error [henpeck_prove auto]");
     CHECK(r.prove("xtl.failed", t, goal).check.diagnostic.status == fp::Status::Error);

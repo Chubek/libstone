@@ -1,4 +1,5 @@
 #include "../../Plugins/ProofGen/Plugin.hpp"
+#include "../../ChickenML/Extension.hpp"
 #include <iostream>
 namespace pg=Henpeck::proofgen;
 static void check(bool b,const char* why){if(!b)throw pg::Error(why);}
@@ -32,5 +33,22 @@ int main(){
     auto compiled=sdk.extract(cert,"python");check(pg::replay_constructive_pipeline(cert,compiled,sdk.targets()),"SDK lost original proof");
     check(!pg::replay_constructive_pipeline(cert,"rust",compiled,sdk.targets()),"SDK ignored expected target");
     check(pg::replay_constructive_pipeline(cert,pg::load_constructive_pipeline(pg::serialize_constructive_pipeline(compiled),cert,sdk.targets()),sdk.targets()),"SDK source wire");
+    namespace g=pg::synthesis_detail::g;
+    namespace fp=Firestone::proof;
+    auto query=g::parse_joint_sygus(R"(
+      (synth-fun f ((a Bool)) Bool ((B Bool (a))))
+      (declare-var x Bool) (constraint (= (f x) x)) (check-synth)
+    )");
+    g::Plan synthesis_plan(fp::Theory{},std::move(query.domain),1);
+    auto extensions=std::make_shared<Henpeck::sdk::Registry>();
+    Henpeck::ChickenML::register_plan_producer(*extensions,"chicken",
+        [](const auto&){return std::optional<std::string>("CHICKENML-PLAN/1\nfinite\n");});
+    pg::SynthesisStrategy strategy;
+    strategy.verifiers={pg::extension_verifier(extensions,"chicken")};
+    auto synthesized=pg::synthesize_general_with_strategy(synthesis_plan,query.problem,strategy);
+    if(!synthesized.artifact)
+        throw pg::Error("ChickenML-backed synthesis: "+synthesized.diagnostic.message);
+    extensions->remove("chicken");
+    check(pg::replay_general(synthesis_plan,query.problem,*synthesized.artifact),"synthesis replay required an extension");
     std::cout<<"public SDK custom stages, compositional checked replay and proof-pinned extraction passed\n";
 }
