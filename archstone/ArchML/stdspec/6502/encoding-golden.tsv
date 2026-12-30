@@ -1,0 +1,53 @@
+# NMOS MOS 6502. Canonical Archon assembly; bytes are in memory order.
+ea	nop
+18	clc
+38	sec
+58	cli
+78	sei
+b8	clv
+d8	cld
+f8	sed
+aa	tax
+a8	tay
+8a	txa
+98	tya
+ba	tsx
+9a	txs
+e8	inx
+ca	dex
+c8	iny
+88	dey
+0a	asl a
+4a	lsr a
+2a	rol a
+6a	ror a
+48	pha
+68	pla
+a980	lda #128
+a2ff	ldx #255
+a000	ldy #0
+297f	and #127
+49ff	eor #255
+0901	ora #1
+c980	cmp #128
+697f	adc #127
+e9ff	sbc #255
+a5ff	lda.zp 255
+852a	sta.zp 42
+b5ff	lda.zpx 255, x
+9590	sta.zpx 144, x
+1080	bpl -128
+307f	bmi 127
+5000	bvc 0
+7001	bvs 1
+90fc	bcc -4
+b002	bcs 2
+d0fe	bne -2
+f020	beq 32
+ad3412	lda.abs 4660
+8dffff	sta.abs 65535
+bdffff	lda.absx 65535, x
+9d7856	sta.absx 22136, x
+4c00c0	jmp.abs 49152
+6c3412	jmp.ind (4660)
+20d0fe	jsr 65232

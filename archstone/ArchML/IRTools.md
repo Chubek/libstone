@@ -31,7 +31,7 @@ make an unsupported legacy emitter target executable.
 | `nasm` | Select an object or flat format with `--assembler-format`; the AMD64 default is `elf64`. |
 | `fasm` | The assembly source's `format` directive selects the format; the wrapper does not guess. |
 | `sandstone` | `bin` (default) or Sandstone `obj` JSON. Supply `--sandstone-bank PATH`, `--sandstone-archml PATH`, or both. `--sandstone-syntax NAME` selects a syntax in the bank. |
-| `archon` | Flat binary from the selected ArchDB's fixed-width instruction subset. It recognizes that database's canonical syntax and file-local labels, not GAS sections, assembler macros, or external references. |
+| `archon` | Flat binary from the selected ArchDB's instruction subset, including prefix-disjoint mixed lengths. It recognizes that database's canonical syntax and file-local labels, not GAS sections, assembler macros, or external references. |
 
 With `--assembler archon`, the portable `Driver.c` defaults to `--dialect
 archon` and emits `Program.archs`. Feed that file to the matching generated

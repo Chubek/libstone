@@ -1,0 +1,156 @@
+module TwoByte {
+    format OperandByte: bits<16> {
+        field value: uint<8> @ [15:8];
+        field opcode: bits<8> @ [7:0];
+    }
+    format Relative: bits<16> {
+        field displacement: sint<8> @ [15:8];
+        field opcode: bits<8> @ [7:0];
+    }
+
+    instruction LDA_IMM {
+        operands { in value: imm<uint<8>>; }
+        encoding OperandByte { value = value; opcode = 0xa9; }
+        assembly "lda #{value}";
+        semantics {
+            let result = trunc<8>(value);
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction LDX_IMM {
+        operands { in value: imm<uint<8>>; }
+        encoding OperandByte { value = value; opcode = 0xa2; }
+        assembly "ldx #{value}";
+        semantics {
+            let result = trunc<8>(value);
+            X := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction LDY_IMM {
+        operands { in value: imm<uint<8>>; }
+        encoding OperandByte { value = value; opcode = 0xa0; }
+        assembly "ldy #{value}";
+        semantics {
+            let result = trunc<8>(value);
+            Y := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction AND_IMM {
+        operands { in value: imm<uint<8>>; }
+        encoding OperandByte { value = value; opcode = 0x29; }
+        assembly "and #{value}";
+        semantics {
+            let result = read_state(A) & trunc<8>(value);
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction EOR_IMM {
+        operands { in value: imm<uint<8>>; }
+        encoding OperandByte { value = value; opcode = 0x49; }
+        assembly "eor #{value}";
+        semantics {
+            let result = read_state(A) ^ trunc<8>(value);
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction ORA_IMM {
+        operands { in value: imm<uint<8>>; }
+        encoding OperandByte { value = value; opcode = 0x09; }
+        assembly "ora #{value}";
+        semantics {
+            let result = read_state(A) | trunc<8>(value);
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction CMP_IMM {
+        operands { in value: imm<uint<8>>; }
+        encoding OperandByte { value = value; opcode = 0xc9; }
+        assembly "cmp #{value}";
+        semantics {
+            let difference = zext<9>(read_state(A)) -% zext<9>(value);
+            let result = trunc<8>(difference);
+            C := ~extract(difference, 8, 8); // Set when no unsigned borrow.
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+
+    // Decimal arithmetic is not represented by binary-only semantics.
+    template ArithmeticEncoding<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in value: imm<uint<8>>; }
+            encoding OperandByte { value = value; opcode = Opcode; }
+            assembly "{Name} #{value}";
+        }
+    }
+    def ADC_IMM = ArithmeticEncoding<"adc", 0x69>;
+    def SBC_IMM = ArithmeticEncoding<"sbc", 0xe9>;
+
+    instruction LDA_ZP {
+        operands { in address: imm<uint<8>>; }
+        encoding OperandByte { value = address; opcode = 0xa5; }
+        assembly "lda.zp {address}";
+        semantics {
+            let result = load<bits<8>>(MainMemory, zext<16>(address));
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction STA_ZP {
+        operands { in address: imm<uint<8>>; }
+        encoding OperandByte { value = address; opcode = 0x85; }
+        assembly "sta.zp {address}";
+        semantics { store<bits<8>>(MainMemory, zext<16>(address), read_state(A)); }
+    }
+    instruction LDA_ZPX {
+        operands { in address: imm<uint<8>>; }
+        encoding OperandByte { value = address; opcode = 0xb5; }
+        assembly "lda.zpx {address}, x";
+        semantics {
+            let offset = trunc<8>(address) +% read_state(X);
+            let result = load<bits<8>>(MainMemory, zext<16>(offset));
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction STA_ZPX {
+        operands { in address: imm<uint<8>>; }
+        encoding OperandByte { value = address; opcode = 0x95; }
+        assembly "sta.zpx {address}, x";
+        semantics {
+            let offset = trunc<8>(address) +% read_state(X);
+            store<bits<8>>(MainMemory, zext<16>(offset), read_state(A));
+        }
+    }
+
+    // The operand is the encoded displacement from the next instruction.
+    template Branch<Name: string, Opcode: bits<8>> {
+        instruction self {
+            operands { in displacement: imm<sint<8>>; }
+            encoding Relative { displacement = displacement; opcode = Opcode; }
+            assembly "{Name} {displacement}";
+        }
+    }
+    def BPL = Branch<"bpl", 0x10>;
+    def BMI = Branch<"bmi", 0x30>;
+    def BVC = Branch<"bvc", 0x50>;
+    def BVS = Branch<"bvs", 0x70>;
+    def BCC = Branch<"bcc", 0x90>;
+    def BCS = Branch<"bcs", 0xb0>;
+    def BNE = Branch<"bne", 0xd0>;
+    def BEQ = Branch<"beq", 0xf0>;
+}

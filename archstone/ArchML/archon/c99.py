@@ -24,8 +24,6 @@ def generate_codec(db: dict, prefix: str = "archon") -> str:
     fields: list[str] = []
     rows: list[str] = []
     for inst in instructions:
-        if inst["width"] > 64 or inst["width"] % 8:
-            raise ArchonError("the C99 codec requires byte-aligned encodings of up to 64 bits")
         name = inst["name"]
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ArchonError(f"cannot represent instruction name {name!r} in the C99 codec")
@@ -34,8 +32,8 @@ def generate_codec(db: dict, prefix: str = "archon") -> str:
         for operand in inst["operands"]:
             field = by_name[operand["name"]]
             width, lsb = field["width"], field["lsb"]
-            if operand["width"] != width or not (0 < width <= 64 and 0 <= lsb <= 64 - width):
-                raise ArchonError(f"cannot represent the fields of {name!r} in the C99 codec")
+            if width > 64:
+                raise ArchonError(f"the C99 codec requires operand widths of up to 64 bits in {name!r}")
             if operand["kind"] == "reg":
                 first, last = operand.get("register_range", (0, register_count - 1))
                 register_limit = last + 1
@@ -45,15 +43,19 @@ def generate_codec(db: dict, prefix: str = "archon") -> str:
                 f"    {{{lsb}, {width}, {int(operand['signed'])}, "
                 f"UINT64_C({first}), UINT64_C({register_limit})}},"
             )
-        rows.append(
-            f'    {{"{name}", UINT64_C(0x{inst["mask"]:x}), UINT64_C(0x{inst["value"]:x}), '
-            f'{offset}, {len(inst["operands"])}, {inst["width"] // 8}}},'
-        )
+        size = inst["width"] // 8
+        arrays = []
+        for key in ("mask", "value"):
+            octets = inst[key].to_bytes(size, db["endian"])
+            arrays.append("(const uint8_t[]){" + ", ".join(f"0x{byte:02x}" for byte in octets) + "}")
+        rows.append(f'    {{"{name}",\n     {arrays[0]},\n     {arrays[1]},\n     '
+                    f'{offset}, {len(inst["operands"])}, {size}}},')
 
     replacements = {
         "@FIELDS@": "\n".join(fields or ["    {0, 0, 0, 0, 0},"]),
-        "@ROWS@": "\n".join(rows or ["    {NULL, 0, 0, 0, 0, 0},"]),
+        "@ROWS@": "\n".join(rows or ["    {NULL, NULL, NULL, 0, 0, 0},"]),
         "@COUNT@": str(len(rows)),
+        "@MAXBYTES@": str(max((inst["width"] // 8 for inst in instructions), default=1)),
         "@LITTLE@": str(int(db["endian"] == "little")),
         "@PREFIX@": prefix,
         "@UPPER@": prefix.upper(),
@@ -81,7 +83,7 @@ struct @PREFIX@_field {
 
 struct @PREFIX@_instruction {
     const char *name;
-    uint64_t mask, value;
+    const uint8_t *mask, *value;
     size_t first_field, operand_count, byte_count;
 };
 
@@ -109,15 +111,58 @@ static int @PREFIX@_register_allowed(const struct @PREFIX@_field *field, uint64_
            (value >= field->first_register && value < field->register_limit);
 }
 
-static size_t @PREFIX@_byte_shift(size_t pos, size_t count) {
-    return 8u * (@LITTLE@ ? pos : count - 1u - pos);
+static size_t @PREFIX@_byte_index(unsigned bit, size_t size) {
+    size_t pos = bit / 8u;
+    return @LITTLE@ ? pos : size - 1u - pos;
+}
+
+static unsigned @PREFIX@_fragment_width(const struct @PREFIX@_field *field,
+        unsigned bit, unsigned consumed) {
+    unsigned available = 8u - bit % 8u;
+    unsigned needed = field->width - consumed;
+    return needed < available ? needed : available;
+}
+
+static void @PREFIX@_write_field(const struct @PREFIX@_field *field, uint64_t value,
+        uint8_t *data, size_t size) {
+    unsigned consumed = 0;
+    while (consumed < field->width) {
+        unsigned bit = field->lsb + consumed;
+        unsigned width = @PREFIX@_fragment_width(field, bit, consumed);
+        unsigned fragment = (unsigned)((value >> consumed) & @PREFIX@_low_mask(width));
+        data[@PREFIX@_byte_index(bit, size)] |= (uint8_t)(fragment << (bit % 8u));
+        consumed += width;
+    }
+}
+
+static uint64_t @PREFIX@_read_field(const struct @PREFIX@_field *field,
+        const uint8_t *data, size_t size) {
+    uint64_t value = 0;
+    unsigned consumed = 0;
+    while (consumed < field->width) {
+        unsigned bit = field->lsb + consumed;
+        unsigned width = @PREFIX@_fragment_width(field, bit, consumed);
+        uint64_t fragment = data[@PREFIX@_byte_index(bit, size)] >> (bit % 8u);
+        value |= (fragment & @PREFIX@_low_mask(width)) << consumed;
+        consumed += width;
+    }
+    return value;
+}
+
+static size_t @PREFIX@_matching_bytes(const struct @PREFIX@_instruction *inst,
+        const uint8_t *data, size_t count) {
+    size_t i;
+    for (i = 0; i < count; ++i)
+        if ((data[i] & inst->mask[i]) != inst->value[i])
+            break;
+    return i;
 }
 
 /* Writes exactly the instruction size on success and does not modify out on error. */
 enum @PREFIX@_status @PREFIX@_encode(const char *name, const uint64_t *operands,
         size_t operand_count, uint8_t *out, size_t out_capacity, size_t *out_size) {
     const struct @PREFIX@_instruction *inst;
-    uint64_t word;
+    uint8_t encoded[@MAXBYTES@];
     size_t i;
     if (!name || !out_size || (operand_count && !operands) || (out_capacity && !out))
         return @UPPER@_INVALID_ARGUMENT;
@@ -131,17 +176,18 @@ enum @PREFIX@_status @PREFIX@_encode(const char *name, const uint64_t *operands,
         return @UPPER@_INVALID_ARGUMENT;
     if (out_capacity < inst->byte_count)
         return @UPPER@_BUFFER_TOO_SMALL;
-    word = inst->value;
     for (i = 0; i < operand_count; ++i) {
         const struct @PREFIX@_field *field = &@PREFIX@_fields[inst->first_field + i];
         uint64_t value = operands[i], low = value & @PREFIX@_low_mask(field->width);
         if (!@PREFIX@_register_allowed(field, value) ||
                 value != (field->is_signed ? @PREFIX@_sign_extend(low, field->width) : low))
             return @UPPER@_OPERAND_RANGE;
-        word |= low << field->lsb;
     }
-    for (i = 0; i < inst->byte_count; ++i)
-        out[i] = (uint8_t)(word >> @PREFIX@_byte_shift(i, inst->byte_count));
+    memcpy(encoded, inst->value, inst->byte_count);
+    for (i = 0; i < operand_count; ++i)
+        @PREFIX@_write_field(&@PREFIX@_fields[inst->first_field + i],
+                             operands[i], encoded, inst->byte_count);
+    memcpy(out, encoded, inst->byte_count);
     *out_size = inst->byte_count;
     return @UPPER@_OK;
 }
@@ -150,17 +196,14 @@ enum @PREFIX@_status @PREFIX@_encode(const char *name, const uint64_t *operands,
 enum @PREFIX@_status @PREFIX@_decode(const uint8_t *data, size_t data_len,
         const char **name, uint64_t *operands, size_t operand_capacity, size_t *operand_count) {
     const struct @PREFIX@_instruction *inst = NULL;
-    uint64_t word = 0;
+    uint8_t encoded[@MAXBYTES@];
     size_t i;
     if (!data || !name || !operand_count || (operand_capacity && !operands))
         return @UPPER@_INVALID_ARGUMENT;
-    if (data_len == 0 || data_len > 8)
-        return @UPPER@_UNKNOWN_INSTRUCTION;
-    for (i = 0; i < data_len; ++i)
-        word |= (uint64_t)data[i] << @PREFIX@_byte_shift(i, data_len);
     for (i = 0; i < @PREFIX@_count; ++i) {
         const struct @PREFIX@_instruction *candidate = &@PREFIX@_instructions[i];
-        if (candidate->byte_count == data_len && (word & candidate->mask) == candidate->value) {
+        if (candidate->byte_count == data_len &&
+                @PREFIX@_matching_bytes(candidate, data, data_len) == data_len) {
             inst = candidate;
             break;
         }
@@ -169,15 +212,16 @@ enum @PREFIX@_status @PREFIX@_decode(const uint8_t *data, size_t data_len,
         return @UPPER@_UNKNOWN_INSTRUCTION;
     if (operand_capacity < inst->operand_count)
         return @UPPER@_BUFFER_TOO_SMALL;
+    memcpy(encoded, data, data_len);
     for (i = 0; i < inst->operand_count; ++i) {
         const struct @PREFIX@_field *field = &@PREFIX@_fields[inst->first_field + i];
-        uint64_t low = (word >> field->lsb) & @PREFIX@_low_mask(field->width);
+        uint64_t low = @PREFIX@_read_field(field, encoded, data_len);
         if (!@PREFIX@_register_allowed(field, low))
             return @UPPER@_OPERAND_RANGE;
     }
     for (i = 0; i < inst->operand_count; ++i) {
         const struct @PREFIX@_field *field = &@PREFIX@_fields[inst->first_field + i];
-        uint64_t low = (word >> field->lsb) & @PREFIX@_low_mask(field->width);
+        uint64_t low = @PREFIX@_read_field(field, encoded, data_len);
         operands[i] = field->is_signed ? @PREFIX@_sign_extend(low, field->width) : low;
     }
     *name = inst->name;

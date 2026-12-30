@@ -12,6 +12,7 @@ from .c99 import generate_codec
 from .compiler import compile_file
 from .diagnostics import ArchonError
 from .runtime import Target
+from .target_compile import TARGETS as SOURCE_TARGETS, compile_target
 
 
 _IRGEN_ASSEMBLERS = ("gas", "nasm", "fasm", "llvm", "sandstone", "archon")
@@ -219,6 +220,17 @@ def _native_link(args):
     from .irgen.objectwriter import link_executable
 
     link_executable(args.linker, args.objects, args.entry, args.output)
+
+
+def _target_compile(args):
+    if args.output != "-" and _same_path(args.source, args.output):
+        raise ArchonError("target output path must differ from the input source")
+    data = compile_target(args.target, args.source, compiler=args.compiler, llc=args.llc,
+                          spirv_val=args.spirv_val)
+    if args.output == "-":
+        sys.stdout.buffer.write(data)
+    else:
+        Path(args.output).write_bytes(data)
 
 
 def _same_path(first, second):
@@ -532,6 +544,17 @@ def _parser():
     native_link.add_argument("--entry", default="_start", help="entry symbol (default: _start)")
     native_link.add_argument("-o", "--output", required=True, help="destination ELF executable")
     native_link.set_defaults(handler=_native_link)
+
+    target_compile = commands.add_parser(
+        "target-compile", help="compile LLVM IR, HLSL, or SYCL with a target toolchain",
+    )
+    target_compile.add_argument("target", choices=SOURCE_TARGETS)
+    target_compile.add_argument("source", help="LLVM IR (NVPTX), HLSL (DirectX), or C++ (SYCL) file")
+    target_compile.add_argument("-o", "--output", required=True, help="output file (or '-' for stdout)")
+    target_compile.add_argument("--compiler", help="override llc, dxc, or clang++ for the selected target")
+    target_compile.add_argument("--llc", help="override the SYCL LLVM code generator")
+    target_compile.add_argument("--spirv-val", help="override the SYCL SPIR-V validator")
+    target_compile.set_defaults(handler=_target_compile)
 
     asm = commands.add_parser("asm", help="assemble one instruction")
     asm.add_argument("database", help="compiled .archdb file")

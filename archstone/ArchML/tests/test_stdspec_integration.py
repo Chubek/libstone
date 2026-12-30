@@ -5,6 +5,7 @@ from random import Random
 import unittest
 
 from archon.compiler import compile_file
+from archon.irgen.core import standard_spec_entry_points
 from archon.runtime import Target
 
 
@@ -17,8 +18,8 @@ TARGETS = (
 
 class StandardSpecifications(unittest.TestCase):
     def test_golden_encodings(self):
-        for spec in TARGETS:
-            path = STDSPEC / spec
+        for path in standard_spec_entry_points(STDSPEC):
+            spec = path.relative_to(STDSPEC)
             target = Target(compile_file(path))
             goldens = path.with_name("encoding-golden.tsv").read_text(encoding="ascii")
             for line in goldens.splitlines():
@@ -30,6 +31,7 @@ class StandardSpecifications(unittest.TestCase):
                     data = bytes.fromhex(hex_bytes)
                     self.assertEqual(target.encode(name, operands), data)
                     self.assertEqual(target.decode(data), (name, operands))
+                    self.assertEqual(target.assemble(target.disassemble(data)), (name, operands))
 
     def test_every_instruction_round_trips(self):
         rng = Random(2026)

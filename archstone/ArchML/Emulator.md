@@ -140,7 +140,9 @@ for the duration of the instruction.
 
 ## Exact limits
 
-- Generated codecs support byte-aligned fixed-width encodings up to 64 bits.
+- Generated codecs support byte-aligned encodings up to 4096 bits and operands
+  up to 64 bits. The emulator can process streams with mixed instruction lengths
+  when the encodings are prefix-disjoint.
 - Generated execution supports SemIR values, registers, scalar fields, stack
   elements, addresses used by semantics, and memory accesses up to 64 bits.
   Wider state or intermediate values are rejected at generation time.

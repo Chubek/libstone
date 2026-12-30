@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 from string import Formatter
 
-from .database import _operand_register_range
+from .database import _encoding_prefix, _encodings_overlap, _operand_register_range
 from .diagnostics import ArchonError, Location
 from .semantics import (
     _KINDS, _MAX_MEMORY_BYTES, _MAX_STACK_CAPACITY,
@@ -91,6 +91,7 @@ class _Operand:
 @dataclass(frozen=True)
 class _Instruction:
     name: str
+    width: int
     mask: int
     value: int
     operands: dict[str, _Operand]
@@ -99,6 +100,10 @@ class _Instruction:
     pattern: re.Pattern[str]
     program_pattern: re.Pattern[str]
     semantics: dict | None
+
+    @property
+    def size(self) -> int:
+        return self.width // 8
 
 
 @dataclass
@@ -204,7 +209,7 @@ def _compile_assembly(template, operands, name, reg_pattern):
 
 
 class Target:
-    """Load an ASIR database for a single, fixed-width instruction set."""
+    """Load an ASIR database for a prefix-disjoint binary instruction set."""
 
     def __init__(self, db: dict):
         db = _object(db, "database")
@@ -275,15 +280,20 @@ class Target:
         }))
 
         self._instructions: dict[str, _Instruction] = {}
-        self._size: int | None = None
+        self._by_size: dict[int, list[_Instruction]] = {}
         for entry in _array(db.get("instructions"), "instructions"):
             inst = self._load_instruction(entry, reg_pattern)
             if inst.name in self._instructions:
                 raise _invalid(f"duplicate instruction {inst.name!r}")
             for other in self._instructions.values():
-                if (inst.value ^ other.value) & (inst.mask & other.mask) == 0:
-                    raise _invalid(f"overlapping encodings for {other.name} and {inst.name}")
+                if _encodings_overlap((inst.width, inst.mask, inst.value),
+                                      (other.width, other.mask, other.value), self._endian):
+                    overlap = "encodings" if inst.width == other.width else "encoding prefixes"
+                    raise _invalid(f"overlapping {overlap} for {other.name} and {inst.name}")
             self._instructions[inst.name] = inst
+            self._by_size.setdefault(inst.size, []).append(inst)
+        self._sizes = sorted(self._by_size)
+        self._fixed_size = self._sizes[0] if len(self._sizes) == 1 else None
 
     def _value_type(self, raw, label):
         raw = _object(raw, label)
@@ -361,12 +371,8 @@ class Target:
         entry = _object(entry, "instruction")
         name = _text(entry.get("name"), "instruction name")
         width = _uint(entry.get("width"), f"{name} encoding width", minimum=1, maximum=_MAX_WIDTH)
-        size, remainder = divmod(width, 8)
-        if remainder:
+        if width % 8:
             raise _invalid(f"{name} encoding width must be a multiple of 8 bits")
-        if self._size is not None and size != self._size:
-            raise _invalid("mixed instruction widths are not supported")
-        self._size = size
 
         mask = _uint(entry.get("mask"), f"{name} mask")
         value = _uint(entry.get("value"), f"{name} value")
@@ -425,7 +431,8 @@ class Target:
         semantics = entry.get("semantics")
         if semantics is not None:
             _object(semantics, f"{name} semantics")
-        return _Instruction(name, mask, value, operands, template, placeholders, pattern, program_pattern, semantics)
+        return _Instruction(name, width, mask, value, operands, template, placeholders,
+                            pattern, program_pattern, semantics)
 
     def _instruction(self, name):
         if not isinstance(name, str) or name not in self._instructions:
@@ -526,7 +533,7 @@ class Target:
         labels = {}
         instructions = []
         next_address = base_address
-        # Fixed width lets us record every address before resolving operands.
+        # Determine byte lengths from syntax before resolving operands.
         for line_number, line in enumerate(re.split(r"\r\n?|\n", text), 1):
             pos = len(line) - len(line.lstrip(" \t"))
             while (match := _LABEL_DEFINITION.match(line, pos)) is not None:
@@ -541,10 +548,20 @@ class Target:
             if pos == len(line) or line[pos] == "#":
                 continue
             location = Location(filename, line_number, pos + 1)
-            if self._size is None:
+            if not self._instructions:
                 raise ArchonError("target has no enabled instructions", location)
-            instructions.append((location, next_address, line[pos:]))
-            next_address += self._size
+            instruction = line[pos:].strip(" \t")
+            size = self._fixed_size
+            if size is None:
+                sizes = {inst.size for inst in self._instructions.values()
+                         if inst.program_pattern.fullmatch(instruction)}
+                if not sizes:
+                    raise ArchonError("assembly does not match any instruction", location)
+                if len(sizes) != 1:
+                    raise ArchonError("ambiguous assembly instruction length", location)
+                size = sizes.pop()
+            instructions.append((location, next_address, instruction))
+            next_address += size
 
         result = bytearray()
         for location, address, instruction in instructions:
@@ -562,17 +579,18 @@ class Target:
         for operand in inst.operands.values():
             field = operands[operand.name] & operand.mask
             word |= field << operand.lsb
-        return word.to_bytes(self._size, self._endian)
+        return word.to_bytes(inst.size, self._endian)
 
     def decode(self, data: bytes) -> tuple[str, dict[str, int]]:
         if not isinstance(data, bytes):
             raise ArchonError("encoded instruction must be bytes")
-        if self._size is None:
+        if not self._sizes:
             raise ArchonError("target has no enabled instructions")
-        if len(data) != self._size:
-            raise ArchonError(f"expected {self._size} instruction bytes, got {len(data)}")
+        if len(data) not in self._by_size:
+            sizes = " or ".join(map(str, self._sizes))
+            raise ArchonError(f"expected {sizes} instruction bytes, got {len(data)}")
         word = int.from_bytes(data, self._endian)
-        for inst in self._instructions.values():
+        for inst in self._by_size[len(data)]:
             if word & inst.mask != inst.value:
                 continue
             values = {}
@@ -599,15 +617,45 @@ class Target:
             raise ArchonError("encoded program must be bytes")
         if not data:
             return
-        size = self._size
-        if size is None:
+        if not self._sizes:
             raise ArchonError("target has no enabled instructions")
-        if remainder := len(data) % size:
-            address = base_address + len(data) - remainder
-            raise ArchonError(f"at byte address 0x{address:x}: truncated instruction: "
-                              f"expected {size} bytes, got {remainder}")
-        for offset in range(0, len(data), size):
+        size = self._fixed_size
+        if size is not None:
+            if remainder := len(data) % size:
+                address = base_address + len(data) - remainder
+                raise ArchonError(f"at byte address 0x{address:x}: truncated instruction: "
+                                  f"expected {size} bytes, got {remainder}")
+            for offset in range(0, len(data), size):
+                yield base_address + offset, data[offset:offset + size]
+            return
+        offset = 0
+        while offset < len(data):
+            address = base_address + offset
+            try:
+                size = self._prefix_size(data, offset)
+            except ArchonError as exc:
+                raise ArchonError(f"at byte address 0x{address:x}: {exc}") from exc
             yield base_address + offset, data[offset:offset + size]
+            offset += size
+
+    def _prefix_size(self, data, offset):
+        remaining = len(data) - offset
+        for size in self._sizes:
+            count = min(size, remaining)
+            word = int.from_bytes(data[offset:offset + count], self._endian)
+            instructions = self._by_size[size]
+            if count == size:
+                if any(word & inst.mask == inst.value for inst in instructions):
+                    return size
+                continue
+            width = count * 8
+            for inst in instructions:
+                mask = _encoding_prefix(inst.mask, inst.width, width, self._endian)
+                value = _encoding_prefix(inst.value, inst.width, width, self._endian)
+                if word & mask == value:
+                    raise ArchonError(f"truncated instruction: expected at least {size} bytes, "
+                                      f"got {remaining}")
+        raise ArchonError("unknown instruction encoding")
 
     def disassemble_program(self, data: bytes, *, base_address: int = 0) -> str:
         """Return canonical numeric assembly with one newline per instruction."""

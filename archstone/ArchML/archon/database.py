@@ -46,6 +46,24 @@ def _width(obj, prefix="", *, key="width"):
     return width
 
 
+def _encoding_prefix(value, width, prefix_width, endian):
+    """Keep the bits in the first prefix_width bits of the byte stream."""
+    if endian == "big":
+        return value >> (width - prefix_width)
+    return value & ((1 << prefix_width) - 1)
+
+
+def _encodings_overlap(first, second, endian):
+    first_width, first_mask, first_value = first
+    second_width, second_mask, second_value = second
+    width = min(first_width, second_width)
+    first_mask = _encoding_prefix(first_mask, first_width, width, endian)
+    second_mask = _encoding_prefix(second_mask, second_width, width, endian)
+    first_value = _encoding_prefix(first_value, first_width, width, endian)
+    second_value = _encoding_prefix(second_value, second_width, width, endian)
+    return ((first_value ^ second_value) & first_mask & second_mask) == 0
+
+
 def _semantic_type(value, path):
     ty = _expect(value, dict, path)
     kind = _member(ty, "kind", str, path)

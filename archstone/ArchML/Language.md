@@ -48,7 +48,10 @@ The execution writes `1` to `r1`: the sum wraps at eight bits.
   `in delta: imm<sint<12>>;` must match its field's width and signedness.
 - An instruction needs `encoding` and an `assembly` template naming all its
   operands. Only enabled instructions are emitted, and their encodings cannot
-  overlap. All enabled instructions in the current model have the same width.
+  overlap. Instructions may have different byte lengths. The encodings must
+  differ in a bit fixed by both instructions within the first bytes they share,
+  in target byte order. For example, an eight-bit opcode cannot be the first
+  byte of another, longer instruction.
   Omitting `semantics` is legal, but such instructions cannot be executed.
 
 ## Instruction templates
@@ -143,9 +146,10 @@ resolved value against the declared immediate's width and signedness.
 Either label form accepts a single numeric addend, such as `end + 2` or
 `@start - 2`. Blank lines and `#` comments are ignored.
 
-The assembled bytes are a raw sequence of fixed-width instructions. The
-file contains no labels, sections, symbols, or object metadata; disassembly
-therefore prints numeric operands rather than recreating labels.
+The assembled bytes are a raw sequence of instructions. Each instruction's
+syntax selects its format and byte length before labels are resolved; there
+is no size relaxation. The file contains no labels, sections, symbols, or object
+metadata; disassembly prints numeric operands rather than recreating labels.
 
 ## Scalar ABI facts
 

@@ -1,0 +1,6 @@
+# DXIL 1.0 compute metadata: numeric i32 call argument, not an instruction encoding.
+# Operation	ID	DXIL callee	LLVM frontend intrinsic	Result	Operands after ID	HLSL semantic
+ThreadId	93	dx.op.threadId.i32	llvm.dx.thread.id	i32	i32 component	SV_DispatchThreadID
+GroupId	94	dx.op.groupId.i32	llvm.dx.group.id	i32	i32 component	SV_GroupID
+ThreadIdInGroup	95	dx.op.threadIdInGroup.i32	llvm.dx.thread.id.in.group	i32	i32 component	SV_GroupThreadID
+FlattenedThreadIdInGroup	96	dx.op.flattenedThreadIdInGroup.i32	llvm.dx.flattened.thread.id.in.group	i32	none	SV_GroupIndex

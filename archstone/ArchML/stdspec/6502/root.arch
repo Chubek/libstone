@@ -1,0 +1,221 @@
+architecture MOS6502 {
+    description = "NMOS MOS 6502 selected one-, two-, and three-byte instructions";
+    endian = little;
+    address_width = 16;
+    import machine;
+    import two_byte;
+    import three_byte;
+
+    format Implied: bits<8> {
+        field opcode: bits<8> @ [7:0];
+    }
+
+    instruction NOP {
+        encoding Implied { opcode = 0xea; }
+        assembly "nop";
+        semantics {}
+    }
+    instruction CLC {
+        encoding Implied { opcode = 0x18; }
+        assembly "clc";
+        semantics { C := trunc<1>(0); }
+    }
+    instruction SEC {
+        encoding Implied { opcode = 0x38; }
+        assembly "sec";
+        semantics { C := trunc<1>(1); }
+    }
+    instruction CLI {
+        encoding Implied { opcode = 0x58; }
+        assembly "cli";
+        semantics { I := trunc<1>(0); }
+    }
+    instruction SEI {
+        encoding Implied { opcode = 0x78; }
+        assembly "sei";
+        semantics { I := trunc<1>(1); }
+    }
+    instruction CLV {
+        encoding Implied { opcode = 0xb8; }
+        assembly "clv";
+        semantics { V := trunc<1>(0); }
+    }
+    instruction CLD {
+        encoding Implied { opcode = 0xd8; }
+        assembly "cld";
+        semantics { D := trunc<1>(0); }
+    }
+    instruction SED {
+        encoding Implied { opcode = 0xf8; }
+        assembly "sed";
+        semantics { D := trunc<1>(1); }
+    }
+
+    instruction TAX {
+        encoding Implied { opcode = 0xaa; }
+        assembly "tax";
+        semantics {
+            let result = read_state(A);
+            X := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction TAY {
+        encoding Implied { opcode = 0xa8; }
+        assembly "tay";
+        semantics {
+            let result = read_state(A);
+            Y := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction TXA {
+        encoding Implied { opcode = 0x8a; }
+        assembly "txa";
+        semantics {
+            let result = read_state(X);
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction TYA {
+        encoding Implied { opcode = 0x98; }
+        assembly "tya";
+        semantics {
+            let result = read_state(Y);
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction TSX {
+        encoding Implied { opcode = 0xba; }
+        assembly "tsx";
+        semantics {
+            let result = read_state(S);
+            X := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction TXS {
+        encoding Implied { opcode = 0x9a; }
+        assembly "txs";
+        semantics { S := read_state(X); }
+    }
+
+    instruction INX {
+        encoding Implied { opcode = 0xe8; }
+        assembly "inx";
+        semantics {
+            let result = read_state(X) +% trunc<8>(1);
+            X := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction DEX {
+        encoding Implied { opcode = 0xca; }
+        assembly "dex";
+        semantics {
+            let result = read_state(X) -% trunc<8>(1);
+            X := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction INY {
+        encoding Implied { opcode = 0xc8; }
+        assembly "iny";
+        semantics {
+            let result = read_state(Y) +% trunc<8>(1);
+            Y := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction DEY {
+        encoding Implied { opcode = 0x88; }
+        assembly "dey";
+        semantics {
+            let result = read_state(Y) -% trunc<8>(1);
+            Y := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+
+    instruction ASL_A {
+        encoding Implied { opcode = 0x0a; }
+        assembly "asl a";
+        semantics {
+            let original = read_state(A);
+            let result = original << trunc<8>(1);
+            A := result;
+            C := extract(original, 7, 7);
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction LSR_A {
+        encoding Implied { opcode = 0x4a; }
+        assembly "lsr a";
+        semantics {
+            let original = read_state(A);
+            let result = original >> trunc<8>(1);
+            A := result;
+            C := extract(original, 0, 0);
+            N := trunc<1>(0);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction ROL_A {
+        encoding Implied { opcode = 0x2a; }
+        assembly "rol a";
+        semantics {
+            let original = read_state(A);
+            let result = (original << trunc<8>(1)) | zext<8>(read_state(C));
+            A := result;
+            C := extract(original, 7, 7);
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction ROR_A {
+        encoding Implied { opcode = 0x6a; }
+        assembly "ror a";
+        semantics {
+            let original = read_state(A);
+            let result = (original >> trunc<8>(1)) | (zext<8>(read_state(C)) << trunc<8>(7));
+            A := result;
+            C := extract(original, 0, 0);
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+
+    instruction PHA {
+        encoding Implied { opcode = 0x48; }
+        assembly "pha";
+        semantics {
+            let offset = read_state(S);
+            store<bits<8>>(MainMemory, concat(trunc<8>(1), offset), read_state(A));
+            S := offset -% trunc<8>(1);
+        }
+    }
+    instruction PLA {
+        encoding Implied { opcode = 0x68; }
+        assembly "pla";
+        semantics {
+            let offset = read_state(S) +% trunc<8>(1);
+            let result = load<bits<8>>(MainMemory, concat(trunc<8>(1), offset));
+            S := offset;
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+}

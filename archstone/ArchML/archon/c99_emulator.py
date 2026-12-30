@@ -305,10 +305,11 @@ def generate_emulator(db: dict, prefix: str = "archon") -> str:
         f"    transaction->scratch.registers[{zero}] = 0;\n"
         if zero is not None else ""
     )
+    sizes = {inst["width"] // 8 for inst in instructions}
     replacements = {
         "REGISTERS": count,
         "WIDTH": width,
-        "BYTES": instructions[0]["width"] // 8 if instructions else 0,
+        "BYTES": sizes.pop() if len(sizes) == 1 else 0,
         "OPERANDS": max(1, max((len(inst["operands"]) for inst in instructions), default=0)),
         "FUNCTIONS": "\n".join(functions),
         "ROWS": "\n".join(rows or ["    NULL,"]),
@@ -423,7 +424,7 @@ static const @PREFIX@_emu_fn @PREFIX@_emu_dispatch[] = {
 static const unsigned char @PREFIX@_emu_needs_state[] = {
 @NEEDSSTATE@
 };
-static const size_t @PREFIX@_emu_instruction_bytes = @BYTES@;
+static const size_t @PREFIX@_emu_fixed_size = @BYTES@;
 
 @BUFFERBOUNDS@
 
@@ -594,12 +595,34 @@ enum @PREFIX@_emu_status @PREFIX@_emu_execute_state(const char *name,
     return status;
 }
 
-static enum @PREFIX@_emu_status @PREFIX@_emu_chunk(const uint8_t *data,
+static enum @PREFIX@_emu_status @PREFIX@_emu_chunk_size(const uint8_t *data,
+        size_t available, size_t *chunk_size) {
+    size_t i;
+    int truncated = 0;
+    if (@PREFIX@_emu_fixed_size) {
+        *chunk_size = @PREFIX@_emu_fixed_size;
+        return available < *chunk_size ? @UPPER@_EMU_TRUNCATED_INSTRUCTION : @UPPER@_EMU_OK;
+    }
+    for (i = 0; i < @PREFIX@_count; ++i) {
+        const struct @PREFIX@_instruction *inst = &@PREFIX@_instructions[i];
+        size_t count = available < inst->byte_count ? available : inst->byte_count;
+        size_t pos = @PREFIX@_matching_bytes(inst, data, count);
+        if (pos == inst->byte_count) {
+            *chunk_size = pos;
+            return @UPPER@_EMU_OK;
+        }
+        if (pos == count)
+            truncated = 1;
+    }
+    return truncated ? @UPPER@_EMU_TRUNCATED_INSTRUCTION : @UPPER@_EMU_UNKNOWN_INSTRUCTION;
+}
+
+static enum @PREFIX@_emu_status @PREFIX@_emu_chunk(const uint8_t *data, size_t size,
         uint64_t *registers, uint64_t **scratch) {
     uint64_t operands[@OPERANDS@];
     const char *name;
     size_t count, index;
-    switch (@PREFIX@_decode(data, @PREFIX@_emu_instruction_bytes, &name, operands,
+    switch (@PREFIX@_decode(data, size, &name, operands,
                 sizeof operands / sizeof *operands, &count)) {
     case @UPPER@_OK:
         index = @PREFIX@_emu_find(name);
@@ -615,13 +638,13 @@ static enum @PREFIX@_emu_status @PREFIX@_emu_chunk(const uint8_t *data,
     }
 }
 
-static enum @PREFIX@_emu_status @PREFIX@_emu_chunk_state(const uint8_t *data,
+static enum @PREFIX@_emu_status @PREFIX@_emu_chunk_state(const uint8_t *data, size_t size,
         struct @PREFIX@_emu_state *state,
         struct @PREFIX@_emu_transaction *transaction) {
     uint64_t operands[@OPERANDS@];
     const char *name;
     size_t count, index;
-    switch (@PREFIX@_decode(data, @PREFIX@_emu_instruction_bytes, &name, operands,
+    switch (@PREFIX@_decode(data, size, &name, operands,
                 sizeof operands / sizeof *operands, &count)) {
     case @UPPER@_OK:
         index = @PREFIX@_emu_find(name);
@@ -641,15 +664,15 @@ enum @PREFIX@_emu_status @PREFIX@_emu_step(const uint8_t *data, size_t size,
         uint64_t *registers, size_t register_count) {
     uint64_t *scratch = NULL;
     enum @PREFIX@_emu_status status;
+    size_t chunk_size;
     if ((size && !data) || !@PREFIX@_emu_valid_registers(registers, register_count))
         return @UPPER@_EMU_INVALID_ARGUMENT;
-    if (!@PREFIX@_emu_instruction_bytes)
-        return @UPPER@_EMU_UNKNOWN_INSTRUCTION;
-    if (size < @PREFIX@_emu_instruction_bytes)
-        return @UPPER@_EMU_TRUNCATED_INSTRUCTION;
-    if (size > @PREFIX@_emu_instruction_bytes)
+    status = @PREFIX@_emu_chunk_size(data, size, &chunk_size);
+    if (status != @UPPER@_EMU_OK)
+        return status;
+    if (size != chunk_size)
         return @UPPER@_EMU_INVALID_ARGUMENT;
-    status = @PREFIX@_emu_chunk(data, registers, &scratch);
+    status = @PREFIX@_emu_chunk(data, size, registers, &scratch);
     free(scratch);
     return status;
 }
@@ -658,15 +681,15 @@ enum @PREFIX@_emu_status @PREFIX@_emu_step_state(const uint8_t *data, size_t siz
         struct @PREFIX@_emu_state *state) {
     struct @PREFIX@_emu_transaction transaction = {0};
     enum @PREFIX@_emu_status status;
+    size_t chunk_size;
     if ((size && !data) || !@PREFIX@_emu_valid_state(state))
         return @UPPER@_EMU_INVALID_ARGUMENT;
-    if (!@PREFIX@_emu_instruction_bytes)
-        return @UPPER@_EMU_UNKNOWN_INSTRUCTION;
-    if (size < @PREFIX@_emu_instruction_bytes)
-        return @UPPER@_EMU_TRUNCATED_INSTRUCTION;
-    if (size > @PREFIX@_emu_instruction_bytes)
+    status = @PREFIX@_emu_chunk_size(data, size, &chunk_size);
+    if (status != @UPPER@_EMU_OK)
+        return status;
+    if (size != chunk_size)
         return @UPPER@_EMU_INVALID_ARGUMENT;
-    status = @PREFIX@_emu_chunk_state(data, state, &transaction);
+    status = @PREFIX@_emu_chunk_state(data, size, state, &transaction);
     @PREFIX@_emu_transaction_release(&transaction);
     return status;
 }
@@ -675,21 +698,17 @@ enum @PREFIX@_emu_status @PREFIX@_emu_run(const uint8_t *data, size_t size,
         uint64_t *registers, size_t register_count, size_t *bytes_executed) {
     uint64_t *scratch = NULL;
     enum @PREFIX@_emu_status status = @UPPER@_EMU_OK;
-    const size_t chunk_size = @PREFIX@_emu_instruction_bytes;
-    size_t offset = 0;
+    size_t chunk_size, offset = 0;
     if (!bytes_executed)
         return @UPPER@_EMU_INVALID_ARGUMENT;
     *bytes_executed = 0;
     if ((size && !data) || !@PREFIX@_emu_valid_registers(registers, register_count))
         return @UPPER@_EMU_INVALID_ARGUMENT;
-    if (size && !chunk_size)
-        return @UPPER@_EMU_UNKNOWN_INSTRUCTION;
     while (offset < size) {
-        if (size - offset < chunk_size) {
-            status = @UPPER@_EMU_TRUNCATED_INSTRUCTION;
+        status = @PREFIX@_emu_chunk_size(data + offset, size - offset, &chunk_size);
+        if (status != @UPPER@_EMU_OK)
             break;
-        }
-        status = @PREFIX@_emu_chunk(data + offset, registers, &scratch);
+        status = @PREFIX@_emu_chunk(data + offset, chunk_size, registers, &scratch);
         if (status != @UPPER@_EMU_OK)
             break;
         offset += chunk_size;
@@ -703,21 +722,17 @@ enum @PREFIX@_emu_status @PREFIX@_emu_run_state(const uint8_t *data, size_t size
         struct @PREFIX@_emu_state *state, size_t *bytes_executed) {
     struct @PREFIX@_emu_transaction transaction = {0};
     enum @PREFIX@_emu_status status = @UPPER@_EMU_OK;
-    const size_t chunk_size = @PREFIX@_emu_instruction_bytes;
-    size_t offset = 0;
+    size_t chunk_size, offset = 0;
     if (!bytes_executed)
         return @UPPER@_EMU_INVALID_ARGUMENT;
     *bytes_executed = 0;
     if ((size && !data) || !@PREFIX@_emu_valid_state(state))
         return @UPPER@_EMU_INVALID_ARGUMENT;
-    if (size && !chunk_size)
-        return @UPPER@_EMU_UNKNOWN_INSTRUCTION;
     while (offset < size) {
-        if (size - offset < chunk_size) {
-            status = @UPPER@_EMU_TRUNCATED_INSTRUCTION;
+        status = @PREFIX@_emu_chunk_size(data + offset, size - offset, &chunk_size);
+        if (status != @UPPER@_EMU_OK)
             break;
-        }
-        status = @PREFIX@_emu_chunk_state(data + offset, state, &transaction);
+        status = @PREFIX@_emu_chunk_state(data + offset, chunk_size, state, &transaction);
         if (status != @UPPER@_EMU_OK)
             break;
         offset += chunk_size;

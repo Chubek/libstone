@@ -1,4 +1,4 @@
-"""Load Archon modules and elaborate the fixed-width ISA subset into ASIR."""
+"""Load Archon modules and elaborate architecture descriptions into ASIR."""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -547,15 +547,16 @@ def compile_file(path, *, parameters=None, features=None) -> dict:
         if not required <= enabled:
             continue
         site = instance if instance is not None else decl
-        if instructions and instruction["width"] != instructions[0]["width"]:
-            _fail(site, "mixed instruction widths are not supported for enabled instructions")
         if mnemonic in mnemonics:
             _fail(site, f"duplicate assembly mnemonic {mnemonic!r} "
                         f"in instructions {mnemonics[mnemonic]!r} and {decl['name']!r}")
+        encoding_keys = ("width", "mask", "value")
+        encoding = tuple(instruction[key] for key in encoding_keys)
         for other in instructions:
-            common = instruction["mask"] & other["mask"]
-            if ((instruction["value"] ^ other["value"]) & common) == 0:
-                _fail(site, f"overlapping encodings for instructions "
+            if database._encodings_overlap(encoding, tuple(other[key] for key in encoding_keys), endian):
+                overlap = ("encodings" if instruction["width"] == other["width"]
+                           else "encoding prefixes")
+                _fail(site, f"overlapping {overlap} for instructions "
                             f"{other['name']!r} and {decl['name']!r}")
         mnemonics[mnemonic] = decl["name"]
         instructions.append(instruction)

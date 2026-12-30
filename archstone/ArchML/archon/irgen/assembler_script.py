@@ -93,7 +93,7 @@ def _archon_runtime(db):
     if db is None:
         raise ArchonError("the Archon assembler requires a selected ArchDB")
     Target(db)
-    # Ship the existing fixed-width parser/encoder instead of duplicating it
+    # Ship the existing parser/encoder instead of duplicating it
     # or requiring an installed Archon at runtime. Only that codec's data is
     # embedded; no ABI facts, scheduling models, or ArchSem are consumed.
     selected = {
@@ -391,7 +391,7 @@ _ARCHON_ASSEMBLER = '''#!/usr/bin/env python3
 
 Each UTF-8 input has its own local labels and is placed after the preceding
 input, starting at byte address zero. No sections, directives, macros, external
-symbols, relocation records, or mixed-width encodings.
+symbols, or relocation records.
 """
 
 import json

@@ -1,0 +1,60 @@
+module ThreeByte {
+    format AddressWord: bits<24> {
+        field address: uint<16> @ [23:8];
+        field opcode: bits<8> @ [7:0];
+    }
+
+    instruction LDA_ABS {
+        operands { in address: imm<uint<16>>; }
+        encoding AddressWord { address = address; opcode = 0xad; }
+        assembly "lda.abs {address}";
+        semantics {
+            let result = load<bits<8>>(MainMemory, address);
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction STA_ABS {
+        operands { in address: imm<uint<16>>; }
+        encoding AddressWord { address = address; opcode = 0x8d; }
+        assembly "sta.abs {address}";
+        semantics { store<bits<8>>(MainMemory, address, read_state(A)); }
+    }
+    instruction LDA_ABSX {
+        operands { in address: imm<uint<16>>; }
+        encoding AddressWord { address = address; opcode = 0xbd; }
+        assembly "lda.absx {address}, x";
+        semantics {
+            let effective = trunc<16>(address) +% zext<16>(read_state(X));
+            let result = load<bits<8>>(MainMemory, effective);
+            A := result;
+            N := extract(result, 7, 7);
+            Z := extract(~(result | (trunc<8>(0) -% result)), 7, 7);
+        }
+    }
+    instruction STA_ABSX {
+        operands { in address: imm<uint<16>>; }
+        encoding AddressWord { address = address; opcode = 0x9d; }
+        assembly "sta.absx {address}, x";
+        semantics {
+            let effective = trunc<16>(address) +% zext<16>(read_state(X));
+            store<bits<8>>(MainMemory, effective, read_state(A));
+        }
+    }
+    instruction JMP_ABS {
+        operands { in address: imm<uint<16>>; }
+        encoding AddressWord { address = address; opcode = 0x4c; }
+        assembly "jmp.abs {address}";
+    }
+    instruction JMP_IND {
+        operands { in address: imm<uint<16>>; }
+        encoding AddressWord { address = address; opcode = 0x6c; }
+        assembly "jmp.ind ({address})";
+    }
+    instruction JSR {
+        operands { in address: imm<uint<16>>; }
+        encoding AddressWord { address = address; opcode = 0x20; }
+        assembly "jsr {address}";
+    }
+}

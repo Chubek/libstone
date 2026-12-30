@@ -1,0 +1,87 @@
+module Words5 {
+    // The header is the low word of the little-endian 160-bit encoding.
+    // Its upper half is the word count, including the header itself.
+    format FiveWords: bits<160> {
+        field opcode: bits<16> @ [15:0];
+        field word_count: bits<16> @ [31:16];
+        field result_type: Word @ [63:32];
+        field result_id: Word @ [95:64];
+        field operand1: Word @ [127:96];
+        field operand2: Word @ [159:128];
+    }
+
+    // IDs are module-local references, represented here as raw word operands.
+    template TypedTwoIds<Name: string, Opcode: bits<16>> {
+        instruction self {
+            operands {
+                in result_type: imm<Word>;
+                in result_id: imm<Word>;
+                in operand1: imm<Word>;
+                in operand2: imm<Word>;
+            }
+            encoding FiveWords {
+                opcode = Opcode; word_count = 5;
+                result_type = result_type; result_id = result_id;
+                operand1 = operand1; operand2 = operand2;
+            }
+            assembly "{Name} %{result_type} %{result_id} %{operand1} %{operand2}";
+        }
+    }
+
+    instruction OpFunction {
+        operands {
+            in result_type: imm<Word>;
+            in result_id: imm<Word>;
+            in function_control: imm<Word>;
+            in function_type: imm<Word>;
+        }
+        encoding FiveWords {
+            opcode = 54; word_count = 5;
+            result_type = result_type; result_id = result_id;
+            operand1 = function_control; operand2 = function_type;
+        }
+        assembly "OpFunction %{result_type} %{result_id} {function_control} %{function_type}";
+    }
+
+    // Access chains have exactly one index in this width.
+    def OpAccessChain = TypedTwoIds<"OpAccessChain", 65>;
+    def OpInBoundsAccessChain = TypedTwoIds<"OpInBoundsAccessChain", 66>;
+    def OpVectorExtractDynamic = TypedTwoIds<"OpVectorExtractDynamic", 77>;
+
+    def OpIAdd = TypedTwoIds<"OpIAdd", 128>;
+    def OpFAdd = TypedTwoIds<"OpFAdd", 129>;
+    def OpISub = TypedTwoIds<"OpISub", 130>;
+    def OpFSub = TypedTwoIds<"OpFSub", 131>;
+    def OpIMul = TypedTwoIds<"OpIMul", 132>;
+    def OpFMul = TypedTwoIds<"OpFMul", 133>;
+    def OpUDiv = TypedTwoIds<"OpUDiv", 134>;
+    def OpSDiv = TypedTwoIds<"OpSDiv", 135>;
+    def OpFDiv = TypedTwoIds<"OpFDiv", 136>;
+    def OpUMod = TypedTwoIds<"OpUMod", 137>;
+    def OpSRem = TypedTwoIds<"OpSRem", 138>;
+    def OpSMod = TypedTwoIds<"OpSMod", 139>;
+    def OpFRem = TypedTwoIds<"OpFRem", 140>;
+    def OpFMod = TypedTwoIds<"OpFMod", 141>;
+
+    def OpLogicalEqual = TypedTwoIds<"OpLogicalEqual", 164>;
+    def OpLogicalNotEqual = TypedTwoIds<"OpLogicalNotEqual", 165>;
+    def OpLogicalOr = TypedTwoIds<"OpLogicalOr", 166>;
+    def OpLogicalAnd = TypedTwoIds<"OpLogicalAnd", 167>;
+    def OpIEqual = TypedTwoIds<"OpIEqual", 170>;
+    def OpINotEqual = TypedTwoIds<"OpINotEqual", 171>;
+    def OpUGreaterThan = TypedTwoIds<"OpUGreaterThan", 172>;
+    def OpSGreaterThan = TypedTwoIds<"OpSGreaterThan", 173>;
+    def OpUGreaterThanEqual = TypedTwoIds<"OpUGreaterThanEqual", 174>;
+    def OpSGreaterThanEqual = TypedTwoIds<"OpSGreaterThanEqual", 175>;
+    def OpULessThan = TypedTwoIds<"OpULessThan", 176>;
+    def OpSLessThan = TypedTwoIds<"OpSLessThan", 177>;
+    def OpULessThanEqual = TypedTwoIds<"OpULessThanEqual", 178>;
+    def OpSLessThanEqual = TypedTwoIds<"OpSLessThanEqual", 179>;
+
+    def OpShiftRightLogical = TypedTwoIds<"OpShiftRightLogical", 194>;
+    def OpShiftRightArithmetic = TypedTwoIds<"OpShiftRightArithmetic", 195>;
+    def OpShiftLeftLogical = TypedTwoIds<"OpShiftLeftLogical", 196>;
+    def OpBitwiseOr = TypedTwoIds<"OpBitwiseOr", 197>;
+    def OpBitwiseXor = TypedTwoIds<"OpBitwiseXor", 198>;
+    def OpBitwiseAnd = TypedTwoIds<"OpBitwiseAnd", 199>;
+}
