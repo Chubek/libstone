@@ -79,6 +79,8 @@ public:
     bool is_range() const noexcept;
     bool is_proc() const noexcept;
     bool is_class() const noexcept;
+    bool is_rational() const noexcept;
+    bool is_complex() const noexcept;
     bool truthy() const noexcept {return !is_nil()&&(!is_bool()||std::get<bool>(data_));}
     explicit operator bool() const noexcept {return truthy();}
     bool as_bool() const {if(!is_bool())throw Error("expected Boolean","TypeError");return std::get<bool>(data_);}
@@ -88,7 +90,7 @@ public:
         throw Error("expected Integer","TypeError");
     }
     BigInt as_bigint() const {if(is_small_int())return BigInt(as_int());if(is_bigint())return std::get<BigInt>(data_);throw Error("expected Integer","TypeError");}
-    double as_double() const {if(is_float())return std::get<double>(data_);if(is_small_int())return static_cast<double>(as_int());if(is_bigint())return std::strtod(std::get<BigInt>(data_).to_string().c_str(),nullptr);throw Error("expected Numeric","TypeError");}
+    double as_double() const;
     Ptr ptr() const {if(!is_object())throw Error("expected heap object","TypeError");return std::get<Ptr>(data_);}
     const Storage& storage()const noexcept{return data_;}
     const std::string& as_string() const;
@@ -105,7 +107,7 @@ public:
     bool equal(const Value& other) const;
     bool eql(const Value& other) const;
 };
-enum class ObjectKind { String, Symbol, Array, Hash, Range, Class, Module, Instance, Proc, Exception, Regex };
+enum class ObjectKind { String, Symbol, Array, Hash, Range, Class, Module, Instance, Proc, Exception, Regex, Rational, Complex };
 struct Object {
     ObjectKind kind{ObjectKind::Instance};
     std::string name; // instance class; represented class/module; exception class
@@ -201,6 +203,27 @@ inline bool Value::is_hash()const noexcept{return is_object()&&std::get<Ptr>(dat
 inline bool Value::is_range()const noexcept{return is_object()&&std::get<Ptr>(data_)->kind==ObjectKind::Range;}
 inline bool Value::is_proc()const noexcept{return is_object()&&std::get<Ptr>(data_)->kind==ObjectKind::Proc;}
 inline bool Value::is_class()const noexcept{return is_object()&&(std::get<Ptr>(data_)->kind==ObjectKind::Class||std::get<Ptr>(data_)->kind==ObjectKind::Module);}
+inline bool Value::is_rational()const noexcept{return is_object()&&std::get<Ptr>(data_)->kind==ObjectKind::Rational;}
+inline bool Value::is_complex()const noexcept{return is_object()&&std::get<Ptr>(data_)->kind==ObjectKind::Complex;}
+inline double Value::as_double()const{
+    if(is_float())return std::get<double>(data_);
+    if(is_small_int())return static_cast<double>(as_int());
+    if(is_bigint())return std::strtod(std::get<BigInt>(data_).to_string().c_str(),nullptr);
+    if(is_rational()){
+        auto n=ptr()->first.as_bigint(),d=ptr()->last.as_bigint();
+        if(n.is_zero())return 0.0;
+        // Scale both exactly before conversion so enormous normalized ratios
+        // do not produce inf/inf. Preserve sign, underflow and overflow.
+        auto nb=n.bit_length(),db=d.bit_length();
+        auto ns=nb>54?nb-54:0,ds=db>54?db-54:0;
+        auto a=std::strtod((n.abs()>>ns).to_string().c_str(),nullptr);
+        auto b=std::strtod((d>>ds).to_string().c_str(),nullptr);
+        auto delta=static_cast<long long>(ns)-static_cast<long long>(ds);
+        double value=delta>2000?std::numeric_limits<double>::infinity():delta<-2000?0.0:std::ldexp(a/b,static_cast<int>(delta));
+        return n.negative()?-value:value;
+    }
+    throw Error("expected real Numeric","TypeError");
+}
 inline const std::string& Value::as_string()const {if(!is_string()&&!is_symbol())throw Error("expected String or Symbol","TypeError");return ptr()->text;}
 inline std::string& Value::mutable_string()const {if(!is_string())throw Error("expected String","TypeError");if(frozen())throw Error("can't modify frozen String","FrozenError");return ptr()->text;}
 inline Value::Array& Value::array_items()const {if(!is_array())throw Error("expected Array","TypeError");return ptr()->items;}
@@ -246,6 +269,16 @@ inline std::string render(const Value& v,std::set<const Object*>& stack,unsigned
         if(!o->text.empty()&&o->text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_?!=")==std::string::npos)return ":"+o->text;
         return ":"+quote(o->text);
     }
+    if(o->kind==ObjectKind::Rational){
+        auto out=o->first.as_bigint().to_string()+"/"+o->last.as_bigint().to_string();
+        return inspect?"("+out+")":out;
+    }
+    if(o->kind==ObjectKind::Complex){
+        auto re=render(o->first,stack,depth+1,false),im=render(o->last,stack,depth+1,false);
+        auto sign=im.starts_with("-")?"":"+";
+        auto out=re+sign+im+"i";
+        return inspect?"("+out+")":out;
+    }
     if(o->kind==ObjectKind::Class||o->kind==ObjectKind::Module)return o->name;
     if(o->kind==ObjectKind::Exception)return inspect?"#<"+o->name+": "+o->text+">":o->text;
     if(o->kind==ObjectKind::Regex)return "/"+o->text+"/"+o->flags;
@@ -262,8 +295,29 @@ inline std::string render(const Value& v,std::set<const Object*>& stack,unsigned
     for(std::size_t i=0;i<o->entries.size();++i){if(i)out+=", ";out+=render(o->entries[i].first,stack,depth+1,true)+"=>"+render(o->entries[i].second,stack,depth+1,true);if(out.size()>4*1024*1024)throw Error("inspection size limit");}
     return out+"}";
 }
+inline std::optional<std::pair<BigInt,BigInt>> ratio(const Value& v){
+    if(v.is_int())return std::pair{v.as_bigint(),BigInt(1)};
+    if(v.is_rational())return std::pair{v.ptr()->first.as_bigint(),v.ptr()->last.as_bigint()};
+    if(v.is_float()){
+        auto f=v.as_double();if(!std::isfinite(f))return {};
+        int e=0;auto m=std::frexp(f,&e);auto n=BigInt(static_cast<std::int64_t>(std::ldexp(m,53)));
+        if(e>=53)return std::pair{n<<static_cast<std::size_t>(e-53),BigInt(1)};
+        return std::pair{n,BigInt(1)<<static_cast<std::size_t>(53-e)};
+    }
+    return {};
+}
 inline bool eq(const Value& a,const Value& b,std::set<std::pair<const Object*,const Object*>>& seen,bool strict,unsigned depth){
     if(depth>128)throw Error("equality nesting limit");
+    if(a.is_complex()||b.is_complex()){
+        if(strict&&!(a.is_complex()&&b.is_complex()))return false;
+        const auto ar=a.is_complex()?a.ptr()->first:a,ai=a.is_complex()?a.ptr()->last:Value(0);
+        const auto br=b.is_complex()?b.ptr()->first:b,bi=b.is_complex()?b.ptr()->last:Value(0);
+        return eq(ar,br,seen,strict,depth+1)&&eq(ai,bi,seen,strict,depth+1);
+    }
+    if(a.is_rational()||b.is_rational()){
+        if(strict&&!(a.is_rational()&&b.is_rational()))return false;
+        auto x=ratio(a),y=ratio(b);return x&&y&&x->first*y->second==y->first*x->second;
+    }
     if(a.is_nil()||b.is_nil())return a.is_nil()&&b.is_nil();
     if(a.is_bool()||b.is_bool())return a.is_bool()&&b.is_bool()&&a.truthy()==b.truthy();
     if(a.is_int()&&b.is_int())return a.as_bigint()==b.as_bigint();

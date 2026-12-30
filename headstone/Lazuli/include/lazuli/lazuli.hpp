@@ -9,6 +9,7 @@
 #include "runtime.hpp"
 #include "core.hpp"
 #include "stdlib.hpp"
+#include "numeric.hpp"
 #include "bytecode.hpp"
 #include "vm.hpp"
 #include <new>
@@ -17,6 +18,7 @@ inline Registry make_registry() {
     Registry registry;
     install_core(registry);
     install_stdlib(registry);
+    install_numeric(registry);
     return registry;
 }
 inline std::unique_ptr<Interpreter> make_interpreter(Options options={}) {
