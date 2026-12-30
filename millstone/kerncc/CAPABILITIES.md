@@ -108,9 +108,10 @@ difference between them.
 * Full C11 preprocessing and semantic extraction are not established. Prove
   support with independently compiled configuration and include fixtures;
   diagnose unsupported constructs rather than approximating them.
-* KernIR/1 is a captured tree with structural checks, not a checked memory
-  model or CFG. A versioned semantic schema, type and dominance verification,
-  cross-module resolution, and memory-effect regression cases are needed.
+* KernIR/1 remains a captured tree with structural checks. The separate
+  `KernIR-CFG/1` verifier checks reachability, types, dominance and explicit
+  loads and stores in a restricted subset. Frontend and backend integration,
+  cross-module resolution, aliasing and a checked memory model remain open.
 * AMIR and Wasm cover restricted scalar subsets. Pointer-heavy ring rejection
   is reproducible with `make -C millstone/kerncc check`; broader lowering needs
   executable differential tests for memory, calls, control flow and ABI.
