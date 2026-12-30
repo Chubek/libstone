@@ -15,7 +15,7 @@ inline std::size_t nul_index(View v,bool simd=true) {
 inline bool matches(const Descriptor& d,View bytes,Limits l={}) {
     try {std::map<std::string,U,std::less<>> env{{"size",bytes.size()}};U gas=l.operations;Eval eval{bytes,d.endian,env,gas};for(auto& p:d.probes)if(!eval(p))return false;return true;}catch(const Error&){return false;}
 }
-inline void bind(std::map<std::string,U,std::less<>>& env,const Row& row,std::string_view prefix){
+inline void bind_row(std::map<std::string,U,std::less<>>& env,const Row& row,std::string_view prefix){
     for(auto& [key,v]:row.values)env[std::string(prefix)+key]=v;
     env[std::string(prefix)+"pos"]=row.offset;
     env[std::string(prefix)+"ordinal"]=row.index;
@@ -35,7 +35,7 @@ inline Object decode(std::shared_ptr<const Descriptor> d,Bytes bytes,Limits l={}
         auto run=[&](const Row* parent){
             require(gas,"table budget exhausted");--gas;
             auto env=global;
-            if(parent)bind(env,*parent,"p.");
+            if(parent)bind_row(env,*parent,"p.");
             Eval eval{v,desc.endian,env,gas};
             if(!eval(t.when))return;
             U count=eval(t.count),off=eval(t.offset);

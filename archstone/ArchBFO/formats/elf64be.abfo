@@ -50,4 +50,38 @@ format elf64be {
  reloc R_AARCH64_ABS64 machine 183 id 257 encoding unsigned u64 expression S + A;
  reloc R_AARCH64_PREL32 machine 183 id 261 encoding signed u32 expression S + A - P;
  reloc R_RISCV_64 machine 243 id 2 encoding unsigned u64 expression S + A;
+ layout relocatable_text {
+  reserve header size 64 align 1;
+  blob text align 16;
+  blob names align 1;
+  reserve table size 192 align 8;
+  field u8 at 0 = 127;
+  field u8 at 1 = 69;
+  field u8 at 2 = 76;
+  field u8 at 3 = 70;
+  field u8 at 4 = 2;
+  field u8 at 5 = 2;
+  field u8 at 6 = 1;
+  field u16 at 16 = 1;
+  field u16 at 18 = machine;
+  field u32 at 20 = 1;
+  field u64 at 40 = table.offset;
+  field u16 at 52 = 64;
+  field u16 at 54 = 56;
+  field u16 at 58 = 64;
+  field u16 at 60 = 3;
+  field u16 at 62 = 2;
+  field u32 at table.offset+64 = 1;
+  field u32 at table.offset+64+4 = 1;
+  field u64 at table.offset+64+8 = 6;
+  field u64 at table.offset+64+24 = text.offset;
+  field u64 at table.offset+64+32 = text.size;
+  field u64 at table.offset+64+48 = 16;
+  field u32 at table.offset+128 = 7;
+  field u32 at table.offset+128+4 = 3;
+  field u64 at table.offset+128+8 = 0;
+  field u64 at table.offset+128+24 = names.offset;
+  field u64 at table.offset+128+32 = names.size;
+  field u64 at table.offset+128+48 = 1;
+ }
 }

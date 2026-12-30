@@ -47,4 +47,38 @@ format elf32be {
  reloc R_386_PC32 machine 3 id 2 encoding signed u32 expression S + A - P;
  reloc R_ARM_ABS32 machine 40 id 2 encoding unsigned u32 expression S + A;
  reloc R_RISCV_32 machine 243 id 1 encoding unsigned u32 expression S + A;
+ layout relocatable_text {
+  reserve header size 52 align 1;
+  blob text align 16;
+  blob names align 1;
+  reserve table size 120 align 4;
+  field u8 at 0 = 127;
+  field u8 at 1 = 69;
+  field u8 at 2 = 76;
+  field u8 at 3 = 70;
+  field u8 at 4 = 1;
+  field u8 at 5 = 2;
+  field u8 at 6 = 1;
+  field u16 at 16 = 1;
+  field u16 at 18 = machine;
+  field u32 at 20 = 1;
+  field u32 at 32 = table.offset;
+  field u16 at 40 = 52;
+  field u16 at 42 = 32;
+  field u16 at 46 = 40;
+  field u16 at 48 = 3;
+  field u16 at 50 = 2;
+  field u32 at table.offset+40 = 1;
+  field u32 at table.offset+40+4 = 1;
+  field u32 at table.offset+40+8 = 6;
+  field u32 at table.offset+40+16 = text.offset;
+  field u32 at table.offset+40+20 = text.size;
+  field u32 at table.offset+40+32 = 16;
+  field u32 at table.offset+80 = 7;
+  field u32 at table.offset+80+4 = 3;
+  field u32 at table.offset+80+8 = 0;
+  field u32 at table.offset+80+16 = names.offset;
+  field u32 at table.offset+80+20 = names.size;
+  field u32 at table.offset+80+32 = 1;
+ }
 }

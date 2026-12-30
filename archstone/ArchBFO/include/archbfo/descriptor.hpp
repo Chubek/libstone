@@ -13,10 +13,16 @@ struct Reloc {
     U machine=0,id=0;std::string name;
     unsigned width=0;bool sign=false;int s=0,a=0,p=0;
 };
+struct LayoutStep {
+    enum class Kind { reserve, blob, field };
+    Kind kind=Kind::reserve;std::string name;Expr a,b,c;unsigned width=0;
+};
+struct LayoutRecipe { std::string name;std::vector<LayoutStep> steps; };
 struct Descriptor {
     std::string name;Endian endian=Endian::little;unsigned bits=0;bool fallback=false;
     std::vector<Expr> probes,checks;
     std::vector<std::pair<std::string,Expr>> variables;
+    std::vector<LayoutRecipe> layouts;
     std::vector<Record> records;std::vector<Table> tables;std::vector<Reloc> relocations;
     const Record& record(std::string_view n)const {for(auto& r:records)if(r.name==n)return r;throw Error("unknown record "+std::string(n));}
 };
@@ -66,6 +72,16 @@ inline void validate(const Descriptor& d) {
         std::set<std::string> keys;
         for(auto& m:t.maps){require(keys.insert(m.key).second&&m.args.size()==(m.string==1?3u:m.string==2?2u:m.string==3?6u:1u),"bad mapping");for(auto& e:m.args)verify_expr(e);}
     }
+    names.clear();
+    for(auto& layout:d.layouts){
+        require(names.insert(layout.name).second,"duplicate layout");
+        std::set<std::string> regions;
+        for(auto& step:layout.steps){
+            verify_expr(step.a);verify_expr(step.b);verify_expr(step.c);
+            if(step.kind==LayoutStep::Kind::field)require(step.width==1||step.width==2||step.width==4||step.width==8,"invalid layout field");
+            else require(regions.insert(step.name).second,"duplicate layout region");
+        }
+    }
     std::set<std::pair<U,U>> ids;
     for(auto& r:d.relocations)require(ids.emplace(r.machine,r.id).second&&(r.width==1||r.width==2||r.width==4||r.width==8)&&r.s>=-1&&r.s<=1&&r.a>=-1&&r.a<=1&&r.p>=-1&&r.p<=1,"bad relocation");
 }
@@ -90,6 +106,17 @@ class DescriptorParser:public Parser {
             expect(";");t.maps.push_back(std::move(m));
         }return t;
     }
+    LayoutRecipe layout(){
+        LayoutRecipe x;x.name=id();expect("{");
+        while(!accept("}")){
+            LayoutStep s;s.a=constant(0);s.b=constant(0);s.c=constant(0);
+            if(accept("reserve")){s.kind=LayoutStep::Kind::reserve;s.name=id();expect("size");s.a=expression();expect("align");s.b=expression();}
+            else if(accept("blob")){s.kind=LayoutStep::Kind::blob;s.name=id();expect("align");s.b=expression();}
+            else if(accept("field")){s.kind=LayoutStep::Kind::field;s.width=width();expect("at");s.a=expression();expect("=");s.c=expression();}
+            else throw Error("unknown layout step");
+            expect(";");x.steps.push_back(std::move(s));
+        }return x;
+    }
     Reloc reloc(){
         Reloc r;r.name=id();expect("machine");r.machine=integer();expect("id");r.id=integer();expect("encoding");r.sign=accept("signed");if(!r.sign)expect("unsigned");r.width=width();
         expect("expression");int sign=1;
@@ -112,6 +139,7 @@ public:
             else if(accept("let")){auto n=id();expect("=");auto e=expression();expect(";");d.variables.emplace_back(std::move(n),std::move(e));}
             else if(accept("record"))d.records.push_back(record());
             else if(accept("table"))d.tables.push_back(table());
+            else if(accept("layout"))d.layouts.push_back(layout());
             else if(accept("reloc"))d.relocations.push_back(reloc());
             else throw Error("unknown declaration "+std::string(peek()));
         }require(peek().empty(),"trailing descriptor tokens");validate(d);return d;

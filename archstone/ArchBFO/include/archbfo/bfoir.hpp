@@ -28,6 +28,7 @@ inline Bytes encode_bfoir(const Descriptor& d,Limits l={}){
     w.vec(d.variables,[&](auto& x){w.s(x.first);w.expr(x.second);});
     w.vec(d.records,[&](auto& r){w.s(r.name);w.u(r.size);w.vec(r.fields,[&](auto& f){w.s(f.name);w.u(f.width);w.u(f.offset);});});
     w.vec(d.tables,[&](auto& t){w.s(t.name);w.s(t.record);w.s(t.parent);w.expr(t.offset);w.expr(t.count);w.expr(t.stride);w.expr(t.when);w.u(t.until);w.u(unsigned(t.role));w.expressions(t.checks);w.vec(t.maps,[&](auto& m){w.s(m.key);w.u(m.string);w.expressions(m.args);});});
+    w.vec(d.layouts,[&](auto& x){w.s(x.name);w.vec(x.steps,[&](auto& s){w.u(unsigned(s.kind));w.s(s.name);w.expr(s.a);w.expr(s.b);w.expr(s.c);w.u(s.width);});});
     w.vec(d.relocations,[&](auto& r){w.s(r.name);w.u(r.machine);w.u(r.id);w.u(r.width);w.u(r.sign);w.u(r.s+1);w.u(r.a+1);w.u(r.p+1);});
     require(w.out.size()<=l.descriptor,"BFOIR size limit");return std::move(w.out);
 }
@@ -40,6 +41,7 @@ inline Descriptor decode_bfoir(View v,Limits l={}){
     d.variables=r.vec<std::pair<std::string,Expr>>([&]{auto key=r.s();auto expr=r.expr();return std::make_pair(std::move(key),std::move(expr));});
     d.records=r.vec<Record>([&]{Record x;x.name=r.s();x.size=r.u();x.fields=r.vec<Field>([&]{Field f;f.name=r.s();f.width=r.small(8);f.offset=r.u();return f;});return x;});
     d.tables=r.vec<Table>([&]{Table t;t.name=r.s();t.record=r.s();t.parent=r.s();t.offset=r.expr();t.count=r.expr();t.stride=r.expr();t.when=r.expr();t.until=r.small(1)!=0;t.role=Role(r.small(unsigned(Role::member)));t.checks=r.expressions();t.maps=r.vec<Mapping>([&]{Mapping m;m.key=r.s();m.string=r.small(3);m.args=r.expressions();return m;});return t;});
+    d.layouts=r.vec<LayoutRecipe>([&]{LayoutRecipe x;x.name=r.s();x.steps=r.vec<LayoutStep>([&]{LayoutStep s;s.kind=LayoutStep::Kind(r.small(2));s.name=r.s();s.a=r.expr();s.b=r.expr();s.c=r.expr();s.width=r.small(8);return s;});return x;});
     d.relocations=r.vec<Reloc>([&]{Reloc x;x.name=r.s();x.machine=r.u();x.id=r.u();x.width=r.small(8);x.sign=r.small(1)!=0;x.s=int(r.small(2))-1;x.a=int(r.small(2))-1;x.p=int(r.small(2))-1;return x;});
     require(r.pos==v.size(),"trailing BFOIR data");validate(d);return d;
 }

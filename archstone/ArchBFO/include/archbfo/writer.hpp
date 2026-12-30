@@ -41,6 +41,23 @@ public:
     }
     const Bytes& bytes()const{return bytes_;}
 };
+inline Object build(std::shared_ptr<const Descriptor> d,std::string_view recipe,
+                    const std::map<std::string,Bytes,std::less<>>& blobs,
+                    std::map<std::string,U,std::less<>> parameters={},Limits l={}){
+    require(bool(d),"missing output descriptor");validate(*d);
+    auto it=std::find_if(d->layouts.begin(),d->layouts.end(),[&](auto& x){return x.name==recipe;});
+    require(it!=d->layouts.end(),"unknown layout recipe");Layout output(d->endian,l);U gas=l.operations;
+    for(auto& s:it->steps){
+        Eval eval{output.bytes(),d->endian,parameters,gas};
+        if(s.kind==LayoutStep::Kind::field){auto off=eval(s.a),value=eval(s.c);output.field(off,s.width,value);}
+        else {
+            U off=0,length=0,alignment=eval(s.b);
+            if(s.kind==LayoutStep::Kind::reserve){length=eval(s.a);off=output.reserve(length,alignment);}
+            else{auto b=blobs.find(s.name);require(b!=blobs.end(),"missing layout blob");length=b->second.size();off=output.append(b->second,alignment);}
+            require(parameters.emplace(s.name+".offset",off).second&&parameters.emplace(s.name+".size",length).second,"layout parameter collision");
+        }
+    }return output.finish(std::move(d));
+}
 inline Bytes emit_exact(const Object& obj){return *obj.native;}
 inline Bytes convert(const Object& obj,const Descriptor& target){
     require(target.name==obj.format->name,"cross-format conversion requires explicit loss/ABI policy");
