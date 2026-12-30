@@ -54,7 +54,7 @@ int main(){
     Arena permitted(with,fp::Policy{{"A"},true});
     auto ax=permitted.axiom("A");auto cert=permitted.certificate(ax);
     CHECK(fp::Kernel().check(with,cert,fp::Policy{{"A"},true}).theorem->status()==fp::Status::AxiomDependent);
-    Arena ih(fp::Theory(fp::Logic::IntuitionisticHOL));CHECK(rejects([&]{ih.excluded_middle(p);}));
+    Arena ih{fp::Theory(fp::Logic::IntuitionisticHOL)};CHECK(rejects([&]{ih.excluded_middle(p);}));
     CHECK(fp::Kernel().check(t,a.certificate(a.excluded_middle(p))));
     fp::Limits small;small.nodes=1;Arena limited(t,{},small);limited.assume(p);
     CHECK(rejects([&]{limited.assume(q);}));
