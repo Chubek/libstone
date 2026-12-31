@@ -1,0 +1,10 @@
+format utf8_text {
+    data_model = "scalar";
+    schema = "A sequence of Unicode scalar values encoded as UTF-8";
+    wire_format = "RFC 3629 UTF-8, unchanged bytes; empty input, U+0000 and U+FEFF are allowed";
+    payload = "UTF-8 bytes; no normalization, BOM stripping or newline conversion";
+    serialization = "standard_utf8_serialize";
+    deserialization = "standard_utf8_deserialize";
+    validator = "standard_utf8_validate";
+    binding = "standard_utf8_binding";
+}

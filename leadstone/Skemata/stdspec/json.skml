@@ -1,0 +1,9 @@
+format json {
+    data_model = "tree";
+    schema = "One RFC 8259 JSON value; object member names need not be unique";
+    wire_format = "UTF-8 without a BOM; only JSON whitespace may surround the value; strings must decode to Unicode scalar values";
+    payload = "A JSON document; serialization and deserialization validate and preserve its original bytes";
+    serialization = "structured_json_serialize";
+    deserialization = "structured_json_deserialize";
+    validator = "structured_json_validate";
+}

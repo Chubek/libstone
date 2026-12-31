@@ -1,0 +1,7 @@
+format script_frame32 {
+    data_model = "scalar";
+    wire_format = "Big-endian 32-bit payload length followed by that many octets";
+    codec = "frame32";
+    validator = "frame32";
+    binding = "frame32";
+}

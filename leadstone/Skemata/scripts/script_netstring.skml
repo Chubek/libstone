@@ -1,0 +1,6 @@
+format script_netstring {
+    data_model = "scalar";
+    wire_format = "ASCII decimal payload length, colon, that many payload octets, comma";
+    codec = "netstring";
+    validator = "netstring";
+}

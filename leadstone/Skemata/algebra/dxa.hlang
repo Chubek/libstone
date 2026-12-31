@@ -1,0 +1,29 @@
+language DXA {
+    root format;
+    sort format : Bool;
+    sort optional_text : Bool;
+
+    constructor absent() : optional_text = true;
+    constructor present(nonempty:Bool) : optional_text = nonempty;
+
+    // Opaque property strings enter this algebra only as presence/nonemptiness.
+    // The fields of this constructor are the SkML aspect inventory.
+    constructor exchange(
+        data_model:optional_text, schema:optional_text,
+        serialization:optional_text, deserialization:optional_text,
+        codec:optional_text, validator:optional_text,
+        wire_format:optional_text, payload:optional_text,
+        envelope:optional_text, frame:optional_text,
+        protocol:optional_text, container:optional_text,
+        idl:optional_text, binding:optional_text
+    ) : format = data_model && schema && serialization && deserialization &&
+        codec && validator && wire_format && payload && envelope && frame &&
+        protocol && container && idl && binding;
+
+    law absence_is_valid : eval_absent = true
+    proof { reflexivity; }
+    law nonempty_is_valid : eval_present(true) = true
+    proof { reflexivity; }
+    law empty_is_invalid : eval_present(false) = false
+    proof { reflexivity; }
+}

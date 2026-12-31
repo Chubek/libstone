@@ -1,0 +1,11 @@
+format capnproto {
+    data_model = "framed wire bytes";
+    schema = "Exactly one unpacked Cap'n Proto stream message; only the segment framing is validated";
+    wire_format = "Little-endian 32-bit segment count minus one, one little-endian 32-bit word count per segment, padding to an eight-byte boundary, and the segments in order as eight-byte words";
+    frame = "At most 512 segments and 64 MiB of segment payload; the first segment must contain room for the root pointer. Padding contents are ignored; trailing bytes or additional messages are rejected";
+    payload = "Opaque words; no packed encoding, pointer traversal, object validation, schema validation, or decoding into typed values";
+    container = "Serialization and deserialization accept a complete unpacked frame, validate its framing, and preserve its bytes";
+    serialization = "standard_capnproto_serialize";
+    deserialization = "standard_capnproto_deserialize";
+    validator = "standard_capnproto_validate";
+}

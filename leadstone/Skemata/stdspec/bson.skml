@@ -1,0 +1,10 @@
+format bson {
+    data_model = "A BSON 1.1 document represented as its original wire bytes";
+    schema = "Structural checks for all element kinds, UTF-8 keys and strings, and consecutive decimal array keys; no duplicate-key, regex-option, or binary subtype policy beyond legacy subtype 2 framing";
+    wire_format = "https://bsonspec.org/spec.html";
+    payload = "Serialize and deserialize validate and preserve the original bytes; no JSON conversion or binding generation";
+    frame = "Exactly one little-endian int32-length-prefixed document with final zero and no trailing bytes; at most 64 nested levels below the root";
+    serialization = "structured_bson_serialize";
+    deserialization = "structured_bson_deserialize";
+    validator = "structured_bson_validate";
+}

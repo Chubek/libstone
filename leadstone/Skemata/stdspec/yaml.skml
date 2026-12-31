@@ -1,0 +1,9 @@
+format yaml {
+    data_model = "graph";
+    schema = "Exactly one YAML document, including an explicit empty document; LibYAML syntax and alias resolution require unique anchor names; tag semantics and mapping-key uniqueness are not checked";
+    wire_format = "UTF-8 YAML with optional BOM; an empty stream or a second document is rejected";
+    payload = "A YAML document; serialization and deserialization validate and preserve its original bytes";
+    serialization = "structured_yaml_serialize";
+    deserialization = "structured_yaml_deserialize";
+    validator = "structured_yaml_validate";
+}

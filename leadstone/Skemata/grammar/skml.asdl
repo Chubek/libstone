@@ -1,0 +1,4 @@
+module Skml {
+    aspect = (string key, string value, int offset)
+    format_spec = (string name, aspect* aspects)
+}

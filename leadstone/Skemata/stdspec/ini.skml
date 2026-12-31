@@ -1,0 +1,13 @@
+format ini {
+    data_model = "line-oriented document";
+    schema = "Optional global assignments followed by section headers and assignments";
+    wire_format = "UTF-8 INI document with optional initial UTF-8 BOM, LF or CRLF line endings, and optional final line ending";
+    frame = "Indentation and padding may use space and tab. A line is blank, a full-line comment starting with semicolon or hash, a section, or an assignment";
+    envelope = "A section header occupies a whole line: a nonblank name enclosed in square brackets, with no brackets inside the name";
+    payload = "The first equals sign splits a nonblank key from its value; keys cannot contain square brackets. Values may be empty; quotation marks, backslashes, equals signs, and comment markers in values are literal";
+    protocol = "ASCII control characters other than tab and recognized line endings are forbidden. Duplicate keys and repeated sections are accepted; no interpolation, continuations, or inline comments";
+    container = "Serialization and deserialization validate the document and preserve its bytes, including whitespace, comments, and duplicates";
+    serialization = "standard_ini_serialize";
+    deserialization = "standard_ini_deserialize";
+    validator = "standard_ini_validate";
+}

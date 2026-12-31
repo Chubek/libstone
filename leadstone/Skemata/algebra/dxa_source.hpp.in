@@ -1,0 +1,5 @@
+#pragma once
+
+namespace skemata::detail {
+inline constexpr char dxa_source[] = R"SKEMATA_DXA(@SKEMATA_DXA_SOURCE@)SKEMATA_DXA";
+}

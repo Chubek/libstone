@@ -1,0 +1,9 @@
+format toml {
+    data_model = "tree";
+    schema = "One TOML document, including an empty document; grammar follows the build's toml++ language version (1.0 for the bundled parser)";
+    wire_format = "UTF-8 TOML with optional BOM";
+    payload = "A TOML document; serialization and deserialization validate and preserve its original bytes";
+    serialization = "structured_toml_serialize";
+    deserialization = "structured_toml_deserialize";
+    validator = "structured_toml_validate";
+}

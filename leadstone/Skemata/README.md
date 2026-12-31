@@ -1,28 +1,195 @@
 # Skemata: Data Exchange Format Logistics
 
-Skemata is a framework that offers an API and several DSLs for handing Data Exchange Formats (DXFs). It is a very extensible software with a proper public SDK, an the capability to implement extensions using CCAMR and Xtl - each offering their own library for extension scripts. 
+Skemata describes textual and binary data exchange formats (DXFs) in **SkML**.
+It checks specifications, emits a Dynamo IR, and dispatches serialization,
+deserialization, wire validation, and header generation to extensions written
+against its native SDK or scripting API.
 
-There are two *archtypical* subsets of DXFs. Textual DXFs, and binary DXFs. Each of these could be *schema-based* or *schema-free*, or *schema-optinal*.
+## Build and run
 
-To get the semantics of DXFs in place, we break down their verbiage into several layers:
+From the Libstone repository root, with CMake 3.20+, a C11/C++20 toolchain,
+`pkg-config`, JsonCpp development files, and the repository's `third_party`
+sources:
 
-- Data Model: whether it represents the data as lists, maps, graphs, product types, sum types, scalars, etc.
-- Schema: the *description* and *definition* of Data Model fields. Range, length, characterset, pattern, type, etc.
-- Serialization/Marshaling: how to convert the DXF into a format that the *Recipient* (for example, a language reading a JSON config file) can understand.
-- Deserialization/Unmarshaling: synthesizing, generating or manually writing the data into a *Sink* in its proper format.
-- Codec: a "Serde", a serializer/deserializer pair.
-- Validator: an external tool that *Validates* the serialized data against an *Wire Format*.
-- Wire Format: when the DXF is exchanged between two hosts, this defines the proper, *byte-level representation* -- the "Schema Key".
-- Payload: the data being carried.
-- Envelope: a logical wrapper containing the payload and metadata associated with it.
-- Frame: a boundd physical unit in transport (e.g. a Datagram or a Segment).
-- Protocol: the rules governing exchange of data.
-- Container: a storage of many frames being transported.
-- IDL: an *Interface Definition Language* describing types, messages or interfaces independent of their encoding.
-- Binding: a mapping between those abstract types and the encoding.
+```sh
+cmake -S leadstone/Skemata -B build/skemata
+cmake --build build/skemata
+ctest --test-dir build/skemata --output-on-failure
 
-These fourteen aspects are the foundations for DX-A: Skemata's "Data Exchange Algebra". We use this algebra to implement SkML, a DSL with which we implement the semantics (and in case of textual DXFs, syntax) of data exchange formats. Using SkML, Skemata's highly extensible core engine will know how to carry on operations we specify for it.
+build/skemata/skemata check netstring
+build/skemata/skemata ir netstring
+printf 'hello' | build/skemata/skemata serialize netstring  # 5:hello,
+printf '5:hello,' | build/skemata/skemata deserialize netstring
+printf '5:hello,' | build/skemata/skemata validate netstring
+build/skemata/skemata generate netstring > netstring.h
+```
 
-The Skemata core engine does not specify *any* operations on its own. Rather, we bootstrap `corenrstone/Extens1bl` to provide us with means to use Lua, Tcl, Ruby, etc (not the canonical versions, Headstone versions) as extensions languages for Skemata's core engine. We can also use its public SDK.
+In the aggregate Libstone build, enable `-DLIBSTONE_BUILD_SKEMATA=ON`. Use
+`-DSKEMATA_WITH_SIMDETTE=ON` to accelerate ASCII runs in the standard UTF-8 codec.
+`-DSKEMATA_WITH_SCRIPT_EXTENSIONS=OFF` drops the Extens1bl dependency. The
+`EXTENS1BL_WITH_CCAMR`, `EXTENS1BL_WITH_XTL`, and `EXTENS1BL_WITH_LAZULI` options
+control the individual script runtimes. `SKEMATA_BUILD_TOOLS` and
+`SKEMATA_BUILD_TESTS` control the CLI and tests. The CLI test uses Python 3 when
+available.
 
-Skemata offers `stdspec/*.skml`, a collection of SkML spec files. The core engine looks at the list of colon-separated directories in `$SKML_STD_PATH` for SkML files. This path can be passed via the CLI as well. The core engine looks at `$SKEMATA_EXTN1_PATH` for Extens1bl-compatible extensions, but shared libraries produced using the SDK must be put in `$SKEMATA_PLUGINS_PATH`. Skemata uses `tourchstone/pluggman` for managing its plugins, and their IDL.
+`cmake --install build/skemata --prefix /path/to/prefix` installs the CLI, library,
+public headers, standard specs, and standard plugin. For cross-compilation, point
+`LIBSTONE_AUROCKS_EXECUTABLE`, `SKEMATA_ASDLC_EXECUTABLE`, and `SKEMATA_IR_GENERATOR`
+at compatible host builds of `aurocks`, `asdlc`, and `skml-ir-generate`.
+
+## SkML and the Data Exchange Algebra
+
+A SkML file declares one named format. Names and aspect keys use ASCII
+identifiers. Aspect values are nonempty UTF-8 strings; supported escapes are
+`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, and `\t`. `#` introduces a line comment.
+Each aspect may appear once.
+
+```text
+format my_octets {
+    data_model = "scalar";
+    schema = "Zero or more arbitrary octets";
+    wire_format = "Unchanged payload bytes";
+    serialization = "standard_raw_serialize";
+    deserialization = "standard_raw_deserialize";
+    validator = "standard_raw_validate";
+    binding = "standard_raw_binding";
+}
+```
+
+The fourteen DX-A aspects cover the **data model** and **schema**; the
+**serialization**, **deserialization**, **codec**, and **validator** operations;
+the **wire format**, **payload**, **envelope**, **frame**, **protocol**, and
+**container** layers; and the abstract interface (**IDL**) and its **binding**.
+Their spellings are defined in [`algebra/dxa.hlang`](algebra/dxa.hlang).
+
+The [Aurocks grammar](grammar/skml.g) builds an [ASDL syntax tree](grammar/skml.asdl).
+Henpeck checks the DX-A declaration and its properties. `ir` uses builders
+generated by Dynamo from the [SkML linear profile](ir/skml.ccamr.lua), verifies the
+program structure, and writes deterministic `skemata.skml.ir/v1` JSON.
+
+Every aspect is optional at declaration time. Operations resolve by name:
+`serialize` uses `serialization`, `deserialize` uses `deserialization`, `validate`
+uses `validator`, and `generate` uses `binding`. When the specific aspect is absent,
+serialization and deserialization fall back to `codec`. Other aspect values are
+passed to the selected operation as metadata; the engine does not interpret
+descriptive strings as schema constraints or synthesize codecs from them.
+
+## CLI and standard formats
+
+`check FORMAT` checks the specification, while `validate FORMAT [INPUT]` checks
+wire bytes via its validator. `check` and `ir` do not load extensions. Input
+defaults to binary stdin for the byte operations; `generate` defaults to empty
+input. Supply a filename or `-` to read stdin explicitly. Commands write their
+results to stdout and errors to stderr; exit status `1` indicates a failed
+operation or invalid input, and `2` indicates incorrect CLI usage.
+
+`FORMAT` can be a file path or a spec name. For names, the CLI searches custom
+directories before standard directories. Each path option accepts a
+colon-separated list, and its entries precede those from the corresponding
+environment variable. Empty entries are ignored.
+
+| CLI path option | Environment | Contents |
+|---|---|---|
+| `--specs-path` | `SKEMATA_SPECS_PATH` | Custom `.skml` specs |
+| `--std-path` | `SKML_STD_PATH` | Standard `.skml` specs, followed by bundled defaults |
+| `--plugin-path` | `SKEMATA_PLUGINS_PATH` | Native shared libraries, followed by bundled defaults |
+| `--extension-path` | `SKEMATA_EXTN1_PATH` | Extens1bl scripts |
+
+The [standard specifications](stdspec/) and their native modules include:
+
+| Spec | Behavior |
+|---|---|
+| `raw_octets` | Accepts and preserves any byte sequence, including empty input. |
+| `utf8_text` | Checks RFC 3629 UTF-8 and preserves bytes, including any BOM and original line endings. |
+| `netstring` | Encodes `length:payload,` and accepts exactly one canonical frame. Length is in bytes. |
+| `json` | Checks one UTF-8 JSON value; duplicate object member names are allowed. |
+| `bson` | Checks one BSON 1.1 document, including nested element framing, UTF-8, and array keys. |
+| `cbor` | Checks one RFC 8949 data item, including indefinite forms and UTF-8 text. Does not require deterministic encoding. |
+| `protobuf` | Checks whole-message wire structure, including matching legacy groups. Does not interpret fields against a `.proto` schema. |
+| `yaml` | Checks one UTF-8 YAML document and resolves alias references without expanding them. |
+| `toml` | Checks one UTF-8 TOML document, including an empty document. The bundled parser supports TOML 1.0. |
+| `ini` | Checks section headers and `key=value` assignments with full-line comments. Duplicate keys and repeated sections are allowed. |
+| `sexp` | Checks one Lisp-style datum, including lists, dotted pairs, quoted strings, and apostrophe quoting. |
+| `capnproto` | Checks one unpacked Cap’n Proto segment frame. Does not traverse pointers or interpret a schema. |
+
+For these structured formats, `serialize` and `deserialize` take a document
+already encoded in the named format, validate it, and return its original bytes.
+They do not transcode between formats or generate language bindings.
+JSON needs yyjson, YAML needs LibYAML (`yaml-0.1`), and TOML uses toml++ 3.3+
+or the bundled headers. If a parser is missing, CMake reports and omits that
+format from the build’s default search path and installation.
+
+`raw_octets`, `utf8_text`, and `netstring` generate a self-contained header usable
+from C99 and C++. Each provides
+`skemata_<format>_validate`, `skemata_<format>_serialize`, and
+`skemata_<format>_deserialize`. Pass a null output buffer to query the exact size;
+generated functions do not allocate or append terminators.
+
+## Extensions and SDK
+
+- **C++ embedding:** Include `<skemata/skemata.hpp>` and link `Skemata::skemata`
+  from `find_package(Skemata CONFIG REQUIRED)`. Use `parse`, `validate_format`,
+  and `lower_ir` for specifications. Register callbacks with
+  `Engine::register_operation` or attach native and script extensions with
+  `load_plugin` and `load_script_extension`, then call `Engine::run`.
+- **Native plugins:** Include `<skemata/plugin.h>` and export
+  `skemata_plugin_init_v1`. Register named callbacks using the host table.
+  Requests and writers use sized byte spans. Registration is atomic, and
+  `tourchstone/dynload` keeps the library alive while callbacks reference it.
+  A plugin can embed a `KRNIDL1` frame as documented in the SDK header;
+  `skemata plugin-idl PATH` retrieves it without executing the library.
+- **Scripts:** Extens1bl runs CCAMR Lua (`.lua`, `.ccamr`), Xtl Tcl (`.tcl`, `.xtl`),
+  and Lazuli Ruby (`.rb`, `.lazuli`). The filename stem is the operation name.
+  Each fresh script session can call `skemata.action`, `skemata.format`,
+  `skemata.aspects`, `skemata.input`, `skemata.input_hex`, and
+  `skemata.output_hex` through the runtime's `extens1bl` entry point. Return a
+  byte string for the result, an empty string for successful validation, or
+  raise a runtime error to reject the input. The bridge limits individual
+  source and string values to 1 MiB and hex-bridged input to 512 KiB.
+
+Use trusted plugin and script directories: action commands load the modules
+they discover there. [`scripts/`](scripts/) includes examples and matching specs.
+For example:
+
+```sh
+printf 'hello' | build/skemata/skemata \
+  --extension-path leadstone/Skemata/scripts serialize \
+  leadstone/Skemata/scripts/script_netstring.skml
+```
+
+## Standard library: RPC and NNG
+
+Link `Skemata::stdlib` from `find_package(Skemata CONFIG REQUIRED)`.
+`<skemata/stdlib/rpc.hpp>` exposes the versioned RPC frame codec, a named-method
+`Dispatcher`, and a synchronous `Client`. The client accepts an exchange
+callback, so the same dispatcher can run in-process or over a transport.
+Requests and replies carry matching IDs, status codes, and binary payloads of
+up to 1 MiB. The wire layout is documented in the public header.
+
+```cpp
+#include <skemata/stdlib/rpc.hpp>
+
+namespace rpc = skemata::rpc;
+
+int main() {
+    rpc::Dispatcher methods;
+    methods.register_method("echo", [](std::string_view input) {
+        return rpc::Result{rpc::Status::ok, std::string(input)};
+    });
+    rpc::Client client([&](std::string_view frame) {
+        return methods.dispatch(frame);
+    });
+    const auto result = client.call("echo", "hello");
+    return result.status == rpc::Status::ok && result.payload == "hello" ? 0 : 1;
+}
+```
+
+`<skemata/stdlib/nng.hpp>` provides `NngClient` and `NngServer` using NNG
+REQ/REP. Use `NngServer::serve_once` to run a dispatcher and `NngClient::call`
+to invoke it. The build looks for an installed NNG first. It can also build from
+a complete local source tree specified by `SKEMATA_NNG_SOURCE_DIR`; it does not
+download NNG. Set `SKEMATA_WITH_NNG=ON` to require NNG or
+`SKEMATA_WITH_NNG=OFF` to build RPC without it. `rpc::nng_available()` reports
+whether the transport is present. A timeout does not imply the server skipped
+the handler. Use trusted endpoints; the RPC protocol itself provides no
+authentication or encryption.

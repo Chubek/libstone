@@ -1,0 +1,10 @@
+format protobuf {
+    data_model = "A schema-independent Protocol Buffers message represented as its original wire bytes";
+    schema = "Checks wire types 0 through 5, representable varints, field numbers 1 through 536870911, lengths, and matching legacy groups; length-delimited contents remain opaque because no .proto schema is used";
+    wire_format = "https://protobuf.dev/programming-guides/encoding/";
+    payload = "Serialize and deserialize validate and preserve the original bytes, including nonminimal varints and field order; no schema-aware decoding or binding generation";
+    frame = "One unframed record occupying the entire input, including a possible empty record; at most 2147483647 bytes and 64 levels of fields including their enclosing groups";
+    serialization = "structured_protobuf_serialize";
+    deserialization = "structured_protobuf_deserialize";
+    validator = "structured_protobuf_validate";
+}

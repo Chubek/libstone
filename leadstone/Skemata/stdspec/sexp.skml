@@ -1,0 +1,13 @@
+format sexp {
+    data_model = "datum";
+    schema = "One Lisp-style S-expression datum: a bare atom, double-quoted string, list, or apostrophe followed by a datum";
+    wire_format = "UTF-8 with optional space, tab, CR, LF, and semicolon-to-end-of-line comments between tokens";
+    envelope = "Parentheses enclose zero or more data; a standalone dot after at least one list element introduces exactly one final datum before the closing parenthesis";
+    payload = "Bare atoms are maximal runs excluding ASCII space, ASCII controls, parentheses, double quotes, apostrophes, semicolons, backslashes, backticks, and commas. A standalone dot is reserved. Atoms have no inferred numeric or boolean type";
+    frame = "Strings reject raw ASCII controls and support escapes for double quote, backslash, newline (n), carriage return (r), and tab (t)";
+    protocol = "At most 256 nested lists and apostrophe prefixes combined. ASCII control bytes are only permitted as tab, CR, or LF in whitespace and comments; no other reader syntax is interpreted";
+    container = "Serialization and deserialization validate the single datum and preserve the original bytes";
+    serialization = "standard_sexp_serialize";
+    deserialization = "standard_sexp_deserialize";
+    validator = "standard_sexp_validate";
+}

@@ -1,0 +1,10 @@
+format cbor {
+    data_model = "One CBOR data item represented as its original wire bytes";
+    schema = "RFC 8949 structural checks plus UTF-8 text validation; no semantic tag constraints, map-key uniqueness checks, or deterministic encoding requirement";
+    wire_format = "https://www.rfc-editor.org/rfc/rfc8949.html";
+    payload = "Serialize and deserialize validate and preserve the original bytes, including tags, indefinite lengths, and float bit patterns; no JSON conversion or binding generation";
+    frame = "Exactly one item with no trailing bytes; at most 64 nested levels below the root";
+    serialization = "structured_cbor_serialize";
+    deserialization = "structured_cbor_deserialize";
+    validator = "structured_cbor_validate";
+}

@@ -1,0 +1,11 @@
+format netstring {
+    data_model = "scalar";
+    schema = "An arbitrary sequence of octets carried in one netstring";
+    wire_format = "ASCII decimal payload length, colon, that many payload octets, comma";
+    payload = "Binary bytes with no character encoding";
+    frame = "Exactly one frame; no leading zero except for length zero and no trailing bytes";
+    serialization = "standard_netstring_serialize";
+    deserialization = "standard_netstring_deserialize";
+    validator = "standard_netstring_validate";
+    binding = "standard_netstring_binding";
+}

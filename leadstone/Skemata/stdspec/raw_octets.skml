@@ -1,0 +1,10 @@
+format raw_octets {
+    data_model = "scalar";
+    schema = "An arbitrary sequence of octets, including the empty sequence";
+    wire_format = "Unchanged payload bytes";
+    payload = "Binary bytes with no terminator or character encoding";
+    serialization = "standard_raw_serialize";
+    deserialization = "standard_raw_deserialize";
+    validator = "standard_raw_validate";
+    binding = "standard_raw_binding";
+}

@@ -1,0 +1,7 @@
+format script_tagged_octets {
+    data_model = "scalar";
+    wire_format = "Fixed envelope tag followed by unchanged payload octets";
+    envelope = "OCT:";
+    codec = "tagged_octets";
+    validator = "tagged_octets";
+}
