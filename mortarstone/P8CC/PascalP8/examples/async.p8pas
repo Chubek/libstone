@@ -1,0 +1,23 @@
+async program AsyncExample: integer;
+async function child(n: integer): integer;
+begin
+  yield;
+  return n + 2
+end;
+var n: nursery;
+var j: join<integer>;
+var result: outcome<integer>;
+var value: integer;
+begin
+  n := nursery();
+  bind (init n, j) := spawn(move(n), child(40 + 0));
+  result := await join(move(j));
+  case move(result) of
+    0(value): begin
+      drop await close_nursery(move(n));
+      return value
+    end;
+    1: trap(1);
+    2: trap(2)
+  end
+end.

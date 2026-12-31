@@ -1,0 +1,15 @@
+program Traditional: integer;
+const Offset = 2;
+      Base: integer = 40;
+type IntPair = record first: integer; second: integer; end;
+function add(x, y: integer): integer;
+begin
+  add := x + y
+end;
+var a: integer;
+    b: integer;
+begin
+  a := Base;
+  b := Offset;
+  return add(a,b)
+end.

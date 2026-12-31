@@ -1,0 +1,13 @@
+async program MutexDemo: integer;
+var m: mutex<integer>;
+var guard_value: guard<integer>;
+var value: integer;
+begin
+  m := mutex_new(40);
+  guard_value := await lock(move(m));
+  borrow_mut guard_value.0 := 42;
+  value := guard_value.0;
+  m := unlock(move(guard_value));
+  drop move(m);
+  return value
+end.

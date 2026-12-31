@@ -1,0 +1,9 @@
+program WitnessDemo: integer;
+function plusone(x: integer): integer;
+begin return x+1 end;
+function plustwo(x: integer): integer;
+begin return x+2 end;
+witness arithmetic = (plusone, plustwo);
+begin
+  return witness_call(arithmetic, 1, 40)
+end.

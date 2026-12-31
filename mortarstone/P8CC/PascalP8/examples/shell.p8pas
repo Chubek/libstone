@@ -1,0 +1,12 @@
+program ShellLiteral: integer;
+type Bound = sum Success(command) | Failure(integer) end;
+var cmd: command;
+var r: Bound;
+var err: integer;
+begin
+  r := shell('/bin/echo', 'a ; $b');
+  case move(r) of
+    Success(cmd): begin drop move(cmd); return 42 end;
+    Failure(err): return err
+  end
+end.

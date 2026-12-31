@@ -1,0 +1,12 @@
+program Arithmetic: integer;
+function factorial(n: integer): integer;
+begin
+  if n <= 1 then return 1 else return n * factorial(n - 1)
+end;
+var x, i: integer;
+begin
+  x := 0;
+  for i := 1 to 5 do x := x + i;
+  while x < 42 do x := x + 1;
+  if (factorial(5) = 120) and (x = 42) then return x else return 0
+end.

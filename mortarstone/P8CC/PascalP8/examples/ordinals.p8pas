@@ -1,0 +1,14 @@
+program Ordinals: integer;
+type Color = (red, green, blue);
+     SmallSet = set of byte;
+var s: SmallSet;
+var c: Color;
+var ch: char;
+begin
+  c := green;
+  ch := chr(u32(40));
+  s := set_add(set_range(byte(1), byte(3)), byte(42));
+  if set_contains(s, byte(42)) and (ord(c) = i64(1)) then
+    return integer(ord(ch)) + 2
+  else return 0
+end.

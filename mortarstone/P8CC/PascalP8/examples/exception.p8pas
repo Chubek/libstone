@@ -1,0 +1,12 @@
+program TypedException: integer;
+global value: integer = 0;
+procedure cleanup() captures (delta: integer);
+begin
+  value := value + delta
+end;
+var caught: integer;
+begin
+  defer closure(cleanup, 2);
+  try caught do raise 40 except value := caught;
+  return value + 2
+end.

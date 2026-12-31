@@ -1,0 +1,22 @@
+program ChannelExample: integer;
+var sender: tx<integer>;
+var receiver: rx<integer>;
+var sent: send_status<integer>;
+var received: recv_status<integer>;
+var value: integer;
+begin
+  bind (sender, receiver) := channel<integer>(u32(1));
+  bind (sender, sent) := try_send(move(sender), 42);
+  case move(sent) of
+    0: close_sender(move(sender));
+    1(value): trap(1);
+    2(value): trap(2)
+  end;
+  bind (receiver, received) := try_receive(move(receiver));
+  close_receiver(move(receiver));
+  case move(received) of
+    0(value): return value;
+    1: trap(3);
+    2: trap(4)
+  end
+end.

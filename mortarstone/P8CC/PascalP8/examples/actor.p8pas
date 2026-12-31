@@ -1,0 +1,36 @@
+async program ActorExample: integer;
+type Received = record inbox: mailbox<integer>; message: option<integer>; end;
+global answer: integer = 0;
+actor procedure finish(state: integer; inbox: mailbox<integer>);
+begin
+  answer := state;
+  drop move(inbox)
+end;
+actor procedure accumulate(state: integer; inbox: mailbox<integer>);
+var delivery: Received;
+var msg: option<integer>;
+var x: integer;
+begin
+  delivery := await receive(move(inbox));
+  unpack move(delivery) into (inbox, msg);
+  case move(msg) of
+    0: trap(1);
+    1(x): become finish(state+x)
+  end
+end;
+var actorref: actor_ref<integer>;
+var status: send_status<integer>;
+var x: integer;
+begin
+  actorref := spawn_actor(accumulate, 40, u32(1));
+  bind (actorref, status) := try_tell(move(actorref), 2);
+  drop move(actorref);
+  case move(status) of
+    0: begin
+      while answer <> 42 do yield;
+      return answer
+    end;
+    1(x): trap(2);
+    2(x): trap(3)
+  end
+end.

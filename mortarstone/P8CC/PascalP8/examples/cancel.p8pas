@@ -1,0 +1,19 @@
+async program CancellationDemo: integer;
+var n: nursery;
+var j: join<unit>;
+var r: outcome<unit>;
+var u: unit;
+begin
+  n := nursery();
+  bind (n,j) := spawn(move(n), timer(u64(100)));
+  j := cancel(move(j));
+  r := await join(move(j));
+  case move(r) of
+    0(u): trap(1);
+    1: trap(2);
+    2: begin
+      drop await close_nursery(move(n));
+      return 42
+    end
+  end
+end.

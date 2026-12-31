@@ -1,0 +1,11 @@
+program AtomicExample: integer;
+global cellvalue: atomic<integer> = 40;
+threadvar bias: integer = 1;
+taskvar extra: integer = 1;
+var was: integer;
+var ok: boolean;
+begin
+  was := atomic_add(cellvalue, bias, 4);
+  bind (ok, was) := atomic_cas(cellvalue, 41, 42, 4, 2);
+  if ok and (was = 41) then return atomic_load(cellvalue, 2) else return 0
+end.

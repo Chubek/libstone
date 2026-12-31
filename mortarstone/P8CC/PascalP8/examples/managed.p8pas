@@ -1,0 +1,22 @@
+program Managed: integer;
+var c, d: cell<integer>;
+var a: arc<integer>;
+var g: gc<integer>;
+var x: integer;
+begin
+  c := cell_new(40);
+  d := clone(c);
+  cell_write(c, 42);
+  x := cell_read(d);
+  drop move(c);
+  drop move(d);
+  a := arc_new(x);
+  x := read_managed(a);
+  drop move(a);
+  g := gc_new(x);
+  safepoint;
+  x := read_managed(g);
+  drop move(g);
+  safepoint;
+  return x
+end.

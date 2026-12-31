@@ -1,0 +1,17 @@
+async program SelectExample: integer;
+type Choice = sum First(unit, timer_offer) | Second(unit, timer_offer) end;
+var c: Choice;
+var u: unit;
+var loser: timer_offer;
+var deadline: u64;
+begin
+  c := await select(offer_timer(u64(10)), offer_timer(u64(5)));
+  case move(c) of
+    First(u, loser): trap(1);
+    Second(u, loser): begin
+      drop move(u);
+      deadline := cancel_offer(move(loser));
+      if deadline = u64(10) then return 42 else return 0
+    end
+  end
+end.

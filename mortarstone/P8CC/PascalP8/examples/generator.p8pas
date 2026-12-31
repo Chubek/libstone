@@ -1,0 +1,24 @@
+program CoroutineExample: integer;
+generator function two(): integer yields integer;
+begin
+  yield 40;
+  return 2
+end;
+type Step = sum More(integer, generator of two) | Done(integer) end;
+var g: generator of two;
+var current_step: Step;
+var a, b: integer;
+begin
+  g := two();
+  current_step := next(move(g));
+  case move(current_step) of
+    More(a, g): begin
+      current_step := next(move(g));
+      case move(current_step) of
+        More(a, g): trap(1);
+        Done(b): return a + b
+      end
+    end;
+    Done(b): trap(2)
+  end
+end.

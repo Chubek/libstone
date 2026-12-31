@@ -33,8 +33,9 @@ C++: include `<p8code/p8code.hpp>` and use `Module`, `assemble`, `verify`,
 `normalize_pure`. The library also installs `<p8code/p8code.h>`: a C11 ABI
 with opaque immutable module handles, caller-owned error buffers, two-pass
 object serialization and scalar bit-pattern arguments/results. A verified
-module is not a host capability grant. There are no native imports, process
-execution or raw-address conversions in this release.
+module is not a host capability grant. The standalone VM and C ABI grant no native imports or process execution;
+C++ embeddings can supply explicitly authorized HostServices. Raw-address
+conversions are not supported.
 
 ## What Dynamo actually does
 
@@ -121,8 +122,9 @@ unsupported operand contracts fail closed. The unsafe-native profile is rejected
   default OS process launcher. Provider conformance tests use deterministic
   in-process providers; a real service/OS adapter must implement its own allowlist,
   event wait/reaping, concurrency and shutdown policies.
-- The P8CC Pascal source frontend, legacy dialect translators, relocatable linker
-  and AOT/native backend are separate components still to be built. The P8BC
+- The [Pascal-P8 source frontend](../PascalP8/README.md) is a separate P8CC
+  component. Legacy dialect translators, relocatable linker and AOT/native
+  backend remain to be built. The P8BC
   layout remains a draft subprofile, not a frozen ABI.
 
 ## Literal helpers and host authority

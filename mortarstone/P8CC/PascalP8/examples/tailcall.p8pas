@@ -1,0 +1,13 @@
+program TailRecursion: integer;
+function even(n: integer): boolean; forward;
+function odd(n: integer): boolean;
+begin
+  if n=0 then return false else tailcall even(n-1)
+end;
+function even(n: integer): boolean;
+begin
+  if n=0 then return true else tailcall odd(n-1)
+end;
+begin
+  if even(200) then return 42 else return 0
+end.

@@ -1,0 +1,22 @@
+program ClosureExample: integer;
+function add(x: integer): integer captures (bias: integer);
+begin
+  return x + bias
+end;
+function counter(x: integer): integer captures mut (acc: integer);
+begin
+  acc := acc + x;
+  return acc
+end;
+var c: closure of add;
+var d: closure of counter;
+var x: integer;
+begin
+  c := closure(add, 20);
+  x := call(move(c), 20);
+  d := closure(counter, x);
+  x := invoke(d, 1);
+  x := invoke(d, 1);
+  drop move(d);
+  return call(stackclosure(add, x), 0)
+end.

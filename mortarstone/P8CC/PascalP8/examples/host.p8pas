@@ -1,0 +1,40 @@
+async program HostExample: integer;
+type CmdResult = sum Bound(command) | Bad(integer) end;
+type ProcResult = sum Started(process) | Failed(integer) end;
+type ProcExit = record handle: process; code: integer; end;
+native function process_capability(): process_cap;
+native function event_capability(): event_cap;
+var cap: process_cap;
+var event: event_cap;
+var built: CmdResult;
+var cmd: command;
+var started: ProcResult;
+var proc: process;
+var exited: ProcExit;
+var code: integer;
+var f: future<u64>;
+var event_value: u64;
+begin
+  built := bind_command(command_template('/bin/echo', 1, 0), 'a ; $b');
+  case move(built) of
+    Bound(cmd): begin
+      cap := process_capability();
+      bind (cap, started) := process_spawn(move(cap), move(cmd));
+      drop move(cap);
+      case move(started) of
+        Started(proc): begin
+          exited := await process_wait(move(proc));
+          unpack move(exited) into (proc, code);
+          drop move(proc);
+          event := event_capability();
+          bind (event, f) := event_wait(move(event), u64(99));
+          drop move(event);
+          event_value := await move(f);
+          if event_value = u64(9) then return code else return 0
+        end;
+        Failed(code): return code
+      end
+    end;
+    Bad(code): return code
+  end
+end.

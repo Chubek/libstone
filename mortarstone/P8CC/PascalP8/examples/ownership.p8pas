@@ -1,0 +1,41 @@
+program Ownership: integer;
+type Pair = record left: integer; right: integer; end;
+type Triple = array[3] of integer;
+type Chain = recursive sum Nil | Link(integer, own<Chain>) end;
+var p: Pair;
+var a: Triple;
+var node: Chain;
+var x: integer;
+var tail: own<Chain>;
+var y: own<integer>;
+var r: rc<integer>;
+var b: builder<integer>;
+var data: buffer<integer>;
+begin
+  p := Pair(20, 1);
+  borrow_mut p.right := 22;
+  a := Triple(1, 2, 3);
+  slice_set a[1] := 2;
+  y := box(3);
+  x := unbox(move(y));
+  b := buffer_new<integer>(u64(2));
+  b := buffer_put(move(b), 4);
+  b := buffer_put(move(b), 5);
+  data := buffer_seal(move(b));
+  x := x + slice_get(data, 0) + slice_subget(a, 1, 2, 0);
+  drop move(data);
+  drop move(a);
+  node := Chain.Link(x, box(Chain.Nil()));
+  case move(node) of
+    Nil: trap(1);
+    Link(x, tail): begin drop move(tail) end
+  end;
+  r := rc_new(42);
+  x := read_managed(r);
+  drop clone(r);
+  drop move(r);
+  x := stack_value(integer, x);
+  x := x + borrow(p.right) - 22;
+  drop move(p);
+  return x
+end.

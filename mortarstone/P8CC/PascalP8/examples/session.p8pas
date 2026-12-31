@@ -1,0 +1,45 @@
+async program SessionExample: integer;
+type Protocol = record send_action: tx<integer>; end;
+type Client0 = session<Protocol,0,0>;
+type Server0 = session<Protocol,0,1>;
+type Client1 = session<Protocol,1,0>;
+type Server1 = session<Protocol,1,1>;
+type ClientResult = sum Delivered(Client1) | Closed end;
+type ServerResult = sum Received(Server1, integer) | Closed end;
+async procedure transmit(client: Client0);
+var result_value: ClientResult;
+var done: Client1;
+begin
+  result_value := await session_send(move(client), 42);
+  case move(result_value) of
+    Delivered(done): drop move(done);
+    Closed: trap(1)
+  end
+end;
+var txep: Client0;
+var rxep: Server0;
+var rxdone: Server1;
+var received: ServerResult;
+var n: nursery;
+var j: join<unit>;
+var finished: outcome<unit>;
+var u: unit;
+var x: integer;
+begin
+  bind (txep, rxep) := open_session<Protocol>();
+  n := nursery();
+  bind (n, j) := spawn(move(n), transmit(move(txep)));
+  received := await session_receive(move(rxep));
+  case move(received) of
+    Received(rxdone, x): drop move(rxdone);
+    Closed: trap(2)
+  end;
+  finished := await join(move(j));
+  case move(finished) of
+    0(u): drop move(u);
+    1: trap(3);
+    2: trap(4)
+  end;
+  drop await close_nursery(move(n));
+  return x
+end.

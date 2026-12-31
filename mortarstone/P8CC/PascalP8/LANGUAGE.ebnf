@@ -1,0 +1,67 @@
+(* Pascal-P8 0.1 surface grammar. Names and operands have semantic constraints
+   specified in README.md; whitespace/comments are ignored. *)
+program       = ["async"] "program" identifier [":" type] ";"
+                {declaration} locals compound "." ;
+declaration   = "type" type-decl {type-decl}
+              | "const" const-decl {const-decl}
+              | ("global" | "threadvar" | "taskvar") identifier ":" type ["=" literal] ";"
+              | routine | intrinsic | witness ;
+type-decl     = identifier "=" ["recursive"] type ";" ;
+const-decl    = identifier [":" type] "=" literal ";" ;
+routine       = ["async" | "generator" | "actor" | "native"]
+                ( "function" identifier parameters ":" type
+                | "procedure" identifier parameters )
+                ["yields" type] ["captures" ["shared" | "mut"] parameters] ";"
+                ( "forward" ";" | locals compound ";" | (* native only *) ) ;
+parameters    = "(" [param-group {";" param-group}] ")" ;
+param-group   = identifiers ":" type ;
+identifiers   = identifier {"," identifier} ;
+intrinsic     = "intrinsic" identifier parameters [":" (type | "(" [type {"," type}] ")")]
+                "=" string "(" [(number | type) {"," (number | type)}] ")" ";" ;
+witness       = "witness" identifier "=" "(" identifiers ")" ";" ;
+locals        = {"var" local {local}} ;
+local         = identifiers ":" type [":=" expression] ";" ;
+type          = identifier
+              | ("closure" | "generator") "of" identifier
+              | identifier "<" type ">"
+              | "session" "<" type "," number "," number ">"
+              | "array" "[" number "]" "of" type
+              | "record" {identifier ":" type ";"} "end"
+              | "sum" variant {"|" variant} "end"
+              | "set" "of" type | "(" identifiers ")" ;
+variant       = identifier ["(" [type {"," type}] ")"] ;
+compound      = "begin" statements "end" ;
+statements    = { ";" | statement ";" } [statement] ;
+statement     = compound
+              | ["init" | "replace"] designator ":=" expression
+              | "bind" "(" [binding {"," binding}] ")" ":=" expression
+              | "unpack" expression "into" "(" [identifiers] ")"
+              | "if" expression "then" statement ["else" statement]
+              | "while" expression "do" statement
+              | "repeat" statements "until" expression
+              | "for" identifier ":=" expression ("to"|"downto") expression "do" statement
+              | "case" expression "of" case-arm {";" case-arm} [";"] "end"
+              | ("return"|"exit") [expression] | "tailcall" identifier arguments
+              | "try" identifier "do" statement "except" statement
+              | "raise" expression | "defer" expression
+              | "yield" [expression] | "drop" expression
+              | "become" identifier "(" expression ")"
+              | "borrow_mut" designator ":=" expression
+              | "slice_set" identifier "[" expression "]" ":=" expression
+              | ("checked"|"wrapping"|"saturating") statement
+              | "trap" "(" number ")" | "safepoint" | expression ;
+binding       = ["init"|"replace"] identifier ;
+case-arm      = (identifier|number) ["(" [identifiers] ")"] ":" statement ;
+expression    = additive [("="|"<>"|"<"|"<="|">"|">=") additive] ;
+additive      = multiplicative {("+"|"-"|"or"|"xor") multiplicative} ;
+multiplicative= primary {("*"|"div"|"mod"|"and"|"shl"|"shr") primary} ;
+primary       = literal | designator | identifier arguments
+              | identifier "." (identifier|number) arguments
+              | identifier "<" type ">" arguments
+              | ("await"|"not"|"-") primary | "(" expression ")"
+              | special-call ;
+special-call  = (* builtins with type, routine, place, literal or witness
+                   operands as documented in README.md *) ;
+designator    = identifier { "." (identifier|number) | "[" expression "]" } ;
+arguments     = "(" [expression {"," expression}] ")" ;
+literal       = ["-"] number | string | "true" | "false" ;

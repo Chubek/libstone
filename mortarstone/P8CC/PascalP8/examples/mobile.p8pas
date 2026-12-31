@@ -1,0 +1,38 @@
+program MobileDemo: integer;
+var inner_tx, moved_tx: tx<integer>;
+var inner_rx: rx<integer>;
+var outer_tx: tx<tx<integer>>;
+var outer_rx: rx<tx<integer>>;
+var s: send_status<tx<integer>>;
+var r: recv_status<tx<integer>>;
+var status: send_status<integer>;
+var value: recv_status<integer>;
+var x: integer;
+begin
+  bind (inner_tx, inner_rx) := channel<integer>(u32(1));
+  bind (outer_tx, outer_rx) := mobile_channel<tx<integer>>(u32(1));
+  bind (outer_tx, s) := try_send(move(outer_tx), move(inner_tx));
+  case move(s) of
+    0: close_sender(move(outer_tx));
+    1(moved_tx): trap(1);
+    2(moved_tx): trap(2)
+  end;
+  bind (outer_rx, r) := try_receive(move(outer_rx));
+  close_receiver(move(outer_rx));
+  case move(r) of
+    0(moved_tx): begin
+      bind (moved_tx, status) := try_send(move(moved_tx), 42);
+      close_sender(move(moved_tx));
+      drop move(status)
+    end;
+    1: trap(3);
+    2: trap(4)
+  end;
+  bind (inner_rx, value) := try_receive(move(inner_rx));
+  close_receiver(move(inner_rx));
+  case move(value) of
+    0(x): return x;
+    1: trap(5);
+    2: trap(6)
+  end
+end.

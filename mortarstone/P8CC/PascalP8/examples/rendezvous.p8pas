@@ -1,0 +1,46 @@
+async program RendezvousDemo: integer;
+type SendResult = record endpoint: tx<integer>; status: send_status<integer>; end;
+type RecvResult = record endpoint: rx<integer>; payload: option<integer>; end;
+async procedure producer(sender: tx<integer>);
+var result_value: SendResult;
+var status: send_status<integer>;
+var failed: integer;
+begin
+  result_value := await send(move(sender),42);
+  unpack move(result_value) into (sender,status);
+  close_sender(move(sender));
+  case move(status) of
+    0: begin end;
+    1(failed): trap(1);
+    2(failed): trap(2)
+  end
+end;
+var n: nursery;
+var j: join<unit>;
+var sender: tx<integer>;
+var receiver: rx<integer>;
+var recv: RecvResult;
+var payload: option<integer>;
+var result_value: outcome<unit>;
+var u: unit;
+var x: integer;
+begin
+  bind (sender,receiver) := channel<integer>(u32(0));
+  n := nursery();
+  bind (n,j) := spawn(move(n),producer(move(sender)));
+  recv := await receive(move(receiver));
+  unpack move(recv) into (receiver,payload);
+  close_receiver(move(receiver));
+  case move(payload) of
+    0: trap(3);
+    1(x): begin end
+  end;
+  result_value := await join(move(j));
+  case move(result_value) of
+    0(u): drop move(u);
+    1: trap(4);
+    2: trap(5)
+  end;
+  drop await close_nursery(move(n));
+  return x
+end.
