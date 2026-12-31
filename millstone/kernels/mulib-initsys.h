@@ -294,3 +294,37 @@ mulib_initsys_destroy (mulib_initsys_t *s)
   return MULIB_TASK_OK;
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_INITSYS_DISTRO_EXT
+#define MULIB_INITSYS_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include <stdint.h>
+/* Readiness and restart policy for externally driven supervisors. Times are
+ * monotonic milliseconds. Socket activation passes already-open descriptors. */
+typedef struct {uint64_t started,deadline,delay,next;unsigned attempts,max_attempts;int ready;} mulib_initsys_policy;
+static inline int mulib_initsys_readiness(mulib_initsys_policy *p,uint64_t now,int signaled){
+ if(!p||now<p->started)return -1;
+ if(p->ready)return 1;
+ if(p->deadline&&now>=p->deadline)return -1;
+ if(signaled)p->ready=1;
+ return p->ready;
+}
+static inline int mulib_initsys_restart_due(mulib_initsys_policy *p,uint64_t now,int exited){
+ if(!p)return -1;
+ if(exited){if(p->attempts>=p->max_attempts||UINT64_MAX-now<p->delay)return -1;
+  p->attempts++;p->ready=0;p->next=now+p->delay;}
+ return p->attempts&&now>=p->next;
+}
+typedef int (*mulib_initsys_activate_fn)(void *,const int *,size_t);
+static inline int mulib_initsys_activate(mulib_initsys_activate_fn fn,void *ctx,const int *fds,size_t n){
+ if(!fn||(!fds&&n))return -1;
+ for(size_t i=0;i<n;i++)if(fds[i]<0)return -1;
+ return fn(ctx,fds,n);
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -528,3 +528,23 @@ mulib_buildgraph_run_destroy (mulib_buildgraph_run_t *r)
   free (r->records); free (r);
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_BUILDGRAPH_DISTRO_EXT
+#define MULIB_BUILDGRAPH_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include <string.h>
+/* Explicit bootstrap phase and execution/target triples for a dependency edge.
+ * Cross-target inputs are permitted only when flagged as tool inputs. */
+typedef struct {unsigned phase;const char *host,*target;} mulib_buildgraph_stage;
+static inline int mulib_buildgraph_stage_edge(mulib_buildgraph_stage before,
+ mulib_buildgraph_stage after,int tool_input){
+ if(!before.host||!before.target||!after.host||!after.target||before.phase>after.phase)return 0;
+ return !strcmp(before.target,tool_input?after.host:after.target);
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

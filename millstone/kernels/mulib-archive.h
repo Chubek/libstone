@@ -398,3 +398,53 @@ extern "C"
 }
 #endif
 #endif /* implementation */
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_ARCHIVE_DISTRO_EXT
+#define MULIB_ARCHIVE_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include "mulib-pax.h"
+#include <stdio.h>
+/* Emit link, FIFO, character/block device or PAX records. USTAR short-name
+ * profile; the legacy reader deliberately rejects these extended types. */
+static inline int mulib_archive_add_extended(mulib_archive_writer_t *w,
+ const char *path,char type,const char *target,uint32_t mode,uint32_t major,
+ uint32_t minor,const void *payload,size_t n){
+ if(!w||w->finished||!path||!mulib_archive_safe_path(path,0)||strlen(path)>99||
+    mode>07777||major>07777777||minor>07777777||(!payload&&n)||n>077777777777ULL)
+  return MULIB_ARCHIVE_EINVAL;
+ if(type=='1'||type=='2'){
+  if(!target||!mulib_archive_safe_path(target,0)||strlen(target)>99||n) return MULIB_ARCHIVE_EUNSAFE;
+ }else if(type=='3'||type=='4'||type=='6'){
+  if(target||n) return MULIB_ARCHIVE_EINVAL;
+ }else if(type=='x'||type=='g'){
+  if(target||!n) return MULIB_ARCHIVE_EINVAL;
+  size_t at=0; while(at<n){size_t z;mulib_distro_view k,v;
+   if(!mulib_pax((const char *)payload+at,n-at,&z,&k,&v)) return MULIB_ARCHIVE_EFORMAT;
+   at+=z;
+  }
+ }else return MULIB_ARCHIVE_EINVAL;
+ unsigned char h[512]={0},pad[512]={0}; memcpy(h,path,strlen(path));
+ snprintf((char *)h+100,8,"%07o",mode);
+ snprintf((char *)h+108,8,"%07o",0u);snprintf((char *)h+116,8,"%07o",0u);
+ snprintf((char *)h+124,12,"%011llo",(unsigned long long)n);
+ snprintf((char *)h+136,12,"%011o",0u);memset(h+148,' ',8);h[156]=(unsigned char)type;
+ if(target) memcpy(h+157,target,strlen(target));
+ memcpy(h+257,"ustar",5);memcpy(h+263,"00",2);
+ snprintf((char *)h+329,8,"%07o",major);snprintf((char *)h+337,8,"%07o",minor);
+ unsigned sum=0;for(size_t i=0;i<512;i++)sum+=h[i];
+ snprintf((char *)h+148,7,"%06o",sum);h[155]=' ';
+ size_t old=w->bytes.length;
+ if(!mulib_buffer_append(&w->bytes,h,512)||
+    (n&&!mulib_buffer_append(&w->bytes,payload,n))||
+    (n%512&&!mulib_buffer_append(&w->bytes,pad,512-n%512))){
+  w->bytes.length=old;return MULIB_ARCHIVE_ENOMEM;
+ }
+ return 0;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

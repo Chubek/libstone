@@ -86,3 +86,35 @@ static inline int mulib_bootvm_argv(const mulib_bootvm_t *cfg, const char **out,
 }
 #endif
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_BOOTVM_DISTRO_EXT
+#define MULIB_BOOTVM_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include <stdint.h>
+/* Incremental serial milestone recognition across chunk boundaries. Caller
+ * supplies a prefix scratch array of strlen(marker) entries. */
+typedef struct {const char *marker;size_t n,matched;size_t *prefix;uint64_t deadline;int seen;} mulib_bootvm_watch;
+static inline int mulib_bootvm_watch_init(mulib_bootvm_watch *w,const char *marker,size_t *prefix,size_t cap,uint64_t deadline){
+ if(!w||!marker||!*marker||!prefix||strlen(marker)>cap)return 0;
+ w->marker=marker;w->n=strlen(marker);w->matched=0;w->prefix=prefix;w->deadline=deadline;w->seen=0;
+ prefix[0]=0;for(size_t i=1,j=0;i<w->n;i++){while(j&&marker[i]!=marker[j])j=prefix[j-1];if(marker[i]==marker[j])j++;prefix[i]=j;}
+ return 1;
+}
+static inline int mulib_bootvm_watch_feed(mulib_bootvm_watch *w,const void *bytes,size_t n,uint64_t now){
+ if(!w||!w->n||(!bytes&&n))return -1;
+ if(w->seen)return 1;
+ if(w->deadline&&now>=w->deadline)return -2;
+ const unsigned char *p=(const unsigned char *)bytes;
+ for(size_t i=0;i<n;i++){while(w->matched&&p[i]!=(unsigned char)w->marker[w->matched])w->matched=w->prefix[w->matched-1];
+  if(p[i]==(unsigned char)w->marker[w->matched])w->matched++;
+  if(w->matched==w->n){w->seen=1;return 1;}
+ }
+ return 0;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -540,3 +540,28 @@ done:
 }
 
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_BUILDSTATE_DISTRO_EXT
+#define MULIB_BUILDSTATE_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include "mulib-contentstore.h"
+#include <stdlib.h>
+/* Resolve an action's provenance fingerprint through a caller-owned index,
+ * then fetch and cryptographically validate the selected CAS object. */
+typedef int (*mulib_buildstate_cache_index)(void *,const char [65],unsigned char [32]);
+static inline int mulib_buildstate_cache_get(const mulib_buildstate_action_t *a,
+ mulib_buildstate_digest_fn digest,void *user,mulib_buildstate_cache_index index,void *ictx,
+ const mulib_contentstore *store,void **bytes,size_t *n){
+ if(!a||!digest||!index||!store||!bytes||!n)return MULIB_BUILDSTATE_INVALID;
+ char key[65];unsigned char hash[32];
+ int rc=mulib_buildstate_provenance_fingerprint(a,digest,user,key);if(rc)return rc;
+ rc=index(ictx,key,hash);if(rc<=0)return rc;
+ rc=mulib_contentstore_get(store,hash,bytes,n);return rc?rc:1;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

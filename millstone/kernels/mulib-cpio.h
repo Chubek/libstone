@@ -158,3 +158,35 @@ int mulib_cpio_finish(mulib_cpio_writer_t *w, size_t block) {
     memset(w->data + w->size, 0, end - w->size); w->size = end; w->finished = 1; return 0;
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_CPIO_DISTRO_EXT
+#define MULIB_CPIO_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include <string.h>
+/* Validate complete regular-file hardlink groups. Payload occurs at most once.
+ * Return offending entry index in bad, or SIZE_MAX on success. */
+static inline int mulib_cpio_validate_links(const mulib_cpio_entry_t *a,size_t n,size_t *bad){
+ if ((!a&&n)||!bad) return MULIB_CPIO_INVALID;
+ for(size_t i=0;i<n;i++){
+  const mulib_cpio_entry_t *x=a+i; *bad=i;
+  if(!x->name||!x->nlink||(x->size&&!x->data)) return MULIB_CPIO_INVALID;
+  if((x->mode&MULIB_CPIO_TYPE_MASK)!=MULIB_CPIO_REGULAR) continue;
+  size_t count=0,payloads=0;
+  for(size_t j=0;j<n;j++){
+   const mulib_cpio_entry_t *y=a+j;
+   if(x->ino!=y->ino||x->dev_major!=y->dev_major||x->dev_minor!=y->dev_minor) continue;
+   if(y->mode!=x->mode||y->uid!=x->uid||y->gid!=x->gid||y->nlink!=x->nlink)
+    return MULIB_CPIO_INVALID;
+   count++; payloads+=y->size!=0;
+  }
+  if(count!=x->nlink||payloads>1) return MULIB_CPIO_INVALID;
+ }
+ *bad=SIZE_MAX; return 0;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

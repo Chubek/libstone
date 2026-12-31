@@ -167,3 +167,32 @@ int mulib_sat_value(const mulib_sat_t *s,size_t v) {
 }
 #endif
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_SAT_DISTRO_EXT
+#define MULIB_SAT_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include <string.h>
+#include <stdint.h>
+/* Deletion-minimal assumption core (not necessarily minimum cardinality).
+ * Caller provides n scratch slots; errors from repeated solves propagate. */
+static inline int mulib_sat_unsat_core(mulib_sat_t *s,const int *a,size_t n,int *core,size_t *used){
+ if(!used||(!a&&n)||(!core&&n)||n>SIZE_MAX/sizeof(int)) return MULIB_SAT_INVALID;
+ int rc=mulib_sat_solve(s,a,n);if(rc!=0)return rc;
+ if(n)memmove(core,a,n*sizeof(int));
+ size_t k=n,i=0;
+ while(i<k){int old=core[i];memmove(core+i,core+i+1,(k-i-1)*sizeof(int));
+  rc=mulib_sat_solve(s,core,k-1);
+  if(rc==0){k--;continue;}
+  memmove(core+i+1,core+i,(k-i-1)*sizeof(int));core[i]=old;
+  if(rc<0)return rc;
+  i++;
+ }
+ *used=k;return MULIB_SAT_UNSAT;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

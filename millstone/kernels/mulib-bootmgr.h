@@ -209,3 +209,33 @@ mulib_uefi_status_t mulib_bootmgr_uefi_application(mulib_uefi_t *fw, void *file,
     fw->last_status = s; return s;
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_BOOTMGR_DISTRO_EXT
+#define MULIB_BOOTMGR_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Persistent A/B selection policy, with storage injected by the platform.
+ * Record persists attempt accounting before boot; mark success separately. */
+typedef struct {uint32_t preferred,recovery,attempts,max_attempts;} mulib_bootmgr_selection;
+typedef int (*mulib_bootmgr_selection_save)(void *,const mulib_bootmgr_selection *);
+static inline int mulib_bootmgr_selection_begin(mulib_bootmgr_selection *s,size_t count,
+ mulib_bootmgr_selection_save save,void *ctx,size_t *chosen){
+ if(!s||!save||!chosen||!s->max_attempts||s->preferred>=count||s->recovery>=count)return -1;
+ mulib_bootmgr_selection next=*s;
+ size_t pick=next.attempts>=next.max_attempts?next.recovery:next.preferred;
+ if(next.attempts<next.max_attempts)next.attempts++;
+ if(save(ctx,&next))return -2;
+ *s=next;*chosen=pick;return 0;
+}
+static inline int mulib_bootmgr_selection_success(mulib_bootmgr_selection *s,mulib_bootmgr_selection_save save,void *ctx){
+ if(!s||!save)return -1;
+ mulib_bootmgr_selection next=*s;next.attempts=0;
+ if(save(ctx,&next))return -2;
+ *s=next;return 0;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

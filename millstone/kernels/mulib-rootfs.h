@@ -356,3 +356,36 @@ mulib_rootfs_merge (mulib_rootfs_t *root, const mulib_rootfs_t *layer, int repla
   return 0;
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_ROOTFS_DISTRO_EXT
+#define MULIB_ROOTFS_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include "mulib-fstree.h"
+/* Transactional import of FSIR directories and regular file payloads.
+ * Metadata not representable by memory VFS remains in the caller's FSIR. */
+typedef int (*mulib_rootfs_payload_fn)(void *,const mulib_fstree_node *,const void **,size_t *);
+static inline int mulib_rootfs_import_fstree(mulib_rootfs_t *root,const mulib_fstree_node *nodes,
+ size_t n,mulib_rootfs_payload_fn payload,void *ctx){
+ if(!root||!mulib_fstree_valid(nodes,n)) return MULIB_VFS_EFORMAT;
+ mulib_rootfs_t copy;int rc=mulib_rootfs_clone(root,&copy);if(rc) return rc;
+ for(size_t i=0;i<n&&!rc;i++){
+  char path[MULIB_VFS_PATH_CAP];size_t len=strlen(nodes[i].path);
+  if(len>=sizeof(path)-1){rc=MULIB_VFS_ELIMIT;break;}
+  path[0]='/';memcpy(path+1,nodes[i].path,len+1);
+  unsigned type=nodes[i].mode&0170000;
+  if(type==0040000) rc=mulib_rootfs_mkdirs(&copy,path);
+  else if(type==0100000){const void *bytes=NULL;size_t z=0;
+   if(!payload||payload(ctx,nodes+i,&bytes,&z)||z!=nodes[i].size||(!bytes&&z)) rc=MULIB_VFS_EFORMAT;
+   else rc=mulib_rootfs_put(&copy,path,bytes,z,0);
+  }else rc=MULIB_VFS_ENOTSUP;
+ }
+ if(rc){mulib_rootfs_free(&copy);return rc;}
+ mulib_rootfs_free(root);*root=copy;return 0;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

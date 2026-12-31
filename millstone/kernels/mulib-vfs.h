@@ -695,3 +695,23 @@ extern "C"
 }
 #endif
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_VFS_DISTRO_EXT
+#define MULIB_VFS_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include "mulib-fstree.h"
+/* Read-only metadata projection independent of the legacy stat ABI.
+ * FSIR is borrowed and paths are canonical relative names. */
+static inline mulib_vfs_result mulib_vfs_fstree_stat(const mulib_fstree_node *nodes,size_t n,
+ const char *path,mulib_fstree_node *out){
+ if(!nodes||!path||!out||!mulib_distro_relpath(path))return MULIB_VFS_EINVAL;
+ size_t i=mulib_fstree_find(nodes,n,path);if(i==n)return MULIB_VFS_ENOENT;
+ *out=nodes[i];return MULIB_VFS_OK;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

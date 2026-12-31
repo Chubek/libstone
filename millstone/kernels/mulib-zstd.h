@@ -548,3 +548,31 @@ int mulib_zstd_encode (const void *data, size_t size, mulib_buffer_t *out)
   free (last); mulib_buffer_free (&block); mulib_buffer_free (&tmp); return rc;
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_ZSTD_DISTRO_EXT
+#define MULIB_ZSTD_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Each write emits an independent interoperable Zstandard frame. Consumer
+ * may concatenate frames. Decode accepts one complete frame or frame sequence
+ * per call, with the cumulative output budget supplied by caller. */
+typedef int (*mulib_zstd_frame_sink)(void *,const void *,size_t);
+static inline int mulib_zstd_stream_write(const void *p,size_t n,mulib_zstd_frame_sink sink,void *ctx){
+ if(!sink||(!p&&n))return -1;
+ mulib_buffer_t b;mulib_buffer_init(&b);int rc=mulib_zstd_encode(p,n,&b);
+ if(!rc)rc=sink(ctx,b.data,b.length);
+ mulib_buffer_free(&b);return rc;
+}
+static inline int mulib_zstd_stream_read(const void *p,size_t n,size_t *remaining,mulib_zstd_frame_sink sink,void *ctx){
+ if(!sink||!remaining||(!p&&n)||!*remaining)return -1;
+ mulib_buffer_t b;mulib_buffer_init(&b);int rc=mulib_zstd_decode(p,n,*remaining,&b);
+ if(!rc&&b.length>*remaining)rc=-1;
+ if(!rc){rc=sink(ctx,b.data,b.length);if(!rc)*remaining-=b.length;}
+ mulib_buffer_free(&b);return rc;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

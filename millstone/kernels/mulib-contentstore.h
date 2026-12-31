@@ -103,3 +103,21 @@ int mulib_contentstore_remove(const mulib_contentstore *s,const unsigned char di
     return fsync(s->dirfd)?-errno:0;
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_CONTENTSTORE_DISTRO_EXT
+#define MULIB_CONTENTSTORE_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include <stdlib.h>
+#include <errno.h>
+/* Verify a stored object and its declared length without transferring ownership. */
+static inline int mulib_contentstore_verify(const mulib_contentstore *s,const unsigned char digest[32],size_t expected){
+ void *p=NULL;size_t n=0;int rc=mulib_contentstore_get(s,digest,&p,&n);free(p);
+ return rc?rc:n==expected?0:-EBADMSG;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

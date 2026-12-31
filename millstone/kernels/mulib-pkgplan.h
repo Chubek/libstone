@@ -117,3 +117,48 @@ static inline int mulib_pkgplan_order(const mulib_pkgplan_item_t *items,
 }
 #endif
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_PKGPLAN_DISTRO_EXT
+#define MULIB_PKGPLAN_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Bounded exact alternative-provider selection. Groups refer to candidate
+ * indices, including differently named virtual providers. Each selected owner
+ * requires at least one group member. Conflict pairs forbid co-selection.
+ * Candidate order is a deterministic tie breaker, not version optimization. */
+typedef struct {size_t owner;const size_t *options;size_t count;} mulib_pkgplan_group;
+typedef struct {size_t a,b;} mulib_pkgplan_pair;
+static inline int mulib_pkgplan_alternatives(const mulib_pkgplan_item_t *items,size_t n,
+ const mulib_pkgplan_group *groups,size_t ng,const mulib_pkgplan_pair *conf,size_t nc,
+ const size_t *roots,size_t nr,uint64_t limit,uint64_t *selected){
+ if(!items||n>63||!selected||(!groups&&ng)||(!conf&&nc)||(!roots&&nr)||!limit) return -1;
+ uint64_t required=0;
+ for(size_t i=0;i<n;i++)if(!items[i].name) return -1;
+ for(size_t i=0;i<nr;i++){if(roots[i]>=n)return -1;required|=UINT64_C(1)<<roots[i];}
+ for(size_t i=0;i<ng;i++){
+  if(groups[i].owner>=n||(!groups[i].options&&groups[i].count))return -1;
+  for(size_t j=0;j<groups[i].count;j++)if(groups[i].options[j]>=n)return -1;
+ }
+ for(size_t i=0;i<nc;i++)if(conf[i].a>=n||conf[i].b>=n)return -1;
+ const uint64_t end=UINT64_C(1)<<n;
+ for(uint64_t m=0;m<end;m++){
+  if(!limit--)return -5;
+  if((m&required)!=required)continue;
+  int ok=1;
+  for(size_t i=0;i<n&&ok;i++)if(m&(UINT64_C(1)<<i))
+   for(size_t j=0;j<i;j++)if((m&(UINT64_C(1)<<j))&&!strcmp(items[i].name,items[j].name)){ok=0;break;}
+  for(size_t i=0;i<nc&&ok;i++)if((m&(UINT64_C(1)<<conf[i].a))&&(m&(UINT64_C(1)<<conf[i].b)))ok=0;
+  for(size_t i=0;i<ng&&ok;i++)if(m&(UINT64_C(1)<<groups[i].owner)){
+   int found=0;for(size_t j=0;j<groups[i].count;j++)if(m&(UINT64_C(1)<<groups[i].options[j]))found=1;
+   if(!found)ok=0;
+  }
+  if(ok){*selected=m;return 0;}
+ }
+ return MULIB_PKGPLAN_MISSING;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

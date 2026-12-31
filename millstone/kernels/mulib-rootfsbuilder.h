@@ -48,3 +48,23 @@ mulib_rootfsbuilder_export (const mulib_rootfs_t *r, mulib_buffer_t *out)
   return rc;
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_ROOTFSBUILDER_DISTRO_EXT
+#define MULIB_ROOTFSBUILDER_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* An explicitly registered image backend owns format-specific policy.
+ * On failure restore the caller buffer's logical length. */
+typedef int (*mulib_rootfsbuilder_backend)(void *,const mulib_rootfs_t *,mulib_buffer_t *);
+static inline int mulib_rootfsbuilder_export_with(const mulib_rootfs_t *root,mulib_buffer_t *out,
+ mulib_rootfsbuilder_backend backend,void *ctx){
+ if(!root||!out||!backend) return -1;
+ size_t old=out->length;int rc=backend(ctx,root,out);if(rc) out->length=old;
+ return rc;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

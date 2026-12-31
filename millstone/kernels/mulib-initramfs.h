@@ -87,3 +87,39 @@ static inline int mulib_initramfs_build(const mulib_cpio_entry_t *files,
 }
 #endif
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_INITRAMFS_DISTRO_EXT
+#define MULIB_INITRAMFS_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Emit a complete member preserving supplied inode and device identities.
+ * Caller supplies already validated relative paths and link groups.
+ * Zero padding aligns the next member. No host filesystem access. */
+static inline int mulib_initramfs_member(const mulib_cpio_entry_t *a,size_t n,
+ void *out,size_t cap,size_t *written){
+ size_t bad; if(!written||!out||mulib_cpio_validate_links(a,n,&bad)) return -1;
+ size_t need=124;
+ for(size_t i=0;i<n;i++){size_t z;
+  if(!a[i].name||mulib_cpio_record_size(a[i].name_bytes,a[i].size,&z)||z>SIZE_MAX-need) return -1;
+  need+=z;
+ }
+ if(need>cap) return MULIB_CPIO_BOUNDS;
+ mulib_cpio_writer_t w; int rc=mulib_cpio_writer_init(&w,out,cap,MULIB_CPIO_NEWC);
+ for(size_t i=0;!rc&&i<n;i++) rc=mulib_cpio_add(&w,a+i);
+ if(!rc) rc=mulib_cpio_finish(&w,4);
+ if(!rc) *written=w.size;
+ return rc;
+}
+/* Compression is explicitly injected; callback writes a complete frame. */
+typedef int (*mulib_initramfs_compressor)(void *,const void *,size_t);
+static inline int mulib_initramfs_emit_member(const void *p,size_t n,
+ mulib_initramfs_compressor emit,void *ctx){
+ if(!emit||(!p&&n)||n%4) return -1;
+ return emit(ctx,p,n);
+}
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -204,3 +204,32 @@ mulib_rootfs_buildspec_apply (const mulib_rootfs_buildspec *s, mulib_rootfs_t *r
   return 0;
 }
 #endif
+
+/* Additive distribution SDK extensions. */
+#ifndef MULIB_ROOTFS_BUILDSPEC_DISTRO_EXT
+#define MULIB_ROOTFS_BUILDSPEC_DISTRO_EXT
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Select steps by profile/package predicate, then transactionally apply.
+ * Predicate returns positive to include, zero to skip, negative to abort. */
+typedef int (*mulib_rootfs_buildspec_predicate)(void *,size_t,const mulib_rootfs_buildstep *);
+static inline int mulib_rootfs_buildspec_apply_if(const mulib_rootfs_buildspec *s,
+ mulib_rootfs_t *r,mulib_rootfs_buildspec_predicate pred,void *ctx){
+ if(!s||!r||!pred) return MULIB_CT_EINVAL;
+ mulib_rootfs_buildspec tmp;
+ int rc=mulib_rootfs_buildspec_init(&tmp,s->max_steps,s->max_bytes,s->max_result_bytes);
+ if(rc) return rc;
+ for(size_t i=0;i<s->count&&!rc;i++){const mulib_rootfs_buildstep *x=s->steps+i;
+  int keep=pred(ctx,i,x);
+  if(keep<0) rc=keep;
+  else if(keep) rc=mulib_rootfs_buildspec_add(&tmp,x->operation,x->path,x->source,
+    x->bytes.data,x->bytes.length,x->recursive);
+ }
+ if(!rc) rc=mulib_rootfs_buildspec_apply(&tmp,r,NULL,NULL);
+ mulib_rootfs_buildspec_free(&tmp);return rc;
+}
+#ifdef __cplusplus
+}
+#endif
+#endif
