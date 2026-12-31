@@ -1,0 +1,12 @@
+computeml 1
+id linux.kdemo
+domain host.cpu
+kind virtual
+access kernel-driver
+types u32
+ops add sub mul and or xor min max sum
+memory_bytes 4096
+max_words 256
+latency_ns 10000
+ns_per_word 10
+transfer_ns_per_word 1

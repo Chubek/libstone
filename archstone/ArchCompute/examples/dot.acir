@@ -1,0 +1,7 @@
+computeir 1
+# Unsigned modulo-2^32 dot product.
+input a u32 4096
+input b u32 4096
+let products mul a b
+let dot sum products
+output dot

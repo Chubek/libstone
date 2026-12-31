@@ -1,0 +1,7 @@
+computeir 1
+input signal f32 128
+input weights f32 128
+input bias f32 128
+let scaled mul signal weights
+let result add scaled bias
+output result

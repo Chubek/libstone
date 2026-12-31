@@ -1,0 +1,57 @@
+name: ArchCompute Linux validation
+on:
+  push:
+    paths:
+      - 'archstone/ArchCompute/**'
+      - '.github/workflows/archcompute.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            archstone/ArchCompute
+            archstone/ArchML/archml
+            archstone/ArchML/stdspec/riscv
+            archstone/ArchBE/archbe
+            archstone/ArchBE/IRSynth/python
+            cornerstone/Henpeck
+            cornerstone/Tria
+            firestone/libproof
+            firestone/libbignum
+            weighstone
+            headstone/SMTLIB2/include
+            headstone/CCAMR/include
+            headstone/Lazuli/include
+            leadstone/Simdette/include
+            leadstone/Grafitt/include
+            leadstone/IPCtk/include
+            leadstone/IPCtk/third_party/Polyflow/Grafitt
+            leadstone/ZethaDB/include
+            leadstone/ZethaDB/third_party/klyspec/IPCtk
+            tourchstone/extens1bl
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build ocl-icd-opencl-dev pocl-opencl-icd
+      - name: Build genuine CCAMR and Lazuli adapters
+        run: |
+          cmake -S tourchstone/extens1bl -B ext -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/ext" -DEXTENS1BL_WITH_XTL=OFF -DEXTENS1BL_WITH_MULL=OFF -DEXTENS1BL_WITH_TILLY=OFF -DBUILD_TESTING=OFF
+          cmake --build ext --parallel 2
+          cmake --install ext
+      - name: Full runtime and OpenCL CPU execution
+        env:
+          ARCHCOMPUTE_REQUIRE_OPENCL: '1'
+          POCL_DEVICES: basic
+        run: |
+          cmake -S archstone/ArchCompute -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARCHCOMPUTE_WITH_EXTENS1BL=ON -DARCHCOMPUTE_TEST_ARCHITECTURES=ON -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ext" -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -Werror" -DCMAKE_C_FLAGS="-Wall -Wextra -Wpedantic -Werror"
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix "$RUNNER_TEMP/ac"
+      - name: Lean sanitized runtime
+        run: |
+          cmake -S archstone/ArchCompute -B san -G Ninja -DCMAKE_BUILD_TYPE=Debug -DARCHCOMPUTE_WITH_OPENCL=OFF -DARCHCOMPUTE_WITH_EXTENS1BL=OFF -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g0" -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -no-pie" -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build san --parallel 2
+          ASAN_OPTIONS=detect_leaks=0 ctest --test-dir san --output-on-failure -E python

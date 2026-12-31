@@ -1,0 +1,12 @@
+computeml 1
+id cpu.scalar
+domain host.cpu
+kind cpu
+access native
+types u32 f32
+ops add sub mul and or xor min max sum
+memory_bytes 67108864
+max_words 1048576
+latency_ns 200
+ns_per_word 3
+transfer_ns_per_word 0

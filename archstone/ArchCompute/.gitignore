@@ -1,0 +1,11 @@
+/build/
+/build-*/
+__pycache__/
+*.pyc
+/drivers/linux/*.o
+/drivers/linux/*.ko
+/drivers/linux/*.mod
+/drivers/linux/*.mod.c
+/drivers/linux/.*.cmd
+/drivers/linux/Module.symvers
+/drivers/linux/modules.order

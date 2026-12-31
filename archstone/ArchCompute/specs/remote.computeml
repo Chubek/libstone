@@ -1,0 +1,12 @@
+computeml 1
+id remote.worker
+domain remote.worker
+kind remote
+access remote
+types u32 f32
+ops add sub mul and or xor min max sum
+memory_bytes 8388608
+max_words 65536
+latency_ns 100000
+ns_per_word 2
+transfer_ns_per_word 4

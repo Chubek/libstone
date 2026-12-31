@@ -1,0 +1,12 @@
+resource = "computeml", "1", EOL, field, { field }, EOF ;
+field    = "id", identifier | "domain", identifier |
+           "kind", kind | "access", access |
+           "types", type, { type } | "ops", op, { op } |
+           "memory_bytes", positive_integer | "max_words", positive_integer |
+           "latency_ns", real | "ns_per_word", real | "transfer_ns_per_word", real ;
+kind     = "cpu" | "gpu" | "npu" | "fpga" | "dsp" | "asic" | "dpu" | "mcu" |
+           "remote" | "virtual" | "other" ;
+access   = "runtime" | "native" | "user-driver" | "kernel-driver" | "remote" | "simulated" ;
+type     = "u32" | "f32" ;
+op       = "add" | "sub" | "mul" | "and" | "or" | "xor" | "min" | "max" | "sum" ;
+(* Exactly one of every field, arbitrary field order; one field per line. *)

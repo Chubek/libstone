@@ -1,0 +1,10 @@
+program    = "computeir", "1", EOL, { statement }, EOF ;
+statement  = input | binary | sum | output ;
+input      = "input", identifier, type, positive_integer, EOL ;
+binary     = "let", identifier, binary_op, identifier, identifier, EOL ;
+sum        = "let", identifier, "sum", identifier, EOL ;
+output     = "output", identifier, EOL ;
+type       = "u32" | "f32" ;
+binary_op  = "add" | "sub" | "mul" | "and" | "or" | "xor" | "min" | "max" ;
+(* Horizontal whitespace separates tokens. # starts a line comment. *)
+(* All dependencies must be defined before use. At least one output. *)
