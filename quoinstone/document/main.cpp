@@ -1,10 +1,6 @@
 #include <quoinstone/document.hpp>
-#ifdef QUOINSTONE_ENABLE_CCAMR
-#include <quoinstone/trusted_scripts.hpp>
-#include "../integrations/ccamr_document.hpp"
-#endif
-#ifdef QUOINSTONE_ENABLE_XTL
-#include "../integrations/xtl_document.hpp"
+#ifdef QUOINSTONE_ENABLE_EXTENS1BL
+#include <quoinstone/extens1bl_scripts.hpp>
 #endif
 #ifdef QUOINSTONE_ENABLE_QMR
 #include "../integrations/qmr_document.hpp"
@@ -20,7 +16,7 @@ using namespace quoinstone::document;
 namespace fs=std::filesystem;
 int run_cli(int argc,char** argv,Compiler compiler){
     try{
-        Options opts;std::string output;std::vector<std::string> files;bool trusted=false, trusted_txl=false, trusted_qmr=false, verbose=false, positional=false;
+        Options opts;std::string output;std::vector<std::string> files;bool trusted=false, trusted_txl=false, trusted_ruby=false, trusted_qmr=false, verbose=false, positional=false;
         std::vector<std::string> qmr_vars;
         for(int i=1;i<argc;++i){
             std::string a=argv[i];auto value=[&]{if(++i>=argc)throw std::invalid_argument("missing value for "+a);return std::string(argv[i]);};
@@ -31,7 +27,7 @@ int run_cli(int argc,char** argv,Compiler compiler){
               "  -f, --output-format FMT  pdf, ps, dvi, fmt, html, xhtml, epub, md, text, docir, mathml\n"
                "  --texlib DIR            search this directory for TeX inputs\n"
                "  --tex-format NAME       load a Quoinstone .fmt from TEXFORMATS\n"
-              "  --format-script PATH    load a .qlua or .qtxl format initializer\n"
+              "  --format-script PATH    load a .qlua, .qtxl or .qrb format initializer\n"
                "  --semantic              compatibility option (semantic renderer is the default)\n"
               "  --font PATH             regular TrueType font\n"
               "  --math-font PATH        OpenType MATH TrueType font\n"
@@ -40,12 +36,15 @@ int run_cli(int argc,char** argv,Compiler compiler){
               "  --bold-italic-font PATH bold italic TrueType font\n"
               "  --mono-font PATH        monospace TrueType font\n"
               "  --language LANGUAGE     default language (e.g. fa)\n"
+              "  --digits POLICY         preserve, latin, arabic-indic, persian\n"
               "  --page-width PT --page-height PT --margin PT --font-size PT\n"
               "  --ragged                disable interword justification\n"
-              "  --verify-smt            use bounded SMT line feasibility checking\n"
+              "  --layout MODE           native, press, certified\n"
+              "  --verify-smt            verify bounded fitness-aware line graph\n"
                "  --trusted-ccamr         enable CCAMR document scripts\n"
                "  --trusted-txl           enable Txl document scripts\n"
-               "  --trusted-scripts       enable both document script languages\n"
+               "  --trusted-lazuli        enable Ruby document scripts\n"
+               "  --trusted-scripts       enable available document script languages\n"
               "  --trusted-qmr           execute input as a trusted Lua-backed QMR template\n"
               "  --qmr-var NAME=VALUE    set a string template value (requires --trusted-qmr)\n"
               "  --verbose               print output statistics\n";return 0;}
@@ -63,6 +62,14 @@ int run_cli(int argc,char** argv,Compiler compiler){
             else if(a=="--bold-italic-font")opts.bold_italic_font=value();
             else if(a=="--mono-font")opts.mono_font=value();
             else if(a=="--language")opts.language=value();
+            else if(a=="--digits"){
+                auto policy=value();
+                if(policy=="preserve")opts.numeral_policy=quoinstone::orient::NumeralPolicy::preserve;
+                else if(policy=="latin")opts.numeral_policy=quoinstone::orient::NumeralPolicy::latin;
+                else if(policy=="arabic-indic")opts.numeral_policy=quoinstone::orient::NumeralPolicy::arabic_indic;
+                else if(policy=="persian")opts.numeral_policy=quoinstone::orient::NumeralPolicy::persian;
+                else throw std::invalid_argument("unknown numeral policy "+policy);
+            }
             else if(a=="--page-width"){opts.page_width=std::stod(value());opts.use_document_geometry=false;}
             else if(a=="--page-height"){opts.page_height=std::stod(value());opts.use_document_geometry=false;}
             else if(a=="--margin")opts.margin=std::stod(value());
@@ -70,9 +77,18 @@ int run_cli(int argc,char** argv,Compiler compiler){
             else if(a=="--max-pages")opts.max_pages=std::stoul(value());
             else if(a=="--ragged")opts.justify=false;
             else if(a=="--verify-smt")opts.verify_smt=true;
+            else if(a=="--layout"){auto mode=value();if(mode=="native")opts.layout_mode=LayoutMode::native;else if(mode=="press")opts.layout_mode=LayoutMode::press;else if(mode=="certified")opts.layout_mode=LayoutMode::certified;else throw std::invalid_argument("unknown layout mode "+mode);}
             else if(a=="--trusted-ccamr")trusted=true;
             else if(a=="--trusted-txl")trusted_txl=true;
-            else if(a=="--trusted-scripts"){trusted=true;trusted_txl=true;}
+            else if(a=="--trusted-lazuli")trusted_ruby=true;
+            else if(a=="--trusted-scripts"){
+#ifdef QUOINSTONE_ENABLE_EXTENS1BL
+                trusted=ex1_available(EX1_CCAMR);trusted_txl=ex1_available(EX1_XTL);trusted_ruby=ex1_available(EX1_LAZULI);
+                if(!trusted&&!trusted_txl&&!trusted_ruby)throw std::runtime_error("no Extens1bl backend available");
+#else
+                throw std::runtime_error("this build has no Extens1bl adapter");
+#endif
+            }
             else if(a=="--trusted-qmr")trusted_qmr=true;
             else if(a=="--qmr-var")qmr_vars.push_back(value());
             else if(a=="--verbose"||a=="-v")verbose=true;
@@ -96,26 +112,20 @@ int run_cli(int argc,char** argv,Compiler compiler){
             throw std::runtime_error("this build has no QMR adapter");
 #endif
         }
-        if(trusted){
-#ifdef QUOINSTONE_ENABLE_CCAMR
-            enable_ccamr(compiler);
-            compiler.register_document_script("lua",quoinstone::integrations::evaluate_ccamr_document);
+        if(trusted||trusted_txl||trusted_ruby){
+#ifdef QUOINSTONE_ENABLE_EXTENS1BL
+            if(trusted)enable_extens1bl(compiler,EX1_CCAMR);
+            if(trusted_txl)enable_extens1bl(compiler,EX1_XTL);
+            if(trusted_ruby)enable_extens1bl(compiler,EX1_LAZULI);
 #else
-            throw std::runtime_error("this build has no CCAMR adapter");
-#endif
-        }
-        if (trusted_txl) {
-#ifdef QUOINSTONE_ENABLE_XTL
-            compiler.register_document_script("txl",quoinstone::integrations::evaluate_xtl_document);
-#else
-            throw std::runtime_error("this build has no Txl adapter");
+            throw std::runtime_error("this build has no Extens1bl adapter");
 #endif
         }
         for(auto& file:files){
             std::string text;
             auto job_options=opts;
             const auto extension=fs::path(file).extension();
-            if(opts.format==Format::tex_format&&opts.format_script.empty()&&(extension==".qlua"||extension==".qtxl")){
+            if(opts.format==Format::tex_format&&opts.format_script.empty()&&(extension==".qlua"||extension==".qtxl"||extension==".qrb")){
                 job_options.format_script=file;
             } else if(file=="-"){char buf[8192];while(std::cin.read(buf,sizeof buf)||std::cin.gcount()){text.append(buf,size_t(std::cin.gcount()));if(text.size()>8*1024*1024)throw std::runtime_error("input size exceeds limit");}if(!std::cin.eof())throw std::runtime_error("stdin read failed");}
             else{std::ifstream in(file,std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("cannot read "+file);auto n=in.tellg();if(n<0||n>8*1024*1024)throw std::runtime_error("input size exceeds limit");text.resize(size_t(n));in.seekg(0);if(!in.read(text.data(),n))throw std::runtime_error("cannot read "+file);}

@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 #include <optional>
+#include <variant>
 #include <stdexcept>
 #include "tex_layout.hpp"
 
@@ -55,14 +56,17 @@ public:
     std::string expand_script_tokens(std::string_view source);
     void define_script_macro(const std::string& name, unsigned arity, std::string_view source);
 private:
-    struct Macro { Tokens prefix, replacement; std::vector<Tokens> delimiters; bool protect=false; };
+    struct Macro { Tokens prefix, replacement; std::vector<Tokens> delimiters; bool protect=false; std::optional<Tokens> optional_first; bool operator==(const Macro&) const = default; };
+    struct Primitive { std::string name; bool operator==(const Primitive&) const = default; };
+    // monostate explicitly shadows a primitive or outer definition.
+    using Meaning = std::variant<std::monostate, Primitive, Macro, Token>;
     struct Frame {
-        std::map<std::string, Macro> macros;
+        std::map<std::string, Meaning> meanings;
         std::map<std::string, Cat> cats;
         std::map<unsigned, long long> counts;
         std::map<unsigned, texlayout::Sp> dimens;
         std::map<unsigned, texlayout::Glue> skips;
-        std::map<unsigned, Tokens> boxes;
+        std::map<unsigned, Tokens> boxes, toks;
     };
     std::string source_;
     std::size_t pos_=0, steps_=0;
@@ -95,9 +99,15 @@ private:
     Cat category(std::string_view) const;
     static std::string key(const Token&);
     const Macro* macro(const Token&) const;
-    void assign(const std::string&, Macro, bool);
+    Meaning meaning(const Token&) const;
+    std::string_view primitive(const Token&) const;
+    bool is_conditional(const Token&) const;
+    bool condition(const Token&);
+    void assign(const std::string&, Meaning, bool);
     Tokens group(Token);
     Tokens argument();
+    Tokens bracket_argument(Token);
+    Tokens token_register(unsigned) const;
     Tokens delimited(const Tokens&);
     Tokens replacement(const Token&, Macro);
     Tokens expand_definition(Tokens);

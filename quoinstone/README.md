@@ -11,7 +11,7 @@ DomScript, PostScript interpreter and SDK remain in the tree.
 ## Build and run
 
 On Linux the build needs C and C++20 compilers, GNU make, and CMake for the
-embedded Xtl library. The PDF, DVI, and PostScript paths do not need a system
+embedded Extens1bl extension-language library. The PDF, DVI, and PostScript paths do not need a system
 TeX distribution, a vendored TeX engine, or a conversion executable.
 
 The semantic PDF and PostScript renderer likewise uses bundled HarfBuzz,
@@ -80,7 +80,7 @@ cmake --install quoinstone/build-cmake --prefix "$HOME/.local"
 | Firestone LibFront | Semantic document tree, executable AST contracts and serialized DocIR |
 | Firestone LibIR | Document/package dependency graph |
 | Typography and Millstone kernels | SheenBidi visual ordering, utf8proc grapheme boundaries, HarfBuzz shaping and semantic glyph outlines, Type 1 outlines for DVI, SFNT metrics, PDF assembly and ZIP packaging |
-| Layout | Glyph-level display IR, bounded optimal line breaking, per-style runs, pages, optional SMT feasibility checking |
+| Layout | Glyph-level display IR, bounded optimal line breaking, per-style runs, pages, optional fitness-aware SMT cost verification |
 | QuoinPS Math | Validated mathematical tree, box layout, MathML serialization and versioned PostScript semantic records |
 | Renderers | PDF, PostScript, HTML, XHTML, EPUB 3, Markdown, plain text, DocIR, MathML |
 
@@ -316,11 +316,11 @@ for whole-tree transforms, `register_package` for per-document package setup,
 `register_class` for MetaClass-based geometry, and `contract()` for extending
 the semantic contract. `layout()` and `render()` are exposed separately.
 
-## Embedded CCAMR and Txl
+## Embedded CCAMR, Xtl and Lazuli through Extens1bl
 
-`--trusted-scripts` enables both embedded interpreters on either frontend.
-Use `--trusted-ccamr` or `--trusted-txl` to enable just one. Txl scripts
-run on the interpreter in `headstone/Xtl`.
+`--trusted-scripts` enables all compiled Extens1bl backends on either frontend.
+Use `--trusted-ccamr`, `--trusted-txl` or `--trusted-lazuli` to enable just one.
+All three share the same typed host registry in `tourchstone/extens1bl`.
 
 ```tex
 \count30=40
@@ -330,19 +330,20 @@ run on the interpreter in `headstone/Xtl`.
 \end{txl}
 ```
 
-Both languages support inline (`\lua{...}`, `\txl{...}`) and environment
+CCAMR and Xtl support inline (`\lua{...}`, `\txl{...}`) and environment
 syntax (`lua`, `txl`; `lu` is an alias for `lua`). The interpreter's
 return value and calls to `tex.emit` / `tex::emit` insert TeX source.
-Count reads and writes work on the live engine and respect TeX groups.
+Lazuli supports `\ruby{...}` and the `ruby` environment; for example,
+`extens1bl("tex.emit", ["Hello"])`. Count reads and writes work on the live engine and respect TeX groups.
 The host library also exposes `expand`, `define`, `set_typography`,
 `define_package`, `define_class`, `use_package`, `use_class`, and `input`.
 Each chunk has fresh interpreter globals; TeX state remains in the job.
 
-QuoinLaTeX looks for `name.qlua` (CCAMR) or `name.qtxl` (Txl) when it sees
+QuoinLaTeX looks for `name.qlua` (CCAMR) or `name.qtxl` (Txl) or `name.qrb` (Lazuli) when it sees
 `\documentclass{name}` or `\usepackage{name}`. For example, `memo.qlua`
 can contain `tex.define_class("memo", 12, "a4")`, and `words.qtxl` can
 contain `tex::define_package words {\def\greeting{Hello}}`.
-`--format-script PATH` runs either kind of script before the document,
+`--format-script PATH` runs any registered script before the document,
 so a TeX format initializer can establish macros, typography and registers.
 To save the initialized engine state as a reusable format:
 
@@ -351,11 +352,13 @@ quointex --trusted-scripts -f fmt myformat.qlua
 quointex --tex-format myformat example.tex
 ```
 
-The same command accepts `.qtxl`. Set `TEXFORMATS` if the dump and the
+The same command accepts `.qtxl` and `.qrb`. Set `TEXFORMATS` if the dump and the
 document are in different directories.
 
 Scripts are trusted code. The C++ SDK can register additional evaluators
-with `register_document_script`; `trusted_scripts.hpp` also provides
+with `register_document_script`; `extens1bl_scripts.hpp` exposes
+`enable_extens1bl(compiler, language)` for the unified backend. The legacy
+`trusted_scripts.hpp` also provides
 hooks for the earlier `\quoinccamr` transform and host-provided QMR.
 
 ## MathML through QuoinPS
@@ -381,6 +384,19 @@ function and yields mathematical text/rule marks with box dimensions.
 The document engine supplies its HarfBuzz measurement and translates the
 marks to the existing common display IR for PDF and PostScript.
 
+## Layout modes and numeral policy
+
+`--layout native` retains native floating-point line fitting. `--layout press`
+uses rational PressAlgebra packing and replays the selected packing witnesses.
+`--layout certified` additionally requires a build with
+`-DQUOINSTONE_PRESS_CERTIFICATES=ON` and replays Henpeck-backed line certificates.
+This covers aggregate horizontal packing, not the entire document.
+`--verify-smt` checks the minimum rounded cost in the bounded fitness-aware
+candidate graph, subject to the existing candidate pruning.
+`--digits preserve|latin|arabic-indic|persian` selects prose numeral shaping
+without rewriting TeX source, mathematics or code.
+See [implementation status](document/HARDENING.md) for scope and verification.
+
 ## Reliability and current boundaries
 
 In the semantic pipeline, inputs, token expansion, syntax nesting, rewrite steps, line candidates,
@@ -392,7 +408,7 @@ reported by tokenization refer to the transformed input when source
 transforms are enabled.
 
 The semantic pipeline implements a subset of TeX and LaTeX:
-there is no full TeX primitive set, optional macro argument defaults,
+there is no full TeX primitive set,
 traditional LaTeX `.sty` loader, LaTeX float/table/image engine, bibliography,
 persistent incremental build cache, full TeX math family/TFM machinery,
 variable MATH adjustments, arbitrary array preambles or math line breaking.

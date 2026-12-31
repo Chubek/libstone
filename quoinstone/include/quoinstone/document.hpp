@@ -1,4 +1,5 @@
 #pragma once
+#include "orient.hpp"
 #include "script_context.hpp"
 #include "graphics.hpp"
 #include <libmeta/ExpansionManager.hpp>
@@ -37,6 +38,7 @@ struct ResourcePolicy {
     std::size_t max_resource_bytes=8*1024*1024, max_total_resource_bytes=8*1024*1024, max_include_depth=128;
     std::function<std::string(std::string_view)> read;
 };
+enum class LayoutMode { native, press, certified };
 struct Options {
     Format format=Format::pdf;
     std::string font, bold_font, italic_font, bold_italic_font, mono_font;
@@ -46,6 +48,10 @@ struct Options {
     bool use_document_geometry=true, use_document_font_size=true, justify=true, verify_smt=false;
     std::size_t max_pages=1024;
     bool semantic=false;
+    LayoutMode layout_mode=LayoutMode::native;
+    orient::NumeralPolicy numeral_policy=orient::NumeralPolicy::preserve;
+    // Receives one aggregate line packing evidence record per selected line.
+    std::function<void(std::string_view)> layout_evidence_sink;
     std::string texlib, tex_format;
     std::string format_script; // Trusted .qlua or .qtxl format initializer.
     ResourcePolicy resource_policy;

@@ -9,7 +9,7 @@
 namespace quoinstone::document::format_io {
 
 inline constexpr std::size_t limit = 16 * 1024 * 1024;
-inline constexpr std::string_view magic = "Quoinstone-fmt-2\n";
+inline constexpr std::string_view magic = "Quoinstone-fmt-3\n";
 inline constexpr std::string_view legacy_magic = "Quoinstone-fmt-1\n";
 
 [[noreturn]] inline void invalid() { throw std::runtime_error("invalid Quoinstone format"); }
@@ -45,6 +45,7 @@ public:
         if (bytes.size() > limit) invalid();
         const auto header = take(magic.size());
         if(header == legacy_magic) version_=1;
+        else if(header == "Quoinstone-fmt-2\n") version_=2;
         else if(header != magic) invalid();
     }
     std::uint32_t number(std::uint32_t max = UINT32_MAX) {
@@ -71,7 +72,7 @@ private:
         return data;
     }
     std::string_view bytes_;
-    unsigned version_=2;
+    unsigned version_=3;
 };
 
 }

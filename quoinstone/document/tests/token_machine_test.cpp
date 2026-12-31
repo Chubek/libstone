@@ -1,4 +1,5 @@
 #include "../token_machine.hpp"
+#include "../format_io.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -74,6 +75,25 @@ int main() {
         rejects(R"(\count0="8000000000000000)");
         rejects(R"(\count0=-"8000000000000001)");
         rejects(R"(\catcode`1=11 \count0=1)");
+        check(text(R"(\ifdefined\count YES\else NO\fi)")=="YES","primitive defined");
+        check(text(R"(\let\foo\undefined\ifdefined\foo YES\else NO\fi)")=="NO","undefined alias");
+        check(text(R"(\let\say\the\count0=42 \say\count0)")=="42","primitive alias");
+        check(text(R"(\let\saved\the\def\the{X}\count0=7 \saved\count0\the)")=="7X","alias snapshots primitive meaning");
+        check(text(R"({\let\count\undefined\ifdefined\count bad\else ok\fi}\ifdefined\count yes\fi)")=="okyes","local undefined shadow");
+        check(text(R"(\let\a\undefined\ifx\a\b yes\else no\fi)")=="yes","ifx undefined equality");
+        check(text(R"(\def\a{A}\edef\b{\iftrue\a\else B\fi}\def\a{Z}\b)")=="A","conditional eager expansion");
+        check(text(R"(\let\a=A\a)")=="A","character meaning");
+        check(text(R"(\newcommand{\a}[2][default]{#1:#2}\a{B};\a[X]{Y})")=="default:B;X:Y","optional defaults");
+        check(text(R"(\toks0={A}{\toks0={B}\the\toks0}\the\toks0)")=="BA","scoped token registers");
+        {
+            TokenMachine m(R"(\let\a\the\let\b\undefined\count1=17 \toks1={xyz}\newcommand{\test}[1][ok]{#1})");
+            m.run();
+            format_io::Writer w;w.raw(format_io::magic);m.dump(w);
+            TokenMachine n(R"(\a\count1;\ifdefined\b bad\else\the\toks1\fi;\test)");
+            format_io::Reader r(w.bytes);n.load(r);check(r.done(),"format consumed");
+            std::string actual;for(auto& t:n.run())if(t.cat!=Cat::begin&&t.cat!=Cat::end)actual+=t.text;
+            check(actual=="17;xyz;ok","format meaning and token list persistence");
+        }
         std::cout << "token machine tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -12,9 +12,9 @@ ICU_CPPFLAGS =
 ICU_LIBS =
 LDLIBS += $(ICU_LIBS)
 BUILD = build
-CCAMR = -DQUOINSTONE_ENABLE_CCAMR=1 -I../headstone/CCAMR/include
-XTL = -DQUOINSTONE_ENABLE_XTL=1 -I../headstone/Xtl/include
-XTL_LIBRARY = $(BUILD)/xtl/libxtl.a
+EXTENS1BL = -DQUOINSTONE_ENABLE_EXTENS1BL=1 -I../tourchstone/extens1bl/include
+EXTENS1BL_LIBRARY = $(BUILD)/extens1bl/libextens1bl.so
+EXTENS1BL_LINK = -L$(BUILD)/extens1bl -lextens1bl -Wl,-rpath,'$$ORIGIN/extens1bl'
 FREETYPE = ../third_party/freetype
 HARFBUZZ = ../third_party/harfbuzz
 UTF8PROC = ../third_party/utf8proc
@@ -35,7 +35,7 @@ $(BUILD)/token_machine.o: document/token_machine.cpp document/token_machine.hpp 
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/token_machine.cpp -o $@
 
-$(BUILD)/compiler.o: document/compiler.cpp document/token_machine.hpp document/format_io.hpp document/script_job.hpp document/functions.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp include/quoinstone/svg.hpp postscript/include/postscript/math.hpp
+$(BUILD)/compiler.o: document/compiler.cpp include/quoinstone/orient.hpp document/token_machine.hpp document/format_io.hpp document/script_job.hpp document/functions.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp include/quoinstone/svg.hpp postscript/include/postscript/math.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/compiler.cpp -o $@
 
@@ -112,7 +112,7 @@ $(BUILD)/typography.o: document/typography.cpp document/typography.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) -c document/typography.cpp -o $@
 
-$(BUILD)/layout.o: document/layout.cpp document/math_font_provider.hpp fonts/math_typeset.h fonts/math_font.h document/typography.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp layout/smt_line_break.h ../headstone/SMTLIB2/include/smtlib2/lia_solver.hpp
+$(BUILD)/layout.o: document/layout.cpp document/press_layout.hpp document/math_font_provider.hpp fonts/math_typeset.h fonts/math_font.h document/typography.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp layout/smt_line_break.h ../headstone/SMTLIB2/include/smtlib2/lia_solver.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) -c document/layout.cpp -o $@
 
@@ -158,21 +158,19 @@ $(BUILD)/latex-format.o: latex/format.cpp include/quoinstone/latex.hpp include/q
 $(BUILD)/libquoinlatex.a: $(BUILD)/latex-format.o
 	$(AR) rcs $@ $(BUILD)/latex-format.o
 
-$(BUILD)/cli.o: document/main.cpp include/quoinstone/document.hpp include/quoinstone/trusted_scripts.hpp integrations/ccamr_document.hpp integrations/xtl_document.hpp
+$(BUILD)/cli.o: document/main.cpp include/quoinstone/document.hpp include/quoinstone/extens1bl_document.hpp include/quoinstone/extens1bl_scripts.hpp ../tourchstone/extens1bl/include/extens1bl.h
 	mkdir -p $(BUILD)
-	$(CXX) $(CPPFLAGS) $(CCAMR) $(XTL) $(CXXFLAGS) -c document/main.cpp -o $@
+	$(CXX) $(CPPFLAGS) $(EXTENS1BL) $(CXXFLAGS) -c document/main.cpp -o $@
 
-$(XTL_LIBRARY): ../headstone/Xtl/CMakeLists.txt
-	cmake -S ../headstone/Xtl -B "$(BUILD)/xtl" -DBUILD_TESTING=OFF \
-	    -DXTL_USE_TTYPACK=OFF -DXTL_USE_ISOCLINE=OFF -DXTL_USE_MEMTKX=OFF \
-	    -DXTL_USE_JIT=OFF -DXTL_USE_BASELINE_JIT=OFF -DXTL_USE_FFI=OFF
-	cmake --build "$(BUILD)/xtl" --target xtl -j2
+$(EXTENS1BL_LIBRARY): ../tourchstone/extens1bl/CMakeLists.txt $(wildcard ../tourchstone/extens1bl/src/*)
+	cmake -S ../tourchstone/extens1bl -B "$(BUILD)/extens1bl" -DBUILD_TESTING=OFF -DEXTENS1BL_BUILD_TESTS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+	cmake --build "$(BUILD)/extens1bl" --target extens1bl -j2
 
-$(BUILD)/quointex: document/tex_main.cpp $(BUILD)/cli.o $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(XTL_LIBRARY)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tex_main.cpp $(BUILD)/cli.o $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(XTL_LIBRARY) $(LDLIBS) -pthread -o $@
+$(BUILD)/quointex: document/tex_main.cpp $(BUILD)/cli.o $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(EXTENS1BL_LIBRARY)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tex_main.cpp $(BUILD)/cli.o $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(EXTENS1BL_LINK) $(LDLIBS) -pthread -o $@
 
-$(BUILD)/quoinlatex: document/latex_main.cpp $(BUILD)/cli.o $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(XTL_LIBRARY)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/latex_main.cpp $(BUILD)/cli.o $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(XTL_LIBRARY) $(LDLIBS) -pthread -o $@
+$(BUILD)/quoinlatex: document/latex_main.cpp $(BUILD)/cli.o $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(EXTENS1BL_LIBRARY)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/latex_main.cpp $(BUILD)/cli.o $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(EXTENS1BL_LINK) $(LDLIBS) -pthread -o $@
 
 $(BUILD)/quoinps: postscript/tools/mathml.cpp $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) postscript/tools/mathml.cpp $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
@@ -217,7 +215,37 @@ test-math: $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/math-typography-test
 	$(BUILD)/math-typography-test "$(CURDIR)/texlib/semantic-fonts/NotoSansMath-Regular.ttf"
 	python3 document/tests/math_publishing.py $(BUILD)/quoinlatex $(BUILD)/quoinps
 
-test: test-math $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test $(BUILD)/svg-test
+$(BUILD)/token-machine-test: document/tests/token_machine_test.cpp $(BUILD)/token_machine.o
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+$(BUILD)/token-string-test: document/tests/token_string_test.cpp $(BUILD)/token_machine.o
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+$(BUILD)/layout-width-test: document/tests/layout_width_test.cpp $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ $(LDLIBS) -o $@
+
+$(BUILD)/layout-fallback-test: document/tests/layout_fallback_test.cpp $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
+	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $^ $(LDLIBS) -o $@
+
+$(BUILD)/extens1bl-test: integrations/extens1bl_document_test.cpp integrations/extens1bl_document.hpp $(EXTENS1BL_LIBRARY)
+	$(CXX) $(CPPFLAGS) $(EXTENS1BL) $(CXXFLAGS) integrations/extens1bl_document_test.cpp $(EXTENS1BL_LINK) -o $@
+
+$(BUILD)/press-layout-test: document/tests/press_layout_test.cpp document/press_layout.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) document/tests/press_layout_test.cpp -o $@
+
+$(BUILD)/orient-test: document/tests/orient_test.cpp include/quoinstone/orient.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) document/tests/orient_test.cpp -o $@
+
+test: $(BUILD)/orient-test $(BUILD)/press-layout-test $(BUILD)/token-machine-test $(BUILD)/token-string-test $(BUILD)/layout-width-test $(BUILD)/layout-fallback-test $(BUILD)/extens1bl-test test-math $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test $(BUILD)/svg-test
+	$(BUILD)/orient-test
+	$(BUILD)/press-layout-test
+	$(BUILD)/token-machine-test
+	$(BUILD)/token-string-test
+	$(BUILD)/layout-width-test "$(CURDIR)/texlib/semantic-fonts/LiberationSans-Regular.ttf"
+	$(BUILD)/layout-fallback-test "$(CURDIR)/texlib/semantic-fonts/LiberationSans-Regular.ttf"
+	$(BUILD)/extens1bl-test
 	$(BUILD)/document-test
 	$(BUILD)/typography-test
 	$(BUILD)/records-test

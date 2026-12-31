@@ -1,5 +1,7 @@
 #include <quoinstone/document.hpp>
-#include <mulib-fontshape.h>
+#include <hb.h>
+#include <hb-ot.h>
+#include <memory>
 #include <iostream>
 #include <stdexcept>
 
@@ -34,20 +36,21 @@ int main(int argc, char** argv) {
             if (run.font_path != options.font && !logical.empty()) arabic = &run;
         }
         check(primary && arabic, "expected primary and fallback runs");
-        auto font = mulib_fontshape_open(arabic->font_path.c_str(), 0, 1000, nullptr);
-        check(font != nullptr, "fallback font could not be opened");
-        mulib_fontshape_options_t shaping{};
-        shaping.direction = "rtl";
-        shaping.script = "Arab";
-        shaping.language = doc.language.c_str();
-        mulib_fontshape_run_t expected{};
-        int status = mulib_fontshape_shape(font, persian.data(), persian.size(), &shaping, &expected);
-        mulib_fontshape_close(font);
-        check(status == 0, "reference shaping failed");
-        check(expected.count == arabic->glyphs.size(), "fallback split contextual Arabic shaping");
-        for (size_t i = 0; i < expected.count; ++i)
-            check(expected.glyphs[i].glyph == arabic->glyphs[i].id, "Arabic glyphs differ from contextual shaping");
-        mulib_fontshape_run_destroy(&expected);
+        std::unique_ptr<hb_blob_t,decltype(&hb_blob_destroy)> blob(hb_blob_create_from_file(arabic->font_path.c_str()),hb_blob_destroy);
+        check(hb_blob_get_length(blob.get())>0,"fallback font could not be opened");
+        std::unique_ptr<hb_face_t,decltype(&hb_face_destroy)> face(hb_face_create(blob.get(),0),hb_face_destroy);
+        std::unique_ptr<hb_font_t,decltype(&hb_font_destroy)> font(hb_font_create(face.get()),hb_font_destroy);
+        hb_ot_font_set_funcs(font.get());
+        std::unique_ptr<hb_buffer_t,decltype(&hb_buffer_destroy)> buffer(hb_buffer_create(),hb_buffer_destroy);
+        hb_buffer_set_direction(buffer.get(),HB_DIRECTION_RTL);
+        hb_buffer_set_script(buffer.get(),HB_SCRIPT_ARABIC);
+        hb_buffer_set_language(buffer.get(),hb_language_from_string(doc.language.c_str(),-1));
+        hb_buffer_add_utf8(buffer.get(),persian.c_str(),static_cast<int>(persian.size()),0,-1);
+        hb_shape(font.get(),buffer.get(),nullptr,0);
+        unsigned count=0;const auto* expected=hb_buffer_get_glyph_infos(buffer.get(),&count);
+        check(count==arabic->glyphs.size(),"fallback split contextual Arabic shaping");
+        for(size_t i=0;i<count;++i)
+            check(expected[i].codepoint==arabic->glyphs[i].id,"Arabic glyphs differ from contextual shaping");
         std::cout << "layout fallback tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

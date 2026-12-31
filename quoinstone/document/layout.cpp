@@ -3,6 +3,7 @@
 #include "typography.hpp"
 #include "math_font_provider.hpp"
 #include "tex_layout.hpp"
+#include "press_layout.hpp"
 #include <charconv>
 #include <postscript/dvi.hpp>
 #include <mulib-utf8.h>
@@ -296,7 +297,7 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
     }
     return out;
 }
-struct Range {size_t a,b;texlayout::Fit fit;bool hyphen=false;};
+struct Range {size_t a,b;texlayout::Fit fit;bool hyphen=false,ragged=false;};
 Shaped shape_line(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& lang,const typography::BidiParagraph& paragraph,bool hyphen){
     auto line=shape(fonts,b,a,z,lang,&paragraph);if(!hyphen)return line;
     Style st;for(const auto& sp:b.spans)if(sp.a<z&&sp.b>=z){st=sp.style;break;}
@@ -306,7 +307,7 @@ Shaped shape_line(Fonts& fonts,const Block& b,size_t a,size_t z,const std::strin
     line.width+=h.width;return line;
 }
 texlayout::Flex line_flex(const Shaped& l){texlayout::Flex f;f.natural=l.width;for(const auto&g:l.glues){f.stretch[g.stretch_order]+=g.stretch;f.shrink[g.shrink_order]+=g.shrink;}return f;}
-std::vector<Range> break_lines(Fonts& fonts,const Block& b,size_t a,size_t z,double width,const std::string& lang,bool verify_smt,bool justify,const typography::BidiParagraph& paragraph){
+std::vector<Range> break_lines(Fonts& fonts,const Block& b,size_t a,size_t z,double width,const std::string& lang,bool verify_smt,bool justify,const typography::BidiParagraph& paragraph,const Options& options){
     struct Point{size_t start,end;int penalty;bool hyphen;};
     std::map<size_t,Point> candidates;
     auto add=[&](size_t pos,bool hyphen,int penalty){
@@ -323,11 +324,14 @@ std::vector<Range> break_lines(Fonts& fonts,const Block& b,size_t a,size_t z,dou
     std::vector<Point> points;for(const auto& [_,p]:candidates)if(p.penalty<10000)points.push_back(p);
     if(points.size()>4096)throw std::runtime_error("paragraph has too many breakpoints; split it into smaller paragraphs");
     const auto n=points.size();
-    struct State{double cost=std::numeric_limits<double>::infinity();size_t prev=0;unsigned fitness=1;texlayout::Fit fit;};
+    if(n<2)throw std::runtime_error("paragraph has insufficient breakpoints");
+    struct State{double cost=std::numeric_limits<double>::infinity();size_t prev=0;unsigned fitness=1;texlayout::Fit fit;bool ragged=false;};
     std::vector<std::array<State,4>> dp(n);dp[0][1].cost=0;
     std::vector<quotex::layout::Breakpoint> smt_points;std::vector<quotex::layout::Line> edges;
     if(verify_smt&&n>256)throw std::runtime_error("SMT line verification supports at most 256 breakpoints");
-    for(size_t i=0;i<n;++i)smt_points.push_back({points[i].start,i==0?quotex::layout::BreakKind::start:i+1==n?quotex::layout::BreakKind::end:quotex::layout::BreakKind::ordinary});
+    const auto last=1+(n-2)*4;
+    auto vertex=[&](size_t i,unsigned f){return i==0?size_t(0):i+1==n?last:1+(i-1)*4+f;};
+    if(verify_smt)for(size_t j=0;j<=last;++j)smt_points.push_back({j,j==0?quotex::layout::BreakKind::start:j==last?quotex::layout::BreakKind::end:quotex::layout::BreakKind::ordinary});
     size_t work=0;
     for(size_t i=0;i+1<n;++i){
         if(std::none_of(dp[i].begin(),dp[i].end(),[](const State&state){return std::isfinite(state.cost);}))continue;
@@ -338,14 +342,31 @@ std::vector<Range> break_lines(Fonts& fonts,const Block& b,size_t a,size_t z,dou
             work+=end-start;if(work>32*1024*1024)throw std::runtime_error("paragraph shaping work budget exceeded");
             auto l=shape_line(fonts,b,start,end,lang,paragraph,points[j].hyphen);auto f=line_flex(l);
             bool infinite=f.stretch[1]>0||f.stretch[2]>0||f.stretch[3]>0;
-            auto fit=texlayout::fit(width-l.width,f,(!justify||forced)&&!infinite);
+            bool ragged_line=(!justify||forced)&&!infinite;
+            auto fit=options.layout_mode==LayoutMode::native?texlayout::fit(width-l.width,f,ragged_line):press_layout::pack(width,f,ragged_line).fit;
             if(fit.feasible){
                 // A ragged nonfinal line still carries a slack cost so the
                 // globally selected breaks do not degenerate to one-word lines.
                 double ragged=(!justify&&!forced)?(width-l.width)*(width-l.width):0;
-                if(verify_smt)edges.push_back({i,j,(int64_t)std::llround(std::min(l.width,width)*1000),(uint64_t)std::llround(std::max(0.0,texlayout::demerits(fit,points[j].penalty,1)+ragged))});
-                for(unsigned prior=0;prior<4;++prior){auto cost=dp[i][prior].cost+texlayout::demerits(fit,points[j].penalty,prior,points[j].hyphen,points[i].hyphen)+ragged;
-                    if(cost<dp[j][fit.fitness].cost)dp[j][fit.fitness]={cost,i,prior,fit};}
+                // Shift each edge by a constant times its breakpoint span;
+                // all complete paths receive the same shift. This preserves
+                // negative penalty demerits in the unsigned SMT graph.
+                for(unsigned prior=0;prior<4;++prior){
+                    if(!std::isfinite(dp[i][prior].cost))continue;
+                    double edge=texlayout::demerits(fit,points[j].penalty,prior,points[j].hyphen,points[i].hyphen)+ragged;
+                    if(verify_smt){
+                        constexpr double shift=100000000000.0;
+                        edge=std::round(edge*1000)+shift*(j-i);
+                        if(edge<0||edge>9007199254740991.0)throw std::runtime_error("SMT line cost outside exact integer bounds");
+                        double actual=l.width;
+                        if(fit.ratio>0)actual+=fit.ratio*f.stretch[fit.order];
+                        if(fit.ratio<0)actual+=fit.ratio*f.shrink[fit.order];
+                        edges.push_back({vertex(i,prior),vertex(j,fit.fitness),
+                            static_cast<int64_t>(std::llround(actual*1000)),static_cast<uint64_t>(edge)});
+                    }
+                    auto cost=dp[i][prior].cost+edge;
+                    if(cost<dp[j][fit.fitness].cost)dp[j][fit.fitness]={cost,i,prior,fit,ragged_line};
+                }
             }
             // Negative kerns can make later candidates narrower; normally a
             // sufficiently overfull prefix bounds the active-node search.
@@ -355,9 +376,15 @@ std::vector<Range> break_lines(Fonts& fonts,const Block& b,size_t a,size_t z,dou
     }
     unsigned fitness=0;for(unsigned i=1;i<4;++i)if(dp.back()[i].cost<dp.back()[fitness].cost)fitness=i;
     if(!std::isfinite(dp.back()[fitness].cost))throw std::runtime_error("no feasible line layout (box or word wider than text area)");
-    if(verify_smt){auto answer=quotex::layout::break_lines(smt_points,edges,(int64_t)std::llround(width*1000));if(answer.status!=quotex::layout::Status::success)throw std::runtime_error("SMT line layout verification failed");}
-    std::vector<Range> result;for(size_t j=n-1;j;){auto state=dp[j][fitness];auto start=points[state.prev].start;while(start<z&&b.text[start]==' ')++start;result.push_back({start,points[j].end,state.fit,points[j].hyphen});j=state.prev;fitness=state.fitness;}
-    std::reverse(result.begin(),result.end());return result;
+    if(verify_smt){auto answer=quotex::layout::break_lines(smt_points,edges,(int64_t)std::llround(width*1000));if(answer.status!=quotex::layout::Status::success||answer.cost!=static_cast<uint64_t>(dp.back()[fitness].cost))throw std::runtime_error("SMT line layout feasibility or cost verification failed");}
+    std::vector<Range> result;for(size_t j=n-1;j;){auto state=dp[j][fitness];auto start=points[state.prev].start;while(start<z&&b.text[start]==' ')++start;result.push_back({start,points[j].end,state.fit,points[j].hyphen,state.ragged});j=state.prev;fitness=state.fitness;}
+    std::reverse(result.begin(),result.end());
+    if(options.layout_mode!=LayoutMode::native)for(size_t k=0;k<result.size();++k){
+        const auto& r=result[k];auto l=shape_line(fonts,b,r.a,r.b,lang,paragraph,r.hyphen);auto f=line_flex(l);
+        auto p=press_layout::pack(width,f,r.ragged);
+        press_layout::verify(p,options.layout_mode==LayoutMode::certified,options.layout_evidence_sink);
+    }
+    return result;
 }
 void adjust_line(Shaped& l,texlayout::Fit fit,double area,double margin,bool center){
     auto amount=[&](const GlueMark& g){if(fit.ratio>0&&g.stretch_order==fit.order)return fit.ratio*g.stretch;if(fit.ratio<0&&g.shrink_order==fit.order)return fit.ratio*g.shrink;return 0.0;};
@@ -408,6 +435,9 @@ DisplayIR layout(const Document& d,const Options& options){
         return result;
     }
     Options o=options;
+#ifndef QUOINSTONE_PRESS_CERTIFICATES
+    if(o.layout_mode==LayoutMode::certified)throw std::runtime_error("certified layout requires QUOINSTONE_PRESS_CERTIFICATES");
+#endif
     if(o.use_document_geometry&&d.a4){o.page_width=595.276;o.page_height=841.89;}
     if(o.use_document_font_size)o.font_size=d.font_size;
     if(!std::isfinite(o.page_width)||!std::isfinite(o.page_height)||!std::isfinite(o.margin)||!std::isfinite(o.font_size)||o.page_width<=2*o.margin+30||o.page_height<=2*o.margin+30||o.margin<0||o.page_width>14400||o.page_height>14400||o.font_size<6||o.font_size>72||!o.max_pages||o.max_pages>4096)throw std::runtime_error("invalid page geometry");
@@ -429,7 +459,7 @@ DisplayIR layout(const Document& d,const Options& options){
     auto note_lines=[&](const Block& b){std::vector<VLine> out;auto id=++semantic_id;auto nominal=std::max(6.0,o.font_size*.75);
         for(size_t a=0;a<b.text.size();){size_t z=b.text.find('\n',a);if(z==std::string::npos)z=b.text.size();
             if(a<z){typography::BidiParagraph paragraph(std::string_view(b.text).substr(a,z-a),a);
-                for(const auto& r:break_lines(fonts,b,a,z,area,d.language,false,false,paragraph))out.push_back(place(shape_line(fonts,b,r.a,r.b,d.language,paragraph,r.hyphen),r,area,b,id,nominal));}
+                for(const auto& r:break_lines(fonts,b,a,z,area,d.language,false,false,paragraph,o))out.push_back(place(shape_line(fonts,b,r.a,r.b,d.language,paragraph,r.hyphen),r,area,b,id,nominal));}
             a=z==b.text.size()?z:z+1;
         }return out;
     };
@@ -446,7 +476,7 @@ DisplayIR layout(const Document& d,const Options& options){
             size_t z=b.text.find('\n',a);if(z==std::string::npos)z=b.text.size();while(a<z&&b.text[a]==' ')++a;
             if(a<z){
                 typography::BidiParagraph paragraph(std::string_view(b.text).substr(a,z-a),a);
-                auto lines=break_lines(fonts,b,a,z,width,d.language,o.verify_smt,o.justify&&!b.center&&!b.heading,paragraph);
+                auto lines=break_lines(fonts,b,a,z,width,d.language,o.verify_smt,o.justify&&!b.center&&!b.heading,paragraph,o);
                 for(auto range:lines){
                     VItem item;item.line=place(shape_line(fonts,b,range.a,range.b,d.language,paragraph,range.hyphen),range,width,b,id,o.font_size);
                     for(const auto& note:b.notes)if(note.at>=range.a&&note.at<range.b){auto children=note_lines(*note.block);item.notes.insert(item.notes.end(),std::make_move_iterator(children.begin()),std::make_move_iterator(children.end()));}

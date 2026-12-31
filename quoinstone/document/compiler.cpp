@@ -764,6 +764,17 @@ Result Compiler::compile(std::string_view source,const Options& opts,std::string
         }
         r.document=parse_document(source,file,opts,nullptr,&r);
         if(r.document.language=="en"&&opts.language!="en")r.document.language=opts.language;
+        if(opts.numeral_policy!=orient::NumeralPolicy::preserve){
+            auto localize=[&](auto&& self,DocumentNode& node)->void{
+                // Preserve mathematical notation, URLs, source code and drawing data.
+                if(node.kind=="math"||node.kind=="displaymath"||node.kind=="mono"||
+                   node.kind=="verbatim"||node.kind=="code"||node.kind=="url"||
+                   node.kind=="href"||node.kind=="drawing")return;
+                if(node.kind=="text")node.text=orient::numerals(node.text,opts.numeral_policy);
+                for(auto& child:node.children)self(self,child);
+            };
+            localize(localize,r.document.root);
+        }
         if(!safe_name(r.document.language))throw std::runtime_error("invalid document language");
         if (!plain_tex_ || !r.document.root.children.empty() ||
             (opts.format!=Format::pdf && opts.format!=Format::postscript && opts.format!=Format::dvi))

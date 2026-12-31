@@ -17,7 +17,7 @@ namespace quoinstone::document {
 namespace {
 namespace fs = std::filesystem;
 constexpr std::size_t max_source = 8 * 1024 * 1024;
-constexpr std::string_view suffixes[] = {".qlua", ".qtxl"};
+constexpr std::string_view suffixes[] = {".qlua", ".qtxl", ".qrb"};
 
 bool letter(char ch) {
     return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
@@ -37,7 +37,8 @@ std::string trim(std::string_view text) {
 std::string language_for(const fs::path& path) {
     if (path.extension() == ".qlua") return "lua";
     if (path.extension() == ".qtxl") return "txl";
-    throw std::invalid_argument("script files must end in .qlua or .qtxl: " + path.string());
+    if (path.extension() == ".qrb") return "ruby";
+    throw std::invalid_argument("script files must end in .qlua, .qtxl or .qrb: " + path.string());
 }
 
 
@@ -49,7 +50,7 @@ int integer(std::string_view text) {
     return number;
 }
 
-std::size_t inline_end(std::string_view text, std::size_t start, bool lua) {
+std::size_t inline_end(std::string_view text, std::size_t start, bool lua, bool ruby=false) {
     unsigned depth = 1;
     char quote = 0;
     for (auto i = start; i < text.size(); ++i) {
@@ -74,7 +75,9 @@ std::size_t inline_end(std::string_view text, std::size_t start, bool lua) {
                 i = text.find('\n', i + 2);
                 if (i == text.npos) break;
             }
-        } else if (ch == '"' || (lua && ch == '\'')) {
+        } else if (ruby && ch == '#') {
+            i = text.find('\n', i); if (i == text.npos) break;
+        } else if (ch == '"' || ((lua || ruby) && ch == '\'')) {
             quote = ch;
         } else if (ch == '{') {
             ++depth;
@@ -242,7 +245,7 @@ std::string ScriptJob::prepare(std::string_view source, const std::string& forma
         }
         if (evaluators_.contains(std::string(command))) {
             if (argument == source.npos || source[argument] != '{') throw SourceError(start, "script requires a braced body");
-            const auto end = inline_end(source, argument + 1, command == "lua");
+            const auto end = inline_end(source, argument + 1, command == "lua", command == "ruby");
             append_source(output, queue({Kind::inline_code, std::string(command),
                                          std::string(source.substr(argument + 1, end - argument - 1)), {}, {}}));
             i = end + 1;
