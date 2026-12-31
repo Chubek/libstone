@@ -1,6 +1,9 @@
 #include <libevt/frooty.hpp>
 #include <iostream>
 #include <stdexcept>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 using namespace libevt::frooty;
 #define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<'\n';return 1;}}while(false)
 int main(){
@@ -14,11 +17,23 @@ int main(){
  auto rejects=[](auto fn){try{fn();}catch(const std::exception&){return true;}return false;};CHECK(rejects([]{parse("run 1; timer x every 0 priority 0 emit x;");}));CHECK(rejects([]{parse("run 1; policy synth; prefer a b;");}));CHECK(rejects([&]{auto impossible=ir;impossible.preferences.push_back({"slow","fast"});compile(impossible);}));CHECK(rejects([&]{Limits l;l.events=1;run(ir,artifact,l);}));auto saved=serialize(artifact);auto restored=deserialize(saved);CHECK(verify(ir,restored));CHECK(rejects([&]{deserialize(saved+"garbage");}));
  Routes routes;std::size_t routed=0;routes.bind("slow",[&](const Event& e,std::uint64_t now){if(now<e.time)throw std::runtime_error("early");++routed;});
  routes.bind("tick",[&](const Event& e,std::uint64_t now){if(now<e.time)throw std::runtime_error("early");++routed;});
+ routes.validate(ir);Routes incomplete;incomplete.bind("tick",[](const Event&,std::uint64_t){});CHECK(rejects([&]{incomplete.validate(ir);}));CHECK(routed==0);
  auto live=execute(ir,artifact,EVT_NATIVE,[&](const Event& e,std::uint64_t now){routes.dispatch(e,now);});CHECK(live==events);CHECK(routed==5);
-#ifdef LIBEVT_HAS_UV
- CHECK(execute(ir,artifact,EVT_UV)==events);
-#endif
  auto long_ir=parse("run 70000; timer t every 1 priority 0 emit tick;");CHECK(run(long_ir,compile(long_ir)).size()==70000);
  CHECK(rejects([&]{Routes missing;execute(ir,artifact,EVT_VIRTUAL,[&](const Event& e,std::uint64_t now){missing.dispatch(e,now);});}));
+ auto with_worker=parse("run 1; worker watcher poll source readable disconnect emit ready;");
+ CHECK(with_worker.workers.size()==1);
+ CHECK(with_worker.workers.front().interests==(EVT_READABLE|EVT_DISCONNECT));
+ auto worker_proof=compile(with_worker);
+ CHECK(rejects([&]{run(with_worker,worker_proof);}));
+ CHECK(rejects([&]{routes.validate(with_worker);}));
+ CHECK(rejects([]{parse("run 1; worker w poll d readable readable emit ready;");}));
+ CHECK(rejects([]{parse("run 1; timer w after 1 priority 0 emit t; worker w poll d readable emit p;");}));
+#ifndef _WIN32
+ int fds[2];CHECK(pipe(fds)==0);
+ WorkerBindings bindings{{"source",fds[0]}};
+ auto idle=execute_with_workers(with_worker,worker_proof,EVT_NATIVE,bindings);
+ CHECK(idle.empty());CHECK(close(fds[0])==0);CHECK(close(fds[1])==0);
+#endif
  std::cout<<"Frooty DSL and checked Henpeck policy passed\n";
 }

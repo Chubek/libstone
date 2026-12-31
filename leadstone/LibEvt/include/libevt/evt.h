@@ -19,6 +19,7 @@ extern "C" {
 typedef struct evt_loop evt_loop;
 typedef uint64_t evt_id;
 typedef enum evt_backend {
+    /* EVT_REAL selects EVT_NATIVE. EVT_UV is retained for ABI compatibility. */
     EVT_REAL=0, EVT_VIRTUAL=1, EVT_NATIVE=2, EVT_UV=3
 } evt_backend;
 typedef enum evt_run_mode { EVT_RUN_DEFAULT=0, EVT_RUN_ONCE=1, EVT_RUN_NOWAIT=2 } evt_run_mode;
@@ -56,15 +57,16 @@ typedef struct evt_stats {
 EVT_API unsigned evt_abi_version(void);
 EVT_API const char* evt_strerror(int status);
 EVT_API evt_options evt_default_options(evt_backend backend);
+/* Creating EVT_UV returns EVT_ENOTSUP (NULL from evt_loop_new). */
 EVT_API int evt_loop_new_ex(const evt_options*,evt_loop** out);
 EVT_API evt_loop* evt_loop_new(evt_backend backend);
 /* Owner only. Cancels pending timers/posts; refuses while running, held,
-   work is pending, or managed/foreign I/O handles or requests remain.
+   worker jobs are pending, or poll watches remain.
    The caller must quiesce all foreign threads before destruction. */
 EVT_API int evt_loop_free(evt_loop*);
 EVT_API evt_backend evt_backend_of(const evt_loop*);
 EVT_API unsigned evt_capabilities(const evt_loop*);
-EVT_API int evt_backend_error(const evt_loop*); /* errno or libuv error */
+EVT_API int evt_backend_error(const evt_loop*); /* underlying errno */
 EVT_API uint64_t evt_now(evt_loop*);
 EVT_API int evt_get_stats(evt_loop*,evt_stats*); /* owner only */
 
@@ -88,10 +90,11 @@ EVT_API int evt_run(evt_loop*,evt_run_mode);
 EVT_API int evt_advance(evt_loop*,uint64_t delta_ms);
 
 /* Owner-only readiness registration and cancellation. The caller retains
-   descriptor ownership. On Windows the UV backend requires a socket.
+   descriptor ownership. Available on the POSIX native backend.
    Events are level-triggered; callback must consume readiness or cancel. */
 EVT_API int evt_poll_start(evt_loop*,intptr_t descriptor,unsigned events,
                           evt_io_callback,void*,evt_id* out);
+/* Legacy registration functions; valid owner-thread calls return EVT_ENOTSUP. */
 EVT_API int evt_signal_start(evt_loop*,int signum,evt_io_callback,void*,evt_id* out);
 EVT_API int evt_phase_start(evt_loop*,evt_phase,evt_io_callback,void*,evt_id* out);
 /* Worker jobs are bounded and executed on a fixed pool. Completion runs on
@@ -100,9 +103,7 @@ EVT_API int evt_phase_start(evt_loop*,evt_phase,evt_io_callback,void*,evt_id* ou
 EVT_API int evt_work_submit(evt_loop*,evt_work_callback,evt_after_work,
                            void*,evt_dispose,evt_id* out);
 
-/* Full native libuv provider access. Never call uv_run/uv_loop_close on this
-   borrowed loop. Use evt_run; close and drain handles/requests before free.
-   NULL for other backends/foreign thread/no provider. */
+/* Legacy libuv accessor retained for ABI compatibility. Always returns NULL. */
 struct uv_loop_s;
 EVT_API struct uv_loop_s* evt_uv_loop(evt_loop*);
 #ifdef __cplusplus

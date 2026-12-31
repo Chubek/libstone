@@ -12,7 +12,9 @@
 #include <vector>
 #ifndef _WIN32
 #include <unistd.h>
-#include <csignal>
+#endif
+#ifdef __linux__
+#include <sys/socket.h>
 #endif
 using namespace std::chrono_literals;
 unsigned checks=0;
@@ -76,9 +78,26 @@ void differential_virtual(){
     for(size_t i=0;i<expected.size();i++)ok(actual[i].time==expected[i].time&&actual[i].id==expected[i].id,"differential dispatch");
     status(evt_loop_free(l),"differential free");
 }
+#ifdef __linux__
+void native_half_close(){
+    int sockets[2];ok(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0,"half-close socketpair");
+    auto* l=evt_loop_new(EVT_NATIVE);ok(l!=nullptr,"half-close loop");
+    struct Result{int calls=0;int result=0;unsigned flags=0;int cancel=EVT_EINVAL;} result;
+    evt_id id=0;
+    status(evt_poll_start(l,sockets[0],EVT_DISCONNECT,[](evt_loop* loop,evt_id watch,int rc,unsigned flags,void* data){
+        auto& r=*static_cast<Result*>(data);++r.calls;r.result=rc;r.flags=flags;r.cancel=evt_cancel(loop,watch);
+    },&result,&id),"half-close watch");
+    ok(shutdown(sockets[1],SHUT_WR)==0,"peer write half-close");
+    status(evt_run(l,EVT_RUN_NOWAIT),"half-close run");
+    ok(result.calls==1&&result.result==EVT_OK&&(result.flags&EVT_DISCONNECT)&&result.cancel==EVT_OK,"half-close disconnect notification");
+    status(evt_loop_free(l),"half-close loop free");
+    close(sockets[0]);close(sockets[1]);
+}
+#endif
 void live_tests(evt_backend backend){
     auto o=evt_default_options(backend);o.worker_count=1;
     evt_loop* l=nullptr;status(evt_loop_new_ex(&o,&l),"new live");
+    ok(evt_backend_of(l)==EVT_NATIVE,"live backend is native");
     std::atomic<int> calls{0};std::atomic<int> foreign{0};auto owner=std::this_thread::get_id();
     status(evt_hold(l),"hold");
     std::thread producer([&]{
@@ -135,10 +154,25 @@ void live_tests(evt_backend backend){
     evt_stats s{};status(evt_get_stats(l,&s),"stats");ok(s.callbacks>=1003&&s.work==0&&s.watches==0,"stats values");
     status(evt_loop_free(l),"live free");
 }
+void retired_backend_tests(){
+    auto options=evt_default_options(EVT_UV);
+    auto* loop=evt_loop_new(EVT_REAL);
+    ok(loop!=nullptr,"default live backend");
+    auto* rejected=loop;
+    ok(evt_loop_new_ex(&options,&rejected)==EVT_ENOTSUP&&rejected==nullptr,"UV backend unsupported");
+    ok(evt_uv_loop(loop)==nullptr,"no borrowed UV loop");
+    ok(!(evt_capabilities(loop)&(EVT_CAP_UV|EVT_CAP_SIGNAL|EVT_CAP_PHASE)),"no retired capabilities");
+    auto callback=[](evt_loop*,evt_id,int,unsigned,void*){};
+    evt_id id=1;
+    ok(evt_signal_start(loop,1,callback,nullptr,&id)==EVT_ENOTSUP&&id==0,"signal watch unsupported");
+    id=1;
+    ok(evt_phase_start(loop,EVT_IDLE,callback,nullptr,&id)==EVT_ENOTSUP&&id==0,"phase watch unsupported");
+    status(evt_loop_free(loop),"free default loop");
+}
 int main(){
-    virtual_tests();differential_virtual();live_tests(EVT_NATIVE);
-#ifdef LIBEVT_HAS_UV
-    live_tests(EVT_UV);
+    virtual_tests();differential_virtual();live_tests(EVT_REAL);retired_backend_tests();
+#ifdef __linux__
+    native_half_close();
 #endif
     std::cout<<checks<<" scheduler, worker and reactor checks passed\n";
 }

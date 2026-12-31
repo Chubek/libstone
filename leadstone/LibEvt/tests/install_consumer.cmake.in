@@ -1,0 +1,61 @@
+# Install into a fresh private prefix, then build and run the external consumer.
+# Do not inherit DESTDIR: it would redirect the staged installation elsewhere.
+unset(ENV{DESTDIR})
+string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef _id)
+set(_work "@CMAKE_CURRENT_BINARY_DIR@/consumer-smoke-${_id}")
+if(EXISTS "${_work}")
+ message(FATAL_ERROR "Refusing to overwrite existing staging directory: ${_work}")
+endif()
+set(_prefix "${_work}/prefix")
+set(_build "${_work}/build")
+
+function(run_checked)
+ set(_args)
+ math(EXPR _last "${ARGC} - 1")
+ foreach(_i RANGE ${_last})
+  string(REPLACE ";" "\\;" _arg "${ARGV${_i}}")
+  list(APPEND _args "${_arg}")
+ endforeach()
+ execute_process(COMMAND ${_args} RESULT_VARIABLE _result)
+ if(NOT _result EQUAL 0)
+  message(FATAL_ERROR "Command failed (${_result}): ${ARGV}\nStaging directory: ${_work}")
+ endif()
+endfunction()
+
+set(_config_args)
+if(NOT CONFIG STREQUAL "")
+ list(APPEND _config_args --config "${CONFIG}")
+endif()
+run_checked("@CMAKE_COMMAND@" --install "@CMAKE_CURRENT_BINARY_DIR@"
+ --prefix "${_prefix}" ${_config_args})
+
+set(_generator_args -G "@CMAKE_GENERATOR@")
+if(NOT "@CMAKE_GENERATOR_PLATFORM@" STREQUAL "")
+ list(APPEND _generator_args -A "@CMAKE_GENERATOR_PLATFORM@")
+endif()
+if(NOT "@CMAKE_GENERATOR_TOOLSET@" STREQUAL "")
+ list(APPEND _generator_args -T "@CMAKE_GENERATOR_TOOLSET@")
+endif()
+set(_prefix_path "${_prefix};@CMAKE_PREFIX_PATH@")
+set(_dependency_args)
+if(NOT "@Extens1bl_DIR@" STREQUAL "")
+ list(APPEND _dependency_args "-DExtens1bl_DIR=@Extens1bl_DIR@")
+endif()
+run_checked("@CMAKE_COMMAND@" -S "@CMAKE_CURRENT_SOURCE_DIR@/tests/consumer"
+ -B "${_build}" ${_generator_args}
+ "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@"
+ "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@"
+ "-DCMAKE_BUILD_TYPE=@CMAKE_BUILD_TYPE@"
+ "-DCMAKE_PREFIX_PATH=${_prefix_path}"
+ "-DLibEvt_DIR=${_prefix}/@CMAKE_INSTALL_LIBDIR@/cmake/LibEvt"
+ ${_dependency_args})
+run_checked("@CMAKE_COMMAND@" --build "${_build}" ${_config_args})
+if(WIN32)
+ set(ENV{PATH} "${_prefix}/@CMAKE_INSTALL_BINDIR@;$ENV{PATH}")
+endif()
+set(_ctest_config_args)
+if(NOT CONFIG STREQUAL "")
+ list(APPEND _ctest_config_args -C "${CONFIG}")
+endif()
+run_checked("@CMAKE_CTEST_COMMAND@" --test-dir "${_build}" --output-on-failure ${_ctest_config_args})
+file(REMOVE_RECURSE "${_work}")

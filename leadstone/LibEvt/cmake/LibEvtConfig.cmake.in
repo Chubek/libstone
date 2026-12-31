@@ -2,11 +2,9 @@
 set(_LibEvt_prefix "${PACKAGE_PREFIX_DIR}")
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
-set(LibEvt_WITH_UV @LIBEVT_WITH_UV@)
+# Retain the package feature flag for consumers that used to probe it.
+set(LibEvt_WITH_UV OFF)
 set(LibEvt_WITH_FROOTY @LIBEVT_BUILD_FROOTY@)
-if(LibEvt_WITH_UV)
- find_dependency(libuv CONFIG HINTS "${_LibEvt_prefix}")
-endif()
 set(LibEvt_WITH_EXTENS1BL @LIBEVT_WITH_EXTENS1BL@)
 if(LibEvt_WITH_EXTENS1BL)
  find_dependency(Extens1bl CONFIG HINTS "${_LibEvt_prefix}")

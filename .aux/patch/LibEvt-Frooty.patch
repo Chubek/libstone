@@ -1,0 +1,2425 @@
+From 682ca08d8189db20b939588180361720d02c24cc Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Thu, 31 Dec 2026 19:54:43 +0200
+Subject: [PATCH] Leadstone: implement LibEvt runtime and Henpeck-synthesized
+ Frooty
+
+---
+ leadstone/CMakeLists.txt                      |   5 +
+ leadstone/LibEvt/CMakeLists.txt               | 101 +++
+ leadstone/LibEvt/Frooty/CMakeLists.txt        |  54 ++
+ leadstone/LibEvt/Frooty/README.md             |  68 ++
+ leadstone/LibEvt/Frooty/examples/route.lua    |   1 +
+ leadstone/LibEvt/Frooty/examples/route.rb     |   1 +
+ leadstone/LibEvt/Frooty/examples/route.tcl    |   1 +
+ .../LibEvt/Frooty/examples/timers.frooty      |   6 +
+ .../LibEvt/Frooty/include/libevt/frooty.hpp   |  37 +
+ .../include/libevt/frooty_extens1bl.hpp       |  11 +
+ leadstone/LibEvt/Frooty/src/extens1bl.cpp     |  83 +++
+ leadstone/LibEvt/Frooty/src/frooty.cpp        | 129 ++++
+ leadstone/LibEvt/Frooty/src/main.cpp          |  57 ++
+ leadstone/LibEvt/Frooty/tests/cli.cmake       |  16 +
+ leadstone/LibEvt/Frooty/tests/extens1bl.cpp   |  30 +
+ leadstone/LibEvt/Frooty/tests/frooty.cpp      |  24 +
+ leadstone/LibEvt/Makefile                     |  20 +
+ leadstone/LibEvt/README.md                    | 206 ++++++
+ leadstone/LibEvt/cmake/LibEvtConfig.cmake.in  |  16 +
+ leadstone/LibEvt/examples/timers.cpp          |  12 +
+ leadstone/LibEvt/include/libevt/evt.h         | 111 +++
+ leadstone/LibEvt/include/libevt/evt.hpp       | 162 +++++
+ leadstone/LibEvt/include/libevt/uv.h          |   8 +
+ leadstone/LibEvt/src/evt.cpp                  | 647 ++++++++++++++++++
+ leadstone/LibEvt/tests/c_abi.c                |   9 +
+ .../LibEvt/tests/consumer/CMakeLists.txt      |  14 +
+ leadstone/LibEvt/tests/consumer/main.cpp      |  31 +
+ leadstone/LibEvt/tests/runtime.cpp            | 144 ++++
+ leadstone/LibEvt/tests/sdk.cpp                |  33 +
+ leadstone/LibEvt/tests/uv_provider.cpp        | 135 ++++
+ 30 files changed, 2172 insertions(+)
+ create mode 100644 leadstone/LibEvt/CMakeLists.txt
+ create mode 100644 leadstone/LibEvt/Frooty/CMakeLists.txt
+ create mode 100644 leadstone/LibEvt/Frooty/README.md
+ create mode 100644 leadstone/LibEvt/Frooty/examples/route.lua
+ create mode 100644 leadstone/LibEvt/Frooty/examples/route.rb
+ create mode 100644 leadstone/LibEvt/Frooty/examples/route.tcl
+ create mode 100644 leadstone/LibEvt/Frooty/examples/timers.frooty
+ create mode 100644 leadstone/LibEvt/Frooty/include/libevt/frooty.hpp
+ create mode 100644 leadstone/LibEvt/Frooty/include/libevt/frooty_extens1bl.hpp
+ create mode 100644 leadstone/LibEvt/Frooty/src/extens1bl.cpp
+ create mode 100644 leadstone/LibEvt/Frooty/src/frooty.cpp
+ create mode 100644 leadstone/LibEvt/Frooty/src/main.cpp
+ create mode 100644 leadstone/LibEvt/Frooty/tests/cli.cmake
+ create mode 100644 leadstone/LibEvt/Frooty/tests/extens1bl.cpp
+ create mode 100644 leadstone/LibEvt/Frooty/tests/frooty.cpp
+ create mode 100644 leadstone/LibEvt/Makefile
+ create mode 100644 leadstone/LibEvt/README.md
+ create mode 100644 leadstone/LibEvt/cmake/LibEvtConfig.cmake.in
+ create mode 100644 leadstone/LibEvt/examples/timers.cpp
+ create mode 100644 leadstone/LibEvt/include/libevt/evt.h
+ create mode 100644 leadstone/LibEvt/include/libevt/evt.hpp
+ create mode 100644 leadstone/LibEvt/include/libevt/uv.h
+ create mode 100644 leadstone/LibEvt/src/evt.cpp
+ create mode 100644 leadstone/LibEvt/tests/c_abi.c
+ create mode 100644 leadstone/LibEvt/tests/consumer/CMakeLists.txt
+ create mode 100644 leadstone/LibEvt/tests/consumer/main.cpp
+ create mode 100644 leadstone/LibEvt/tests/runtime.cpp
+ create mode 100644 leadstone/LibEvt/tests/sdk.cpp
+ create mode 100644 leadstone/LibEvt/tests/uv_provider.cpp
+
+diff --git a/leadstone/CMakeLists.txt b/leadstone/CMakeLists.txt
+index 69e41893..95156196 100644
+--- a/leadstone/CMakeLists.txt
++++ b/leadstone/CMakeLists.txt
+@@ -18,3 +18,8 @@ if(LIBSTONE_BUILD_LEADSTONE)
+   add_subdirectory(Simdette)
+   add_subdirectory(TTyPack)
+ endif()
++
++option(LIBSTONE_BUILD_LIBEVT "Build LibEvt portable event loop and Frooty" OFF)
++if(LIBSTONE_BUILD_LIBEVT AND NOT TARGET LibEvt::evt)
++  add_subdirectory(LibEvt)
++endif()
+diff --git a/leadstone/LibEvt/CMakeLists.txt b/leadstone/LibEvt/CMakeLists.txt
+new file mode 100644
+index 00000000..553d73c8
+--- /dev/null
++++ b/leadstone/LibEvt/CMakeLists.txt
+@@ -0,0 +1,101 @@
++cmake_minimum_required(VERSION 3.20)
++project(LibEvt VERSION 0.1.0 LANGUAGES C CXX)
++include(CTest)
++include(GNUInstallDirs)
++include(CMakePackageConfigHelpers)
++find_package(Threads REQUIRED)
++option(LIBEVT_WITH_UV "Enable full vendored libuv I/O provider" ON)
++option(LIBEVT_USE_SYSTEM_UV "Use installed libuv CMake package instead of vendored" OFF)
++option(LIBEVT_BUILD_FROOTY "Build Henpeck-backed Frooty DSL and CLI" ON)
++option(LIBEVT_WITH_EXTENS1BL "Enable Frooty CCAMR/Lazuli/Xtl script routes" OFF)
++if(LIBEVT_WITH_EXTENS1BL AND NOT LIBEVT_BUILD_FROOTY)
++ message(FATAL_ERROR "LibEvt script routes require Frooty")
++endif()
++option(LIBEVT_BUILD_EXAMPLES "Build examples" ON)
++get_filename_component(_libevt_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
++add_library(libevt src/evt.cpp)
++add_library(LibEvt::evt ALIAS libevt)
++set_target_properties(libevt PROPERTIES OUTPUT_NAME evt EXPORT_NAME evt POSITION_INDEPENDENT_CODE ON
++ VERSION ${PROJECT_VERSION} SOVERSION 1 CXX_EXTENSIONS OFF)
++target_compile_features(libevt PUBLIC cxx_std_20)
++target_include_directories(libevt PUBLIC
++ "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
++ "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
++target_link_libraries(libevt PRIVATE Threads::Threads)
++if(BUILD_SHARED_LIBS)
++ target_compile_definitions(libevt PRIVATE LIBEVT_BUILD PUBLIC LIBEVT_SHARED)
++endif()
++if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++ target_compile_options(libevt PRIVATE -Wall -Wextra -Wpedantic -Werror)
++endif()
++if(LIBEVT_WITH_UV)
++ if(LIBEVT_USE_SYSTEM_UV AND NOT TARGET libuv::uv)
++  find_package(libuv CONFIG REQUIRED)
++ endif()
++ if(NOT TARGET uv AND NOT TARGET libuv::uv)
++  if(LIBEVT_USE_SYSTEM_UV)
++   message(FATAL_ERROR "Installed libuv package must provide libuv::uv")
++  endif()
++  function(libevt_add_uv)
++   set(LIBUV_BUILD_SHARED ON)
++   set(LIBUV_BUILD_TESTS OFF)
++   set(LIBUV_BUILD_BENCH OFF)
++   set(BUILD_TESTING OFF)
++   add_subdirectory("${_libevt_root}/third_party/libuv" "${CMAKE_CURRENT_BINARY_DIR}/libuv")
++  endfunction()
++  libevt_add_uv()
++ endif()
++ if(TARGET uv)
++  target_link_libraries(libevt PUBLIC uv)
++ else()
++  target_link_libraries(libevt PUBLIC libuv::uv)
++ endif()
++ target_compile_definitions(libevt PUBLIC LIBEVT_HAS_UV=1)
++endif()
++file(RELATIVE_PATH _libevt_bin_lib "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
++if(APPLE)
++ set_target_properties(libevt PROPERTIES INSTALL_RPATH "@loader_path")
++ set(CMAKE_INSTALL_RPATH "@loader_path/${_libevt_bin_lib}")
++elseif(UNIX)
++ set_target_properties(libevt PROPERTIES INSTALL_RPATH "$ORIGIN")
++ set(CMAKE_INSTALL_RPATH "$ORIGIN/${_libevt_bin_lib}")
++endif()
++if(LIBEVT_BUILD_FROOTY)
++ add_subdirectory(Frooty)
++endif()
++if(BUILD_TESTING)
++ add_executable(evt_test tests/runtime.cpp)
++ target_link_libraries(evt_test PRIVATE LibEvt::evt Threads::Threads)
++ add_test(NAME libevt.runtime COMMAND evt_test)
++ set_tests_properties(libevt.runtime PROPERTIES TIMEOUT 20)
++ add_executable(evt_sdk_test tests/sdk.cpp)
++ target_link_libraries(evt_sdk_test PRIVATE LibEvt::evt Threads::Threads)
++ add_test(NAME libevt.sdk COMMAND evt_sdk_test)
++ set_tests_properties(libevt.sdk PROPERTIES TIMEOUT 20)
++ add_executable(evt_c_test tests/c_abi.c)
++ target_compile_features(evt_c_test PRIVATE c_std_11)
++ target_link_libraries(evt_c_test PRIVATE LibEvt::evt)
++ set_target_properties(evt_c_test PROPERTIES LINKER_LANGUAGE CXX)
++ add_test(NAME libevt.c_abi COMMAND evt_c_test)
++ if(LIBEVT_WITH_UV)
++  add_executable(evt_uv_test tests/uv_provider.cpp)
++  target_link_libraries(evt_uv_test PRIVATE LibEvt::evt)
++  add_test(NAME libevt.uv-provider COMMAND evt_uv_test)
++  set_tests_properties(libevt.uv-provider PROPERTIES TIMEOUT 30)
++ endif()
++endif()
++if(LIBEVT_BUILD_EXAMPLES)
++ add_executable(evt_example examples/timers.cpp)
++ target_link_libraries(evt_example PRIVATE LibEvt::evt)
++ install(TARGETS evt_example RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++endif()
++install(TARGETS libevt EXPORT LibEvtTargets
++ ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++ RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
++install(FILES README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
++install(EXPORT LibEvtTargets NAMESPACE LibEvt:: DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/LibEvt")
++configure_package_config_file(cmake/LibEvtConfig.cmake.in LibEvtConfig.cmake INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/LibEvt")
++write_basic_package_version_file(LibEvtConfigVersion.cmake VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
++install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LibEvtConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/LibEvtConfigVersion.cmake"
++ DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/LibEvt")
+diff --git a/leadstone/LibEvt/Frooty/CMakeLists.txt b/leadstone/LibEvt/Frooty/CMakeLists.txt
+new file mode 100644
+index 00000000..7db012a6
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/CMakeLists.txt
+@@ -0,0 +1,54 @@
++include(GNUInstallDirs)
++set(_root "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
++add_library(libevt_frooty STATIC src/frooty.cpp)
++add_library(LibEvt::frooty ALIAS libevt_frooty)
++set_target_properties(libevt_frooty PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME frooty OUTPUT_NAME evt_frooty)
++target_compile_features(libevt_frooty PUBLIC cxx_std_20)
++target_include_directories(libevt_frooty PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
++target_include_directories(libevt_frooty SYSTEM PRIVATE "${_root}/cornerstone/Henpeck" "${_root}/firestone" "${_root}/headstone/SMTLIB2/include")
++target_link_libraries(libevt_frooty PUBLIC LibEvt::evt PRIVATE ${CMAKE_DL_LIBS})
++add_executable(frooty src/main.cpp)
++set_target_properties(frooty PROPERTIES EXPORT_NAME frooty_cli)
++target_link_libraries(frooty PRIVATE LibEvt::frooty)
++if(BUILD_TESTING)
++ add_executable(frooty_test tests/frooty.cpp)
++ target_link_libraries(frooty_test PRIVATE LibEvt::frooty)
++ add_test(NAME libevt.frooty COMMAND frooty_test)
++ set_tests_properties(libevt.frooty PROPERTIES TIMEOUT 20)
++ add_test(NAME libevt.frooty-cli COMMAND "${CMAKE_COMMAND}"
++   "-DTOOL=$<TARGET_FILE:frooty>" "-DPROOF=${CMAKE_CURRENT_BINARY_DIR}/test.policy"
++   "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/examples/timers.frooty"
++   -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
++endif()
++install(TARGETS libevt_frooty frooty EXPORT LibEvtTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
++install(FILES README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/Frooty")
++install(DIRECTORY examples/ DESTINATION "${CMAKE_INSTALL_DATADIR}/libevt/frooty/examples")
++
++if(LIBEVT_WITH_EXTENS1BL)
++  if(NOT TARGET Tourchstone::extens1bl)
++    find_package(Extens1bl CONFIG QUIET)
++  endif()
++  if(NOT TARGET Tourchstone::extens1bl)
++    function(libevt_add_extens1bl)
++      set(BUILD_TESTING OFF)
++      set(EXTENS1BL_BUILD_TESTS OFF)
++      add_subdirectory("${_root}/tourchstone/extens1bl" "${CMAKE_CURRENT_BINARY_DIR}/extens1bl")
++    endfunction()
++    libevt_add_extens1bl()
++  endif()
++  add_library(libevt_frooty_scripts STATIC src/extens1bl.cpp)
++  add_library(LibEvt::frooty_scripts ALIAS libevt_frooty_scripts)
++  set_target_properties(libevt_frooty_scripts PROPERTIES EXPORT_NAME frooty_scripts OUTPUT_NAME evt_frooty_scripts POSITION_INDEPENDENT_CODE ON)
++  target_compile_features(libevt_frooty_scripts PUBLIC cxx_std_20)
++  target_link_libraries(libevt_frooty_scripts PUBLIC LibEvt::frooty PRIVATE Tourchstone::extens1bl)
++  target_compile_definitions(libevt_frooty_scripts PUBLIC LIBEVT_HAS_EXTENS1BL=1)
++  target_link_libraries(frooty PRIVATE LibEvt::frooty_scripts)
++  if(BUILD_TESTING)
++    add_executable(frooty_scripts_test tests/extens1bl.cpp)
++    target_link_libraries(frooty_scripts_test PRIVATE LibEvt::frooty_scripts)
++    add_test(NAME libevt.frooty-scripts COMMAND frooty_scripts_test)
++    set_tests_properties(libevt.frooty-scripts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
++  endif()
++  install(TARGETS libevt_frooty_scripts EXPORT LibEvtTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
++endif()
+diff --git a/leadstone/LibEvt/Frooty/README.md b/leadstone/LibEvt/Frooty/README.md
+new file mode 100644
+index 00000000..c20faf46
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/README.md
+@@ -0,0 +1,68 @@
++# Frooty
++
++Frooty is a typed, finite live and virtual event schedule DSL. A program consists of
++`run MILLISECONDS;`, optional `policy fifo|priority|shortest|synth;`,
++`timer NAME after|every MILLISECONDS priority SIGNED_INTEGER emit NAME;`, and
++`prefer NAME NAME;` statements for synthesized policies. `#` introduces a
++line comment. Milliseconds and priority magnitudes must be at most 10^9.
++`after` is one-shot (including time zero); `every` is periodic and positive.
++Events through the inclusive run horizon are dispatched with LibEvt virtual
++time or a selected live backend. Equal-time events follow declaration order on ties. `priority`
++orders larger priorities first; `shortest` orders shorter intervals first.
++
++`policy synth` generates an actual Henpeck SyGuS query over the integer rank
++function with four productions `p`, `d`, `(- p)`, `(- d)`. Every preference
++imposes a strict rank inequality on the named timers' static priority and
++interval attributes. CEGIS searches the grammar and returns a checked proof.
++The SDK serializes this proof and separately replays it against the exact
++reconstructed query and selected grammar candidate before execution. An
++infeasible preference set is an error, not an arbitrary fallback.
++
++The proof covers only those explicit ranking inequalities. It is not a
++proof of real-time schedulability, latency, liveness, arbitrary code safety,
++or fairness. The runtime schedules a single outstanding timer for each successive timestamp,
++with a stable sorted bucket of emissions, over a bounded finite horizon.
++Live execution can be late; the event reports the planned time and the handler
++receives the observed elapsed time. Arbitrary I/O declarations, dynamic
++dispatch synthesis and asynchronous handler composition are not part of this DSL
++profile. `Limits` bounds source, timers, preferences,
++and concrete event count. Fixed policies require no proof.
++
++C++ SDK: `#include <libevt/frooty.hpp>`; `parse`, `compile`, `verify`, and
++`run` accept owned typed `LoopIR` and `PolicyProof` values. Link
++`LibEvt::frooty`. CLI: `frooty examples/timers.frooty`.
++
++### CLI and program artifacts
++
++```sh
++frooty --proof-out schedule.policy examples/timers.frooty
++frooty --backend native --proof-in schedule.policy examples/timers.frooty
++frooty --backend uv --proof-in schedule.policy examples/timers.frooty
++```
++
++`FROOTY1` is a bounded length-prefixed policy artifact containing the exact
++query, selected grammar candidate ID and genuine Henpeck certificate.
++The loader replays the proof against the supplied source before execution.
++The native SDK exposes `serialize` and `deserialize` in addition to
++`parse`, `compile`, `verify`, `run` and `execute`.
++`execute` accepts a backend and optional callback; `Routes` maps each
++named emission to a native callback. It rejects duplicate or unbound routes.
++
++### Extens1bl script routes
++
++Build with `-DLIBEVT_WITH_EXTENS1BL=ON` to enable the optional adapter.
++All named emissions must be bound when CLI script routing is enabled:
++
++```sh
++frooty --route slow ccamr examples/route.lua --route tick lazuli examples/route.rb examples/timers.frooty
++```
++
++Link `LibEvt::frooty_scripts` and include `<libevt/frooty_extens1bl.hpp>`
++for the SDK. `script_handler` maps a CCAMR, Lazuli or Xtl program to
++a native `Handler`. Each event creates a fresh Extens1bl session and
++exposes `frooty.timer`, `frooty.payload`, `frooty.scheduled`,
++`frooty.observed` and `frooty.publish(string)`. Output publications
++are buffered and handed to the native sink only after a successful script
++evaluation. Callback failure aborts the event dispatch. The adapter limits
++transport/callback use but cannot bound a script looping internally: use
++trusted scripts or an externally isolated process.
+diff --git a/leadstone/LibEvt/Frooty/examples/route.lua b/leadstone/LibEvt/Frooty/examples/route.lua
+new file mode 100644
+index 00000000..15c67f51
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/examples/route.lua
+@@ -0,0 +1 @@
++return extens1bl('frooty.publish', extens1bl('frooty.payload'))
+diff --git a/leadstone/LibEvt/Frooty/examples/route.rb b/leadstone/LibEvt/Frooty/examples/route.rb
+new file mode 100644
+index 00000000..6b211ec4
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/examples/route.rb
+@@ -0,0 +1 @@
++extens1bl('frooty.publish', extens1bl('frooty.payload'))
+diff --git a/leadstone/LibEvt/Frooty/examples/route.tcl b/leadstone/LibEvt/Frooty/examples/route.tcl
+new file mode 100644
+index 00000000..48d29b72
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/examples/route.tcl
+@@ -0,0 +1 @@
++extens1bl frooty.publish [extens1bl frooty.payload]
+diff --git a/leadstone/LibEvt/Frooty/examples/timers.frooty b/leadstone/LibEvt/Frooty/examples/timers.frooty
+new file mode 100644
+index 00000000..813549a2
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/examples/timers.frooty
+@@ -0,0 +1,6 @@
++# milliseconds; lower synthesized rank dispatches first at equal timestamps
++run 20;
++policy synth;
++timer slow after 10 priority 1 emit slow;
++timer fast every 5 priority 3 emit tick;
++prefer fast slow;
+diff --git a/leadstone/LibEvt/Frooty/include/libevt/frooty.hpp b/leadstone/LibEvt/Frooty/include/libevt/frooty.hpp
+new file mode 100644
+index 00000000..ea87af3d
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/include/libevt/frooty.hpp
+@@ -0,0 +1,37 @@
++#pragma once
++#include <libevt/evt.h>
++#include <functional>
++#include <map>
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <string_view>
++#include <vector>
++namespace libevt::frooty {
++enum class Policy { fifo, priority, shortest, synth };
++enum class Rank { fifo, priority, neg_priority, interval, neg_interval };
++struct Timer { std::string name,emit; std::uint64_t delay=0, repeat=0; std::int64_t priority=0; };
++struct Preference { std::string before,after; };
++struct LoopIR { std::uint64_t horizon=0; Policy policy=Policy::fifo; std::vector<Timer> timers; std::vector<Preference> preferences; };
++struct Limits { std::size_t source_bytes=65536, timers=128, preferences=64, events=100000; };
++struct PolicyProof { Rank rank=Rank::fifo; std::string query, certificate; };
++struct Event { std::uint64_t time; std::string timer, payload; bool operator==(const Event&)const=default; };
++LoopIR parse(std::string_view source, Limits limits={});
++PolicyProof compile(const LoopIR&, Limits limits={});
++bool verify(const LoopIR&, const PolicyProof&, Limits limits={});
++// time is the planned offset; observed is the backend's elapsed time from
++// the execution origin. Virtual execution guarantees equality.
++using Handler=std::function<void(const Event&,std::uint64_t observed)>;
++class Routes {
++    std::map<std::string,Handler> routes_;
++public:
++    void bind(std::string emission,Handler);
++    void dispatch(const Event&,std::uint64_t observed) const;
++};
++std::vector<Event> run(const LoopIR&, const PolicyProof&, Limits limits={});
++std::vector<Event> execute(const LoopIR&, const PolicyProof&, evt_backend,
++                           Handler handler={}, Limits limits={});
++std::string serialize(const PolicyProof&);
++PolicyProof deserialize(std::string_view);
++std::string_view rank_name(Rank);
++}
+diff --git a/leadstone/LibEvt/Frooty/include/libevt/frooty_extens1bl.hpp b/leadstone/LibEvt/Frooty/include/libevt/frooty_extens1bl.hpp
+new file mode 100644
+index 00000000..5058baf4
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/include/libevt/frooty_extens1bl.hpp
+@@ -0,0 +1,11 @@
++#pragma once
++#include <libevt/frooty.hpp>
++namespace libevt::frooty {
++enum class ScriptLanguage { ccamr, lazuli, xtl };
++using Publish=std::function<void(const Event&,std::string_view)>;
++bool script_available(ScriptLanguage) noexcept;
++// A fresh Extens1bl session per event; register immutable event facts and
++// buffer published strings until successful script completion. Native VM
++// callback quotas do not bound pure interpreter loops: trusted scripts only.
++Handler script_handler(ScriptLanguage,std::string source,Publish publish);
++}
+diff --git a/leadstone/LibEvt/Frooty/src/extens1bl.cpp b/leadstone/LibEvt/Frooty/src/extens1bl.cpp
+new file mode 100644
+index 00000000..e12020d9
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/src/extens1bl.cpp
+@@ -0,0 +1,83 @@
++#include <libevt/frooty_extens1bl.hpp>
++#include <extens1bl.h>
++#include <limits>
++#include <memory>
++#include <stdexcept>
++namespace libevt::frooty {
++namespace {
++ex1_language lang(ScriptLanguage l){
++    switch(l){case ScriptLanguage::ccamr:return EX1_CCAMR;case ScriptLanguage::lazuli:return EX1_LAZULI;case ScriptLanguage::xtl:return EX1_XTL;}
++    throw std::invalid_argument("invalid Frooty script language");
++}
++struct Context {
++    const Event& event;
++    uint64_t observed;
++    size_t calls=0,bytes=0;
++    bool failed=false;
++    std::vector<std::string> messages;
++};
++void check(ex1_status s,const char* op,const char* detail=nullptr){
++    if(s!=EX1_OK)throw std::runtime_error(std::string("Frooty script ")+op+": "+ex1_status_name(s)+(detail?std::string(": ")+detail:""));
++}
++template<class F> void callback(ex1_call* call,void* ptr,F&& fn)noexcept{
++    auto& c=*static_cast<Context*>(ptr);
++    try{
++        if(c.failed||++c.calls>1024)throw std::runtime_error("Frooty callback budget exceeded");
++        if(fn(c)!=EX1_OK)c.failed=true;
++    }catch(const std::exception& e){c.failed=true;ex1_fail(call,e.what());}
++    catch(...){c.failed=true;ex1_fail(call,"unknown Frooty callback error");}
++}
++ex1_value string_value(std::string_view s){ex1_value v{};v.type=EX1_STRING;v.as.string={s.data(),s.size()};return v;}
++ex1_value integer_value(uint64_t n){
++    if(n>static_cast<uint64_t>(INT64_MAX))throw std::runtime_error("event clock overflow");
++    ex1_value v{};v.type=EX1_I64;v.as.i64=static_cast<int64_t>(n);return v;
++}
++void timer(ex1_call* call,void* ptr,const ex1_value*,size_t){
++    callback(call,ptr,[&](Context& c){auto v=string_value(c.event.timer);return ex1_return(call,&v);});
++}
++void payload(ex1_call* call,void* ptr,const ex1_value*,size_t){
++    callback(call,ptr,[&](Context& c){auto v=string_value(c.event.payload);return ex1_return(call,&v);});
++}
++void scheduled(ex1_call* call,void* ptr,const ex1_value*,size_t){
++    callback(call,ptr,[&](Context& c){auto v=integer_value(c.event.time);return ex1_return(call,&v);});
++}
++void observed(ex1_call* call,void* ptr,const ex1_value*,size_t){
++    callback(call,ptr,[&](Context& c){auto v=integer_value(c.observed);return ex1_return(call,&v);});
++}
++void publish_cb(ex1_call* call,void* ptr,const ex1_value* a,size_t n){
++    callback(call,ptr,[&](Context& c){
++        if(n!=1||a[0].type!=EX1_STRING||a[0].as.string.size>1048576-c.bytes)
++            throw std::runtime_error("Frooty publication limit");
++        c.bytes+=a[0].as.string.size;
++        c.messages.emplace_back(a[0].as.string.data?a[0].as.string.data:"",a[0].as.string.size);
++        ex1_value v{};v.type=EX1_BOOL;v.as.boolean=1;return ex1_return(call,&v);
++    });
++}
++}
++bool script_available(ScriptLanguage l)noexcept{try{return ex1_available(lang(l))!=0;}catch(...){return false;}}
++Handler script_handler(ScriptLanguage l,std::string source,Publish publish){
++    auto selected=lang(l);
++    if(!script_available(l)||source.empty()||source.size()>1048576||source.find('\0')!=source.npos||!publish)
++        throw std::invalid_argument("unavailable interpreter or invalid Frooty script");
++    return [selected,source=std::move(source),publish=std::move(publish)](const Event& event,uint64_t time){
++        Context c{event,time,0,0,false,{}};
++        std::unique_ptr<ex1_registry,decltype(&ex1_registry_free)> reg(ex1_registry_new(),ex1_registry_free);
++        if(!reg)throw std::bad_alloc();
++        static constexpr ex1_type text=EX1_STRING;
++        ex1_function functions[]={
++            {"frooty.timer",nullptr,0,EX1_STRING,timer,&c},
++            {"frooty.payload",nullptr,0,EX1_STRING,payload,&c},
++            {"frooty.scheduled",nullptr,0,EX1_I64,scheduled,&c},
++            {"frooty.observed",nullptr,0,EX1_I64,observed,&c},
++            {"frooty.publish",&text,1,EX1_BOOL,publish_cb,&c}
++        };
++        for(auto& f:functions){auto r=ex1_register(reg.get(),&f);check(r,"register",ex1_registry_error(reg.get()));}
++        ex1_session* raw=nullptr;check(ex1_open(reg.get(),selected,&raw),"open");
++        std::unique_ptr<ex1_session,decltype(&ex1_close)> session(raw,ex1_close);
++        ex1_value result{};auto status=ex1_eval(session.get(),source.data(),source.size(),&result);
++        check(status,"evaluate",ex1_error(session.get()));
++        if(c.failed)throw std::runtime_error("Frooty script callback failed");
++        for(const auto& message:c.messages)publish(event,message);
++    };
++}
++}
+diff --git a/leadstone/LibEvt/Frooty/src/frooty.cpp b/leadstone/LibEvt/Frooty/src/frooty.cpp
+new file mode 100644
+index 00000000..97730bb5
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/src/frooty.cpp
+@@ -0,0 +1,129 @@
++#include <libevt/frooty.hpp>
++#include <exception>
++#include "Algorithms/Synthesis/Sygus.hpp"
++#include <algorithm>
++#include <charconv>
++#include <limits>
++#include <map>
++#include <memory>
++#include <stdexcept>
++
++namespace libevt::frooty {
++namespace s=henpeck::algorithms::synthesis;
++namespace p=Firestone::proof;
++namespace {
++[[noreturn]] void fail(const std::string& msg){throw std::runtime_error("Frooty: "+msg);}
++bool letter(char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';}
++bool digit(char c){return c>='0'&&c<='9';}
++bool name_ok(std::string_view t){return !t.empty()&&t.size()<=128&&letter(t.front())&&std::all_of(t.begin(),t.end(),[](char c){return letter(c)||digit(c)||c=='-';});}
++class Reader{
++ std::string_view src; std::size_t pos=0;
++public:
++ explicit Reader(std::string_view t):src(t){}
++ std::string next(){while(pos<src.size()) {char c=src[pos];if(c=='#'){while(pos<src.size()&&src[pos]!='\n')++pos;}else if(c==' '||c=='\t'||c=='\n'||c=='\r')++pos;else break;}if(pos==src.size())return {};auto b=pos++;if(src[b]==';')return ";";while(pos<src.size()&&src[pos]!=';'&&src[pos]!='#'&&src[pos]!=' '&&src[pos]!='\t'&&src[pos]!='\r'&&src[pos]!='\n')++pos;return std::string(src.substr(b,pos-b));}
++ void expect(std::string_view word){if(next()!=word)fail("expected "+std::string(word)+" at byte "+std::to_string(pos));}
++ std::string name(){auto t=next();if(!name_ok(t))fail("invalid identifier at byte "+std::to_string(pos));return t;}
++ template<class I> I integer(){auto t=next();I n{};auto r=std::from_chars(t.data(),t.data()+t.size(),n);if(r.ec!=std::errc{}||r.ptr!=t.data()+t.size())fail("invalid integer at byte "+std::to_string(pos));return n;}
++};
++using Index=std::map<std::string,std::size_t>;
++Index validate(const LoopIR& ir,Limits lim){
++ if(ir.horizon>1000000000||ir.timers.size()>lim.timers||ir.preferences.size()>lim.preferences||ir.timers.size()>128||ir.preferences.size()>64)fail("IR budget exceeded");
++ Index ids; for(std::size_t i=0;i<ir.timers.size();++i){auto& t=ir.timers[i];if(!name_ok(t.name)||!name_ok(t.emit)||!ids.emplace(t.name,i).second||t.delay>1000000000||t.repeat>1000000000||t.priority< -1000000000||t.priority>1000000000||(t.repeat&&t.delay!=t.repeat))fail("invalid timer");}
++ switch(ir.policy){case Policy::fifo:case Policy::priority:case Policy::shortest:if(!ir.preferences.empty())fail("preferences require policy synth");break;case Policy::synth:if(ir.preferences.empty())fail("synthesis requires preferences");break;default:fail("invalid policy");}
++ for(auto& pref:ir.preferences)if(!ids.contains(pref.before)||!ids.contains(pref.after)||pref.before==pref.after)fail("invalid preference");
++ return ids;
++}
++std::int64_t interval(const Timer& t){return static_cast<std::int64_t>(t.repeat?t.repeat:t.delay);}
++std::string numeral(std::int64_t n){return n<0?"(- "+std::to_string(-n)+")":std::to_string(n);}
++std::string query(const LoopIR& ir,const Index& ids){std::string q="(set-logic LIA)\n(synth-fun rank ((p Int) (d Int)) Int ((E Int (p d (- A))) (A Int (p d))))\n";for(auto& pref:ir.preferences){auto call=[&](std::string const& name){auto& a=ir.timers.at(ids.at(name));return "(rank "+numeral(a.priority)+" "+numeral(interval(a))+")";};q+="(constraint (< "+call(pref.before)+" "+call(pref.after)+"))\n";}return q+"(check-synth)\n";}
++p::Term candidate(s::Query const& q, Rank rank){auto& a=q.function->parameters;switch(rank){case Rank::priority:return a[0];case Rank::neg_priority:return p::unary(p::Op::Neg,a[0]);case Rank::interval:return a[1];case Rank::neg_interval:return p::unary(p::Op::Neg,a[1]);default:fail("invalid synthesized rank");}}
++Rank fixed(Policy policy){switch(policy){case Policy::fifo:return Rank::fifo;case Policy::priority:return Rank::neg_priority;case Policy::shortest:return Rank::interval;default:fail("not a fixed policy");}}
++std::int64_t value(Timer const& t,Rank rank){switch(rank){case Rank::fifo:return 0;case Rank::priority:return t.priority;case Rank::neg_priority:return -t.priority;case Rank::interval:return interval(t);case Rank::neg_interval:return -interval(t);}fail("invalid rank");}
++struct Bucket {std::uint64_t time;std::vector<Event> events;};
++struct Execution {
++ evt_loop* loop=nullptr;
++ std::vector<Bucket> buckets;
++ std::vector<Event> output;
++ Handler handler;
++ std::uint64_t start=0;
++ std::size_t next=0;
++ std::exception_ptr error;
++};
++void schedule(Execution& e);
++void dispatch(evt_loop* loop,evt_id,void* context){
++ auto& e=*static_cast<Execution*>(context);
++ try{
++  auto& b=e.buckets.at(e.next++);
++  auto observed=evt_now(loop)-e.start;
++  if(observed<b.time||(evt_backend_of(loop)==EVT_VIRTUAL&&observed!=b.time))fail("timer fired before deadline");
++  for(auto& event:b.events){if(e.handler)e.handler(event,observed);e.output.push_back(std::move(event));}
++  if(e.next<e.buckets.size())schedule(e);
++ }catch(...){e.error=std::current_exception();evt_stop(loop);}
++}
++void schedule(Execution& e){
++ auto at=e.buckets.at(e.next).time;
++ auto elapsed=evt_now(e.loop)-e.start;
++ evt_id id=0;
++ auto rc=evt_timer_start(e.loop,at>elapsed?at-elapsed:0,0,dispatch,&e,&id);
++ if(rc!=0)fail(std::string("timer start failed: ")+evt_strerror(rc));
++}
++}
++LoopIR parse(std::string_view source,Limits lim){if(source.size()>lim.source_bytes)fail("source budget exceeded");Reader r(source);LoopIR ir;bool saw_run=false,saw_policy=false;for(auto tok=r.next();!tok.empty();tok=r.next()){
++ if(tok=="run"){if(saw_run)fail("duplicate run");saw_run=true;ir.horizon=r.integer<std::uint64_t>();r.expect(";");}
++ else if(tok=="policy"){if(saw_policy)fail("duplicate policy");saw_policy=true;auto name=r.next();if(name=="fifo")ir.policy=Policy::fifo;else if(name=="priority")ir.policy=Policy::priority;else if(name=="shortest")ir.policy=Policy::shortest;else if(name=="synth")ir.policy=Policy::synth;else fail("unknown policy");r.expect(";");}
++ else if(tok=="timer"){if(ir.timers.size()>=lim.timers)fail("timer budget exceeded");Timer t;t.name=r.name();auto mode=r.next();t.delay=r.integer<std::uint64_t>();if(mode=="every"){if(!t.delay)fail("zero repetition interval");t.repeat=t.delay;}else if(mode!="after")fail("expected after or every");r.expect("priority");t.priority=r.integer<std::int64_t>();r.expect("emit");t.emit=r.name();r.expect(";");ir.timers.push_back(std::move(t));}
++ else if(tok=="prefer"){if(ir.preferences.size()>=lim.preferences)fail("preference budget exceeded");ir.preferences.push_back({r.name(),r.name()});r.expect(";");}
++ else fail("unknown statement "+tok);
++ }if(!saw_run)fail("missing run horizon");validate(ir,lim);return ir;}
++PolicyProof compile(const LoopIR& ir,Limits lim){auto ids=validate(ir,lim);if(ir.policy!=Policy::synth)return {fixed(ir.policy),{}, {}};auto q=query(ir,ids);auto task=s::parse_sygus(q);auto result=s::cegis(p::Theory{},task.query);if(!result.candidate||!result.proof)fail("no checked rank satisfies preferences");for(auto rank:{Rank::priority,Rank::neg_priority,Rank::interval,Rank::neg_interval})if(*result.candidate==candidate(task.query,rank)){PolicyProof artifact{rank,q,p::serialize(*result.proof)};if(!verify(ir,artifact,lim))fail("policy proof replay failed");return artifact;}fail("unexpected synthesized rank");}
++bool verify(const LoopIR& ir,const PolicyProof& artifact,Limits lim){try{auto ids=validate(ir,lim);if(ir.policy!=Policy::synth)return artifact.rank==fixed(ir.policy)&&artifact.query.empty()&&artifact.certificate.empty();if(artifact.query.size()>1024*1024||artifact.certificate.size()>8*1024*1024||artifact.query!=query(ir,ids)||artifact.certificate.empty())return false;auto task=s::parse_sygus(artifact.query);return s::verify(p::Theory{},task.query,candidate(task.query,artifact.rank),p::deserialize(artifact.certificate));}catch(const std::exception&){return false;}}
++std::vector<Event> execute(const LoopIR& ir,const PolicyProof& artifact,evt_backend backend,Handler handler,Limits lim){
++ if(!verify(ir,artifact,lim))fail("invalid policy artifact");
++ std::map<std::uint64_t,std::vector<std::size_t>> due;std::size_t count=0;
++ for(std::size_t i=0;i<ir.timers.size();++i){auto& t=ir.timers[i];for(auto at=t.delay;at<=ir.horizon;){
++  if(count>=lim.events||count>=1000000)fail("event budget exceeded");
++  ++count;due[at].push_back(i);if(!t.repeat||t.repeat>ir.horizon-at)break;at+=t.repeat;
++ }}
++ // The terminal bucket preserves the inclusive horizon even in a program
++ // without events. Only one timer is outstanding, independent of event count.
++ due.try_emplace(ir.horizon);
++ Execution e;e.output.reserve(count);e.buckets.reserve(due.size());e.handler=std::move(handler);
++ for(auto& [at,idx]:due){
++  std::stable_sort(idx.begin(),idx.end(),[&](auto a,auto b){return value(ir.timers[a],artifact.rank)<value(ir.timers[b],artifact.rank);});
++  e.buckets.push_back({at,{}});auto& bucket=e.buckets.back();
++  for(auto i:idx)bucket.events.push_back({at,ir.timers[i].name,ir.timers[i].emit});
++ }
++ auto opts=evt_default_options(backend);opts.worker_count=0;opts.callback_budget=e.buckets.size()+1;
++ evt_loop* raw=nullptr;auto rc=evt_loop_new_ex(&opts,&raw);if(rc!=0)fail(std::string("loop allocation failed: ")+evt_strerror(rc));
++ std::unique_ptr<evt_loop,decltype(&evt_loop_free)> loop(raw,evt_loop_free);
++ e.loop=loop.get();e.start=evt_now(e.loop);schedule(e);
++ rc=evt_backend_of(e.loop)==EVT_VIRTUAL?evt_advance(e.loop,ir.horizon):evt_run(e.loop,EVT_RUN_DEFAULT);
++ if(e.error)std::rethrow_exception(e.error);
++ if(rc!=0)fail(std::string("loop execution failed: ")+evt_strerror(rc));
++ if(e.output.size()!=count||e.next!=e.buckets.size())fail("incomplete dispatch");
++ return std::move(e.output);
++}
++std::vector<Event> run(const LoopIR& ir,const PolicyProof& artifact,Limits lim){return execute(ir,artifact,EVT_VIRTUAL,{},lim);}
++void Routes::bind(std::string name,Handler fn){
++ if(!name_ok(name)||!fn||!routes_.emplace(std::move(name),std::move(fn)).second)fail("invalid or duplicate emission route");
++}
++void Routes::dispatch(const Event& e,std::uint64_t observed)const{
++ auto i=routes_.find(e.payload);if(i==routes_.end())fail("unbound emission: "+e.payload);i->second(e,observed);
++}
++std::string serialize(const PolicyProof& p){
++ if(rank_name(p.rank)=="invalid"||p.query.size()>1024*1024||p.certificate.size()>8*1024*1024)fail("invalid policy artifact size");
++ return "FROOTY1 "+std::to_string(static_cast<unsigned>(p.rank))+" "+std::to_string(p.query.size())+" "+std::to_string(p.certificate.size())+"\n"+p.query+p.certificate;
++}
++PolicyProof deserialize(std::string_view text){
++ if(text.size()>10*1024*1024)fail("policy artifact too large");
++ auto line_end=text.find('\n');if(line_end==text.npos||line_end>128||!text.starts_with("FROOTY1 "))fail("invalid policy header");
++ auto header=text.substr(8,line_end-8);std::size_t ns[3]{};
++ for(unsigned i=0;i<3;i++){auto end=header.find(' ');if((i<2&&end==header.npos)||(i==2&&end!=header.npos))fail("invalid policy header");auto tok=header.substr(0,end);
++  auto r=std::from_chars(tok.data(),tok.data()+tok.size(),ns[i]);if(r.ec!=std::errc{}||r.ptr!=tok.data()+tok.size())fail("invalid policy length");if(i<2)header.remove_prefix(end+1);
++ }
++ if(ns[0]>static_cast<unsigned>(Rank::neg_interval)||ns[1]>1024*1024||ns[2]>8*1024*1024||ns[1]+ns[2]!=text.size()-line_end-1)fail("invalid policy payload");
++ text.remove_prefix(line_end+1);
++ return {static_cast<Rank>(ns[0]),std::string(text.substr(0,ns[1])),std::string(text.substr(ns[1]))};
++}
++std::string_view rank_name(Rank rank){switch(rank){case Rank::fifo:return "fifo";case Rank::priority:return "priority";case Rank::neg_priority:return "negative-priority";case Rank::interval:return "interval";case Rank::neg_interval:return "negative-interval";}return "invalid";}
++}
+diff --git a/leadstone/LibEvt/Frooty/src/main.cpp b/leadstone/LibEvt/Frooty/src/main.cpp
+new file mode 100644
+index 00000000..8e3c288c
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/src/main.cpp
+@@ -0,0 +1,57 @@
++#include <libevt/frooty.hpp>
++#ifdef LIBEVT_HAS_EXTENS1BL
++#include <libevt/frooty_extens1bl.hpp>
++#endif
++#include <fstream>
++#include <iostream>
++#include <stdexcept>
++#include <string>
++namespace {
++std::string read(const std::string& path,std::size_t max){
++    std::ifstream in(path,std::ios::binary);
++    if(!in)throw std::runtime_error("cannot open "+path);
++    std::string code;char c;
++    while(in.get(c)){if(code.size()>=max)throw std::runtime_error("input too large");code.push_back(c);}
++    if(!in.eof())throw std::runtime_error("read error");
++    return code;
++}
++}
++int main(int argc,char** argv)try{
++ using namespace libevt::frooty;
++ evt_backend backend=EVT_VIRTUAL;std::string source,proof_in,proof_out;
++ Routes routes;bool routed=false;
++ for(int i=1;i<argc;++i){
++  std::string opt=argv[i];
++  if(opt=="--help"){std::cout<<"usage: frooty [--backend virtual|native|uv|real] [--proof-out FILE | --proof-in FILE] [--route EMIT LANG FILE] SOURCE\n";return 0;}
++  if(opt=="--route"){
++#ifdef LIBEVT_HAS_EXTENS1BL
++   if(i+3>=argc)throw std::runtime_error("--route requires EMIT LANG FILE");
++   std::string emission=argv[++i],language=argv[++i],file=argv[++i];
++   ScriptLanguage lang;
++   if(language=="ccamr")lang=ScriptLanguage::ccamr;else if(language=="lazuli")lang=ScriptLanguage::lazuli;else if(language=="xtl")lang=ScriptLanguage::xtl;else throw std::runtime_error("unknown script language");
++   routes.bind(emission,script_handler(lang,read(file,1048576),[](const Event& e,std::string_view message){std::cout<<"emit "<<e.payload<<": "<<message<<'\n';}));
++   routed=true;
++#else
++   throw std::runtime_error("LibEvt without Extens1bl routes");
++#endif
++  }else if(opt=="--backend"||opt=="--proof-out"||opt=="--proof-in"){
++   if(++i==argc)throw std::runtime_error("missing option value");
++   std::string val=argv[i];
++   if(opt=="--proof-out")proof_out=val;
++   else if(opt=="--proof-in")proof_in=val;
++   else if(val=="virtual")backend=EVT_VIRTUAL;else if(val=="native")backend=EVT_NATIVE;else if(val=="uv")backend=EVT_UV;
++   else if(val=="real")backend=EVT_REAL;else throw std::runtime_error("unknown backend");
++  }else if(source.empty()&&!opt.starts_with("-"))source=opt;else throw std::runtime_error("unexpected argument");
++ }
++ if(source.empty()||(!proof_in.empty()&&!proof_out.empty()))throw std::runtime_error("expected source; proof-in and proof-out are exclusive");
++ auto ir=parse(read(source,65536));auto proof=proof_in.empty()?compile(ir):deserialize(read(proof_in,10*1024*1024));
++ if(!verify(ir,proof))throw std::runtime_error("policy proof replay failed");
++ if(!proof_out.empty()){
++  auto bytes=serialize(proof);std::ofstream out(proof_out,std::ios::binary|std::ios::trunc);
++  out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));out.close();if(!out)throw std::runtime_error("proof write failed");
++ }
++ std::cout<<"policy "<<rank_name(proof.rank)<<'\n';
++ Handler handler;if(routed)handler=[&](const Event& event,uint64_t observed){routes.dispatch(event,observed);};
++ for(auto& event:execute(ir,proof,backend,handler))std::cout<<event.time<<' '<<event.timer<<' '<<event.payload<<'\n';
++ return 0;
++}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+diff --git a/leadstone/LibEvt/Frooty/tests/cli.cmake b/leadstone/LibEvt/Frooty/tests/cli.cmake
+new file mode 100644
+index 00000000..9f7ceaf0
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/tests/cli.cmake
+@@ -0,0 +1,16 @@
++execute_process(COMMAND "${TOOL}" --proof-out "${PROOF}" "${SOURCE}"
++ RESULT_VARIABLE status OUTPUT_VARIABLE virtual ERROR_VARIABLE error)
++if(NOT status EQUAL 0)
++ message(FATAL_ERROR "compile/run failed: ${error}")
++endif()
++execute_process(COMMAND "${TOOL}" --backend native --proof-in "${PROOF}" "${SOURCE}"
++ RESULT_VARIABLE status OUTPUT_VARIABLE live ERROR_VARIABLE error)
++if(NOT status EQUAL 0 OR NOT live STREQUAL virtual)
++ message(FATAL_ERROR "proof replay/live execution differs: ${error}")
++endif()
++file(APPEND "${PROOF}" "tampered")
++execute_process(COMMAND "${TOOL}" --proof-in "${PROOF}" "${SOURCE}" RESULT_VARIABLE status)
++if(status EQUAL 0)
++ message(FATAL_ERROR "tampered artifact accepted")
++endif()
++file(REMOVE "${PROOF}")
+diff --git a/leadstone/LibEvt/Frooty/tests/extens1bl.cpp b/leadstone/LibEvt/Frooty/tests/extens1bl.cpp
+new file mode 100644
+index 00000000..4c1c6f25
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/tests/extens1bl.cpp
+@@ -0,0 +1,30 @@
++#include <libevt/frooty_extens1bl.hpp>
++#include <iostream>
++#include <stdexcept>
++#include <vector>
++using namespace libevt::frooty;
++int main(){
++    struct Script{ScriptLanguage lang;const char* body;const char* bad;};
++    Script scripts[]={
++        {ScriptLanguage::ccamr,"return extens1bl('frooty.publish',extens1bl('frooty.payload'))","extens1bl('frooty.publish','must-not-commit'); error('bad')"},
++        {ScriptLanguage::lazuli,"extens1bl('frooty.publish',extens1bl('frooty.payload'))","extens1bl('frooty.publish','must-not-commit'); raise 'bad'"},
++        {ScriptLanguage::xtl,"extens1bl frooty.publish [extens1bl frooty.payload]","extens1bl frooty.publish must-not-commit; error bad"}
++    };
++    unsigned available=0;
++    auto ir=parse("run 2; timer t every 1 priority 1 emit hit;");auto proof=compile(ir);
++    for(auto& script:scripts){
++        if(!script_available(script.lang))continue;
++        ++available;std::vector<std::string> out;
++        Routes routes;routes.bind("hit",script_handler(script.lang,script.body,[&](const Event& event,std::string_view message){
++            if(event.timer!="t")throw std::runtime_error("bad route");
++            out.emplace_back(message);
++        }));
++        auto events=execute(ir,proof,EVT_VIRTUAL,[&](const Event& e,uint64_t observed){routes.dispatch(e,observed);});
++        if(events.size()!=2||out!=std::vector<std::string>{"hit","hit"})return 1;
++        auto bad=script_handler(script.lang,script.bad,[&](const Event&,std::string_view){out.emplace_back("unexpected");});
++        bool rejected=false;try{execute(ir,proof,EVT_VIRTUAL,bad);}catch(const std::exception&){rejected=true;}
++        if(!rejected||out.size()!=2)return 2;
++    }
++    std::cout<<available<<" real Extens1bl interpreters passed Frooty route tests\n";
++    return available?0:77;
++}
+diff --git a/leadstone/LibEvt/Frooty/tests/frooty.cpp b/leadstone/LibEvt/Frooty/tests/frooty.cpp
+new file mode 100644
+index 00000000..d267b58c
+--- /dev/null
++++ b/leadstone/LibEvt/Frooty/tests/frooty.cpp
+@@ -0,0 +1,24 @@
++#include <libevt/frooty.hpp>
++#include <iostream>
++#include <stdexcept>
++using namespace libevt::frooty;
++#define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<'\n';return 1;}}while(false)
++int main(){
++ auto ir=parse("run 20; policy synth; timer slow after 10 priority 1 emit slow; timer fast every 5 priority 3 emit tick; prefer fast slow;");
++ auto artifact=compile(ir);CHECK(verify(ir,artifact));CHECK(!artifact.certificate.empty());auto events=run(ir,artifact);CHECK(events.size()==5);CHECK(events[0].time==5);CHECK(events[1].timer=="fast");CHECK(events[2].timer=="slow");CHECK(events.back().time==20);
++ auto bad=artifact;bad.certificate+="junk";CHECK(!verify(ir,bad));bad=artifact;bad.query+=" ";CHECK(!verify(ir,bad));auto changed=ir;changed.preferences={{"slow","fast"}};CHECK(!verify(changed,artifact));auto reversed=compile(changed);CHECK(verify(changed,reversed));CHECK(run(changed,reversed)[1].timer=="slow");
++ auto disambiguated=parse("run 30; policy synth; timer a after 10 priority 2 emit a; timer b after 20 priority 3 emit b; timer c after 30 priority 1 emit c; prefer a b; prefer b c;");
++ auto unique=compile(disambiguated);CHECK(unique.rank==Rank::interval);CHECK(verify(disambiguated,unique));auto forged=unique;forged.rank=Rank::neg_priority;CHECK(!verify(disambiguated,forged));
++ auto shortest=parse("run 10; policy shortest; timer slow after 10 priority 10 emit slow; timer fast every 5 priority 1 emit tick;");CHECK(run(shortest,compile(shortest))[1].timer=="fast");
++ auto fifo=parse("run 0; timer a after 0 priority 1 emit hit; timer b after 0 priority 5 emit hit;");auto out=run(fifo,compile(fifo));CHECK(out.size()==2);CHECK(out[0].timer=="a");
++ auto rejects=[](auto fn){try{fn();}catch(const std::exception&){return true;}return false;};CHECK(rejects([]{parse("run 1; timer x every 0 priority 0 emit x;");}));CHECK(rejects([]{parse("run 1; policy synth; prefer a b;");}));CHECK(rejects([&]{auto impossible=ir;impossible.preferences.push_back({"slow","fast"});compile(impossible);}));CHECK(rejects([&]{Limits l;l.events=1;run(ir,artifact,l);}));auto saved=serialize(artifact);auto restored=deserialize(saved);CHECK(verify(ir,restored));CHECK(rejects([&]{deserialize(saved+"garbage");}));
++ Routes routes;std::size_t routed=0;routes.bind("slow",[&](const Event& e,std::uint64_t now){if(now<e.time)throw std::runtime_error("early");++routed;});
++ routes.bind("tick",[&](const Event& e,std::uint64_t now){if(now<e.time)throw std::runtime_error("early");++routed;});
++ auto live=execute(ir,artifact,EVT_NATIVE,[&](const Event& e,std::uint64_t now){routes.dispatch(e,now);});CHECK(live==events);CHECK(routed==5);
++#ifdef LIBEVT_HAS_UV
++ CHECK(execute(ir,artifact,EVT_UV)==events);
++#endif
++ auto long_ir=parse("run 70000; timer t every 1 priority 0 emit tick;");CHECK(run(long_ir,compile(long_ir)).size()==70000);
++ CHECK(rejects([&]{Routes missing;execute(ir,artifact,EVT_VIRTUAL,[&](const Event& e,std::uint64_t now){missing.dispatch(e,now);});}));
++ std::cout<<"Frooty DSL and checked Henpeck policy passed\n";
++}
+diff --git a/leadstone/LibEvt/Makefile b/leadstone/LibEvt/Makefile
+new file mode 100644
+index 00000000..1c0751f9
+--- /dev/null
++++ b/leadstone/LibEvt/Makefile
+@@ -0,0 +1,20 @@
++CMAKE ?= cmake
++CTEST ?= ctest
++BUILD ?= build
++PREFIX ?= /usr/local
++CMAKEFLAGS ?= -DCMAKE_BUILD_TYPE=Release
++
++all:
++	$(CMAKE) -S . -B $(BUILD) $(CMAKEFLAGS)
++	$(CMAKE) --build $(BUILD)
++
++check: all
++	$(CTEST) --test-dir $(BUILD) --output-on-failure
++
++install: all
++	$(CMAKE) --install $(BUILD) --prefix $(PREFIX)
++
++clean:
++	$(CMAKE) --build $(BUILD) --target clean
++
++.PHONY: all check install clean
+diff --git a/leadstone/LibEvt/README.md b/leadstone/LibEvt/README.md
+new file mode 100644
+index 00000000..3729819e
+--- /dev/null
++++ b/leadstone/LibEvt/README.md
+@@ -0,0 +1,206 @@
++# LibEvt 0.1
++
++LibEvt is an event-loop management library with a C11 ABI, a C++20 SDK,
++portable host providers, deterministic virtual time, a worker proactor and
++Frooty, its Henpeck-synthesized scheduling DSL.
++
++LibEvt is intended to grow into an alternative to libuv, not to hide which
++parts are independent. The scheduler, timer queue, worker pool, cancellation,
++channel and actor layer, POSIX readiness reactor, and virtual runtime are
++**LibEvt implementations**. The optional full UV provider links the repository's
++actual `third_party/libuv` and exposes its entire public API on the same live
++loop. It makes libuv's full platform capability available now. It does **not**
++claim that the independent native backend already reimplements every libuv API,
++or that LibEvt is a drop-in ABI replacement for libuv.
++
++## Architecture
++
++```text
++                   Frooty source
++                         |
++                checked typed LoopIR
++                         |
++             Henpeck SyGuS + proof replay
++                         |
++                 checked event plan
++                         |
++  C / C++ SDK ----- LibEvt dispatcher ----- channel / mailbox
++                         |
++         timer heap/order + bounded worker proactor
++                 /          |           \
++      POSIX poll reactor  virtual clock  full libuv provider
++         + wake pipe     (no OS I/O)      epoll/kqueue/IOCP/etc.
++                                             |
++                                    borrowed uv_loop_t
++```
++
++All managed timer and work callbacks run on the loop owner thread. Scheduler
++operations and worker posting are thread-safe. Each timer has a stable
++monotonically allocated cancellation ID; a sorted deadline/ID index provides
++logarithmic insertion and cancellation. The native reactor waits on a
++nonblocking self-pipe and level-triggered POSIX poll descriptors. On Windows,
++the independent native provider is limited to timers, cross-thread posting
++and the worker pool; the UV provider supplies Windows-native I/O. Real time
++uses a monotonic steady clock, in milliseconds since creation.
++
++### Capability matrix
++
++| Functionality | Independent native | Virtual | Full UV provider |
++|---|---|---|---|
++| One-shot/repeating timers and ready queue | Yes | Exact virtual timestamps | LibEvt scheduler |
++| Cross-thread post, stop, keepalive | Yes | Yes, deterministic when single-producer | Yes |
++| Bounded native worker pool, cancellation, completion | Yes | Rejected, no real worker threads | Yes |
++| Readiness poll and wakeups | POSIX | Not available | Native libuv |
++| Signal, idle/prepare/check phase adapters | Not independently implemented | Not available | LibEvt adapters |
++| TCP, UDP, multicast, IPC pipes, TTY | Native descriptors via poll on POSIX | Not available | Full libuv API |
++| Async filesystem and file/directory watchers | User worker jobs | Not available | Full libuv API |
++| DNS/address conversion, subprocess/spawn | User worker/host code | Not available | Full libuv API |
++| Thread/synchronization and OS utilities | C++ worker API | N/A | Full libuv API |
++| Typed channel/actor mailbox and Frooty | Yes | Yes | Yes |
++
++For maximum compatibility the full provider is enabled by default.
++`EVT_REAL` selects it when built, or the independent native reactor when not.
++`EVT_UV` explicitly selects the full provider; `EVT_NATIVE` explicitly selects
++the independent one. Use `evt_capabilities()` and `evt_backend_of()` rather
++than assuming facilities are supported. Link `LibEvt::evt` and, with the
++provider enabled, include `<libevt/uv.h>`. It intentionally includes the
++genuine libuv public header, so all supported libuv operations are accessible,
++not a partial or fake compatibility header.
++
++```c
++#include <libevt/uv.h>
++/* The loop is owned by LibEvt; uv_tcp_init, uv_udp_init, uv_fs_*, uv_spawn,
++   uv_getaddrinfo and other native operations can use this borrowed loop. */
++evt_loop *loop=evt_loop_new(EVT_UV);
++uv_loop_t *native=evt_uv_loop(loop);
++/* Initialize native handles and use evt_run(loop, EVT_RUN_DEFAULT).
++   Close (uv_close) and drain all native handles/requests before freeing. */
++```
++
++Do not invoke `uv_run`, `uv_loop_close` or change the internal async/timer
++handles of the borrowed loop. Native handles and requests remain caller owned
++and must follow libuv's documented lifetime/thread rules. Arbitrary raw
++libuv callbacks are not counted in the LibEvt managed callback budget.
++
++## Build and installation
++
++```sh
++make -C leadstone/LibEvt check
++# Or:
++cmake -S leadstone/LibEvt -B build/libevt -DCMAKE_BUILD_TYPE=Release
++cmake --build build/libevt
++ctest --test-dir build/libevt --output-on-failure
++cmake --install build/libevt --prefix /your/prefix
++```
++
++Options:
++
++- `LIBEVT_WITH_UV=OFF`: independent native and virtual scheduler, without
++  libuv linkage. The native Windows provider has no descriptor support.
++- `LIBEVT_USE_SYSTEM_UV=ON`: use an installed shared libuv CMake package
++  instead of the vendored provider.
++- `LIBEVT_BUILD_FROOTY=OFF`: core runtime only, no Henpeck dependency.
++- `LIBEVT_WITH_EXTENS1BL=ON`: optional real CCAMR, Lazuli, Xtl event handler
++  routes. Uses installed Extens1bl if available, otherwise builds in-tree.
++- `BUILD_SHARED_LIBS=ON`: shared LibEvt runtime (the Frooty SDK is static).
++- Aggregate Leadstone builds can opt in with `LIBSTONE_BUILD_LIBEVT=ON`.
++
++The CMake package exports `LibEvt::evt`, `LibEvt::frooty` when built, and
++`LibEvt::frooty_scripts` when the Extens1bl adapter is enabled. Installation
++includes the C/C++ headers and provider's public headers/library. With an
++externally installed dependency, make its installation prefix available
++to CMake and the platform's shared-library loader. On Unix, vendored libraries
++installed together are located relative to the installed binaries. The
++`tests/consumer` project is a standalone package consumer.
++
++## C11 ABI
++
++```c
++#include <libevt/evt.h>
++#include <stdio.h>
++static void tick(evt_loop *loop, evt_id id, void *count) {
++    unsigned *n = count;
++    printf("%llu ms: %u\n", (unsigned long long)evt_now(loop), ++*n);
++    if (*n == 3) (void)evt_cancel(loop, id);
++}
++int main(void) {
++    evt_loop *loop = evt_loop_new(EVT_VIRTUAL);
++    evt_id id;
++    unsigned count=0;
++    if (!loop) return 1;
++    if (evt_timer_start(loop, 10, 10, tick, &count, &id) ||
++        evt_advance(loop, 40)) return 2;
++    return evt_loop_free(loop) != EVT_OK;
++}
++```
++
++- `evt_run(DEFAULT)` processes pending real work until all referenced
++  activity is idle, stopped, or a resource/callback limit is reached.
++  `ONCE` executes one reactor iteration and bounded ready batches;
++  `NOWAIT` does the same without blocking. Virtual run never advances time.
++- `evt_advance(delta)` advances a virtual loop to the inclusive horizon,
++  visiting every due time in chronological order, stable ID ties. On stop
++  or budget failure it retains the last visited virtual time. Repeating
++  timers are fixed-rate from their scheduled deadline; a late live loop
++  may catch up subject to its callback budget.
++- `evt_hold/release` retain real-loop liveness for external producers.
++  They do not prevent shutdown by `evt_stop`. A post may otherwise arrive
++  after a loop has become idle; run it again or hold it during producer work.
++- Owner-thread operations: run, advance, free, readiness/phase/signal
++  registration, watch cancellation, borrowed UV access. Cross-thread post,
++  timer start/cancellation, stop, worker submit/cancel and keepalive are
++  synchronized. Already-claimed callbacks are not forcibly interrupted.
++- `evt_work_submit` queues jobs in a bounded fixed-size pool. Queued
++  cancellation produces a cancelled completion; running work must finish.
++  After callbacks execute on the event-loop owner, and the optional disposal
++  callback owns user data only after successful submission. Timer/post
++  `_ex` operations have the same exactly-once disposal contract.
++- Poll registration does not transfer descriptor ownership. Use nonblocking
++  descriptors, consume readiness, and cancel before closing. On UV the
++  provider follows libuv poll descriptor platform and nonblocking rules.
++- `evt_loop_free` cancels queued timers and posts, but refuses while a run,
++  keepalive, worker job or managed/foreign I/O handle/closing request remains.
++  Quiesce producers before destroying the loop. Never destroy from a callback.
++- `evt_default_options` exposes pending-record, managed callback and worker
++  bounds. Errors are explicit negative status codes; `evt_backend_error`
++  gives the last underlying errno/UV status for backend errors.
++
++## C++ SDK and actors
++
++```cpp
++#include <libevt/evt.hpp>
++libevt::Loop loop(EVT_VIRTUAL);
++libevt::Mailbox<int> actor(loop, 64, [](int msg) { /* serial handler */ });
++libevt::check(actor.send(42));
++loop.run();
++```
++
++The SDK provides owning `Loop`, scope-bound `Hold`, callable timers/posts,
++worker completion callbacks, bounded nonblocking `Channel<T>`, and
++loop-dispatched FIFO `Mailbox<T>`. `Mailbox` drains at most 32 messages per
++turn and rejects full mailboxes. Close discards undelivered actor messages;
++closed channels drain queued values. Keep the loop alive until all
++mailboxes/producers are quiescent. C++ Loop destructors fail fast on busy
++lifetime violations; explicitly close native handles and drain worker jobs
++before leaving scope.
++
++## Frooty
++
++See [Frooty/README.md](Frooty/README.md) for syntax, typed LoopIR, policy
++synthesis, proof replay, live and virtual execution, and optional CCAMR,
++Lazuli and Xtl routes. Frooty does not synthesize arbitrary kernel I/O
++operations. Its implemented profile is bounded named timer/emit programs
++with finite, proof-checked dispatch ranking constraints. Independent OS
++backends for all libuv services, coroutine cancellation and distributed CSP
++or actor protocols remain future work.
++
++## Verification
++
++The tests use real POSIX pipes, concurrent posting and worker cancellation,
++C11/C++20 consumers, virtual timing and bounded dispatch. The full provider
++tests loopback TCP/UDP, subprocess, DNS localhost, asynchronous filesystem,
++native async/worker, pipe, timers and signals. Frooty tests actual Henpeck
++certificate replay, forged proofs, live-vs-virtual order, 70,000 virtual
++events and optional execution with all three Extens1bl language adapters.
++The code is designed for native providers on supported platforms; Linux
++is the tested platform, not a claim of exhaustive cross-platform conformance.
+diff --git a/leadstone/LibEvt/cmake/LibEvtConfig.cmake.in b/leadstone/LibEvt/cmake/LibEvtConfig.cmake.in
+new file mode 100644
+index 00000000..16eafe3b
+--- /dev/null
++++ b/leadstone/LibEvt/cmake/LibEvtConfig.cmake.in
+@@ -0,0 +1,16 @@
++@PACKAGE_INIT@
++set(_LibEvt_prefix "${PACKAGE_PREFIX_DIR}")
++include(CMakeFindDependencyMacro)
++find_dependency(Threads)
++set(LibEvt_WITH_UV @LIBEVT_WITH_UV@)
++set(LibEvt_WITH_FROOTY @LIBEVT_BUILD_FROOTY@)
++if(LibEvt_WITH_UV)
++ find_dependency(libuv CONFIG HINTS "${_LibEvt_prefix}")
++endif()
++set(LibEvt_WITH_EXTENS1BL @LIBEVT_WITH_EXTENS1BL@)
++if(LibEvt_WITH_EXTENS1BL)
++ find_dependency(Extens1bl CONFIG HINTS "${_LibEvt_prefix}")
++endif()
++include("${CMAKE_CURRENT_LIST_DIR}/LibEvtTargets.cmake")
++unset(_LibEvt_prefix)
++check_required_components(LibEvt)
+diff --git a/leadstone/LibEvt/examples/timers.cpp b/leadstone/LibEvt/examples/timers.cpp
+new file mode 100644
+index 00000000..61d78168
+--- /dev/null
++++ b/leadstone/LibEvt/examples/timers.cpp
+@@ -0,0 +1,12 @@
++#include <libevt/evt.hpp>
++#include <iostream>
++int main(){
++    libevt::Loop loop(EVT_VIRTUAL);
++    loop.after(3,[](evt_loop* l,evt_id){std::cout<<"after at "<<evt_now(l)<<"ms\n";});
++    int count=0;
++    loop.every(2,[&](evt_loop* l,evt_id id){
++        std::cout<<"tick "<<++count<<" at "<<evt_now(l)<<"ms\n";
++        if(count==4)libevt::check(evt_cancel(l,id));
++    });
++    loop.advance(10);
++}
+diff --git a/leadstone/LibEvt/include/libevt/evt.h b/leadstone/LibEvt/include/libevt/evt.h
+new file mode 100644
+index 00000000..426487c0
+--- /dev/null
++++ b/leadstone/LibEvt/include/libevt/evt.h
+@@ -0,0 +1,111 @@
++#ifndef LIBEVT_EVT_H
++#define LIBEVT_EVT_H
++#include <stddef.h>
++#include <stdint.h>
++#if defined(_WIN32) && defined(LIBEVT_SHARED)
++# if defined(LIBEVT_BUILD)
++#  define EVT_API __declspec(dllexport)
++# else
++#  define EVT_API __declspec(dllimport)
++# endif
++#else
++# define EVT_API
++#endif
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define LIBEVT_ABI_VERSION 1u
++typedef struct evt_loop evt_loop;
++typedef uint64_t evt_id;
++typedef enum evt_backend {
++    EVT_REAL=0, EVT_VIRTUAL=1, EVT_NATIVE=2, EVT_UV=3
++} evt_backend;
++typedef enum evt_run_mode { EVT_RUN_DEFAULT=0, EVT_RUN_ONCE=1, EVT_RUN_NOWAIT=2 } evt_run_mode;
++enum evt_status {
++    EVT_OK=0, EVT_EINVAL=-1, EVT_ENOMEM=-2, EVT_EBUSY=-3, EVT_ENOENT=-4,
++    EVT_ENOTSUP=-5, EVT_ELIMIT=-6, EVT_EOVERFLOW=-7, EVT_EBACKEND=-8,
++    EVT_EOWNER=-9, EVT_ECANCELLED=-10, EVT_ECALLBACK=-11, EVT_ECLOSED=-12
++};
++enum evt_capability {
++    EVT_CAP_TIMERS=1u<<0, EVT_CAP_THREAD_POST=1u<<1, EVT_CAP_VIRTUAL=1u<<2,
++    EVT_CAP_POLL=1u<<3, EVT_CAP_WORK=1u<<4, EVT_CAP_SIGNAL=1u<<5,
++    EVT_CAP_PHASE=1u<<6, EVT_CAP_UV=1u<<7
++};
++enum evt_io_event {
++    EVT_READABLE=1u<<0, EVT_WRITABLE=1u<<1, EVT_DISCONNECT=1u<<2, EVT_PRIORITIZED=1u<<3
++};
++typedef enum evt_phase {EVT_IDLE=0, EVT_PREPARE=1, EVT_CHECK=2} evt_phase;
++typedef void (*evt_callback)(evt_loop*,evt_id,void*);
++typedef void (*evt_io_callback)(evt_loop*,evt_id,int status,unsigned events,void*);
++typedef void (*evt_work_callback)(void*);
++typedef void (*evt_after_work)(evt_loop*,evt_id,int status,void*);
++typedef void (*evt_dispose)(void*);
++typedef struct evt_options {
++    uint32_t abi_version;
++    evt_backend backend;
++    size_t max_pending;      /* aggregate scheduler, watcher and worker records */
++    size_t callback_budget;  /* managed callbacks per run/advance */
++    unsigned worker_count;   /* 0 disables workers; ignored in virtual mode */
++} evt_options;
++typedef struct evt_stats {
++    uint64_t now_ms, callbacks;
++    size_t timers_and_posts, watches, work, holds;
++} evt_stats;
++
++EVT_API unsigned evt_abi_version(void);
++EVT_API const char* evt_strerror(int status);
++EVT_API evt_options evt_default_options(evt_backend backend);
++EVT_API int evt_loop_new_ex(const evt_options*,evt_loop** out);
++EVT_API evt_loop* evt_loop_new(evt_backend backend);
++/* Owner only. Cancels pending timers/posts; refuses while running, held,
++   work is pending, or managed/foreign I/O handles or requests remain.
++   The caller must quiesce all foreign threads before destruction. */
++EVT_API int evt_loop_free(evt_loop*);
++EVT_API evt_backend evt_backend_of(const evt_loop*);
++EVT_API unsigned evt_capabilities(const evt_loop*);
++EVT_API int evt_backend_error(const evt_loop*); /* errno or libuv error */
++EVT_API uint64_t evt_now(evt_loop*);
++EVT_API int evt_get_stats(evt_loop*,evt_stats*); /* owner only */
++
++/* Thread-safe schedule/cancel/stop/hold. Cancellation prevents unclaimed
++   callbacks; an already executing callback may finish. Cleanup is called
++   once for successfully transferred _ex userdata, outside internal locks.
++   Repeat is fixed-rate from the preceding scheduled deadline. */
++EVT_API int evt_timer_start(evt_loop*,uint64_t delay_ms,uint64_t repeat_ms,
++                           evt_callback,void*,evt_id* out);
++EVT_API int evt_timer_start_ex(evt_loop*,uint64_t delay_ms,uint64_t repeat_ms,
++                              evt_callback,void*,evt_dispose,evt_id* out);
++EVT_API int evt_post(evt_loop*,evt_callback,void*,evt_id* out);
++EVT_API int evt_post_ex(evt_loop*,evt_callback,void*,evt_dispose,evt_id* out);
++EVT_API int evt_cancel(evt_loop*,evt_id);
++EVT_API int evt_hold(evt_loop*);
++EVT_API int evt_release(evt_loop*);
++EVT_API void evt_stop(evt_loop*);
++/* Owner only, nonreentrant. Virtual run processes current-time events only.
++   advance walks all due times up to now+delta, stopping on budget/stop. */
++EVT_API int evt_run(evt_loop*,evt_run_mode);
++EVT_API int evt_advance(evt_loop*,uint64_t delta_ms);
++
++/* Owner-only readiness registration and cancellation. The caller retains
++   descriptor ownership. On Windows the UV backend requires a socket.
++   Events are level-triggered; callback must consume readiness or cancel. */
++EVT_API int evt_poll_start(evt_loop*,intptr_t descriptor,unsigned events,
++                          evt_io_callback,void*,evt_id* out);
++EVT_API int evt_signal_start(evt_loop*,int signum,evt_io_callback,void*,evt_id* out);
++EVT_API int evt_phase_start(evt_loop*,evt_phase,evt_io_callback,void*,evt_id* out);
++/* Worker jobs are bounded and executed on a fixed pool. Completion runs on
++   the loop thread; cancellation before start delivers EVT_ECANCELLED.
++   A running job cannot be interrupted. Workers unavailable in virtual mode. */
++EVT_API int evt_work_submit(evt_loop*,evt_work_callback,evt_after_work,
++                           void*,evt_dispose,evt_id* out);
++
++/* Full native libuv provider access. Never call uv_run/uv_loop_close on this
++   borrowed loop. Use evt_run; close and drain handles/requests before free.
++   NULL for other backends/foreign thread/no provider. */
++struct uv_loop_s;
++EVT_API struct uv_loop_s* evt_uv_loop(evt_loop*);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/leadstone/LibEvt/include/libevt/evt.hpp b/leadstone/LibEvt/include/libevt/evt.hpp
+new file mode 100644
+index 00000000..6c44c80f
+--- /dev/null
++++ b/leadstone/LibEvt/include/libevt/evt.hpp
+@@ -0,0 +1,162 @@
++#ifndef LIBEVT_EVT_HPP
++#define LIBEVT_EVT_HPP
++#include <libevt/evt.h>
++#include <deque>
++#include <functional>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <stdexcept>
++#include <utility>
++namespace libevt {
++class Error: public std::runtime_error {
++public:
++    explicit Error(int status):std::runtime_error(evt_strerror(status)),status_(status){}
++    int status()const noexcept{return status_;}
++private:int status_;
++};
++inline void check(int status){if(status!=EVT_OK)throw Error(status);}
++using Callback=std::function<void(evt_loop*,evt_id)>;
++class Loop {
++    evt_loop* handle_=nullptr;
++    static void invoke(evt_loop* l,evt_id id,void* data){(*static_cast<Callback*>(data))(l,id);}
++    static void dispose(void* data){delete static_cast<Callback*>(data);}
++public:
++    explicit Loop(evt_backend b=EVT_REAL):Loop(evt_default_options(b)){}
++    explicit Loop(const evt_options& opts){check(evt_loop_new_ex(&opts,&handle_));}
++    Loop(const Loop&)=delete;Loop& operator=(const Loop&)=delete;
++    // Busy close is a lifetime-contract violation. Close borrowed I/O handles,
++    // release holds and drain jobs before destroying the owning loop.
++    ~Loop(){if(handle_&&evt_loop_free(handle_)!=EVT_OK)std::terminate();}
++    evt_loop* get()const noexcept{return handle_;}
++    int try_close()noexcept{if(!handle_)return EVT_OK;int r=evt_loop_free(handle_);if(!r)handle_=nullptr;return r;}
++    void close(){check(try_close());}
++    evt_backend backend()const noexcept{return evt_backend_of(handle_);}
++    unsigned capabilities()const noexcept{return evt_capabilities(handle_);}
++    uint64_t now()const{return evt_now(handle_);}
++    evt_stats stats()const{evt_stats s{};check(evt_get_stats(handle_,&s));return s;}
++    evt_id timer(uint64_t delay,uint64_t repeat,Callback callback){
++        auto holder=std::make_unique<Callback>(std::move(callback));evt_id id=0;
++        check(evt_timer_start_ex(handle_,delay,repeat,invoke,holder.get(),dispose,&id));holder.release();return id;
++    }
++    evt_id after(uint64_t delay,Callback callback){return timer(delay,0,std::move(callback));}
++    evt_id every(uint64_t delay,Callback callback){
++        if(!delay)throw Error(EVT_EINVAL);
++        return timer(delay,delay,std::move(callback));
++    }
++    evt_id post(Callback callback){return timer(0,0,std::move(callback));}
++    void cancel(evt_id id){check(evt_cancel(handle_,id));}
++    void stop()noexcept{evt_stop(handle_);}
++    void run(evt_run_mode mode=EVT_RUN_DEFAULT){check(evt_run(handle_,mode));}
++    void advance(uint64_t ms){check(evt_advance(handle_,ms));}
++    evt_id work(std::function<void()> job,std::function<void(int)> complete){
++        struct Job{std::function<void()> work;std::function<void(int)> done;};
++        auto j=std::make_unique<Job>(Job{std::move(job),std::move(complete)});evt_id id=0;
++        check(evt_work_submit(handle_,[](void* p){static_cast<Job*>(p)->work();},
++          [](evt_loop*,evt_id,int status,void* p){static_cast<Job*>(p)->done(status);},j.get(),
++          [](void* p){delete static_cast<Job*>(p);},&id));
++        j.release();return id;
++    }
++};
++class Hold {
++    evt_loop* loop_;
++public:
++    explicit Hold(evt_loop* l):loop_(l){check(evt_hold(l));}
++    explicit Hold(Loop& l):Hold(l.get()){}
++    Hold(const Hold&)=delete;Hold& operator=(const Hold&)=delete;
++    Hold(Hold&& other)noexcept:loop_(std::exchange(other.loop_,nullptr)){}
++    ~Hold(){if(loop_)(void)evt_release(loop_);}
++    void release(){if(loop_){check(evt_release(loop_));loop_=nullptr;}}
++};
++// Nonblocking, bounded, thread-safe FIFO channel for loop handlers.
++// A closed channel drains already accepted values. No thread blocks in send
++// or receive, and payloads are ordinary C++ values (including move-only T).
++template<class T> class Channel {
++    mutable std::mutex mu_;
++    std::deque<T> values_;
++    size_t capacity_;
++    bool closed_=false;
++public:
++    explicit Channel(size_t capacity):capacity_(capacity){if(!capacity)throw Error(EVT_EINVAL);}
++    int send(T value){
++        std::lock_guard lock(mu_);
++        if(closed_)return EVT_ECLOSED;
++        if(values_.size()>=capacity_)return EVT_ELIMIT;
++        values_.push_back(std::move(value));return EVT_OK;
++    }
++    std::optional<T> receive(){
++        std::lock_guard lock(mu_);if(values_.empty())return std::nullopt;
++        std::optional<T> out(std::in_place,std::move(values_.front()));values_.pop_front();return out;
++    }
++    void close(){std::lock_guard lock(mu_);closed_=true;}
++    bool closed()const{std::lock_guard lock(mu_);return closed_;}
++    size_t size()const{std::lock_guard lock(mu_);return values_.size();}
++};
++// A bounded actor mailbox. A single scheduled drain delivers messages serially
++// on the loop owner thread, in FIFO order, at most 32 per event-loop turn.
++// Close drops undelivered messages. The loop must outlive the mailbox and
++// producers must be quiesced before destroying either.
++template<class T> class Mailbox {
++    struct State {
++        evt_loop* loop;
++        size_t capacity;
++        std::function<void(T)> handler;
++        std::mutex mu;
++        std::deque<T> queue;
++        bool closed=false,scheduled=false;
++        evt_id id=0;
++        int failure=EVT_OK;
++        State(evt_loop* l,size_t c,std::function<void(T)> h):loop(l),capacity(c),handler(std::move(h)){}
++    };
++    using Ptr=std::shared_ptr<State>;
++    Ptr state_;
++    static int schedule_locked(const Ptr& s){
++        std::unique_ptr<Ptr> holder;
++        try{holder=std::make_unique<Ptr>(s);}catch(const std::bad_alloc&){return EVT_ENOMEM;}
++        evt_id id{};
++        int r=evt_post_ex(s->loop,drain,holder.get(),[](void* p){delete static_cast<Ptr*>(p);},&id);
++        if(!r){holder.release();s->scheduled=true;s->id=id;}
++        return r;
++    }
++    static void drain(evt_loop*,evt_id,void* data){
++        Ptr s=*static_cast<Ptr*>(data);
++        try{
++            for(size_t n=0;n<32;n++){
++                std::optional<T> item;
++                {std::lock_guard lock(s->mu);
++                 if(s->closed||s->queue.empty()){s->scheduled=false;return;}
++                 item.emplace(std::move(s->queue.front()));s->queue.pop_front();}
++                s->handler(std::move(*item));
++            }
++            std::lock_guard lock(s->mu);
++            if(s->closed||s->queue.empty()){s->scheduled=false;return;}
++            int rc=schedule_locked(s);
++            if(rc){s->scheduled=false;s->closed=true;s->failure=rc;s->queue.clear();}
++        }catch(...){
++            std::lock_guard lock(s->mu);s->closed=true;s->scheduled=false;s->failure=EVT_ECALLBACK;s->queue.clear();throw;
++        }
++    }
++public:
++    Mailbox(Loop& l,size_t capacity,std::function<void(T)> handler){
++        if(!capacity||!handler)throw Error(EVT_EINVAL);
++        state_=std::make_shared<State>(l.get(),capacity,std::move(handler));
++    }
++    Mailbox(const Mailbox&)=delete;Mailbox& operator=(const Mailbox&)=delete;
++    ~Mailbox(){close();}
++    int send(T value){
++        auto s=state_;std::lock_guard lock(s->mu);
++        if(s->closed)return EVT_ECLOSED;
++        if(s->queue.size()>=s->capacity)return EVT_ELIMIT;
++        try{s->queue.push_back(std::move(value));}catch(const std::bad_alloc&){return EVT_ENOMEM;}
++        if(!s->scheduled){int r=schedule_locked(s);if(r){s->queue.pop_back();return r;}}
++        return EVT_OK;
++    }
++    void close()noexcept{
++        auto s=state_;evt_id id=0;
++        {std::lock_guard lock(s->mu);s->closed=true;s->queue.clear();if(s->scheduled)id=s->id;s->scheduled=false;}
++        if(id)(void)evt_cancel(s->loop,id);
++    }
++    int failure()const{auto s=state_;std::lock_guard lock(s->mu);return s->failure;}
++};
++} // namespace libevt
++#endif
+diff --git a/leadstone/LibEvt/include/libevt/uv.h b/leadstone/LibEvt/include/libevt/uv.h
+new file mode 100644
+index 00000000..508ef3fc
+--- /dev/null
++++ b/leadstone/LibEvt/include/libevt/uv.h
+@@ -0,0 +1,8 @@
++#ifndef LIBEVT_UV_H
++#define LIBEVT_UV_H
++#include <libevt/evt.h>
++#ifndef LIBEVT_HAS_UV
++#error "LibEvt was built without its full libuv provider"
++#endif
++#include <uv.h>
++#endif
+diff --git a/leadstone/LibEvt/src/evt.cpp b/leadstone/LibEvt/src/evt.cpp
+new file mode 100644
+index 00000000..3d1b8546
+--- /dev/null
++++ b/leadstone/LibEvt/src/evt.cpp
+@@ -0,0 +1,647 @@
++#include <libevt/evt.h>
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cerrno>
++#include <climits>
++#include <cstdint>
++#include <limits>
++#include <list>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <new>
++#include <thread>
++#include <utility>
++#include <variant>
++#include <vector>
++#if defined(LIBEVT_HAS_UV)
++#include <uv.h>
++#endif
++#ifndef _WIN32
++#include <fcntl.h>
++#include <poll.h>
++#include <unistd.h>
++#endif
++
++namespace {
++using Clock=std::chrono::steady_clock;
++constexpr uint64_t max_time=std::numeric_limits<uint64_t>::max();
++constexpr size_t batch=64;
++struct Task {
++    evt_id id=0;
++    uint64_t due=0,repeat=0;
++    evt_callback fn=nullptr;
++    void* data=nullptr;
++    evt_dispose dispose=nullptr;
++    bool running=false;
++    ~Task(){if(dispose)try{dispose(data);}catch(...){}}
++};
++using TaskPtr=std::shared_ptr<Task>;
++struct Work;
++using WorkPtr=std::shared_ptr<Work>;
++using WorkList=std::list<WorkPtr>;
++struct Work {
++    evt_id id=0;
++    evt_work_callback run=nullptr;
++    evt_after_work after=nullptr;
++    evt_dispose dispose=nullptr;
++    void* data=nullptr;
++    enum State{queued,running,done,delivering} state=queued;
++    WorkList::iterator position;
++    int status=EVT_OK;
++    ~Work(){if(dispose)try{dispose(data);}catch(...){}}
++};
++struct Watch {
++    evt_loop* loop=nullptr;
++    evt_id id=0;
++    intptr_t descriptor=-1;
++    unsigned interest=0;
++    evt_io_callback fn=nullptr;
++    void* data=nullptr;
++    enum Kind{poll,signal,idle,prepare,check} kind=poll;
++#ifdef LIBEVT_HAS_UV
++    using Handles=std::variant<std::monostate,uv_poll_t,uv_signal_t,uv_idle_t,uv_prepare_t,uv_check_t>;
++    Handles h;
++    uv_handle_t* handle=nullptr;
++    std::shared_ptr<Watch> closing;
++#endif
++};
++using WatchPtr=std::shared_ptr<Watch>;
++}
++struct evt_loop {
++    evt_backend backend=EVT_NATIVE;
++    evt_options opts{};
++    std::thread::id owner=std::this_thread::get_id();
++    Clock::time_point epoch=Clock::now();
++    std::mutex mu;
++    std::condition_variable wake_cv,work_cv;
++    std::atomic<bool> stopped{false};
++    bool running=false,closing=false,workers_stop=false;
++    uint64_t virtual_now=0,serial=0,callbacks=0;
++    size_t holds=0;
++    uint64_t wake_epoch=0;
++    std::atomic<int> backend_error{0};
++    int dispatch_error=EVT_OK;
++    size_t current_callbacks=0;
++    std::map<evt_id,TaskPtr> tasks;
++    std::map<std::pair<uint64_t,evt_id>,TaskPtr> schedule;
++    std::map<evt_id,WorkPtr> works;
++    WorkList queued,executing,completed;
++    std::vector<std::thread> workers;
++    std::map<evt_id,WatchPtr> watches; // owner thread; modifications hold mu for size accounting
++    size_t closing_watches=0;
++#ifndef _WIN32
++    int wake_read=-1,wake_write=-1;
++#endif
++#ifdef LIBEVT_HAS_UV
++    uv_loop_t uv{};
++    uv_async_t async{};
++    uv_timer_t timer{};
++    bool uv_ready=false,async_ready=false,timer_ready=false;
++#endif
++    bool on_owner()const{return std::this_thread::get_id()==owner;}
++    uint64_t now_locked()const{
++        if(backend==EVT_VIRTUAL)return virtual_now;
++        auto d=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-epoch).count();
++        return d<0?0:static_cast<uint64_t>(d);
++    }
++    void wake() noexcept{
++        {std::lock_guard lock(mu);++wake_epoch;}
++        wake_cv.notify_all();
++#ifdef LIBEVT_HAS_UV
++        if(backend==EVT_UV&&async_ready)(void)uv_async_send(&async);
++#endif
++#ifndef _WIN32
++        if(backend==EVT_NATIVE&&wake_write>=0){
++            char c=0;ssize_t n;
++            do{n=::write(wake_write,&c,1);}while(n<0&&errno==EINTR);
++        }
++#endif
++    }
++    int allocate_id(evt_id& id) noexcept {
++        if(tasks.size()+works.size()+watches.size()+closing_watches>=opts.max_pending)return EVT_ELIMIT;
++        if(serial==max_time)return EVT_EOVERFLOW;
++        id=++serial;return EVT_OK;
++    }
++    int permitted_callback() noexcept {
++        if(stopped.load(std::memory_order_relaxed)) return 0;
++        if(current_callbacks>=opts.callback_budget){dispatch_error=EVT_ELIMIT;return 0;}
++        ++current_callbacks;if(callbacks!=max_time)++callbacks;return 1;
++    }
++    void worker() noexcept{
++        for(;;){
++            WorkPtr w;
++            {
++                std::unique_lock lock(mu);
++                work_cv.wait(lock,[&]{return workers_stop||!queued.empty();});
++                if(workers_stop&&queued.empty())return;
++                w=queued.front();w->state=Work::running;
++                executing.splice(executing.end(),queued,w->position);
++            }
++            int status=EVT_OK;
++            try{w->run(w->data);}catch(...){status=EVT_ECALLBACK;}
++            {
++                std::lock_guard lock(mu);
++                w->status=status;w->state=Work::done;
++                completed.splice(completed.end(),executing,w->position);
++            }
++            wake();
++        }
++    }
++    void join() noexcept{
++        {std::lock_guard lock(mu);workers_stop=true;}
++        work_cv.notify_all();
++        for(auto& t:workers)if(t.joinable())t.join();
++        workers.clear();
++    }
++};
++namespace {
++void error_backend(evt_loop* l,int status) noexcept{l->backend_error.store(status,std::memory_order_relaxed);}
++#ifndef _WIN32
++int create_pipe(evt_loop* l){
++    int fds[2];
++    if(::pipe(fds)<0){error_backend(l,errno);return EVT_EBACKEND;}
++    for(int fd:fds){
++        int fl=fcntl(fd,F_GETFL,0), clo=fcntl(fd,F_GETFD,0);
++        if(fl<0||clo<0||fcntl(fd,F_SETFL,fl|O_NONBLOCK)<0||fcntl(fd,F_SETFD,clo|FD_CLOEXEC)<0){
++            error_backend(l,errno);::close(fds[0]);::close(fds[1]);return EVT_EBACKEND;
++        }
++    }
++    l->wake_read=fds[0];l->wake_write=fds[1];return EVT_OK;
++}
++void drain_pipe(evt_loop* l){
++    char buf[128];for(;;){ssize_t n=::read(l->wake_read,buf,sizeof buf);if(n>0)continue;if(n<0&&errno==EINTR)continue;break;}
++}
++#endif
++#ifdef LIBEVT_HAS_UV
++void empty_async(uv_async_t*){}
++void empty_timer(uv_timer_t*){}
++int init_uv(evt_loop* l){
++    int rc=uv_loop_init(&l->uv);
++    if(rc){error_backend(l,rc);return EVT_EBACKEND;}
++    l->uv_ready=true;
++    rc=uv_async_init(&l->uv,&l->async,empty_async);
++    if(rc){error_backend(l,rc);return EVT_EBACKEND;}
++    l->async_ready=true;uv_unref(reinterpret_cast<uv_handle_t*>(&l->async));
++    rc=uv_timer_init(&l->uv,&l->timer);
++    if(rc){error_backend(l,rc);return EVT_EBACKEND;}
++    l->timer_ready=true;
++    return EVT_OK;
++}
++bool uv_foreign_handles(evt_loop* l){
++    struct Check{evt_loop* l;bool found=false;} c{l};
++    uv_walk(&l->uv,[](uv_handle_t* h,void* arg){
++        auto* c=static_cast<Check*>(arg);
++        if(h!=reinterpret_cast<uv_handle_t*>(&c->l->async)&&h!=reinterpret_cast<uv_handle_t*>(&c->l->timer))c->found=true;
++    },&c);
++    return c.found;
++}
++void shutdown_uv(evt_loop* l){
++    if(!l->uv_ready)return;
++    if(l->timer_ready){uv_timer_stop(&l->timer);uv_close(reinterpret_cast<uv_handle_t*>(&l->timer),nullptr);l->timer_ready=false;}
++    if(l->async_ready){uv_close(reinterpret_cast<uv_handle_t*>(&l->async),nullptr);l->async_ready=false;}
++    while(uv_run(&l->uv,UV_RUN_NOWAIT)){}
++    (void)uv_loop_close(&l->uv);l->uv_ready=false;
++}
++#endif
++void emit_watch(const WatchPtr& w,int status,unsigned flags) noexcept{
++    auto* l=w->loop;
++    if(!l->permitted_callback())return;
++    try{w->fn(l,w->id,status,flags,w->data);}catch(...){l->dispatch_error=EVT_ECALLBACK;l->stopped.store(true);}
++}
++#ifdef LIBEVT_HAS_UV
++void emit_uv_watch(Watch* raw,int status,unsigned flags){
++    auto* l=raw->loop;
++    auto it=l->watches.find(raw->id);
++    if(it!=l->watches.end()){auto w=it->second;emit_watch(w,status,flags);}
++}
++unsigned from_uv_events(int f){
++    unsigned out=0;
++    if(f&UV_READABLE)out|=EVT_READABLE;
++    if(f&UV_WRITABLE)out|=EVT_WRITABLE;
++    if(f&UV_DISCONNECT)out|=EVT_DISCONNECT;
++    if(f&UV_PRIORITIZED)out|=EVT_PRIORITIZED;
++    return out;
++}
++int to_uv_events(unsigned f){
++    int out=0;
++    if(f&EVT_READABLE)out|=UV_READABLE;
++    if(f&EVT_WRITABLE)out|=UV_WRITABLE;
++    if(f&EVT_DISCONNECT)out|=UV_DISCONNECT;
++    if(f&EVT_PRIORITIZED)out|=UV_PRIORITIZED;
++    return out;
++}
++void close_uv_watch(WatchPtr w) noexcept{
++    if(!w->handle)return;
++    auto* l=w->loop;
++    {std::lock_guard lock(l->mu);++l->closing_watches;}
++    w->closing=w;
++    uv_close(w->handle,[](uv_handle_t* h){
++        auto* w=static_cast<Watch*>(h->data);
++        auto keep=std::move(w->closing);
++        {std::lock_guard lock(w->loop->mu);--w->loop->closing_watches;}
++    });
++}
++int register_uv_watch(const WatchPtr& w,int signum){
++    auto* l=w->loop;int rc=0;
++    switch(w->kind){
++    case Watch::poll:
++        w->h.emplace<uv_poll_t>();
++#ifdef _WIN32
++        rc=uv_poll_init_socket(&l->uv,&std::get<uv_poll_t>(w->h),static_cast<uv_os_sock_t>(w->descriptor));
++#else
++        rc=uv_poll_init(&l->uv,&std::get<uv_poll_t>(w->h),static_cast<int>(w->descriptor));
++#endif
++        if(!rc)w->handle=reinterpret_cast<uv_handle_t*>(&std::get<uv_poll_t>(w->h));
++        break;
++    case Watch::signal:w->h.emplace<uv_signal_t>();rc=uv_signal_init(&l->uv,&std::get<uv_signal_t>(w->h));if(!rc)w->handle=reinterpret_cast<uv_handle_t*>(&std::get<uv_signal_t>(w->h));break;
++    case Watch::idle:w->h.emplace<uv_idle_t>();rc=uv_idle_init(&l->uv,&std::get<uv_idle_t>(w->h));if(!rc)w->handle=reinterpret_cast<uv_handle_t*>(&std::get<uv_idle_t>(w->h));break;
++    case Watch::prepare:w->h.emplace<uv_prepare_t>();rc=uv_prepare_init(&l->uv,&std::get<uv_prepare_t>(w->h));if(!rc)w->handle=reinterpret_cast<uv_handle_t*>(&std::get<uv_prepare_t>(w->h));break;
++    case Watch::check:w->h.emplace<uv_check_t>();rc=uv_check_init(&l->uv,&std::get<uv_check_t>(w->h));if(!rc)w->handle=reinterpret_cast<uv_handle_t*>(&std::get<uv_check_t>(w->h));break;
++    }
++    if(rc){error_backend(l,rc);return EVT_EBACKEND;}
++    w->handle->data=w.get();
++    switch(w->kind){
++    case Watch::poll:
++        rc=uv_poll_start(&std::get<uv_poll_t>(w->h),to_uv_events(w->interest),[](uv_poll_t* h,int status,int flags){
++            auto* p=static_cast<Watch*>(h->data);
++            if(status<0)error_backend(p->loop,status);
++            emit_uv_watch(p,status<0?EVT_EBACKEND:EVT_OK,from_uv_events(flags));
++        });break;
++    case Watch::signal:rc=uv_signal_start(&std::get<uv_signal_t>(w->h),[](uv_signal_t* h,int sig){emit_uv_watch(static_cast<Watch*>(h->data),EVT_OK,static_cast<unsigned>(sig));},signum);break;
++    case Watch::idle:rc=uv_idle_start(&std::get<uv_idle_t>(w->h),[](uv_idle_t* h){emit_uv_watch(static_cast<Watch*>(h->data),EVT_OK,0);});break;
++    case Watch::prepare:rc=uv_prepare_start(&std::get<uv_prepare_t>(w->h),[](uv_prepare_t* h){emit_uv_watch(static_cast<Watch*>(h->data),EVT_OK,0);});break;
++    case Watch::check:rc=uv_check_start(&std::get<uv_check_t>(w->h),[](uv_check_t* h){emit_uv_watch(static_cast<Watch*>(h->data),EVT_OK,0);});break;
++    }
++    if(rc){error_backend(l,rc);close_uv_watch(w);return EVT_EBACKEND;}
++    return EVT_OK;
++}
++#endif
++// Completion and timer queues are always claimed under mu; callbacks and
++// destructors run outside the lock, so posting/cancellation are reentrant.
++int dispatch_one(evt_loop* l,uint64_t horizon,bool advancing){
++    TaskPtr t;WorkPtr w;
++    {
++        std::lock_guard lock(l->mu);
++        if(l->stopped.load()||l->dispatch_error)return 0;
++        if(!l->completed.empty()){
++            if(!l->permitted_callback())return 0;
++            w=l->completed.front();l->completed.pop_front();
++            w->state=Work::delivering;l->works.erase(w->id);
++        }else{
++            if(l->schedule.empty()||l->schedule.begin()->first.first>horizon)return 0;
++            if(!l->permitted_callback())return 0;
++            auto i=l->schedule.begin();t=i->second;l->schedule.erase(i);t->running=true;
++            if(advancing)l->virtual_now=std::max(l->virtual_now,t->due);
++            if(!t->repeat)l->tasks.erase(t->id);
++        }
++    }
++    if(w){
++        try{w->after(l,w->id,w->status,w->data);}
++        catch(...){l->dispatch_error=EVT_ECALLBACK;l->stopped.store(true);}
++        return 1;
++    }
++    try{t->fn(l,t->id,t->data);}
++    catch(...){l->dispatch_error=EVT_ECALLBACK;l->stopped.store(true);}
++    if(t->repeat){
++        std::lock_guard lock(l->mu);
++        auto i=l->tasks.find(t->id);
++        if(i!=l->tasks.end()){
++            if(l->dispatch_error||t->repeat>max_time-t->due){
++                l->tasks.erase(i);
++                if(!l->dispatch_error)l->dispatch_error=EVT_EOVERFLOW;
++            }else{
++                t->due+=t->repeat;t->running=false;
++                try{l->schedule.emplace(std::make_pair(t->due,t->id),t);}
++                catch(...){l->tasks.erase(i);l->dispatch_error=EVT_ENOMEM;}
++            }
++        }
++    }
++    return 1;
++}
++struct Ready {bool active=false,due=false;uint64_t delay=max_time,epoch=0;};
++Ready ready(evt_loop* l){
++    std::lock_guard lock(l->mu);
++    Ready r;
++    r.epoch=l->wake_epoch;
++    r.active=!l->tasks.empty()||!l->works.empty()||l->holds||!l->watches.empty()||l->closing_watches;
++    if(!l->completed.empty()){r.due=true;r.delay=0;return r;}
++    if(!l->schedule.empty()){
++        uint64_t d=l->schedule.begin()->first.first,n=l->now_locked();
++        r.delay=d>n?d-n:0;r.due=r.delay==0;
++    }
++    return r;
++}
++int io_wait(evt_loop* l,uint64_t delay,bool block,uint64_t epoch){
++#ifdef LIBEVT_HAS_UV
++    if(l->backend==EVT_UV){
++        if(!block||delay==0){uv_run(&l->uv,UV_RUN_NOWAIT);return EVT_OK;}
++        uv_ref(reinterpret_cast<uv_handle_t*>(&l->async));
++        if(delay!=max_time){
++            uv_update_time(&l->uv);
++            int rc=uv_timer_start(&l->timer,empty_timer,delay,0);
++            if(rc){uv_unref(reinterpret_cast<uv_handle_t*>(&l->async));error_backend(l,rc);return EVT_EBACKEND;}
++        }
++        uv_run(&l->uv,UV_RUN_ONCE);
++        uv_timer_stop(&l->timer);uv_unref(reinterpret_cast<uv_handle_t*>(&l->async));
++        return EVT_OK;
++    }
++#endif
++#ifndef _WIN32
++    if(l->backend==EVT_NATIVE){
++        std::vector<pollfd> fds;std::vector<evt_id> ids;
++        fds.reserve(l->watches.size()+1);ids.reserve(l->watches.size());
++        fds.push_back({l->wake_read,POLLIN,0});
++        for(auto& [id,w]:l->watches){
++            short e=0;if(w->interest&EVT_READABLE)e|=POLLIN;if(w->interest&EVT_WRITABLE)e|=POLLOUT;
++            if(w->interest&EVT_PRIORITIZED)e|=POLLPRI;
++            fds.push_back({static_cast<int>(w->descriptor),e,0});ids.push_back(id);
++        }
++        int timeout=(!block||delay==0)?0:delay==max_time?-1:static_cast<int>(std::min<uint64_t>(delay,INT_MAX));
++        int rc=::poll(fds.data(),static_cast<nfds_t>(fds.size()),timeout);
++        if(rc<0){if(errno==EINTR)return EVT_OK;error_backend(l,errno);return EVT_EBACKEND;}
++        if(fds[0].revents)drain_pipe(l);
++        for(size_t i=1;i<fds.size()&&!l->stopped.load()&&!l->dispatch_error;i++){
++            const auto e=fds[i].revents;if(!e)continue;
++            auto it=l->watches.find(ids[i-1]);if(it==l->watches.end())continue;
++            auto w=it->second;
++            unsigned out=0;if(e&POLLIN)out|=EVT_READABLE;if(e&POLLOUT)out|=EVT_WRITABLE;
++            if(e&POLLPRI)out|=EVT_PRIORITIZED;
++            if(e&POLLHUP)out|=EVT_DISCONNECT;
++            int status=EVT_OK;if(e&(POLLERR|POLLNVAL)){error_backend(l,e&POLLNVAL?EBADF:EIO);status=EVT_EBACKEND;}
++            emit_watch(w,status,out);
++        }
++        return EVT_OK;
++    }
++#endif
++    // Native timer-only fallback on platforms without POSIX descriptors.
++    if(!block||delay==0)return EVT_OK;
++    std::unique_lock lock(l->mu);
++    auto pred=[&]{return l->wake_epoch!=epoch||l->stopped.load()||!l->completed.empty()||
++        (!l->schedule.empty()&&l->schedule.begin()->first.first<=l->now_locked())||
++        (!l->holds&&l->tasks.empty()&&l->works.empty());};
++    if(pred())return EVT_OK;
++    // Wake on any change; re-evaluate the exact deadline outside this wait.
++    if(delay==max_time)l->wake_cv.wait(lock,pred);
++    else l->wake_cv.wait_for(lock,std::chrono::milliseconds(std::min<uint64_t>(delay,INT_MAX)),pred);
++    return EVT_OK;
++}
++struct RunGuard {
++    evt_loop* l;
++    explicit RunGuard(evt_loop* loop):l(loop){l->running=true;l->stopped.store(false);l->current_callbacks=0;l->dispatch_error=EVT_OK;}
++    ~RunGuard(){l->running=false;}
++};
++int watch_start(evt_loop* l,Watch::Kind kind,intptr_t fd,unsigned interest,int signum,evt_io_callback fn,void* data,evt_id* out){
++    if(out)*out=0;
++    if(!l||!fn||!out)return EVT_EINVAL;
++    if(!l->on_owner())return EVT_EOWNER;
++    if(l->backend==EVT_VIRTUAL)return EVT_ENOTSUP;
++    if(kind!=Watch::poll&&l->backend!=EVT_UV)return EVT_ENOTSUP;
++#ifdef _WIN32
++    if(l->backend==EVT_NATIVE)return EVT_ENOTSUP;
++#endif
++    if(kind==Watch::poll){
++        if(!interest||(interest&~(EVT_READABLE|EVT_WRITABLE|EVT_DISCONNECT|EVT_PRIORITIZED)))return EVT_EINVAL;
++#ifndef _WIN32
++        if(fd<0||fd>INT_MAX)return EVT_EINVAL;
++#else
++        if(fd==-1)return EVT_EINVAL;
++#endif
++        for(const auto& [id,w]:l->watches)if(w->kind==Watch::poll&&w->descriptor==fd)return EVT_EBUSY;
++    }
++    try{
++        auto w=std::make_shared<Watch>();w->loop=l;w->kind=kind;w->descriptor=fd;w->interest=interest;w->fn=fn;w->data=data;
++        {std::lock_guard lock(l->mu);if(l->closing)return EVT_ECLOSED;int rc=l->allocate_id(w->id);if(rc)return rc;l->watches.emplace(w->id,w);}
++#ifdef LIBEVT_HAS_UV
++        if(l->backend==EVT_UV){
++            int rc=register_uv_watch(w,signum);
++            if(rc){std::lock_guard lock(l->mu);l->watches.erase(w->id);return rc;}
++        }
++#else
++        (void)signum;
++#endif
++        *out=w->id;l->wake();return EVT_OK;
++    }catch(const std::bad_alloc&){return EVT_ENOMEM;}catch(...){return EVT_EBACKEND;}
++}
++} // namespace
++
++extern "C" {
++unsigned evt_abi_version(void){return LIBEVT_ABI_VERSION;}
++const char* evt_strerror(int s){
++    switch(s){case EVT_OK:return "success";case EVT_EINVAL:return "invalid argument";case EVT_ENOMEM:return "out of memory";
++    case EVT_EBUSY:return "resource busy";case EVT_ENOENT:return "unknown id";case EVT_ENOTSUP:return "unsupported by backend";
++    case EVT_ELIMIT:return "resource or callback budget exceeded";case EVT_EOVERFLOW:return "clock/id overflow";case EVT_EBACKEND:return "backend error";
++    case EVT_EOWNER:return "owner thread required";case EVT_ECANCELLED:return "cancelled";case EVT_ECALLBACK:return "callback failed";
++    case EVT_ECLOSED:return "loop closing";default:return "unknown error";}
++}
++evt_options evt_default_options(evt_backend b){return {LIBEVT_ABI_VERSION,b,65536,100000,4};}
++int evt_loop_new_ex(const evt_options* o,evt_loop** out){
++    if(out)*out=nullptr;
++    if(!o||!out||o->abi_version!=LIBEVT_ABI_VERSION||o->backend<EVT_REAL||o->backend>EVT_UV||
++       !o->max_pending||o->max_pending>1000000||!o->callback_budget||o->callback_budget>10000000||o->worker_count>64)return EVT_EINVAL;
++    std::unique_ptr<evt_loop> l;
++    int rc=EVT_OK;
++    try{
++        l=std::make_unique<evt_loop>();l->opts=*o;l->backend=o->backend;
++        if(l->backend==EVT_REAL){
++#ifdef LIBEVT_HAS_UV
++            l->backend=EVT_UV;
++#else
++            l->backend=EVT_NATIVE;
++#endif
++        }
++        if(l->backend==EVT_UV){
++#ifdef LIBEVT_HAS_UV
++            rc=init_uv(l.get());
++#else
++            rc=EVT_ENOTSUP;
++#endif
++        }
++#ifndef _WIN32
++        if(l->backend==EVT_NATIVE)rc=create_pipe(l.get());
++#endif
++        if(!rc&&l->backend!=EVT_VIRTUAL){
++            l->workers.reserve(o->worker_count);
++            for(unsigned i=0;i<o->worker_count;i++)l->workers.emplace_back([p=l.get()]{p->worker();});
++        }
++        if(!rc){*out=l.release();return EVT_OK;}
++    }catch(const std::bad_alloc&){rc=EVT_ENOMEM;}catch(...){rc=EVT_EBACKEND;}
++    if(l){
++        l->join();
++#ifdef LIBEVT_HAS_UV
++        shutdown_uv(l.get());
++#endif
++#ifndef _WIN32
++        if(l->wake_read>=0)::close(l->wake_read);
++        if(l->wake_write>=0)::close(l->wake_write);
++#endif
++    }
++    return rc;
++}
++evt_loop* evt_loop_new(evt_backend b){evt_loop* p=nullptr;auto o=evt_default_options(b);(void)evt_loop_new_ex(&o,&p);return p;}
++int evt_loop_free(evt_loop* l){
++    if(!l)return EVT_EINVAL;
++    if(!l->on_owner())return EVT_EOWNER;
++    if(l->running)return EVT_EBUSY;
++    {
++        std::lock_guard lock(l->mu);
++        if(l->closing||l->holds||!l->works.empty()||!l->watches.empty()||l->closing_watches)return EVT_EBUSY;
++    }
++#ifdef LIBEVT_HAS_UV
++    if(l->backend==EVT_UV&&(uv_foreign_handles(l)||uv_loop_alive(&l->uv)))return EVT_EBUSY;
++#endif
++    std::map<evt_id,TaskPtr> removed;
++    {std::lock_guard lock(l->mu);l->closing=true;l->schedule.clear();removed.swap(l->tasks);}
++    removed.clear();l->join();
++#ifdef LIBEVT_HAS_UV
++    shutdown_uv(l);
++#endif
++#ifndef _WIN32
++    if(l->wake_read>=0)::close(l->wake_read);
++    if(l->wake_write>=0)::close(l->wake_write);
++#endif
++    delete l;return EVT_OK;
++}
++evt_backend evt_backend_of(const evt_loop* l){return l?l->backend:EVT_REAL;}
++unsigned evt_capabilities(const evt_loop* l){
++    if(!l)return 0;
++    unsigned c=EVT_CAP_TIMERS|EVT_CAP_THREAD_POST;
++    if(l->backend==EVT_VIRTUAL)return c|EVT_CAP_VIRTUAL;
++    if(l->opts.worker_count)c|=EVT_CAP_WORK;
++    if(l->backend==EVT_UV)c|=EVT_CAP_POLL|EVT_CAP_SIGNAL|EVT_CAP_PHASE|EVT_CAP_UV;
++#ifndef _WIN32
++    if(l->backend==EVT_NATIVE)c|=EVT_CAP_POLL;
++#endif
++    return c;
++}
++int evt_backend_error(const evt_loop* l){return l?l->backend_error.load():0;}
++uint64_t evt_now(evt_loop* l){if(!l)return 0;std::lock_guard lock(l->mu);return l->now_locked();}
++int evt_get_stats(evt_loop* l,evt_stats* o){
++    if(!l||!o)return EVT_EINVAL;
++    if(!l->on_owner())return EVT_EOWNER;
++    std::lock_guard lock(l->mu);*o={l->now_locked(),l->callbacks,l->tasks.size(),l->watches.size(),l->works.size(),l->holds};return EVT_OK;
++}
++int evt_timer_start_ex(evt_loop* l,uint64_t delay,uint64_t repeat,evt_callback fn,void* data,evt_dispose dispose,evt_id* out){
++    if(out)*out=0;
++    if(!l||!fn||!out)return EVT_EINVAL;
++    try{
++        auto t=std::make_shared<Task>();t->repeat=repeat;t->fn=fn;t->data=data;
++        {
++            std::lock_guard lock(l->mu);
++            if(l->closing)return EVT_ECLOSED;
++            auto n=l->now_locked();if(delay>max_time-n)return EVT_EOVERFLOW;t->due=n+delay;
++            int rc=l->allocate_id(t->id);if(rc)return rc;
++            auto i=l->tasks.emplace(t->id,t).first;
++            try{l->schedule.emplace(std::make_pair(t->due,t->id),t);}catch(...){l->tasks.erase(i);throw;}
++            t->dispose=dispose;*out=t->id;
++        }
++        l->wake();return EVT_OK;
++    }catch(const std::bad_alloc&){return EVT_ENOMEM;}catch(...){return EVT_EBACKEND;}
++}
++int evt_timer_start(evt_loop* l,uint64_t d,uint64_t r,evt_callback f,void* data,evt_id* out){return evt_timer_start_ex(l,d,r,f,data,nullptr,out);}
++int evt_post_ex(evt_loop* l,evt_callback f,void* data,evt_dispose dispose,evt_id* out){return evt_timer_start_ex(l,0,0,f,data,dispose,out);}
++int evt_post(evt_loop* l,evt_callback f,void* data,evt_id* out){return evt_post_ex(l,f,data,nullptr,out);}
++int evt_cancel(evt_loop* l,evt_id id){
++    if(!l||!id)return EVT_EINVAL;
++    TaskPtr task;WatchPtr watch;
++    {
++        std::lock_guard lock(l->mu);
++        if(l->closing)return EVT_ECLOSED;
++        if(auto i=l->tasks.find(id);i!=l->tasks.end()){
++            task=i->second;l->schedule.erase({task->due,task->id});l->tasks.erase(i);
++        }else if(auto j=l->works.find(id);j!=l->works.end()){
++            auto& w=j->second;
++            if(w->state!=Work::queued)return EVT_EBUSY;
++            w->status=EVT_ECANCELLED;w->state=Work::done;l->completed.splice(l->completed.end(),l->queued,w->position);
++        }else if(auto k=l->watches.find(id);k!=l->watches.end()){
++            if(!l->on_owner())return EVT_EOWNER;
++            watch=k->second;l->watches.erase(k);
++        }else return EVT_ENOENT;
++    }
++#ifdef LIBEVT_HAS_UV
++    if(watch&&l->backend==EVT_UV)close_uv_watch(std::move(watch));
++#endif
++    task.reset();l->wake();return EVT_OK;
++}
++int evt_hold(evt_loop* l){if(!l)return EVT_EINVAL;{std::lock_guard lock(l->mu);if(l->closing)return EVT_ECLOSED;if(l->holds==SIZE_MAX)return EVT_EOVERFLOW;++l->holds;}l->wake();return EVT_OK;}
++int evt_release(evt_loop* l){if(!l)return EVT_EINVAL;{std::lock_guard lock(l->mu);
++    if(!l->holds)return EVT_EINVAL;
++    --l->holds;}l->wake();return EVT_OK;}
++void evt_stop(evt_loop* l){if(l){l->stopped.store(true);l->wake();}}
++int evt_run(evt_loop* l,evt_run_mode mode){
++    if(!l||mode<EVT_RUN_DEFAULT||mode>EVT_RUN_NOWAIT)return EVT_EINVAL;
++    if(!l->on_owner())return EVT_EOWNER;
++    if(l->running||l->closing)return EVT_EBUSY;
++    RunGuard guard(l);
++    try{
++        for(;;){
++            size_t n=0;
++            while(n<batch&&!l->stopped.load()&&!l->dispatch_error&&dispatch_one(l,evt_now(l),false))++n;
++            if(l->dispatch_error||l->stopped.load())break;
++            auto r=ready(l);
++            if(l->backend==EVT_VIRTUAL){
++                if(mode!=EVT_RUN_DEFAULT||!r.due)break;
++                continue;
++            }
++#ifdef LIBEVT_HAS_UV
++            if(l->backend==EVT_UV&&uv_loop_alive(&l->uv))r.active=true;
++#endif
++            if(!r.active)break;
++            bool block=mode!=EVT_RUN_NOWAIT&&!r.due&&(mode!=EVT_RUN_ONCE||n==0);
++            // After a managed batch, perform a nonblocking I/O iteration to
++            // avoid timer storms starving descriptor readiness.
++            if(n>=batch)block=false;
++            int rc=io_wait(l,r.delay,block,r.epoch);if(rc){l->dispatch_error=rc;break;}
++            if(mode!=EVT_RUN_DEFAULT){
++                size_t m=0;
++                while(m<batch&&!l->stopped.load()&&!l->dispatch_error&&dispatch_one(l,evt_now(l),false))++m;
++                break;
++            }
++        }
++        return l->dispatch_error;
++    }catch(const std::bad_alloc&){return EVT_ENOMEM;}catch(...){return EVT_EBACKEND;}
++}
++int evt_advance(evt_loop* l,uint64_t delta){
++    if(!l)return EVT_EINVAL;
++    if(!l->on_owner())return EVT_EOWNER;
++    if(l->backend!=EVT_VIRTUAL)return EVT_ENOTSUP;
++    if(l->running||l->closing)return EVT_EBUSY;
++    uint64_t n=evt_now(l);if(delta>max_time-n)return EVT_EOVERFLOW;auto target=n+delta;
++    RunGuard guard(l);
++    while(!l->stopped.load()&&!l->dispatch_error&&dispatch_one(l,target,true)){}
++    if(!l->stopped.load()&&!l->dispatch_error){std::lock_guard lock(l->mu);l->virtual_now=target;}
++    return l->dispatch_error;
++}
++int evt_poll_start(evt_loop* l,intptr_t fd,unsigned e,evt_io_callback fn,void* data,evt_id* out){return watch_start(l,Watch::poll,fd,e,0,fn,data,out);}
++int evt_signal_start(evt_loop* l,int sig,evt_io_callback fn,void* data,evt_id* out){if(sig<=0){if(out)*out=0;return EVT_EINVAL;}return watch_start(l,Watch::signal,-1,0,sig,fn,data,out);}
++int evt_phase_start(evt_loop* l,evt_phase p,evt_io_callback fn,void* data,evt_id* out){
++    if(p<EVT_IDLE||p>EVT_CHECK){if(out)*out=0;return EVT_EINVAL;}
++    return watch_start(l,p==EVT_IDLE?Watch::idle:p==EVT_PREPARE?Watch::prepare:Watch::check,-1,0,0,fn,data,out);
++}
++int evt_work_submit(evt_loop* l,evt_work_callback f,evt_after_work a,void* data,evt_dispose dispose,evt_id* out){
++    if(out)*out=0;
++    if(!l||!f||!a||!out)return EVT_EINVAL;
++    if(l->backend==EVT_VIRTUAL||!l->opts.worker_count)return EVT_ENOTSUP;
++    try{
++        auto w=std::make_shared<Work>();w->run=f;w->after=a;w->data=data;
++        {
++            std::lock_guard lock(l->mu);if(l->closing)return EVT_ECLOSED;
++            int rc=l->allocate_id(w->id);if(rc)return rc;
++            auto i=l->works.emplace(w->id,w).first;
++            try{l->queued.push_back(w);w->position=std::prev(l->queued.end());}catch(...){l->works.erase(i);throw;}
++            w->dispose=dispose;*out=w->id;
++        }
++        l->work_cv.notify_one();l->wake();return EVT_OK;
++    }catch(const std::bad_alloc&){return EVT_ENOMEM;}catch(...){return EVT_EBACKEND;}
++}
++struct uv_loop_s* evt_uv_loop(evt_loop* l){
++#ifdef LIBEVT_HAS_UV
++    if(l&&l->backend==EVT_UV&&l->on_owner()&&!l->closing)return &l->uv;
++#else
++    (void)l;
++#endif
++    return nullptr;
++}
++} // extern C
+diff --git a/leadstone/LibEvt/tests/c_abi.c b/leadstone/LibEvt/tests/c_abi.c
+new file mode 100644
+index 00000000..22c1887e
+--- /dev/null
++++ b/leadstone/LibEvt/tests/c_abi.c
+@@ -0,0 +1,9 @@
++#include <libevt/evt.h>
++#include <stdint.h>
++static void cb(evt_loop* l,evt_id id,void* p){(void)id;*(uint64_t*)p=evt_now(l);}
++int main(void){
++    evt_loop* l=evt_loop_new(EVT_VIRTUAL);evt_id id=0;uint64_t x=0;
++    if(!l||evt_abi_version()!=LIBEVT_ABI_VERSION||evt_timer_start(l,42,0,cb,&x,&id)||
++       evt_advance(l,42)||x!=42||evt_loop_free(l))return 1;
++    return 0;
++}
+diff --git a/leadstone/LibEvt/tests/consumer/CMakeLists.txt b/leadstone/LibEvt/tests/consumer/CMakeLists.txt
+new file mode 100644
+index 00000000..7c42dd16
+--- /dev/null
++++ b/leadstone/LibEvt/tests/consumer/CMakeLists.txt
+@@ -0,0 +1,14 @@
++cmake_minimum_required(VERSION 3.20)
++project(LibEvtConsumer LANGUAGES C CXX)
++find_package(LibEvt CONFIG REQUIRED)
++add_executable(consumer main.cpp)
++target_link_libraries(consumer PRIVATE LibEvt::evt)
++if(LibEvt_WITH_FROOTY)
++ target_compile_definitions(consumer PRIVATE TEST_FROOTY)
++ target_link_libraries(consumer PRIVATE LibEvt::frooty)
++endif()
++if(LibEvt_WITH_EXTENS1BL)
++ target_link_libraries(consumer PRIVATE LibEvt::frooty_scripts)
++endif()
++enable_testing()
++add_test(NAME consumer COMMAND consumer)
+diff --git a/leadstone/LibEvt/tests/consumer/main.cpp b/leadstone/LibEvt/tests/consumer/main.cpp
+new file mode 100644
+index 00000000..42977eb8
+--- /dev/null
++++ b/leadstone/LibEvt/tests/consumer/main.cpp
+@@ -0,0 +1,31 @@
++#include <libevt/evt.hpp>
++#ifdef LIBEVT_HAS_UV
++#include <libevt/uv.h>
++#endif
++#ifdef TEST_FROOTY
++#include <libevt/frooty.hpp>
++#endif
++#ifdef LIBEVT_HAS_EXTENS1BL
++#include <libevt/frooty_extens1bl.hpp>
++#endif
++int main(){
++    libevt::Loop loop(EVT_VIRTUAL);int value=0;
++    loop.after(3,[&](evt_loop*,evt_id){++value;});loop.advance(3);
++    if(value!=1)return 1;
++#ifdef LIBEVT_HAS_UV
++    libevt::Loop uv(EVT_UV);if(!evt_uv_loop(uv.get())||!uv_version())return 2;
++#endif
++#ifdef TEST_FROOTY
++    using namespace libevt::frooty;
++    auto ir=parse("run 1; timer t after 1 priority 0 emit hit;");auto p=compile(ir);
++    if(run(ir,p).size()!=1)return 3;
++#ifdef LIBEVT_HAS_EXTENS1BL
++    if(script_available(ScriptLanguage::ccamr)){
++        int n=0;
++        auto h=script_handler(ScriptLanguage::ccamr,"return extens1bl('frooty.publish','hi')",
++            [&](const Event&,std::string_view s){if(s=="hi")++n;});
++        execute(ir,p,EVT_VIRTUAL,h);if(n!=1)return 4;
++    }
++#endif
++#endif
++}
+diff --git a/leadstone/LibEvt/tests/runtime.cpp b/leadstone/LibEvt/tests/runtime.cpp
+new file mode 100644
+index 00000000..609429cd
+--- /dev/null
++++ b/leadstone/LibEvt/tests/runtime.cpp
+@@ -0,0 +1,144 @@
++#include <libevt/evt.h>
++#include <algorithm>
++#include <atomic>
++#include <random>
++#include <chrono>
++#include <condition_variable>
++#include <iostream>
++#include <limits>
++#include <mutex>
++#include <stdexcept>
++#include <thread>
++#include <vector>
++#ifndef _WIN32
++#include <unistd.h>
++#include <csignal>
++#endif
++using namespace std::chrono_literals;
++unsigned checks=0;
++void ok(bool v,const char* msg){++checks;if(!v)throw std::runtime_error(msg);}
++void status(int r,const char* msg){ok(r==EVT_OK,msg);}
++struct Event{uint64_t time;evt_id id;};
++void record(evt_loop* l,evt_id id,void* p){static_cast<std::vector<Event>*>(p)->push_back({evt_now(l),id});}
++void nop(evt_loop*,evt_id,void*){}
++void cleanup(void* p){++*static_cast<int*>(p);}
++void virtual_tests(){
++    auto* l=evt_loop_new(EVT_VIRTUAL);ok(l!=nullptr,"create virtual");ok(evt_now(l)==0,"clock origin");
++    ok(evt_capabilities(l)&EVT_CAP_VIRTUAL,"virtual capability");
++    std::vector<Event> trace;evt_id a,b,c;
++    status(evt_timer_start(l,4,0,record,&trace,&a),"timer a");
++    status(evt_timer_start(l,2,2,record,&trace,&b),"timer b");
++    status(evt_timer_start(l,4,0,record,&trace,&c),"timer c");
++    ok(evt_run(l,EVT_RUN_DEFAULT)==0&&trace.empty(),"virtual run doesn't advance");
++    status(evt_advance(l,5),"advance");
++    ok(trace.size()==4&&trace[0].time==2&&trace[0].id==b&&trace[1].id==a&&trace[2].id==b&&trace[3].id==c,"stable due/id order");
++    ok(evt_now(l)==5,"advance horizon");
++    status(evt_cancel(l,b),"cancel repeated timer");
++    ok(evt_cancel(l,b)==EVT_ENOENT,"cancel twice");
++    int disposed=0;
++    status(evt_timer_start_ex(l,10,0,nop,&disposed,cleanup,&a),"owned timer");
++    status(evt_cancel(l,a),"cancel owned timer");ok(disposed==1,"dispose cancel");
++    status(evt_post_ex(l,nop,&disposed,cleanup,&a),"owned post");status(evt_run(l,EVT_RUN_DEFAULT),"run post");ok(disposed==2,"dispose after");
++    struct Context{int calls;int recursive;int busy;};
++    Context ctx{};
++    status(evt_timer_start(l,2,3,[](evt_loop* p,evt_id id,void* data){
++        auto& c=*static_cast<Context*>(data);++c.calls;
++        c.recursive=evt_advance(p,1);c.busy=evt_loop_free(p);
++        (void)evt_cancel(p,id);evt_stop(p);
++    },&ctx,&a),"stop timer");
++    status(evt_advance(l,100),"stopped advance");
++    ok(evt_now(l)==7&&ctx.calls==1&&ctx.recursive==EVT_EBUSY&&ctx.busy==EVT_EBUSY,"stop leaves event timestamp");
++    status(evt_timer_start_ex(l,100,0,nop,&disposed,cleanup,&a),"dispose on free");
++    status(evt_loop_free(l),"free");ok(disposed==3,"dispose free");
++    auto o=evt_default_options(EVT_VIRTUAL);o.callback_budget=5;o.max_pending=2;
++    status(evt_loop_new_ex(&o,&l),"limited loop");
++    status(evt_timer_start(l,1,1,nop,nullptr,&a),"repeat");
++    status(evt_timer_start(l,50,0,nop,nullptr,&b),"second");
++    ok(evt_post(l,nop,nullptr,&c)==EVT_ELIMIT&&c==0,"pending quota");
++    ok(evt_advance(l,100)==EVT_ELIMIT&&evt_now(l)==5,"repeat callback budget");
++    status(evt_cancel(l,a),"cancel limited");status(evt_cancel(l,b),"cancel second");
++    status(evt_advance(l,std::numeric_limits<uint64_t>::max()-5),"advance final");
++    ok(evt_advance(l,1)==EVT_EOVERFLOW,"advance overflow");ok(evt_post(l,nop,nullptr,&a)==0,"at final clock");
++    ok(evt_timer_start(l,1,0,nop,nullptr,&b)==EVT_EOVERFLOW,"timer overflow");status(evt_loop_free(l),"free limited");
++}
++void differential_virtual(){
++    std::mt19937_64 random(0x4c4942455654ULL);
++    auto* l=evt_loop_new(EVT_VIRTUAL);ok(l!=nullptr,"differential loop");
++    std::vector<Event> actual,expected;
++    for(unsigned i=0;i<4096;i++){
++        uint64_t due=random()%128;evt_id id=0;
++        status(evt_timer_start(l,due,0,record,&actual,&id),"differential timer");
++        if(random()%4==0)status(evt_cancel(l,id),"differential cancel");
++        else expected.push_back({due,id});
++    }
++    std::sort(expected.begin(),expected.end(),[](const Event& x,const Event& y){return x.time!=y.time?x.time<y.time:x.id<y.id;});
++    status(evt_advance(l,128),"differential advance");ok(actual.size()==expected.size(),"differential count");
++    for(size_t i=0;i<expected.size();i++)ok(actual[i].time==expected[i].time&&actual[i].id==expected[i].id,"differential dispatch");
++    status(evt_loop_free(l),"differential free");
++}
++void live_tests(evt_backend backend){
++    auto o=evt_default_options(backend);o.worker_count=1;
++    evt_loop* l=nullptr;status(evt_loop_new_ex(&o,&l),"new live");
++    std::atomic<int> calls{0};std::atomic<int> foreign{0};auto owner=std::this_thread::get_id();
++    status(evt_hold(l),"hold");
++    std::thread producer([&]{
++        foreign=evt_run(l,EVT_RUN_NOWAIT);
++        for(int i=0;i<1000;i++){
++            evt_id id;
++            if(evt_post(l,[](evt_loop*,evt_id,void* p){++*static_cast<std::atomic<int>*>(p);},&calls,&id))std::terminate();
++        }
++        if(evt_release(l))std::terminate();
++    });
++    status(evt_run(l,EVT_RUN_DEFAULT),"live threaded run");producer.join();
++    ok(calls==1000&&foreign==EVT_EOWNER,"thread post and owner");
++    std::vector<std::thread> producers;status(evt_hold(l),"multi-producer hold");
++    for(int p=0;p<4;p++)producers.emplace_back([&]{
++        for(int i=0;i<1000;i++){evt_id id;if(evt_post(l,[](evt_loop*,evt_id,void* p){++*static_cast<std::atomic<int>*>(p);},&calls,&id))std::terminate();}
++    });
++    std::thread release([&]{for(auto& t:producers)t.join();if(evt_release(l))std::terminate();});
++    status(evt_run(l,EVT_RUN_DEFAULT),"multi-producer run");release.join();
++    ok(calls==5000,"all multi-producer posts");
++    std::mutex mu;std::condition_variable cv;bool started=false,finish=false;
++    struct Jobs{std::mutex* mu;std::condition_variable* cv;bool* started;bool* finish;std::thread::id owner;std::atomic<int> work{0};std::vector<int> results;};
++    Jobs jobs{&mu,&cv,&started,&finish,owner,0,{}};
++    evt_id a,b;
++    auto after=[](evt_loop*,evt_id,int r,void* p){
++        auto& j=*static_cast<Jobs*>(p);if(std::this_thread::get_id()!=j.owner)throw std::runtime_error("after thread");
++        j.results.push_back(r);
++    };
++    status(evt_work_submit(l,[](void* p){
++        auto& j=*static_cast<Jobs*>(p);++j.work;std::unique_lock lock(*j.mu);*j.started=true;j.cv->notify_one();j.cv->wait(lock,[&]{return *j.finish;});
++    },after,&jobs,nullptr,&a),"work1");
++    {std::unique_lock lock(mu);cv.wait(lock,[&]{return started;});}
++    status(evt_work_submit(l,[](void* p){++static_cast<Jobs*>(p)->work;},after,&jobs,nullptr,&b),"work2");
++    ok(evt_cancel(l,a)==EVT_EBUSY,"running worker cannot cancel");status(evt_cancel(l,b),"cancel queued worker");
++    ok(evt_loop_free(l)==EVT_EBUSY,"free outstanding work");
++    {std::lock_guard lock(mu);finish=true;}cv.notify_one();
++    status(evt_run(l,EVT_RUN_DEFAULT),"worker completion");
++    ok(jobs.work==1&&jobs.results.size()==2&&jobs.results[0]==EVT_ECANCELLED&&jobs.results[1]==EVT_OK,"worker cancellation and completion");
++#ifndef _WIN32
++    int fds[2];ok(pipe(fds)==0,"pipe");
++    struct IO{int fd,read_count;};IO io{fds[0],0};
++    status(evt_poll_start(l,fds[0],EVT_READABLE,[](evt_loop* p,evt_id id,int status,unsigned flags,void* data){
++        auto& io=*static_cast<IO*>(data);if(status!=0||!(flags&EVT_READABLE))throw std::runtime_error("poll status");
++        char c;if(read(io.fd,&c,1)!=1||c!='x')throw std::runtime_error("poll read");
++        ++io.read_count;if(evt_cancel(p,id))throw std::runtime_error("poll cancel");
++    },&io,&a),"poll init");
++    ok(evt_poll_start(l,fds[0],EVT_READABLE,[](evt_loop*,evt_id,int,unsigned,void*){},nullptr,&b)==EVT_EBUSY,"duplicate descriptor");
++    ok(evt_loop_free(l)==EVT_EBUSY,"free live watcher");
++    ok(write(fds[1],"x",1)==1,"write");
++    status(evt_run(l,EVT_RUN_DEFAULT),"poll run");ok(io.read_count==1,"readiness callback");
++    close(fds[0]);close(fds[1]);
++#endif
++    std::vector<Event> trace;status(evt_timer_start(l,5,0,record,&trace,&a),"real timer");
++    status(evt_run(l,EVT_RUN_DEFAULT),"real timer run");ok(trace.size()==1,"real timer dispatched");
++    evt_stats s{};status(evt_get_stats(l,&s),"stats");ok(s.callbacks>=1003&&s.work==0&&s.watches==0,"stats values");
++    status(evt_loop_free(l),"live free");
++}
++int main(){
++    virtual_tests();differential_virtual();live_tests(EVT_NATIVE);
++#ifdef LIBEVT_HAS_UV
++    live_tests(EVT_UV);
++#endif
++    std::cout<<checks<<" scheduler, worker and reactor checks passed\n";
++}
+diff --git a/leadstone/LibEvt/tests/sdk.cpp b/leadstone/LibEvt/tests/sdk.cpp
+new file mode 100644
+index 00000000..5a0aec14
+--- /dev/null
++++ b/leadstone/LibEvt/tests/sdk.cpp
+@@ -0,0 +1,33 @@
++#include <libevt/evt.hpp>
++#include <iostream>
++#include <vector>
++#include <thread>
++#include <stdexcept>
++using namespace libevt;
++void ensure(bool ok){if(!ok)throw std::runtime_error("SDK check");}
++int main(){
++    Loop virtual_loop(EVT_VIRTUAL);
++    Channel<std::unique_ptr<int>> channel(2);
++    ensure(channel.send(std::make_unique<int>(1))==0);
++    ensure(channel.send(std::make_unique<int>(2))==0);
++    ensure(channel.send(std::make_unique<int>(3))==EVT_ELIMIT);
++    channel.close();ensure(channel.send(std::make_unique<int>(4))==EVT_ECLOSED);
++    ensure(**channel.receive()==1);ensure(**channel.receive()==2);ensure(!channel.receive());
++    std::vector<int> seen;
++    {
++        Mailbox<int> mailbox(virtual_loop,80,[&](int n){seen.push_back(n);});
++        for(int i=0;i<80;i++)ensure(mailbox.send(i)==0);
++        ensure(mailbox.send(80)==EVT_ELIMIT);
++        virtual_loop.run();ensure(seen.size()==80&&mailbox.failure()==0);
++        for(int i=0;i<80;i++)ensure(seen[i]==i);
++        mailbox.close();ensure(mailbox.send(9)==EVT_ECLOSED);
++    }
++    int count=0;
++    virtual_loop.every(3,[&](evt_loop* l,evt_id id){if(++count==2)check(evt_cancel(l,id));});
++    virtual_loop.advance(10);ensure(count==2);
++    virtual_loop.close();
++    Loop live(EVT_NATIVE);
++    int status=99;
++    live.work([]{},[&](int s){status=s;});live.run();ensure(status==0);
++    std::cout<<"C++ RAII SDK, bounded channels and actor mailboxes passed\n";
++}
+diff --git a/leadstone/LibEvt/tests/uv_provider.cpp b/leadstone/LibEvt/tests/uv_provider.cpp
+new file mode 100644
+index 00000000..c9c16368
+--- /dev/null
++++ b/leadstone/LibEvt/tests/uv_provider.cpp
+@@ -0,0 +1,135 @@
++#include <libevt/uv.h>
++#include <cstdlib>
++#include <cstring>
++#include <iostream>
++#include <string>
++#include <thread>
++#include <array>
++#ifndef _WIN32
++#include <unistd.h>
++#include <csignal>
++#endif
++static unsigned assertions=0;
++void must(bool b,const char* msg){++assertions;if(!b){std::cerr<<msg<<"\n";std::abort();}}
++void uvok(int r,const char* msg){if(r<0)std::cerr<<msg<<": "<<uv_strerror(r)<<"\n";must(r==0,msg);}
++void close_handle(void* h){uv_close(static_cast<uv_handle_t*>(h),nullptr);}
++void alloc(uv_handle_t*,size_t n,uv_buf_t* buf){buf->base=static_cast<char*>(std::malloc(n));buf->len=buf->base?n:0;}
++struct TCP {
++    uv_tcp_t server{},client{},peer{};uv_connect_t connect{};uv_write_t write{};std::string read;bool sent=false;
++    static constexpr char msg[]="hello libevt";
++};
++struct UDP {uv_udp_t server{},client{};uv_udp_send_t send{};bool received=false,sent=false;};
++int main(int argc,char** argv){
++    if(argc>1&&std::string(argv[1])=="--child")return 0;
++    auto* l=evt_loop_new(EVT_UV);must(l!=nullptr,"uv loop create");
++    auto* native=evt_uv_loop(l);must(native!=nullptr&&(evt_capabilities(l)&EVT_CAP_UV),"native uv access");
++    int completed=0;evt_id id=0;
++    uv_timer_t timer{};uvok(uv_timer_init(native,&timer),"uv timer init");
++    timer.data=&completed;
++    uvok(uv_timer_start(&timer,[](uv_timer_t* h){++*static_cast<int*>(h->data);close_handle(reinterpret_cast<uv_handle_t*>(h));},1,0),"uv timer start");
++    uv_fs_t fs{};fs.data=&completed;
++    uvok(uv_fs_stat(native,&fs,".",[](uv_fs_t* req){must(req->result>=0,"fs stat");++*static_cast<int*>(req->data);uv_fs_req_cleanup(req);}),"fs submit");
++    uv_getaddrinfo_t dns{};dns.data=&completed;
++    addrinfo hints{};hints.ai_family=AF_UNSPEC;hints.ai_socktype=SOCK_STREAM;
++    uvok(uv_getaddrinfo(native,&dns,[](uv_getaddrinfo_t* req,int status,addrinfo* result){
++        must(status==0&&result,"localhost DNS");uv_freeaddrinfo(result);++*static_cast<int*>(req->data);
++    },"localhost",nullptr,&hints),"dns submit");
++    uv_work_t work{};work.data=&completed;
++    uvok(uv_queue_work(native,&work,[](uv_work_t*){},[](uv_work_t* w,int status){must(status==0,"uv worker");++*static_cast<int*>(w->data);}),"uv worker submit");
++    uv_async_t async{};async.data=&completed;
++    uvok(uv_async_init(native,&async,[](uv_async_t* h){++*static_cast<int*>(h->data);close_handle(reinterpret_cast<uv_handle_t*>(h));}),"native async");
++    std::thread sender([&]{uvok(uv_async_send(&async),"native async send");});sender.join();
++    // Portable process launch without a shell.
++    std::array<char,4096> executable{};size_t exe_len=executable.size();
++    uvok(uv_exepath(executable.data(),&exe_len),"exe path");
++    char child_arg[]="--child";char* args[]={executable.data(),child_arg,nullptr};
++    uv_process_t child{};child.data=&completed;
++    uv_process_options_t proc{};proc.file=executable.data();proc.args=args;
++    proc.exit_cb=[](uv_process_t* p,int64_t exit_status,int sig){must(exit_status==0&&sig==0,"child exit");++*static_cast<int*>(p->data);close_handle(reinterpret_cast<uv_handle_t*>(p));};
++    uvok(uv_spawn(native,&child,&proc),"uv spawn");
++    // Interleaving native callbacks with LibEvt scheduler and phases.
++    must(evt_post(l,[](evt_loop*,evt_id,void* p){++*static_cast<int*>(p);},&completed,&id)==0,"posted callback");
++    must(evt_phase_start(l,EVT_IDLE,[](evt_loop* p,evt_id id,int status,unsigned,void* data){
++        must(status==0,"idle status");++*static_cast<int*>(data);must(evt_cancel(p,id)==0,"idle cancel");
++    },&completed,&id)==0,"idle start");
++#ifndef _WIN32
++    int fds[2];must(pipe(fds)==0,"raw pipe");uv_pipe_t pipe_handle{};
++    uvok(uv_pipe_init(native,&pipe_handle,0),"pipe init");uvok(uv_pipe_open(&pipe_handle,fds[0]),"pipe open");
++    pipe_handle.data=&completed;
++    uvok(uv_read_start(reinterpret_cast<uv_stream_t*>(&pipe_handle),alloc,[](uv_stream_t* stream,ssize_t n,const uv_buf_t* buf){
++        must(n==1&&buf->base[0]=='z',"raw pipe read");std::free(buf->base);
++        ++*static_cast<int*>(stream->data);close_handle(reinterpret_cast<uv_handle_t*>(stream));
++    }),"pipe read start");
++    must(write(fds[1],"z",1)==1,"write raw pipe");close(fds[1]);
++    must(evt_signal_start(l,SIGUSR1,[](evt_loop* p,evt_id id,int s,unsigned sig,void* data){
++        must(s==0&&sig==SIGUSR1,"signal");++*static_cast<int*>(data);must(evt_cancel(p,id)==0,"signal cancel");
++    },&completed,&id)==0,"signal start");
++    must(kill(getpid(),SIGUSR1)==0,"raise signal");
++#endif
++    // Raw IPv4 TCP listener/connect/stream write/read and UDP datagram.
++    TCP tcp;
++    uvok(uv_tcp_init(native,&tcp.server),"tcp server");
++    uvok(uv_tcp_init(native,&tcp.client),"tcp client");
++    tcp.server.data=tcp.client.data=&tcp;
++    sockaddr_in bind{};uvok(uv_ip4_addr("127.0.0.1",0,&bind),"loopback address");
++    int network=uv_tcp_bind(&tcp.server,reinterpret_cast<sockaddr*>(&bind),0);
++    bool network_enabled=network==0;
++    if(network==UV_EPERM||network==UV_EACCES){
++        std::cout<<"loopback unavailable: "<<uv_strerror(network)<<"\n";
++        close_handle(reinterpret_cast<uv_handle_t*>(&tcp.server));close_handle(reinterpret_cast<uv_handle_t*>(&tcp.client));
++    }else{
++        uvok(network,"tcp bind");uvok(uv_tcp_init(native,&tcp.peer),"tcp peer");tcp.peer.data=&tcp;
++        uvok(uv_listen(reinterpret_cast<uv_stream_t*>(&tcp.server),16,[](uv_stream_t* server,int status){
++            uvok(status,"tcp listen callback");auto& t=*static_cast<TCP*>(server->data);
++            uvok(uv_accept(server,reinterpret_cast<uv_stream_t*>(&t.peer)),"accept");
++            uvok(uv_read_start(reinterpret_cast<uv_stream_t*>(&t.peer),alloc,[](uv_stream_t* stream,ssize_t n,const uv_buf_t* buf){
++                auto& t=*static_cast<TCP*>(stream->data);
++                if(n>0)t.read.append(buf->base,static_cast<size_t>(n));
++                std::free(buf->base);
++                if(n==UV_EOF||t.read.size()>=sizeof(TCP::msg)-1){
++                    must(t.read==TCP::msg,"tcp payload");close_handle(reinterpret_cast<uv_handle_t*>(&t.peer));
++                    close_handle(reinterpret_cast<uv_handle_t*>(&t.server));
++                }else must(n>=0,"tcp read");
++            }),"tcp read start");
++        }),"tcp listen");
++        int size=sizeof bind;uvok(uv_tcp_getsockname(&tcp.server,reinterpret_cast<sockaddr*>(&bind),&size),"tcp sockname");
++        tcp.connect.data=&tcp;
++        uvok(uv_tcp_connect(&tcp.connect,&tcp.client,reinterpret_cast<sockaddr*>(&bind),[](uv_connect_t* conn,int r){
++            uvok(r,"tcp connect");auto& t=*static_cast<TCP*>(conn->data);t.write.data=&t;
++            auto buf=uv_buf_init(const_cast<char*>(TCP::msg),sizeof(TCP::msg)-1);
++            uvok(uv_write(&t.write,reinterpret_cast<uv_stream_t*>(&t.client),&buf,1,[](uv_write_t* req,int s){
++                uvok(s,"tcp write");auto& t=*static_cast<TCP*>(req->data);t.sent=true;close_handle(reinterpret_cast<uv_handle_t*>(&t.client));
++            }),"tcp write submit");
++        }),"tcp connect submit");
++    }
++    UDP udp;
++    bool udp_enabled=false;
++    if(network_enabled){
++        uvok(uv_udp_init(native,&udp.server),"udp server");uvok(uv_udp_init(native,&udp.client),"udp client");
++        udp.server.data=udp.client.data=udp.send.data=&udp;
++        uvok(uv_ip4_addr("127.0.0.1",0,&bind),"udp addr");
++        uvok(uv_udp_bind(&udp.server,reinterpret_cast<sockaddr*>(&bind),0),"udp bind");udp_enabled=true;
++        int size=sizeof bind;uvok(uv_udp_getsockname(&udp.server,reinterpret_cast<sockaddr*>(&bind),&size),"udp sockname");
++        uvok(uv_udp_recv_start(&udp.server,alloc,[](uv_udp_t* h,ssize_t n,const uv_buf_t* buf,const sockaddr* addr,unsigned){
++            auto& u=*static_cast<UDP*>(h->data);if(addr){must(n==3&&std::memcmp(buf->base,"udp",3)==0,"UDP payload");u.received=true;close_handle(reinterpret_cast<uv_handle_t*>(h));}
++            std::free(buf->base);
++        }),"udp receive");
++        // Keep message storage alive through async send.
++        static char payload[]="udp";auto buf=uv_buf_init(payload,3);
++        uvok(uv_udp_send(&udp.send,&udp.client,&buf,1,reinterpret_cast<sockaddr*>(&bind),[](uv_udp_send_t* req,int s){
++            uvok(s,"udp send");auto& u=*static_cast<UDP*>(req->data);u.sent=true;close_handle(reinterpret_cast<uv_handle_t*>(&u.client));
++        }),"udp send submit");
++    }
++    must(evt_loop_free(l)==EVT_EBUSY,"foreign handles/requests block free");
++    must(evt_run(l,EVT_RUN_DEFAULT)==0,"combined event loop");
++#ifndef _WIN32
++    must(completed==10,"native timer/file/DNS/work/async/process/pipe/signal/phase/post");
++#else
++    must(completed==8,"native timer/file/DNS/work/async/process/phase/post");
++#endif
++    if(network_enabled)must(tcp.sent&&tcp.read==TCP::msg,"TCP completed");
++    if(udp_enabled)must(udp.sent&&udp.received,"UDP completed");
++    uv_cpu_info_t* cpus=nullptr;int ncpu=0;uvok(uv_cpu_info(&cpus,&ncpu),"native system query");must(ncpu>0,"CPU count");uv_free_cpu_info(cpus,ncpu);
++    must(evt_loop_free(l)==0,"free native loop");
++    std::cout<<assertions<<" native libuv provider checks, loopback "<<(network_enabled?"tested":"not available")<<"\n";
++}
+-- 
+2.56.1
+

@@ -1,0 +1,3 @@
+# Bind stdin to descriptor 0 with --descriptor stdin 0.
+run 100;
+worker input poll stdin readable disconnect emit input-ready;

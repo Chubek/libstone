@@ -2,6 +2,7 @@
 #ifdef LIBEVT_HAS_EXTENS1BL
 #include <libevt/frooty_extens1bl.hpp>
 #endif
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -19,11 +20,18 @@ std::string read(const std::string& path,std::size_t max){
 int main(int argc,char** argv)try{
  using namespace libevt::frooty;
  evt_backend backend=EVT_VIRTUAL;std::string source,proof_in,proof_out;
- Routes routes;bool routed=false;
+ Routes routes;bool routed=false;WorkerBindings bindings;
  for(int i=1;i<argc;++i){
   std::string opt=argv[i];
-  if(opt=="--help"){std::cout<<"usage: frooty [--backend virtual|native|uv|real] [--proof-out FILE | --proof-in FILE] [--route EMIT LANG FILE] SOURCE\n";return 0;}
-  if(opt=="--route"){
+  if(opt=="--help"){std::cout<<"usage: frooty [--backend virtual|native|real] [--descriptor NAME FD] [--proof-out FILE | --proof-in FILE] [--route EMIT LANG FILE] SOURCE\n";return 0;}
+  if(opt=="--descriptor"){
+   if(i+2>=argc)throw std::runtime_error("--descriptor requires NAME FD");
+   std::string name=argv[++i];std::string_view text=argv[++i];std::intptr_t descriptor=0;
+   auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),descriptor);
+   if(name.empty()||error!=std::errc{}||end!=text.data()+text.size()||
+      !bindings.emplace(std::move(name),descriptor).second)
+    throw std::runtime_error("invalid or duplicate descriptor binding");
+  }else if(opt=="--route"){
 #ifdef LIBEVT_HAS_EXTENS1BL
    if(i+3>=argc)throw std::runtime_error("--route requires EMIT LANG FILE");
    std::string emission=argv[++i],language=argv[++i],file=argv[++i];
@@ -46,12 +54,18 @@ int main(int argc,char** argv)try{
  if(source.empty()||(!proof_in.empty()&&!proof_out.empty()))throw std::runtime_error("expected source; proof-in and proof-out are exclusive");
  auto ir=parse(read(source,65536));auto proof=proof_in.empty()?compile(ir):deserialize(read(proof_in,10*1024*1024));
  if(!verify(ir,proof))throw std::runtime_error("policy proof replay failed");
+ if(routed)routes.validate(ir);
  if(!proof_out.empty()){
   auto bytes=serialize(proof);std::ofstream out(proof_out,std::ios::binary|std::ios::trunc);
   out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));out.close();if(!out)throw std::runtime_error("proof write failed");
  }
  std::cout<<"policy "<<rank_name(proof.rank)<<'\n';
  Handler handler;if(routed)handler=[&](const Event& event,uint64_t observed){routes.dispatch(event,observed);};
- for(auto& event:execute(ir,proof,backend,handler))std::cout<<event.time<<' '<<event.timer<<' '<<event.payload<<'\n';
+  for(auto& event:execute_with_workers(ir,proof,backend,bindings,handler)){
+   std::cout<<event.time<<' ';
+   if(event.worker.empty())std::cout<<event.timer<<' '<<event.payload;
+   else std::cout<<"worker "<<event.worker<<' '<<event.payload<<' '<<event.status<<' '<<event.events;
+   std::cout<<'\n';
+  }
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

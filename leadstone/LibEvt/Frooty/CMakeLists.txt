@@ -1,24 +1,31 @@
 include(GNUInstallDirs)
 set(_root "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
-add_library(libevt_frooty STATIC src/frooty.cpp)
+add_library(libevt_frooty STATIC src/frooty.cpp src/c_api.cpp)
 add_library(LibEvt::frooty ALIAS libevt_frooty)
 set_target_properties(libevt_frooty PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME frooty OUTPUT_NAME evt_frooty)
 target_compile_features(libevt_frooty PUBLIC cxx_std_20)
 target_include_directories(libevt_frooty PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_include_directories(libevt_frooty SYSTEM PRIVATE "${_root}/cornerstone/Henpeck" "${_root}/firestone" "${_root}/headstone/SMTLIB2/include")
-target_link_libraries(libevt_frooty PUBLIC LibEvt::evt PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(libevt_frooty PUBLIC LibEvt::evt)
 add_executable(frooty src/main.cpp)
 set_target_properties(frooty PROPERTIES EXPORT_NAME frooty_cli)
 target_link_libraries(frooty PRIVATE LibEvt::frooty)
 if(BUILD_TESTING)
  add_executable(frooty_test tests/frooty.cpp)
  target_link_libraries(frooty_test PRIVATE LibEvt::frooty)
- add_test(NAME libevt.frooty COMMAND frooty_test)
- set_tests_properties(libevt.frooty PROPERTIES TIMEOUT 20)
- add_test(NAME libevt.frooty-cli COMMAND "${CMAKE_COMMAND}"
-   "-DTOOL=$<TARGET_FILE:frooty>" "-DPROOF=${CMAKE_CURRENT_BINARY_DIR}/test.policy"
-   "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/examples/timers.frooty"
-   -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
+  add_test(NAME libevt.frooty COMMAND frooty_test)
+  set_tests_properties(libevt.frooty PROPERTIES TIMEOUT 20)
+  add_executable(frooty_c_test tests/c_api.c)
+  set_target_properties(frooty_c_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  target_link_libraries(frooty_c_test PRIVATE LibEvt::frooty)
+  add_test(NAME libevt.frooty-c COMMAND frooty_c_test)
+  set_tests_properties(libevt.frooty-c PROPERTIES TIMEOUT 20)
+  add_test(NAME libevt.frooty-cli COMMAND "${CMAKE_COMMAND}"
+    "-DTOOL=$<TARGET_FILE:frooty>" "-DPROOF=${CMAKE_CURRENT_BINARY_DIR}/test.policy"
+    "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/examples/timers.frooty"
+    "-DWORKER_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/examples/input.frooty"
+    "-DROUTES=${LIBEVT_WITH_EXTENS1BL}" "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/examples/route.tcl"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
 endif()
 install(TARGETS libevt_frooty frooty EXPORT LibEvtTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
