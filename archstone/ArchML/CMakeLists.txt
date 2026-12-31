@@ -10,6 +10,9 @@ if(ARCHML_BUILD_TESTS)
     add_test(NAME archml.compiler
         COMMAND Python3::Interpreter -B -m unittest discover -s tests -p test_compiler.py
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME archml.target-ir
+        COMMAND Python3::Interpreter -B -m unittest discover -s tests -p test_target_ir.py
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME archml.dex
         COMMAND Python3::Interpreter -B -m unittest stdspec.dex.test_dex
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

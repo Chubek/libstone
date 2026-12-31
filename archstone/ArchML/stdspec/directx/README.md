@@ -2,8 +2,7 @@
 
 DirectX is an API, not a fixed-width instruction set. DXIL is LLVM-derived
 bitcode inside a DXBC container; operation identifiers are **i32 call
-arguments**, not standalone machine opcodes or byte encodings. Therefore this
-directory intentionally has no fictitious `.arch` instruction codec.
+arguments**, not standalone machine opcodes or byte encodings. The new `root.arch` declares four nonbinary typed intrinsic operations for target IR generation; it does not invent an instruction codec.
 
 `compute-ids.hlsl` is a compute shader using four dispatch/group semantics.
 `op-id-golden.tsv` records four selected DXIL 1.0 operation names, numeric IDs,

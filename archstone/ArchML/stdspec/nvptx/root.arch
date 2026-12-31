@@ -1,0 +1,16 @@
+architecture NVPTX {
+    description = "PTX 6.3 sm_75 textual virtual ISA, integer baseline";
+    version = "6.3"; endian = little; address_width = 64;
+    ir_model TargetIR { execution = simt; container = "PTX-text"; control = mixed; type_system = typed; register_scope = lane; address_spaces = ["param", "global", "shared", "local", "constant"]; }
+    ir_op LoadParam32 { mnemonic = "ld.param.b32"; effect = memory; operands { out dst: register_name; in parameter: symbol; } assembly = "ld.param.b32 {dst}, [{parameter}];"; }
+    ir_op LoadParam64 { mnemonic = "ld.param.b64"; effect = memory; operands { out dst: register_name; in parameter: symbol; } assembly = "ld.param.b64 {dst}, [{parameter}];"; }
+    ir_op Add32 { mnemonic = "add.s32"; effect = pure; operands { out dst: register_name; in lhs: register_name; in rhs: register_name; } assembly = "add.s32 {dst}, {lhs}, {rhs};"; }
+    ir_op Sub32 { mnemonic = "sub.s32"; effect = pure; operands { out dst: register_name; in lhs: register_name; in rhs: register_name; } assembly = "sub.s32 {dst}, {lhs}, {rhs};"; }
+    ir_op Mul32 { mnemonic = "mul.lo.s32"; effect = pure; operands { out dst: register_name; in lhs: register_name; in rhs: register_name; } assembly = "mul.lo.s32 {dst}, {lhs}, {rhs};"; }
+    ir_op Shift32 { mnemonic = "shl.b32"; effect = pure; operands { out dst: register_name; in lhs: register_name; in shift: uint<32>; } assembly = "shl.b32 {dst}, {lhs}, {shift};"; }
+    ir_op Xor32 { mnemonic = "xor.b32"; effect = pure; operands { out dst: register_name; in lhs: register_name; in rhs: register_name; } assembly = "xor.b32 {dst}, {lhs}, {rhs};"; }
+    ir_op Compare32 { mnemonic = "setp.lt.u32"; effect = pure; operands { out dst: register_name; in lhs: register_name; in rhs: register_name; } assembly = "setp.lt.u32 {dst}, {lhs}, {rhs};"; }
+    ir_op Select32 { mnemonic = "selp.b32"; effect = pure; operands { out dst: register_name; in yes: register_name; in no: register_name; in pred: register_name; } assembly = "selp.b32 {dst}, {yes}, {no}, {pred};"; }
+    ir_op Store32 { mnemonic = "st.global.b32"; effect = memory; operands { in address: register_name; in value: register_name; } assembly = "st.global.b32 [{address}], {value};"; }
+    ir_op Return { mnemonic = "ret"; effect = control; assembly = "ret;"; }
+}

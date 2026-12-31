@@ -71,6 +71,7 @@ class NativeTargetTests(unittest.TestCase):
     def test_v1_database_without_abi_remains_readable_but_is_not_native(self):
         old = deepcopy(self.db)
         del old["abi_facts"]
+        old.pop("ir_model", None)
         text = database.dumps(old)
         self.assertEqual(hashlib.sha256(text.encode("ascii")).hexdigest(),
                          "4c1b040339ebeb2252a47c27347c61847a2cfba83da5ca5d0c19edb61ed70342")
@@ -79,6 +80,16 @@ class NativeTargetTests(unittest.TestCase):
                          bytes.fromhex("b3003100"))
         with self.assertRaisesRegex(ArchMLError, "missing declarative abi_facts"):
             resolve_native_target(database.loads(text))
+
+    def test_native_model_metadata_preserves_exact_qualification(self):
+        for path in (RISCV / "rv64i.arch", RISCV / "rv64im.arch",
+                     RISCV.parent / "aarch64/root.arch", RISCV.parent / "amd64/root.arch"):
+            db=compile_file(path)
+            old=deepcopy(db);old.pop("ir_model")
+            self.assertEqual(resolve_native_target(old)["provider"],resolve_native_target(db)["provider"])
+            db["ir_model"]["container"]="unreviewed"
+            with self.assertRaisesRegex(ArchMLError,"database fingerprint"):
+                resolve_native_target(db)
 
     def test_base_profile_qualifies_independently_without_m(self):
         db = compile_file(RISCV / "rv64i.arch")

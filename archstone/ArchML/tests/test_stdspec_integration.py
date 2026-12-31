@@ -20,7 +20,11 @@ class StandardSpecifications(unittest.TestCase):
     def test_golden_encodings(self):
         for path in standard_spec_entry_points(STDSPEC):
             spec = path.relative_to(STDSPEC)
-            target = Target(compile_file(path))
+            db = compile_file(path)
+            if not db["instructions"]:
+                self.assertTrue(db.get("ir_operations"))
+                continue
+            target = Target(db)
             goldens = path.with_name("encoding-golden.tsv").read_text(encoding="ascii")
             for line in goldens.splitlines():
                 if not line or line.startswith("#"):

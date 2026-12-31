@@ -1,4 +1,6 @@
 architecture Xtensa {
+    ir_model TargetIR { execution = register; container = "ELF-machine-code"; control = unstructured; type_system = bits; register_scope = global; address_spaces = ["memory"]; }
+
     description = "Xtensa little-endian selected base and Code Density instructions";
     endian = little;
     address_width = 32;

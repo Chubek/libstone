@@ -1,4 +1,6 @@
 architecture AMDGPUGFX1030 {
+    ir_model TargetIR { execution = simt; container = "AMDGPU-code-object"; control = mixed; type_system = bits; register_scope = lane; address_spaces = ["global", "local", "private", "constant"]; }
+
     description = "AMDGPU gfx1030 32-bit scalar instruction subset";
     version = "gfx1030";
     endian = little;

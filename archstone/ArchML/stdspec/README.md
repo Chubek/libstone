@@ -20,6 +20,8 @@ the ISAs.
 | Little-endian Xtensa with Code Density | [`xtensa/root.arch`](xtensa/root.arch) | Absent |
 | AMDGPU gfx1030 scalar instructions | [`amdgpu/root.arch`](amdgpu/root.arch) | Absent |
 | SPIR-V 1.0 core instruction records | [`spir-v/root.arch`](spir-v/root.arch) | Absent |
+| DirectX DXIL compute intrinsic IR | [`directx/root.arch`](directx/root.arch) | Nonbinary intrinsic signatures |
+| NVPTX 6.3 textual instruction IR | [`nvptx/root.arch`](nvptx/root.arch) | Nonbinary textual instructions |
 | SYCL Physical64/OpenCL SPIR-V instruction records | [`sycl/root.arch`](sycl/root.arch) | Absent |
 
 [Scalar ABI facts](../docs/Language.md#scalar-abi-facts) are optional metadata, not a
@@ -56,6 +58,5 @@ toolchain to produce a real artifact:
 | [`sycl`](sycl/) | SYCL C++ device source | Validated SPIR-V 1.2 OpenCL kernel module | SYCL-capable `clang++`, SPIR-V-capable `llc`, and `spirv-val` |
 
 These are source-compilation profiles. NVPTX and DirectX use the toolchain
-artifacts directly; there is no ArchDB instruction codec for PTX text or DXIL
-bitcode. The SYCL ArchDB covers selected raw instruction records; the external
+artifacts directly; the new [target IR](../docs/TargetIR.md) describes selected PTX textual operations and DXIL calls without inventing a binary instruction codec. The SYCL ArchDB covers selected raw instruction records; the external
 toolchain produces and validates the complete device module.

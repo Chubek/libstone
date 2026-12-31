@@ -19,6 +19,8 @@ from .core import (
     write_generated_directory,
 )
 from .native_target import resolve_native_target
+from .target_ir import (TargetIR, target_ir_catalogue, target_ir_program,
+                        target_ir_lift, target_ir_encode, target_ir_render)
 from .objectwriter import assemble_object, link_executable
 from .targetfacts import normalize as normalize_target_facts
 from .tool_templates.proof_engine import solve as solve_smt
@@ -55,6 +57,7 @@ def emit_stage(name: str, context: dict) -> dict[str, str]:
 
 _EXPORTS = {
     "ArchMLError": ArchMLError,
+    **{f.__name__: f for f in (target_ir_catalogue,target_ir_program,target_ir_lift,target_ir_encode,target_ir_render)},
     "EXPECTED_REPRESENTATIONS": EXPECTED_REPRESENTATIONS,
     "normalize_target_facts": normalize_target_facts,
     "solve_smt": solve_smt,
@@ -98,5 +101,5 @@ def dispatch(name: str, /, *args, **kwargs):
 
 __all__ = [
     *(name for name in exports() if "." not in name),
-    "dispatch", "exports", "get_export", "macros",
+    "dispatch", "exports", "get_export", "macros", "TargetIR",
 ]

@@ -8,6 +8,11 @@ may add support files such as graph and rewrite runtimes. Full generation emits
 it delegates to the generated component APIs and does not require `Driver.c`.
 See [the pipeline guide](IRPipeline.md#c11-embedding-api).
 
+For architecture-specific instruction records rather than a generic compiler
+pipeline, use [target-ir](TargetIR.md). It covers all standard profiles,
+including virtual, shader and textual targets, without requiring a physical
+register ABI.
+
 ## CLI
 
 Generate Gated SSA for explicit databases:
@@ -49,6 +54,7 @@ The supported representation names are:
 * `typed-tac`
 * `untyped-tac`
 * `supercombinators`
+* `target-ir` (standalone architecture instruction IR)
 
 Backends may also publish aliases. Pass backend or stage options with
 `--option NAME=JSON`; values are parsed as JSON and appear in

@@ -63,6 +63,16 @@ _RV64_PROFILES = {
     ),
 }
 
+# Reviewed additive IR-model metadata variants; stripping only ir_model
+# yields the original pins above/below byte-for-byte. Preserve admission of
+# old databases without allowing arbitrary unreviewed metadata changes.
+_IR_MODEL_PINS = {
+    "RISCV64": "8e4fc05922353bd637ac8c840237373a6c26184346985be6f7ecd134d3217e3a",
+    "RISCV64IM": "e87ae5ed03b4e81e0dc4f796bd0d63ff2994878982774d6ed79791c20c48f156",
+    "AArch64": "532af8004f8a32ed6e63e01afca8255791a09093cc11c5deb57ccac16cfab539",
+    "AMD64": "dc9b0dd2a18896dac9c04d46014684012869419334705a9695302b08f52c4749",
+}
+
 # Exact provider qualification, not generation data or a fallback. The
 # RISC-V ELF psABI integer register convention preserves sp and s0-s11;
 # zero, gp and tp are fixed, and the ABI also fixes sp's purpose. The native
@@ -317,7 +327,7 @@ def _resolve_rv64(db: dict, fingerprint: str) -> dict:
 
     isa_db = {key: value for key, value in db.items() if key != "abi_facts"}
     isa_fingerprint = hashlib.sha256(database.dumps(isa_db).encode("ascii")).hexdigest()
-    if isa_fingerprint != profile.isa_sha256:
+    if isa_fingerprint not in (profile.isa_sha256, _IR_MODEL_PINS[name]):
         _reject(f"database fingerprint (excluding ABI facts) differs from the reviewed "
                 f"{profile.stdspec}")
 
@@ -389,7 +399,7 @@ def _resolve_lp64_gas(db: dict, fingerprint: str) -> dict:
     for key, value in expected.items():
         if abi[key] != value:
             reject(f"abi_facts_v2.{key} does not match the reviewed scalar ABI")
-    if fingerprint != pin:
+    if fingerprint not in (pin, _IR_MODEL_PINS[name]):
         reject(f"database fingerprint differs from the reviewed stdspec/{directory}/root.arch")
 
     return {

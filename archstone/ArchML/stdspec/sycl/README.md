@@ -80,3 +80,5 @@ Infobank snapshot at repository revision `a1911ee2e663114bffd6a2804a4096770a17c8
 
 Independent check: LLVM-generated SPIR-V passed `spirv-val` and its selected
 records match the byte fixture and ArchML round trips.
+
+The separate [target IR](../../docs/TargetIR.md) now supports selected variable-length word records, string operands and typed ID roles. The legacy raw codec behavior described above is unchanged; neither API validates complete modules.

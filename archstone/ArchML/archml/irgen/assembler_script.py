@@ -111,7 +111,7 @@ def _archml_runtime(db):
         "ArchMLAssembler.py": _ARCHML_ASSEMBLER.replace("@DATABASE@", repr(encoded)),
         "_archml_asm_runtime/__init__.py": _RUNTIME_LICENSE,
     }
-    for module in ("database.py", "diagnostics.py", "runtime.py", "semantics.py"):
+    for module in ("database.py", "diagnostics.py", "runtime.py", "semantics.py", "ir_model.py"):
         result[f"_archml_asm_runtime/{module}"] = runtime.joinpath(module).read_text(encoding="utf-8")
     return result
 

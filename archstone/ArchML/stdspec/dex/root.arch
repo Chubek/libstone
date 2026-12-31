@@ -1,4 +1,6 @@
 architecture DEX {
+    ir_model TargetIR { execution = virtual_register; container = "DEX-code-item"; control = unstructured; type_system = managed; register_scope = function; address_spaces = ["managed-heap", "method-registers"]; }
+
     description = "Android Dalvik Executable instructions, little-endian code units";
     version = "039";
     endian = little;
@@ -30,4 +32,77 @@ architecture DEX {
         assembly "nop";
         semantics {}
     }
+
+    // Managed references and branch displacements are IR roles, not native pointers.
+    ir_op CHECK_CAST { encoding = CHECK_CAST; mnemonic = "check-cast"; effect = memory; operands { in ref: register<8>; in index: type_index<16>; } }
+    ir_op CONST_CLASS { encoding = CONST_CLASS; mnemonic = "const-class"; effect = memory; operands { out dst: register<8>; in index: type_index<16>; } }
+    ir_op CONST_METHOD_HANDLE { encoding = CONST_METHOD_HANDLE; mnemonic = "const-method-handle"; effect = unknown; operands { out dst: register<8>; in index: method_handle_index<16>; } }
+    ir_op CONST_METHOD_TYPE { encoding = CONST_METHOD_TYPE; mnemonic = "const-method-type"; effect = unknown; operands { out dst: register<8>; in index: prototype_index<16>; } }
+    ir_op CONST_STRING { encoding = CONST_STRING; mnemonic = "const-string"; effect = unknown; operands { out dst: register<8>; in index: string_index<16>; } }
+    ir_op CONST_STRING_JUMBO { encoding = CONST_STRING_JUMBO; mnemonic = "const-string/jumbo"; effect = unknown; operands { out dst: register<8>; in index: string_index<32>; } }
+    ir_op FILLED_NEW_ARRAY { encoding = FILLED_NEW_ARRAY; mnemonic = "filled-new-array"; effect = memory; operands { in count: uint<4>; in c: register<4>; in d: register<4>; in e: register<4>; in f: register<4>; in g: register<4>; in index: type_index<16>; } }
+    ir_op FILLED_NEW_ARRAY_RANGE { encoding = FILLED_NEW_ARRAY_RANGE; mnemonic = "filled-new-array/range"; effect = memory; operands { in count: uint<8>; in first: register<16>; in index: type_index<16>; } }
+    ir_op FILL_ARRAY_DATA { encoding = FILL_ARRAY_DATA; mnemonic = "fill-array-data"; effect = control; operands { in src: register<8>; in offset: branch_offset<32>; } }
+    ir_op GOTO { encoding = GOTO; mnemonic = "goto"; effect = control; operands { in offset: branch_offset<8>; } }
+    ir_op GOTO_16 { encoding = GOTO_16; mnemonic = "goto/16"; effect = control; operands { in offset: branch_offset<16>; } }
+    ir_op GOTO_32 { encoding = GOTO_32; mnemonic = "goto/32"; effect = control; operands { in offset: branch_offset<32>; } }
+    ir_op IF_EQ { encoding = IF_EQ; mnemonic = "if-eq"; effect = control; operands { in lhs: register<4>; in rhs: register<4>; in offset: branch_offset<16>; } }
+    ir_op IF_EQZ { encoding = IF_EQZ; mnemonic = "if-eqz"; effect = control; operands { in src: register<8>; in offset: branch_offset<16>; } }
+    ir_op IF_GE { encoding = IF_GE; mnemonic = "if-ge"; effect = control; operands { in lhs: register<4>; in rhs: register<4>; in offset: branch_offset<16>; } }
+    ir_op IF_GEZ { encoding = IF_GEZ; mnemonic = "if-gez"; effect = control; operands { in src: register<8>; in offset: branch_offset<16>; } }
+    ir_op IF_GT { encoding = IF_GT; mnemonic = "if-gt"; effect = control; operands { in lhs: register<4>; in rhs: register<4>; in offset: branch_offset<16>; } }
+    ir_op IF_GTZ { encoding = IF_GTZ; mnemonic = "if-gtz"; effect = control; operands { in src: register<8>; in offset: branch_offset<16>; } }
+    ir_op IF_LE { encoding = IF_LE; mnemonic = "if-le"; effect = control; operands { in lhs: register<4>; in rhs: register<4>; in offset: branch_offset<16>; } }
+    ir_op IF_LEZ { encoding = IF_LEZ; mnemonic = "if-lez"; effect = control; operands { in src: register<8>; in offset: branch_offset<16>; } }
+    ir_op IF_LT { encoding = IF_LT; mnemonic = "if-lt"; effect = control; operands { in lhs: register<4>; in rhs: register<4>; in offset: branch_offset<16>; } }
+    ir_op IF_LTZ { encoding = IF_LTZ; mnemonic = "if-ltz"; effect = control; operands { in src: register<8>; in offset: branch_offset<16>; } }
+    ir_op IF_NE { encoding = IF_NE; mnemonic = "if-ne"; effect = control; operands { in lhs: register<4>; in rhs: register<4>; in offset: branch_offset<16>; } }
+    ir_op IF_NEZ { encoding = IF_NEZ; mnemonic = "if-nez"; effect = control; operands { in src: register<8>; in offset: branch_offset<16>; } }
+    ir_op IGET { encoding = IGET; mnemonic = "iget"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: field_index<16>; } }
+    ir_op IGET_BOOLEAN { encoding = IGET_BOOLEAN; mnemonic = "iget-boolean"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: field_index<16>; } }
+    ir_op IGET_BYTE { encoding = IGET_BYTE; mnemonic = "iget-byte"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: field_index<16>; } }
+    ir_op IGET_CHAR { encoding = IGET_CHAR; mnemonic = "iget-char"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: field_index<16>; } }
+    ir_op IGET_OBJECT { encoding = IGET_OBJECT; mnemonic = "iget-object"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: field_index<16>; } }
+    ir_op IGET_SHORT { encoding = IGET_SHORT; mnemonic = "iget-short"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: field_index<16>; } }
+    ir_op IGET_WIDE { encoding = IGET_WIDE; mnemonic = "iget-wide"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: field_index<16>; } }
+    ir_op INSTANCE_OF { encoding = INSTANCE_OF; mnemonic = "instance-of"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: type_index<16>; } }
+    ir_op INVOKE_CUSTOM { encoding = INVOKE_CUSTOM; mnemonic = "invoke-custom"; effect = call; operands { in count: uint<4>; in c: register<4>; in d: register<4>; in e: register<4>; in f: register<4>; in g: register<4>; in index: callsite_index<16>; } }
+    ir_op INVOKE_CUSTOM_RANGE { encoding = INVOKE_CUSTOM_RANGE; mnemonic = "invoke-custom/range"; effect = call; operands { in count: uint<8>; in first: register<16>; in index: callsite_index<16>; } }
+    ir_op INVOKE_DIRECT { encoding = INVOKE_DIRECT; mnemonic = "invoke-direct"; effect = call; operands { in count: uint<4>; in c: register<4>; in d: register<4>; in e: register<4>; in f: register<4>; in g: register<4>; in index: method_index<16>; } }
+    ir_op INVOKE_DIRECT_RANGE { encoding = INVOKE_DIRECT_RANGE; mnemonic = "invoke-direct/range"; effect = call; operands { in count: uint<8>; in first: register<16>; in index: method_index<16>; } }
+    ir_op INVOKE_INTERFACE { encoding = INVOKE_INTERFACE; mnemonic = "invoke-interface"; effect = call; operands { in count: uint<4>; in c: register<4>; in d: register<4>; in e: register<4>; in f: register<4>; in g: register<4>; in index: method_index<16>; } }
+    ir_op INVOKE_INTERFACE_RANGE { encoding = INVOKE_INTERFACE_RANGE; mnemonic = "invoke-interface/range"; effect = call; operands { in count: uint<8>; in first: register<16>; in index: method_index<16>; } }
+    ir_op INVOKE_POLYMORPHIC { encoding = INVOKE_POLYMORPHIC; mnemonic = "invoke-polymorphic"; effect = call; operands { in count: uint<4>; in c: register<4>; in d: register<4>; in e: register<4>; in f: register<4>; in g: register<4>; in index: method_index<16>; in proto: prototype_index<16>; } }
+    ir_op INVOKE_POLYMORPHIC_RANGE { encoding = INVOKE_POLYMORPHIC_RANGE; mnemonic = "invoke-polymorphic/range"; effect = call; operands { in count: uint<8>; in first: register<16>; in index: method_index<16>; in proto: prototype_index<16>; } }
+    ir_op INVOKE_STATIC { encoding = INVOKE_STATIC; mnemonic = "invoke-static"; effect = call; operands { in count: uint<4>; in c: register<4>; in d: register<4>; in e: register<4>; in f: register<4>; in g: register<4>; in index: method_index<16>; } }
+    ir_op INVOKE_STATIC_RANGE { encoding = INVOKE_STATIC_RANGE; mnemonic = "invoke-static/range"; effect = call; operands { in count: uint<8>; in first: register<16>; in index: method_index<16>; } }
+    ir_op INVOKE_SUPER { encoding = INVOKE_SUPER; mnemonic = "invoke-super"; effect = call; operands { in count: uint<4>; in c: register<4>; in d: register<4>; in e: register<4>; in f: register<4>; in g: register<4>; in index: method_index<16>; } }
+    ir_op INVOKE_SUPER_RANGE { encoding = INVOKE_SUPER_RANGE; mnemonic = "invoke-super/range"; effect = call; operands { in count: uint<8>; in first: register<16>; in index: method_index<16>; } }
+    ir_op INVOKE_VIRTUAL { encoding = INVOKE_VIRTUAL; mnemonic = "invoke-virtual"; effect = call; operands { in count: uint<4>; in c: register<4>; in d: register<4>; in e: register<4>; in f: register<4>; in g: register<4>; in index: method_index<16>; } }
+    ir_op INVOKE_VIRTUAL_RANGE { encoding = INVOKE_VIRTUAL_RANGE; mnemonic = "invoke-virtual/range"; effect = call; operands { in count: uint<8>; in first: register<16>; in index: method_index<16>; } }
+    ir_op IPUT { encoding = IPUT; mnemonic = "iput"; effect = memory; operands { in src: register<4>; in ref: register<4>; in index: field_index<16>; } }
+    ir_op IPUT_BOOLEAN { encoding = IPUT_BOOLEAN; mnemonic = "iput-boolean"; effect = memory; operands { in src: register<4>; in ref: register<4>; in index: field_index<16>; } }
+    ir_op IPUT_BYTE { encoding = IPUT_BYTE; mnemonic = "iput-byte"; effect = memory; operands { in src: register<4>; in ref: register<4>; in index: field_index<16>; } }
+    ir_op IPUT_CHAR { encoding = IPUT_CHAR; mnemonic = "iput-char"; effect = memory; operands { in src: register<4>; in ref: register<4>; in index: field_index<16>; } }
+    ir_op IPUT_OBJECT { encoding = IPUT_OBJECT; mnemonic = "iput-object"; effect = memory; operands { in src: register<4>; in ref: register<4>; in index: field_index<16>; } }
+    ir_op IPUT_SHORT { encoding = IPUT_SHORT; mnemonic = "iput-short"; effect = memory; operands { in src: register<4>; in ref: register<4>; in index: field_index<16>; } }
+    ir_op IPUT_WIDE { encoding = IPUT_WIDE; mnemonic = "iput-wide"; effect = memory; operands { in src: register<4>; in ref: register<4>; in index: field_index<16>; } }
+    ir_op NEW_ARRAY { encoding = NEW_ARRAY; mnemonic = "new-array"; effect = memory; operands { out dst: register<4>; in src: register<4>; in index: type_index<16>; } }
+    ir_op NEW_INSTANCE { encoding = NEW_INSTANCE; mnemonic = "new-instance"; effect = memory; operands { out dst: register<8>; in index: type_index<16>; } }
+    ir_op PACKED_SWITCH { encoding = PACKED_SWITCH; mnemonic = "packed-switch"; effect = control; operands { in src: register<8>; in offset: branch_offset<32>; } }
+    ir_op SGET { encoding = SGET; mnemonic = "sget"; effect = memory; operands { out dst: register<8>; in index: field_index<16>; } }
+    ir_op SGET_BOOLEAN { encoding = SGET_BOOLEAN; mnemonic = "sget-boolean"; effect = memory; operands { out dst: register<8>; in index: field_index<16>; } }
+    ir_op SGET_BYTE { encoding = SGET_BYTE; mnemonic = "sget-byte"; effect = memory; operands { out dst: register<8>; in index: field_index<16>; } }
+    ir_op SGET_CHAR { encoding = SGET_CHAR; mnemonic = "sget-char"; effect = memory; operands { out dst: register<8>; in index: field_index<16>; } }
+    ir_op SGET_OBJECT { encoding = SGET_OBJECT; mnemonic = "sget-object"; effect = memory; operands { out dst: register<8>; in index: field_index<16>; } }
+    ir_op SGET_SHORT { encoding = SGET_SHORT; mnemonic = "sget-short"; effect = memory; operands { out dst: register<8>; in index: field_index<16>; } }
+    ir_op SGET_WIDE { encoding = SGET_WIDE; mnemonic = "sget-wide"; effect = memory; operands { out dst: register<8>; in index: field_index<16>; } }
+    ir_op SPARSE_SWITCH { encoding = SPARSE_SWITCH; mnemonic = "sparse-switch"; effect = control; operands { in src: register<8>; in offset: branch_offset<32>; } }
+    ir_op SPUT { encoding = SPUT; mnemonic = "sput"; effect = memory; operands { in src: register<8>; in index: field_index<16>; } }
+    ir_op SPUT_BOOLEAN { encoding = SPUT_BOOLEAN; mnemonic = "sput-boolean"; effect = memory; operands { in src: register<8>; in index: field_index<16>; } }
+    ir_op SPUT_BYTE { encoding = SPUT_BYTE; mnemonic = "sput-byte"; effect = memory; operands { in src: register<8>; in index: field_index<16>; } }
+    ir_op SPUT_CHAR { encoding = SPUT_CHAR; mnemonic = "sput-char"; effect = memory; operands { in src: register<8>; in index: field_index<16>; } }
+    ir_op SPUT_OBJECT { encoding = SPUT_OBJECT; mnemonic = "sput-object"; effect = memory; operands { in src: register<8>; in index: field_index<16>; } }
+    ir_op SPUT_SHORT { encoding = SPUT_SHORT; mnemonic = "sput-short"; effect = memory; operands { in src: register<8>; in index: field_index<16>; } }
+    ir_op SPUT_WIDE { encoding = SPUT_WIDE; mnemonic = "sput-wide"; effect = memory; operands { in src: register<8>; in index: field_index<16>; } }
 }

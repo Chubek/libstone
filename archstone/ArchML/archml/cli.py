@@ -202,6 +202,32 @@ def _ir_generate(args):
     )
 
 
+def _target_ir_lift(args):
+    from .irgen.target_ir import TargetIR
+    target=TargetIR(database.load(args.database))
+    source=Path(args.input)
+    if source.stat().st_size>16*1024*1024:raise ArchMLError("target IR input exceeds 16 MiB")
+    program=target.from_assembly(source.read_text(encoding="utf-8")) if args.format=="assembly" else target.lift(source.read_bytes())
+    if Path(args.output).resolve() in {source.resolve(),Path(args.database).resolve()}:
+        raise ArchMLError("target IR output would overwrite input")
+    Path(args.output).write_text(json.dumps(program,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+
+
+def _target_ir_emit(args):
+    from .irgen.target_ir import TargetIR
+    target=TargetIR(database.load(args.database))
+    source=Path(args.input);dest=Path(args.output)
+    if source.stat().st_size>64*1024*1024:raise ArchMLError("target IR JSON exceeds 64 MiB")
+    try:
+        program=json.loads(source.read_text(encoding="utf-8"), object_pairs_hook=database._object,parse_constant=database._invalid_constant)
+    except (ValueError,RecursionError) as exc:
+        raise ArchMLError(f"invalid target IR JSON: {exc}") from exc
+    if dest.resolve() in {source.resolve(),Path(args.database).resolve()}:
+        raise ArchMLError("target IR output would overwrite input")
+    if args.format=="binary":dest.write_bytes(target.encode(program))
+    else:dest.write_text(target.render(program),encoding="utf-8")
+
+
 def _write_c99(path, text):
     if path == "-":
         sys.stdout.write(text)
@@ -525,6 +551,17 @@ def _parser():
         help="replace a nonempty output directory (input paths remain protected)",
     )
     irgen.set_defaults(handler=_ir_generate)
+    lift=commands.add_parser("ir-lift",help="Lift raw instruction bytes or legacy assembly to target IR JSON")
+    lift.add_argument("database");lift.add_argument("input")
+    lift.add_argument("-o","--output",required=True)
+    lift.add_argument("--format",choices=("binary","assembly"),default="binary")
+    lift.set_defaults(handler=_target_ir_lift)
+    emit=commands.add_parser("ir-emit",help="Encode or render validated target IR JSON records")
+    emit.add_argument("database");emit.add_argument("input")
+    emit.add_argument("-o","--output",required=True)
+    emit.add_argument("--format",choices=("binary","text"),default="binary")
+    emit.set_defaults(handler=_target_ir_emit)
+
 
     native_obj = commands.add_parser(
         "native-object", help="compile runtime MachineIR to an RV64IM ELF object using an external assembler",

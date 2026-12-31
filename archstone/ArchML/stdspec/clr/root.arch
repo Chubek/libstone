@@ -1,4 +1,6 @@
 architecture CIL {
+    ir_model TargetIR { execution = stack; container = "PE-CLI-method"; control = mixed; type_system = managed; register_scope = function; address_spaces = ["managed-heap", "locals", "arguments"]; }
+
     description = "ECMA-335 CIL single-byte stack and numeric opcode subset";
     version = "6";
     endian = little;

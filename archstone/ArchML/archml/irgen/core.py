@@ -353,7 +353,7 @@ def generate_ir(
             f"IR representation {context['ir']!r} must emit both IR.c and IR.h"
         )
 
-    if run_stages:
+    if run_stages and not getattr(module,"STANDALONE",False):
         for stage in pipeline_stages():
             additions = _invoke(stage, "emit", context)
             for name, text in additions.items():

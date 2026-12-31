@@ -1,4 +1,6 @@
 architecture SPIRV {
+    ir_model TargetIR { execution = ssa; container = "SPIR-V-module"; control = structured; type_system = typed; register_scope = function; address_spaces = ["UniformConstant", "Input", "Uniform", "Output", "Workgroup", "CrossWorkgroup", "Private", "Function", "Generic", "StorageBuffer"]; }
+
     description = "SPIR-V 1.0 selected core instruction encodings";
     version = "1.0";
     endian = little;
@@ -8,4 +10,87 @@ architecture SPIRV {
 
     import core;
     import words5;
+
+    // IR roles are separate from permissive raw word codec.
+    ir_op OpAccessChain { encoding = OpAccessChain; mnemonic = "OpAccessChain"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpBitcast { encoding = OpBitcast; mnemonic = "OpBitcast"; effect = unknown; operands { in id1: type_id<32>; out id2: value_id<32>; in id3: value_id<32>; } }
+    ir_op OpBitwiseAnd { encoding = OpBitwiseAnd; mnemonic = "OpBitwiseAnd"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpBitwiseOr { encoding = OpBitwiseOr; mnemonic = "OpBitwiseOr"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpBitwiseXor { encoding = OpBitwiseXor; mnemonic = "OpBitwiseXor"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpBranch { encoding = OpBranch; mnemonic = "OpBranch"; effect = control; operands { in id: label_id<32>; } }
+    ir_op OpBranchConditional { encoding = OpBranchConditional; mnemonic = "OpBranchConditional"; effect = control; operands { in id1: value_id<32>; in id2: label_id<32>; in id3: label_id<32>; } }
+    ir_op OpCapability { encoding = OpCapability; mnemonic = "OpCapability"; effect = declaration; operands { in capability: enum<32>; } }
+    ir_op OpConstant { encoding = OpConstant; mnemonic = "OpConstant"; effect = declaration; operands { in result_type: type_id<32>; out result_id: value_id<32>; in literal: uint<32>; } }
+    ir_op OpConstantFalse { encoding = OpConstantFalse; mnemonic = "OpConstantFalse"; effect = declaration; operands { in id1: type_id<32>; out id2: value_id<32>; } }
+    ir_op OpConstantTrue { encoding = OpConstantTrue; mnemonic = "OpConstantTrue"; effect = declaration; operands { in id1: type_id<32>; out id2: value_id<32>; } }
+    ir_op OpControlBarrier { encoding = OpControlBarrier; mnemonic = "OpControlBarrier"; effect = barrier; operands { in id1: value_id<32>; in id2: value_id<32>; in id3: value_id<32>; } }
+    ir_op OpCopyObject { encoding = OpCopyObject; mnemonic = "OpCopyObject"; effect = unknown; operands { in id1: type_id<32>; out id2: value_id<32>; in id3: value_id<32>; } }
+    ir_op OpFAdd { encoding = OpFAdd; mnemonic = "OpFAdd"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpFDiv { encoding = OpFDiv; mnemonic = "OpFDiv"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpFMod { encoding = OpFMod; mnemonic = "OpFMod"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpFMul { encoding = OpFMul; mnemonic = "OpFMul"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpFRem { encoding = OpFRem; mnemonic = "OpFRem"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpFSub { encoding = OpFSub; mnemonic = "OpFSub"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpFunction { encoding = OpFunction; mnemonic = "OpFunction"; effect = control; operands { in result_type: type_id<32>; out result_id: value_id<32>; in function_control: mask<32>; in function_type: type_id<32>; } }
+    ir_op OpFunctionEnd { encoding = OpFunctionEnd; mnemonic = "OpFunctionEnd"; effect = control; operands {  } }
+    ir_op OpFunctionParameter { encoding = OpFunctionParameter; mnemonic = "OpFunctionParameter"; effect = declaration; operands { in id1: type_id<32>; out id2: value_id<32>; } }
+    ir_op OpIAdd { encoding = OpIAdd; mnemonic = "OpIAdd"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpIEqual { encoding = OpIEqual; mnemonic = "OpIEqual"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpIMul { encoding = OpIMul; mnemonic = "OpIMul"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpINotEqual { encoding = OpINotEqual; mnemonic = "OpINotEqual"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpISub { encoding = OpISub; mnemonic = "OpISub"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpInBoundsAccessChain { encoding = OpInBoundsAccessChain; mnemonic = "OpInBoundsAccessChain"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpLabel { encoding = OpLabel; mnemonic = "OpLabel"; effect = control; operands { out id: label_id<32>; } }
+    ir_op OpLoad { encoding = OpLoad; mnemonic = "OpLoad"; effect = memory; operands { in id1: type_id<32>; out id2: value_id<32>; in id3: value_id<32>; } }
+    ir_op OpLogicalAnd { encoding = OpLogicalAnd; mnemonic = "OpLogicalAnd"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpLogicalEqual { encoding = OpLogicalEqual; mnemonic = "OpLogicalEqual"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpLogicalNot { encoding = OpLogicalNot; mnemonic = "OpLogicalNot"; effect = unknown; operands { in id1: type_id<32>; out id2: value_id<32>; in id3: value_id<32>; } }
+    ir_op OpLogicalNotEqual { encoding = OpLogicalNotEqual; mnemonic = "OpLogicalNotEqual"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpLogicalOr { encoding = OpLogicalOr; mnemonic = "OpLogicalOr"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpMemoryBarrier { encoding = OpMemoryBarrier; mnemonic = "OpMemoryBarrier"; effect = barrier; operands { in id1: value_id<32>; in id2: value_id<32>; } }
+    ir_op OpMemoryModel { encoding = OpMemoryModel; mnemonic = "OpMemoryModel"; effect = declaration; operands { in addressing: enum<32>; in memory_model: enum<32>; } }
+    ir_op OpNop { encoding = OpNop; mnemonic = "OpNop"; effect = unknown; operands {  } }
+    ir_op OpReturn { encoding = OpReturn; mnemonic = "OpReturn"; effect = control; operands {  } }
+    ir_op OpReturnValue { encoding = OpReturnValue; mnemonic = "OpReturnValue"; effect = control; operands { in id: value_id<32>; } }
+    ir_op OpSDiv { encoding = OpSDiv; mnemonic = "OpSDiv"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpSGreaterThan { encoding = OpSGreaterThan; mnemonic = "OpSGreaterThan"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpSGreaterThanEqual { encoding = OpSGreaterThanEqual; mnemonic = "OpSGreaterThanEqual"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpSLessThan { encoding = OpSLessThan; mnemonic = "OpSLessThan"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpSLessThanEqual { encoding = OpSLessThanEqual; mnemonic = "OpSLessThanEqual"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpSMod { encoding = OpSMod; mnemonic = "OpSMod"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpSRem { encoding = OpSRem; mnemonic = "OpSRem"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpSelect { encoding = OpSelect; mnemonic = "OpSelect"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; in operand3: value_id<32>; } }
+    ir_op OpSelectionMerge { encoding = OpSelectionMerge; mnemonic = "OpSelectionMerge"; effect = control; operands { in merge_block: label_id<32>; in selection_control: mask<32>; } }
+    ir_op OpShiftLeftLogical { encoding = OpShiftLeftLogical; mnemonic = "OpShiftLeftLogical"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpShiftRightArithmetic { encoding = OpShiftRightArithmetic; mnemonic = "OpShiftRightArithmetic"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpShiftRightLogical { encoding = OpShiftRightLogical; mnemonic = "OpShiftRightLogical"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpStore { encoding = OpStore; mnemonic = "OpStore"; effect = memory; operands { in id1: value_id<32>; in id2: value_id<32>; } }
+    ir_op OpTypeBool { encoding = OpTypeBool; mnemonic = "OpTypeBool"; effect = declaration; operands { out id: type_id<32>; } }
+    ir_op OpTypeFloat { encoding = OpTypeFloat; mnemonic = "OpTypeFloat"; effect = declaration; operands { out result_id: type_id<32>; in width: uint<32>; } }
+    ir_op OpTypeFunction { encoding = OpTypeFunction; mnemonic = "OpTypeFunction"; effect = declaration; operands { out id1: type_id<32>; in id2: type_id<32>; } }
+    ir_op OpTypeInt { encoding = OpTypeInt; mnemonic = "OpTypeInt"; effect = declaration; operands { out result_id: type_id<32>; in width: uint<32>; in signedness: enum<32>; } }
+    ir_op OpTypePointer { encoding = OpTypePointer; mnemonic = "OpTypePointer"; effect = declaration; operands { out result_id: type_id<32>; in storage_class: enum<32>; in pointee_type: type_id<32>; } }
+    ir_op OpTypeVoid { encoding = OpTypeVoid; mnemonic = "OpTypeVoid"; effect = declaration; operands { out id: type_id<32>; } }
+    ir_op OpUDiv { encoding = OpUDiv; mnemonic = "OpUDiv"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpUGreaterThan { encoding = OpUGreaterThan; mnemonic = "OpUGreaterThan"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpUGreaterThanEqual { encoding = OpUGreaterThanEqual; mnemonic = "OpUGreaterThanEqual"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpULessThan { encoding = OpULessThan; mnemonic = "OpULessThan"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpULessThanEqual { encoding = OpULessThanEqual; mnemonic = "OpULessThanEqual"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpUMod { encoding = OpUMod; mnemonic = "OpUMod"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpUndef { encoding = OpUndef; mnemonic = "OpUndef"; effect = unknown; operands { in id1: type_id<32>; out id2: value_id<32>; } }
+    ir_op OpUnreachable { encoding = OpUnreachable; mnemonic = "OpUnreachable"; effect = control; operands {  } }
+    ir_op OpVariable { encoding = OpVariable; mnemonic = "OpVariable"; effect = memory; operands { in result_type: type_id<32>; out result_id: value_id<32>; in storage_class: enum<32>; } }
+    ir_op OpVectorExtractDynamic { encoding = OpVectorExtractDynamic; mnemonic = "OpVectorExtractDynamic"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; } }
+    ir_op OpVectorInsertDynamic { encoding = OpVectorInsertDynamic; mnemonic = "OpVectorInsertDynamic"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in operand1: value_id<32>; in operand2: value_id<32>; in operand3: value_id<32>; } }
+    ir_op OpTypeFunctionVariadic { mnemonic = "OpTypeFunction"; opcode = 33; wire = wordcount16_opcode16; effect = declaration; operands { out result_id: type_id<32> range [1..4294967295]; in return_type: type_id<32> range [1..4294967295]; in parameter_types: type_id<32>* range [1..4294967295]; } }
+    ir_op OpFunctionCall { mnemonic = "OpFunctionCall"; opcode = 57; wire = wordcount16_opcode16; effect = call; operands { in result_type: type_id<32> range [1..4294967295]; out result_id: value_id<32> range [1..4294967295]; in function: value_id<32> range [1..4294967295]; in arguments: value_id<32>* range [1..4294967295]; } }
+    ir_op OpEntryPoint { mnemonic = "OpEntryPoint"; opcode = 15; wire = wordcount16_opcode16; effect = declaration; operands { in model: enum<32>; in function: value_id<32> range [1..4294967295]; in name: string; in interfaces: value_id<32>* range [1..4294967295]; } }
+    ir_op OpAccessChainVariadic { mnemonic = "OpAccessChain"; opcode = 65; wire = wordcount16_opcode16; effect = unknown; operands { in result_type: type_id<32> range [1..4294967295]; out result_id: value_id<32> range [1..4294967295]; in base: value_id<32> range [1..4294967295]; in indices: value_id<32>+ range [1..4294967295]; } }
+
+    ir_op OpName { mnemonic = "OpName"; opcode = 5; wire = wordcount16_opcode16; effect = declaration; operands { in target: value_id<32> range [1..4294967295]; in name: string; } }
+    ir_op OpString { mnemonic = "OpString"; opcode = 7; wire = wordcount16_opcode16; effect = declaration; operands { out result_id: value_id<32> range [1..4294967295]; in text: string; } }
+    ir_op OpExtension { mnemonic = "OpExtension"; opcode = 10; wire = wordcount16_opcode16; effect = declaration; operands { in name: string; } }
+    ir_op OpExtInstImport { mnemonic = "OpExtInstImport"; opcode = 11; wire = wordcount16_opcode16; effect = declaration; operands { out result_id: value_id<32> range [1..4294967295]; in name: string; } }
+    ir_op OpConstantWords { mnemonic = "OpConstant"; opcode = 43; wire = wordcount16_opcode16; effect = declaration; operands { in result_type: type_id<32> range [1..4294967295]; out result_id: value_id<32> range [1..4294967295]; in words: bits<32>+; } }
+    ir_op OpTypeStruct { mnemonic = "OpTypeStruct"; opcode = 30; wire = wordcount16_opcode16; effect = declaration; operands { out result_id: type_id<32> range [1..4294967295]; in member_types: type_id<32>* range [1..4294967295]; } }
 }

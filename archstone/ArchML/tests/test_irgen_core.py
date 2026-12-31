@@ -42,7 +42,7 @@ class IRGenerationCore(unittest.TestCase):
         return command
 
     def test_registry_context_and_stdspec_discovery(self):
-        self.assertEqual(available_representations(), EXPECTED_REPRESENTATIONS)
+        self.assertEqual(available_representations(), EXPECTED_REPRESENTATIONS + ("target-ir",))
         self.assertEqual(get_representation("gssa").NAME, "gated")
         self.assertEqual(get_representation("tac").NAME, "typed-tac")
         self.assertEqual(get_representation("utac").NAME, "untyped-tac")

@@ -85,7 +85,7 @@ class _Lexer:
             kind, end = "string", self._string_end(start)
         elif source.startswith("..", start):
             kind, end = "..", start + 2
-        elif char in "{}[]()<>,:;.=@*+-":
+        elif char in "{}[]()<>,:;.=@*+-?":
             kind, end = char, start + 1
         else:
             raise ArchMLError(f"unexpected character {char!r}", self.location(start))
@@ -255,6 +255,8 @@ class _Parser:
             "register_class": self._register_class,
             "abi_facts": self._abi_facts,
             "abi_facts_v2": self._abi_facts,
+            "ir_model": self._ir_model,
+            "ir_op": self._ir_op,
             "state": self._state,
             "stack": self._stack,
             "memory": self._memory,
@@ -270,6 +272,61 @@ class _Parser:
         if keyword.kind == "eof":
             raise self._expected("a declaration or '}'")
         raise self._error(f"unsupported declaration {keyword.text!r}", keyword)
+
+    def _ir_model(self, keyword):
+        self._expect("{")
+        properties = {}
+        while not self._accept("}"):
+            key = self._member({"execution", "container", "control", "type_system",
+                                "register_scope", "address_spaces"}, "IR model")
+            self._unique(properties,key,"IR model member")
+            self._expect("=")
+            if key.text=="address_spaces":
+                self._expect("[")
+                values=[]
+                if not self._accept("]"):
+                    while True:
+                        values.append(self._string())
+                        if not self._accept(","):break
+                    self._expect("]")
+                properties[key.text]=values
+            else:
+                properties[key.text]=self._value()
+            self._expect(";")
+        return {"properties":properties}
+
+    def _ir_op(self, keyword):
+        self._expect("{")
+        properties={}; operands=[]
+        while not self._accept("}"):
+            key=self._member({"encoding","mnemonic","effect","opcode","assembly","operands","wire"},"IR operation")
+            self._unique(properties,key,"IR operation member")
+            if key.text=="operands":
+                properties["operands"]=True
+                self._expect("{")
+                while not self._accept("}"):
+                    direction=self._member({"in","out","inout"},"IR operand")
+                    name=self._identifier().text
+                    self._expect(":")
+                    kind=self._identifier().text
+                    width=None
+                    if self._accept("<"):
+                        width=self._integer();self._expect(">")
+                    cardinality="one"
+                    for token,value in (("?","optional"),("*","many"),("+","some")):
+                        if self._accept(token):
+                            cardinality=value;break
+                    bounds=None
+                    if self._accept("range"):
+                        self._expect("[");lo=self._integer();self._expect("..");hi=self._integer();self._expect("]")
+                        bounds=[lo,hi]
+                    self._expect(";")
+                    operands.append({"name":name,"direction":direction.text,"kind":kind,
+                                     "width":width,"cardinality":cardinality,"bounds":bounds})
+            else:
+                self._expect("=");properties[key.text]=self._value();self._expect(";")
+        properties.pop("operands",None)
+        return {"properties":properties,"operands":operands}
 
     def _template(self, keyword: _Token) -> dict:
         self._expect("<")

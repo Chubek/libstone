@@ -1,4 +1,6 @@
 architecture Wasm32 {
+    ir_model TargetIR { execution = stack; container = "WebAssembly-module"; control = structured; type_system = typed; register_scope = function; address_spaces = ["linear-memory", "locals", "globals", "table"]; }
+
     description = "WebAssembly 1.0 single-byte numeric, parametric and control opcode subset";
     version = "1.0";
     endian = little;

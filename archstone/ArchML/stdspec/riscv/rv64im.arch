@@ -1,4 +1,6 @@
 architecture RISCV64IM {
+    ir_model TargetIR { execution = register; container = "ELF-machine-code"; control = unstructured; type_system = bits; register_scope = global; address_spaces = ["memory"]; }
+
     description = "RV64IM subset for the native LP64 provider";
     endian = little;
     parameter XLEN: nat in {64} = 64;

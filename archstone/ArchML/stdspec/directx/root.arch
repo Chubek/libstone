@@ -1,0 +1,9 @@
+architecture DXIL {
+    description = "DXIL 1.0 compute intrinsic operation IR, not machine encodings";
+    version = "1.0"; endian = little; address_width = 32;
+    ir_model TargetIR { execution = ssa; container = "DXBC-DXIL"; control = mixed; type_system = typed; register_scope = function; address_spaces = ["resource", "groupshared", "private"]; }
+    ir_op ThreadId { mnemonic = "dx.op.threadId.i32"; opcode = 93; effect = unknown; operands { out result: symbol; in component: uint<32> range [0..2]; } assembly = "{result} = call i32 @dx.op.threadId.i32(i32 93, i32 {component})"; }
+    ir_op GroupId { mnemonic = "dx.op.groupId.i32"; opcode = 94; effect = unknown; operands { out result: symbol; in component: uint<32> range [0..2]; } assembly = "{result} = call i32 @dx.op.groupId.i32(i32 94, i32 {component})"; }
+    ir_op ThreadIdInGroup { mnemonic = "dx.op.threadIdInGroup.i32"; opcode = 95; effect = unknown; operands { out result: symbol; in component: uint<32> range [0..2]; } assembly = "{result} = call i32 @dx.op.threadIdInGroup.i32(i32 95, i32 {component})"; }
+    ir_op FlattenedThreadIdInGroup { mnemonic = "dx.op.flattenedThreadIdInGroup.i32"; opcode = 96; effect = unknown; operands { out result: symbol; } assembly = "{result} = call i32 @dx.op.flattenedThreadIdInGroup.i32(i32 96)"; }
+}

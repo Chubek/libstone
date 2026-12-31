@@ -1,6 +1,40 @@
 architecture SYCLSPIRV64OpenCL {
+    ir_model TargetIR { execution = ssa; container = "SPIR-V-OpenCL-module"; control = mixed; type_system = typed; register_scope = function; address_spaces = ["CrossWorkgroup", "Workgroup", "Private", "Function", "Generic", "UniformConstant"]; }
+
     endian = little;
     address_width = 64;
 
     import kernel;
+
+    // IR roles are separate from permissive raw word codec.
+    ir_op OpCapabilityAddresses { encoding = OpCapabilityAddresses; mnemonic = "OpCapability.Addresses"; effect = declaration; operands {  } }
+    ir_op OpCapabilityGenericPointer { encoding = OpCapabilityGenericPointer; mnemonic = "OpCapability.GenericPointer"; effect = declaration; operands {  } }
+    ir_op OpCapabilityInt64 { encoding = OpCapabilityInt64; mnemonic = "OpCapability.Int64"; effect = declaration; operands {  } }
+    ir_op OpCapabilityInt8 { encoding = OpCapabilityInt8; mnemonic = "OpCapability.Int8"; effect = declaration; operands {  } }
+    ir_op OpCapabilityKernel { encoding = OpCapabilityKernel; mnemonic = "OpCapability.Kernel"; effect = declaration; operands {  } }
+    ir_op OpConstant { encoding = OpConstant; mnemonic = "OpConstant"; effect = declaration; operands { in result_type: type_id<32>; out result_id: value_id<32>; in literal: uint<32>; } }
+    ir_op OpConvertPtrToU { encoding = OpConvertPtrToU; mnemonic = "OpConvertPtrToU"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in source: value_id<32>; } }
+    ir_op OpConvertUToPtr { encoding = OpConvertUToPtr; mnemonic = "OpConvertUToPtr"; effect = unknown; operands { in result_type: type_id<32>; out result_id: value_id<32>; in source: value_id<32>; } }
+    ir_op OpExecutionModeContractionOff { encoding = OpExecutionModeContractionOff; mnemonic = "OpExecutionMode"; effect = unknown; operands { in entry: value_id<32>; } }
+    ir_op OpFunction { encoding = OpFunction; mnemonic = "OpFunction"; effect = control; operands { in result_type: type_id<32>; out result_id: value_id<32>; in function_type: type_id<32>; } }
+    ir_op OpFunctionEnd { encoding = OpFunctionEnd; mnemonic = "OpFunctionEnd"; effect = control; operands {  } }
+    ir_op OpFunctionParameter { encoding = OpFunctionParameter; mnemonic = "OpFunctionParameter"; effect = declaration; operands { in result_type: type_id<32>; out result_id: value_id<32>; } }
+    ir_op OpLabel { encoding = OpLabel; mnemonic = "OpLabel"; effect = control; operands { out result_id: label_id<32>; } }
+    ir_op OpMemoryModel { encoding = OpMemoryModel; mnemonic = "OpMemoryModel"; effect = declaration; operands {  } }
+    ir_op OpReturn { encoding = OpReturn; mnemonic = "OpReturn"; effect = control; operands {  } }
+    ir_op OpStoreAligned { encoding = OpStoreAligned; mnemonic = "OpStore"; effect = memory; operands { in pointer: value_id<32>; in object: value_id<32>; in alignment: uint<32>; } }
+    ir_op OpTypeFunction { encoding = OpTypeFunction; mnemonic = "OpTypeFunction"; effect = declaration; operands { out result_id: type_id<32>; in return_type: type_id<32>; in parameter_type: type_id<32>; } }
+    ir_op OpTypeInt { encoding = OpTypeInt; mnemonic = "OpTypeInt"; effect = declaration; operands { out result_id: type_id<32>; in width: uint<32>; } }
+    ir_op OpTypePointerCrossWorkgroup { encoding = OpTypePointerCrossWorkgroup; mnemonic = "OpTypePointer.CrossWorkgroup"; effect = declaration; operands { out result_id: type_id<32>; in pointee_type: type_id<32>; } }
+    ir_op OpTypePointerGeneric { encoding = OpTypePointerGeneric; mnemonic = "OpTypePointer.Generic"; effect = declaration; operands { out result_id: type_id<32>; in pointee_type: type_id<32>; } }
+    ir_op OpTypeVoid { encoding = OpTypeVoid; mnemonic = "OpTypeVoid"; effect = declaration; operands { out result_id: type_id<32>; } }
+
+    ir_op OpName { mnemonic = "OpName"; opcode = 5; wire = wordcount16_opcode16; effect = declaration; operands { in target: value_id<32> range [1..4294967295]; in name: string; } }
+    ir_op OpString { mnemonic = "OpString"; opcode = 7; wire = wordcount16_opcode16; effect = declaration; operands { out result_id: value_id<32> range [1..4294967295]; in text: string; } }
+    ir_op OpExtension { mnemonic = "OpExtension"; opcode = 10; wire = wordcount16_opcode16; effect = declaration; operands { in name: string; } }
+    ir_op OpExtInstImport { mnemonic = "OpExtInstImport"; opcode = 11; wire = wordcount16_opcode16; effect = declaration; operands { out result_id: value_id<32> range [1..4294967295]; in name: string; } }
+    ir_op OpConstantWords { mnemonic = "OpConstant"; opcode = 43; wire = wordcount16_opcode16; effect = declaration; operands { in result_type: type_id<32> range [1..4294967295]; out result_id: value_id<32> range [1..4294967295]; in words: bits<32>+; } }
+    ir_op OpTypeStruct { mnemonic = "OpTypeStruct"; opcode = 30; wire = wordcount16_opcode16; effect = declaration; operands { out result_id: type_id<32> range [1..4294967295]; in member_types: type_id<32>* range [1..4294967295]; } }
+    ir_op OpEntryPoint { mnemonic = "OpEntryPoint"; opcode = 15; wire = wordcount16_opcode16; effect = declaration; operands { in model: enum<32>; in function: value_id<32> range [1..4294967295]; in name: string; in interfaces: value_id<32>* range [1..4294967295]; } }
+    ir_op OpTypeFunctionVariadic { mnemonic = "OpTypeFunction"; opcode = 33; wire = wordcount16_opcode16; effect = declaration; operands { out result_id: type_id<32> range [1..4294967295]; in return_type: type_id<32> range [1..4294967295]; in parameter_types: type_id<32>* range [1..4294967295]; } }
 }

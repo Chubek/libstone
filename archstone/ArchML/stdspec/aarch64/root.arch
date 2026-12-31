@@ -1,4 +1,6 @@
 architecture AArch64 {
+    ir_model TargetIR { execution = register; container = "ELF-machine-code"; control = unstructured; type_system = bits; register_scope = global; address_spaces = ["memory"]; }
+
     description = "AArch64 little-endian X-register integer subset without flag updates";
     endian = little;
     parameter XLEN: nat in {64} = 64;

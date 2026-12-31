@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 import re
 
-from . import database
+from . import database, ir_model
 from .archdef import elaborate_instructions
 from .diagnostics import ArchMLError, Location
 from .frontend import parse
@@ -21,7 +21,7 @@ _MAX_REGISTERS = 65536
 _DECLARATIONS = {
     "setting", "parameter", "feature", "type", "register_file", "register_class",
     "abi_facts", "abi_facts_v2", "state", "stack", "memory", "format", "instruction",
-    "template", "def",
+    "template", "def", "ir_model", "ir_op",
 }
 
 
@@ -83,7 +83,7 @@ def _collect(declarations):
         kind, name = decl["kind"], decl["name"]
         if kind not in groups:
             _fail(decl, f"unsupported declaration {kind!r}")
-        scope = groups[kind] if kind == "setting" else symbols
+        scope = groups[kind] if kind in {"setting", "ir_model", "ir_op"} else symbols
         if name in scope:
             previous = scope[name]["loc"]
             _fail(decl, f"duplicate declaration {name!r} (first declared at {previous})")
@@ -568,4 +568,5 @@ def compile_file(path, *, parameters=None, features=None) -> dict:
     }
     if abi_facts is not None:
         db[abi_section] = abi_facts
+    ir_model.elaborate(db, groups["ir_model"], groups["ir_op"])
     return db

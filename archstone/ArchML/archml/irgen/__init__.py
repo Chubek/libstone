@@ -19,7 +19,10 @@ from .core import (
     write_generated_directory,
 )
 
+from .target_ir import TargetIR
+
 __all__ = [
+    "TargetIR",
     "EXPECTED_REPRESENTATIONS",
     "available_representations",
     "build_context",

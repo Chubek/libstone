@@ -1,4 +1,6 @@
 architecture JVM {
+    ir_model TargetIR { execution = stack; container = "JVM-class-method"; control = unstructured; type_system = managed; register_scope = function; address_spaces = ["heap", "locals", "operand-stack"]; }
+
     description = "Java Virtual Machine single-byte stack and numeric opcode subset";
     version = "21";
     endian = big;

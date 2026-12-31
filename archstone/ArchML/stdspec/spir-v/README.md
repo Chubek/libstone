@@ -71,3 +71,5 @@ The local read-only infobank snapshot at repository revision
 relative to the importing file; it is not a sibling-directory library API.
 Profiles such as SYCL must not assume that importing this file validates their
 environment or means the entire SPIR-V language is covered.
+
+The separate [target IR](../../docs/TargetIR.md) now supports selected variable-length word records, string operands and typed ID roles. The legacy raw codec behavior described above is unchanged; neither API validates complete modules.

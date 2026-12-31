@@ -1,4 +1,6 @@
 architecture PDP11 {
+    ir_model TargetIR { execution = register; container = "raw-machine-code"; control = unstructured; type_system = bits; register_scope = global; address_spaces = ["memory"]; }
+
     description = "DEC PDP-11 register-direct and fixed-word subset";
     endian = little;
     parameter XLEN: nat in {16} = 16;

@@ -23,8 +23,7 @@ global store, and return. Equivalent output from other LLVM versions may use
 different registers, whitespace, or instruction selection. The fixture
 targets PTX 6.3 and `sm_75`; it is not a comprehensive specification of PTX.
 
-There is deliberately no `root.arch`: the ArchML instruction format requires
-binary encodings, and inventing ones for PTX would misrepresent the target.
+The new `root.arch` describes selected textual operations using nonbinary IR declarations. It does not invent PTX machine encodings.
 Its templates are not a PTX parser, assembler, disassembler, module verifier,
 or virtual-machine implementation.
 

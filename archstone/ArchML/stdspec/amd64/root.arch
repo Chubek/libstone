@@ -1,4 +1,6 @@
 architecture AMD64 {
+    ir_model TargetIR { execution = register; container = "ELF-machine-code"; control = unstructured; type_system = bits; register_scope = global; address_spaces = ["memory"]; }
+
     description = "AMD64 long-mode, three-byte classic GPR subset";
     endian = little;
     parameter XLEN: nat in {64} = 64;

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from .diagnostics import ArchMLError, Location
+from . import ir_model
 from .semantics import (
     _CONVERSIONS, _KINDS, _MAX_BLOCK_DEPTH, _MAX_EXPR_DEPTH, _MAX_SEMIR_NODES,
     _MAX_MEMORY_BYTES, _MAX_STACK_CAPACITY, _MAX_WIDTH, _PRECEDENCE,
@@ -689,6 +690,11 @@ def _validate(db):
             inst["semantics"], f"{path}.semantics", operands,
             register_width, state, address_width,
         )
+
+    if "ir_model" in db:
+        ir_model.validate_model(db["ir_model"])
+    if "ir_operations" in db:
+        ir_model.validate_operations(db, db["ir_operations"])
 
 
 def _reg_index(value, count, key):

@@ -225,3 +225,7 @@ register that the form cannot encode; Python and C99 codecs enforce the range.
 ArchDB v1 and its original `abi_facts` subsection are unchanged for existing
 specifications. Neither ABI facts subsection models typed VM calls or
 qualifies a target for native lowering.
+
+## Architecture IR declarations
+
+See [TargetIR](TargetIR.md#core-declarations) for execution models, operand roles, virtual/textual operations and variable counted-word encodings. These declarations are independent of fixed binary formats and scalar ArchSem.
