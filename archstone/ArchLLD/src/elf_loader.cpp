@@ -40,7 +40,7 @@ ElfPrepared prepare_elf(const archbfo::Object& obj,Address base,const GuestResol
     auto write_value=[&](Address link,Address value){check(value<=max&&patched.size()<32768,"ELF relocation count/value limit");auto [r,offset]=locate(link,width);check((r->permissions&write_permission)!=0,"ELF text/nonwritable relocation unsupported");auto finish=add(link,width);auto i=patched.lower_bound(link);check(i==patched.end()||finish<=i->first,"overlapping ELF fixups");check(i==patched.begin()||link>=std::prev(i)->second,"overlapping ELF fixups");patched.emplace(link,finish);if(offset+width>r->contents.size())r->contents.resize(static_cast<std::size_t>(offset+width));for(unsigned j=0;j<width;++j)r->contents[offset+j]=std::uint8_t(value>>(8*j));};
     std::map<Address,Address> tags;const archbfo::Entity* dynamic=nullptr;
     for(auto* r:obj.select(archbfo::Role::segment)){
-        auto kind=r->get("type");if(kind==1){auto alignment=r->get("alignment");if(alignment>1)check(r->get("address")%alignment==r->get("offset")%alignment&&base%alignment==preferred%alignment,"ELF load-base/segment alignment mismatch");}check(kind!=3,"ELF PT_INTERP executables are not supported");
+        auto kind=r->get("type");if(kind==1||kind==7){auto alignment=r->get("alignment");check(!alignment||!(alignment&(alignment-1)),"invalid ELF segment alignment");if(kind==1&&alignment>1)check(r->get("address")%alignment==r->get("offset")%alignment&&base%alignment==preferred%alignment,"ELF load-base/segment alignment mismatch");}check(kind!=3,"ELF PT_INTERP executables are not supported");
         if(kind==2){check(!dynamic,"multiple ELF dynamic segments");dynamic=r;}
         if(kind==7){check(!out.tls&&r->get("file_size")<=r->get("size")&&contains(r->get("address"),r->get("size")),"invalid ELF TLS template");auto initial=obj.contents(*r);auto mapped=raw(r->get("address"),initial.size());check(std::equal(initial.begin(),initial.end(),mapped.begin(),mapped.end()),"ELF TLS file/virtual mapping mismatch");out.tls=ElfTLS{guest(r->get("address")),r->get("size"),std::max<Address>(1,r->get("alignment")),Bytes(initial.begin(),initial.end())};}
     }
@@ -68,8 +68,8 @@ ElfPrepared prepare_elf(const archbfo::Object& obj,Address base,const GuestResol
     std::set<std::string> export_names;
     for(Address i=1;i<symcount;++i){auto s=symbol(i);if(s.section&&(s.bind==1||s.bind==2)&&(s.visibility==0||s.visibility==3)&&!s.name.empty()&&s.type!=6&&s.type!=10){spend(s.name);check(export_names.insert(s.name).second,"ambiguous ELF dynamic export");out.exports.push_back({s.name,own(s),s.size,s.bind==2});}}
     std::map<Address,Address> relocation_tables;
-    auto relocations=[&](Address address,Address size,Address entsize,bool rela){auto expected=Address(width)*(rela?3:2);check(address&&size&&entsize==expected&&size%entsize==0&&size/entsize<=32768,"malformed ELF relocation table");auto end=add(address,size);auto next=relocation_tables.lower_bound(address);check(next==relocation_tables.end()||end<=next->first,"overlapping ELF relocation tables");check(next==relocation_tables.begin()||address>=std::prev(next)->second,"overlapping ELF relocation tables");relocation_tables.emplace(address,end);auto bytes=raw(address,size);
-        for(Address pos=0;pos<size;pos+=entsize){auto link=word(bytes,pos,width),info=word(bytes,pos+width,width),kind=info&(width==8?UINT32_MAX:255),index=info>>(width==8?32:8);if(!kind)continue;
+    auto relocations=[&](Address address,Address size,Address entsize,bool rela,Address relative_count){auto expected=Address(width)*(rela?3:2);check(address&&size&&entsize==expected&&size%entsize==0&&size/entsize<=32768,"malformed ELF relocation table");auto end=add(address,size);auto next=relocation_tables.lower_bound(address);check(next==relocation_tables.end()||end<=next->first,"overlapping ELF relocation tables");check(next==relocation_tables.begin()||address>=std::prev(next)->second,"overlapping ELF relocation tables");relocation_tables.emplace(address,end);auto bytes=raw(address,size);
+        for(Address pos=0;pos<size;pos+=entsize){auto link=word(bytes,pos,width),info=word(bytes,pos+width,width),kind=info&(width==8?UINT32_MAX:255),index=info>>(width==8?32:8);if(pos/entsize<relative_count)check(kind==t.relative&&!index,"invalid ELF relative relocation prefix");if(!kind)continue;
             check(kind==t.relative||kind==t.absolute||kind==t.global||kind==t.jump,"unsupported ELF relocation kind (COPY/IFUNC/TLS/instruction/PC-relative)");auto a=signed_word(rela?word(bytes,pos+2*width,width):read_value(link),width);Address value=0,operand=0;Signed effective=a;
             if(kind==t.relative){check(!index,"ELF relative relocation has a symbol");value=sum(bias,a,max);
                 if(!bias.negative)operand=bias.magnitude;
@@ -88,9 +88,9 @@ ElfPrepared prepare_elf(const archbfo::Object& obj,Address base,const GuestResol
     };
     if(tag(0x6ffffff9))check(tag(9)&&tag(0x6ffffff9)<=tag(8)/tag(9),"invalid ELF relative relocation count");
     if(tag(0x6ffffffa))check(tag(19)&&tag(0x6ffffffa)<=tag(18)/tag(19),"invalid ELF relative relocation count");
-    if(tag(7)||tag(8))relocations(tag(7),tag(8),tag(9),true);
-    if(tag(17)||tag(18))relocations(tag(17),tag(18),tag(19),false);
-    if(tag(23)||tag(2)){check(tag(20)==7||tag(20)==17,"invalid ELF PLT relocation type");bool rela=tag(20)==7;relocations(tag(23),tag(2),Address(width)*(rela?3:2),rela);}
+    if(tag(7)||tag(8))relocations(tag(7),tag(8),tag(9),true,tag(0x6ffffff9));
+    if(tag(17)||tag(18))relocations(tag(17),tag(18),tag(19),false,tag(0x6ffffffa));
+    if(tag(23)||tag(2)){check(tag(20)==7||tag(20)==17,"invalid ELF PLT relocation type");bool rela=tag(20)==7;relocations(tag(23),tag(2),Address(width)*(rela?3:2),rela,0);}
     auto executable_guest=[&](Address v){for(auto& r:original.regions){auto a=guest(r.address);if((r.permissions&execute_permission)&&v>=a&&v-a<r.size)return true;}return false;};
     auto record=[&](std::vector<Address>& list,Address v){if(v){check(executable_guest(v),"ELF initializer/finalizer target outside guest executable region");list.push_back(v);}};
     auto array=[&](std::vector<Address>& list,Address addr,Address size,bool reverse){if(!addr&&!size)return;check(addr&&size&&size%width==0&&size/width<=4096&&contains(addr,size),"invalid ELF initializer/finalizer array");for(Address i=0;i<size/width;++i){auto slot=reverse?size/width-1-i:i;record(list,read_value(add(addr,mul(slot,width))));}};

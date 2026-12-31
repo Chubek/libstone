@@ -67,6 +67,11 @@ mapping of metadata are checked. `ET_EXEC` is supported at its original
 preferred base only, with no `PT_INTERP`, dynamic table or normalized
 relocation records. It cannot be rebased.
 
+Nonzero `PT_LOAD` and `PT_TLS` alignments must be powers of two. When
+`DT_RELACOUNT` or `DT_RELCOUNT` is present, its advertised prefix is
+validated against the corresponding table: every counted entry must be a
+symbol-free relative relocation. These hints do not skip relocation checks.
+
 `ElfTLS` records the rebased template address, memory size, alignment and
 initial bytes; zero fill is `size-initial.size()`. TLS relocation kinds and
 TLS allocation are unsupported. `initializers` contains `DT_INIT` then the
@@ -90,7 +95,8 @@ sectionless fixtures for all four profiles, testing import/weak/local symbol
 binding, arbitrary guest base, TLS/init metadata, explicit rejection of
 malformed or unsupported relocations, fixed-base ET_EXEC and checked namespace
 publication and replay of each exact fixup claim (including altered-bit
-rejection). Optional second/third arguments exercise the actual host-produced
+rejection), as well as invalid segment alignments and relative-count prefixes.
+Optional second/third arguments exercise the actual host-produced
 shared and fixed executables. For the native AMD64 fixture:
 
 ```c

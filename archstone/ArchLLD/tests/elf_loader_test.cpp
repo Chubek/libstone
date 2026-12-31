@@ -47,6 +47,14 @@ int main(int argc,char** argv){assert(argc>=2);auto registry=archbfo::load_catal
         bad=raw;put(bad,0x700+w*(wide?3:2),w,0x900);rejects([&]{prepare_elf(registry.open(bad,format),0x400000,resolver);});
         bad=raw;put(bad,0x700,w,0x2000);rejects([&]{prepare_elf(registry.open(bad,format),0x400000,resolver);});
         bad=raw;put(bad,0x200,w,36);rejects([&]{prepare_elf(registry.open(bad,format),0x400000,resolver);});
+        bad=raw;put(bad,(wide?64:52)+(wide?48:28),w,3);rejects([&]{prepare_elf(registry.open(bad,format),0,resolver);});
+        bad=raw;put(bad,(wide?64:52)+3*(wide?56:32)+(wide?48:28),w,3);rejects([&]{prepare_elf(registry.open(bad,format),0x400000,resolver);});
+        auto counted=raw;put(counted,0x200+12*2*w,w,wide?0x6ffffff9:0x6ffffffa);put(counted,0x200+13*2*w-w,w,1);
+        auto cr=prepare_elf(registry.open(counted,format),0x400000,resolver);assert(cr.image.fixups.size()==5);
+        bad=counted;put(bad,0x200+13*2*w-w,w,2);rejects([&]{prepare_elf(registry.open(bad,format),0x400000,resolver);});
+        bad=counted;put(bad,0x200+13*2*w-w,w,5);rejects([&]{prepare_elf(registry.open(bad,format),0x400000,resolver);});
+        bad=counted;put(bad,0x700+w,w,0);rejects([&]{prepare_elf(registry.open(bad,format),0x400000,resolver);});
+        bad=counted;put(bad,0x700+w,w,(Address(1)<<(wide?32:8))|(machine==183?1027:machine==243?3:8));rejects([&]{prepare_elf(registry.open(bad,format),0x400000,resolver);});
         if(wide){
             bad=raw;put(bad,0x710,w,UINT64_MAX);rejects([&]{prepare_elf(registry.open(bad,format),0,resolver);});
             auto extreme=raw;put(extreme,0x710,w,Address(1)<<63);
