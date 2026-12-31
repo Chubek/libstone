@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert space.version==2
         if engine.capabilities & (1<<4):
             (t/"debug.c").write_text('#line 77 "fixture.c"\nvoid _start(void) { for (;;) {} }\n')
-            sp.run(["cc","-g","-gdwarf-5","-O0","-ffreestanding","-fno-pic","-fno-asynchronous-unwind-tables","-c","-o",t/"debug.o",t/"debug.c"],check=True)
+            sp.run(["cc","-g","-gdwarf-5","-O0","-ffreestanding","-fno-pic","-fno-asynchronous-unwind-tables","-Wa,--compress-debug-sections=none","-c","-o",t/"debug.o",t/"debug.c"],check=True)
             debug_image=engine.link([t/"debug.o"])
             line=engine.debug(("debug",debug_image.image),debug_image.report["entry"])
             assert line["line"]==77 and line["file"].endswith("fixture.c")
