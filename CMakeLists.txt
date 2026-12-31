@@ -58,6 +58,11 @@ add_subdirectory(cornerstone)
 add_subdirectory(archstone)
 add_subdirectory(mortarstone)
 
+option(LIBSTONE_BUILD_SKEMATA "Build the Skemata data exchange framework" OFF)
+if(LIBSTONE_BUILD_SKEMATA)
+  add_subdirectory(leadstone/Skemata)
+endif()
+
 # Quoinstone's modern document compiler can be built independently of the
 # historical DomTeX dependency tree.
 option(LIBSTONE_BUILD_QUOINSTONE "Build Quoinstone document processing" OFF)
