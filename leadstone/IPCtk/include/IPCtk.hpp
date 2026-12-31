@@ -619,10 +619,19 @@ class FdHandle {
 
 struct PipePair { FdHandle read_end{}, write_end{}; };
 
-inline auto open_pipe() -> Result<PipePair> {
+// Output-parameter overload for move-only handles. Some DSLUtils Result
+// versions expose only a copying unwrap(), which cannot extract PipePair.
+inline auto open_pipe(PipePair& out) -> Result<bool> {
   int fds[2];
-  if(::pipe(fds) != 0) return Result<PipePair>::from_err(make_error(Error::Code::Runtime,"pipe failed"));
-  return Result<PipePair>::from_ok(PipePair{FdHandle{fds[0]}, FdHandle{fds[1]}});
+  if(::pipe(fds) != 0) return Result<bool>::from_err(make_error(Error::Code::Runtime,"pipe failed"));
+  out = PipePair{FdHandle{fds[0]}, FdHandle{fds[1]}};
+  return Result<bool>::from_ok(true);
+}
+
+inline auto open_pipe() -> Result<PipePair> {
+  PipePair out;
+  if(open_pipe(out).is_err()) return Result<PipePair>::from_err(make_error(Error::Code::Runtime,"pipe failed"));
+  return Result<PipePair>::from_ok(std::move(out));
 }
 
 class LocalSocket {

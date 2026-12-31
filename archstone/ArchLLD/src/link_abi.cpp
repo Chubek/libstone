@@ -12,6 +12,20 @@ LinkOptions options(const archlld_options* given){
         throw std::runtime_error("invalid link options");
     LinkOptions o;o.entry=d.entry;o.base=d.base;o.gc_sections=d.collect!=0;o.relocatable=d.relocatable!=0;return o;
 }
+LinkOptions extended_options(const archlld_link_config* config){
+    if(!config)return options(nullptr);
+    if(config->abi_version!=ARCHLLD_EMBED_ABI_VERSION||config->struct_size<sizeof(archlld_link_config)||
+       config->preserve_debug<0||config->preserve_debug>1||config->alignment_count>4096||
+       config->retain_count>4096||config->order_count>4096||
+       (config->alignment_count&&!config->alignments)||(config->retain_count&&!config->retain)||(config->order_count&&!config->order))
+        throw std::runtime_error("invalid extended link configuration");
+    auto o=options(&config->core);o.preserve_debug=config->preserve_debug!=0;
+    for(size_t i=0;i<config->alignment_count;++i){auto& a=config->alignments[i];if(!a.section||!*a.section||!o.section_alignment.emplace(a.section,a.alignment).second)throw std::runtime_error("invalid or duplicate section alignment");}
+    for(size_t i=0;i<config->retain_count;++i){if(!config->retain[i]||!*config->retain[i])throw std::runtime_error("invalid retained section");o.retain_sections.emplace_back(config->retain[i]);}
+    for(size_t i=0;i<config->order_count;++i){if(!config->order[i]||!*config->order[i])throw std::runtime_error("invalid ordered section");o.section_order.emplace_back(config->order[i]);}
+    return o;
+}
+bool extended_proof(const archlld_link_config* config){return config?config->core.proof_required!=0:true;}
 std::vector<Input> inputs(const archlld_input* i,size_t n){
     if(!i||!n||n>16384)throw std::runtime_error("input count limit");
     std::vector<Input> v;std::set<std::string> seen;size_t total=0;
@@ -145,4 +159,11 @@ extern "C" int archlld_transform_link(archlld_context* c,const archlld_input* in
         if(transform(user,in,n,preliminary.report.c_str(),&replacement,&count))throw std::runtime_error("transformation provider rejected link");
         detail::build(*c,detail::inputs(replacement,count),o,opt?opt->proof_required!=0:true,r);
     });
+}
+
+extern "C" archlld_link_config archlld_default_link_config(){
+    return {ARCHLLD_EMBED_ABI_VERSION,sizeof(archlld_link_config),archlld_default_options(),1,nullptr,0,nullptr,0,nullptr,0};
+}
+extern "C" int archlld_link_ex(archlld_context* c,const archlld_input* in,size_t n,const archlld_link_config* config,archlld_result** out){
+    return detail::result(c,out,[&](archlld_result& r){auto o=detail::extended_options(config);detail::build(*c,detail::inputs(in,n),o,detail::extended_proof(config),r);});
 }

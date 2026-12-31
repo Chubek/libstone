@@ -1,6 +1,8 @@
 #pragma once
 #include <archbfo/relocation.hpp>
 #include <string>
+#include <functional>
+#include <optional>
 #include <vector>
 
 namespace archlld {
@@ -21,6 +23,7 @@ struct LinkOptions {
     std::map<std::string,U,std::less<>> section_alignment; // name -> minimum alignment
     std::vector<std::string> retain_sections;
     std::vector<std::string> section_order; // preferred names, stable ties within permission groups
+    bool preserve_debug=true;
 };
 struct Segment {
     U address=0, offset=0, file_size=0, memory_size=0;
@@ -49,6 +52,16 @@ struct RelocationRecord {
 struct Dependency {
     std::string input, provider, symbol;
 };
+struct LinkCache {
+    // Trusted local cache of immutable records keyed by the exact input,
+    // descriptor, limits, and resolved fragment content.
+    std::function<std::optional<Bytes>(std::string_view)> load;
+    std::function<void(std::string_view,const Bytes&)> save;
+};
+struct IncrementalStats {
+    std::size_t parsed_hits=0,parsed_misses=0,fragment_hits=0,fragment_misses=0;
+    std::size_t input_hits=0,input_misses=0;
+};
 struct LinkResult {
     Bytes image;
     U entry=0;
@@ -59,6 +72,8 @@ struct LinkResult {
     std::vector<RelocationRecord> relocations;
     std::vector<std::string> inputs;
     std::vector<Dependency> dependencies;
+    IncrementalStats cache;
 };
 LinkResult link(const archbfo::Registry&,const std::vector<Input>&,const LinkOptions& options={});
+LinkResult incremental_link(const archbfo::Registry&,const std::vector<Input>&,const LinkOptions&,const LinkCache&);
 }

@@ -84,3 +84,48 @@ artifacts can lift the record-size ceiling. There is no remote multi-host
 locking, authentication or cryptographic journal signature. The lock and
 digest checks assume a trusted local filesystem. Windows compilation was
 not exercised by the POSIX test suite.
+
+## Native incremental linking
+
+The session linker now persists actual parsed ArchBFO objects and resolved
+section fragments, not merely inspection reports. An identical complete
+request still returns the previously verified image. When the request
+changes:
+
+1. Each ELF input, archive container, and individual archive member is looked
+   up by SHA-256 of its exact bytes, normalized format descriptor, parser
+   limits and cache schema version. A hit restores the parsed metadata and
+   entities without decoding the object again. Its native bytes are retained
+   and linker-specific validation still runs. Changed archives can reuse
+   unchanged member parses.
+2. Global symbol resolution, archive extraction, GC, section layout and
+   relocation expressions are recomputed against the full current input
+   set. Each nonempty allocated section fragment is keyed by its original
+   payload, extent and ordered resolved relocation offsets, widths and values.
+   The cache therefore misses when an edited object changes code or data,
+   or a layout/symbol movement changes a dependent relocation's encoded bits.
+3. On a fragment hit, raw bytes and every relocated field are checked against
+   the current inputs; the existing relocated fragment is copied rather than
+   patched again. On a miss, the fragment is constructed and relocated, then
+   persisted. ELF output and proof claims are independently rebuilt/verified.
+4. Only the current request's used cache entries are published with the
+   snapshot. A fork inherits those immutable entries. Artifact records remain
+   in historical revisions. Records too large for ZethaLOG's record limit
+   are not cached at the fragment/parsed-record layer.
+
+The C ABI report on relinks includes `reused_input_analyses` and
+`rebuilt_input_analyses` (top-level inputs, now actual parse operations),
+`reused_parsed_objects` and `rebuilt_parsed_objects` (including archive
+members), and `reused_fragments` and `rebuilt_fragments` (nonempty allocated
+sections). These count real cache accesses, not inferred dependencies or
+estimated speedups. The C++ `incremental_link` API also exposes these counters
+in the result and accepts trusted, application-supplied cache callbacks.
+
+Layout stays stable for same-size/alignment edits preserving the selected
+input and section order. Growing or moving a section may shift subsequent
+addresses; all affected relocations are recomputed and cache-keyed. There is
+no reserved-slack layout, stable-address guarantee across arbitrary edits,
+incremental global symbol-table patching, or proof-certificate reuse on a
+changed request. Cache reuse avoids decoding and emitting unchanged
+fragments, but the current persistent store replays the journal and performs
+full global analysis so wall-clock speedup depends on workload.

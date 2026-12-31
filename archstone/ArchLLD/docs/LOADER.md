@@ -64,8 +64,8 @@ modified. The returned `Image` has its region addresses and entry metadata
 rebased, and is fixed to that base for subsequent namespace publication.
 Preparing images is transactional with respect to the namespace; the explicitly
 supplied resolver itself may have side effects and is not sandboxed. The guest
-entry point and imported functions are **never called**. TLS, bound or delayed
-imports and CLR images are rejected; initializer execution and foreign calling
+entry point and imported functions are **never called**. TLS declarations and RVA-based delay-IAT eager binding are described below.
+Bound-import directories, CLR images, initializer execution and foreign calling
 conventions are not implemented. Prepared PE images cannot request executable
 host mapping via this API.
 
@@ -92,8 +92,8 @@ handle until the last reference dies. Unlike managed mapping, native OS loading
 can execute the library's initialization routine; only load trusted native
 libraries. The SDK does not invoke arbitrary function signatures.
 
-Limitations: no ELF/Mach-O relocation engine, PE relocation kinds beyond HIGHLOW/DIR64, TLS initialization,
-ASLR allocator, executable call ABI, lazy binding, PE forwarders, ELF versioned
+Limitations: PE relocation kinds beyond HIGHLOW/DIR64, actual TLS initialization,
+ASLR allocator, executable call ABI, lazy binding, ELF versioned
 symbol resolution, dyld shared cache/chained fixups or Wine compatibility yet.
 PE/Mach-O inspection covers bounded fixture and supported ArchBFO descriptors;
 fat Mach-O selection is not part of this API. Host mappings are Linux-tested;
@@ -109,3 +109,72 @@ and explicit runtime import providers. `pe_exports` enumerates checked
 named/ordinal PE exports and forwarder strings; a runtime resolves and
 validates forwarders, API sets and exported symbol contracts itself. A forwarder
 is metadata, not a callable address.
+
+## PE TLS, delay imports and dependency-group planning
+
+The additive overload `prepare_pe(object, base, resolver, tls_index)` reads
+the PE32/PE64 TLS directory after base relocations. `Image::pe_tls` exposes
+the file-backed initial bytes, zero-fill count, required alignment, guest index
+slot address, optional explicitly assigned index and checked guest callback VAs.
+The index slot must be writable and callbacks must refer to executable guest
+regions; bounded null-terminated callback arrays and template extents are
+checked. If an index is supplied, the prepared image receives its 32-bit value
+in the slot. There is no host TLS allocation or callback execution. The
+original three-argument SDK remains available and does not assign an index.
+
+`Image::pe_attach` describes TLS callback declarations followed by the
+nonzero executable entry RVA of a DLL. This is metadata for a potential guest
+runtime; no ProcessAttach or ProcessDetach ABI is enacted and arbitrary
+executable entry points are not treated as DLL initializers.
+
+Delay imports support the RVA-based descriptor profile with independent
+lookup and IAT arrays, eager named/ordinal resolution and checked writes.
+`ImportBinding::delayed` identifies such bindings. Delay module handles are
+checked as writable slots but not populated, and true lazy helper invocation,
+unload tables, bound tables and VA-form legacy delay descriptors remain
+unsupported. Ordinary timestamped imports with a valid independent lookup
+table can be rebound without trusting the old IAT addresses. A distinct
+bound-import directory remains rejected; no stale bound addresses are trusted.
+
+```cpp
+PEModuleProvider provider = [&](std::string_view canonical_name)
+    -> std::optional<PEModule> {
+    // Explicit, caller-owned catalog. Never search the host filesystem implicitly.
+    auto it = modules.find(std::string(canonical_name));
+    if (it == modules.end()) return {};
+    return it->second; // Object, chosen guest base, optional TLS index
+};
+auto batch = prepare_pe_graph(space, "main.exe", provider);
+space.commit_batch(batch.plans);
+```
+
+The graph is prepared atomically, publishing nothing before the caller
+commits. PE module names are ASCII case-insensitive, normalized to lowercase;
+extensionless forwarder module names get a .dll suffix. The provider has
+explicit control over every input, chosen guest base and optional TLS index. Named and
+ordinal exports resolve against the catalog and forwarder chains are checked
+for cycles and bounded depth. Missing modules may use an explicitly supplied
+external GuestResolver; no arbitrary search, host calls or API-set redirection
+is performed. Missing exports in supplied modules are errors. Inter-module
+machine types/pointer widths and address overlap are checked. Maps and file
+bytes are bounded by a cumulative 256 MiB budget per graph. The plan includes
+dependency-before-dependent ordering; dependency lifecycle cycles are
+conservatively rejected. TLS indices supplied by modules must be distinct
+within a batch; coordination across batches is the provider's responsibility.
+A prepared group may be invalidated by a concurrent namespace mutation;
+commit_batch checks generation again. These plans are guest bytes and integer
+addresses only, not a Windows process loader or Wine replacement.
+
+
+### Fixup evidence
+
+Prepared PE images expose `Image::fixups` for every actual HIGHLOW/DIR64,
+ordinary IAT, eager delay-IAT and TLS index write. Each record identifies the
+rebased guest field address, original or resolved integer symbol, signed
+addend, width, encoded result, unsigned absolute arithmetic mode and
+operation kind. Base relocations record the original pointer and signed
+base delta; a delta outside the signed 64-bit evidence range fails closed.
+IAT entries record the resolver's guest address plus zero and TLS index
+writes record the explicitly supplied integer plus zero. These arithmetic
+records neither certify the resolver's symbol identity nor authorize native
+execution.

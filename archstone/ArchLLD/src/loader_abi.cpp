@@ -1,4 +1,4 @@
-#include "abi_internal.hpp"
+#include "loader_abi_internal.hpp"
 #include <archlld/loader.hpp>
 using namespace archlld;
 using namespace archlld::detail;
@@ -34,9 +34,6 @@ extern "C" int archlld_system_symbol(archlld_context* c,archlld_library* lib,con
     return invoke(c,[&]{if(!lib||!name||!out)throw std::runtime_error("missing symbol request");if(lib->leases.size()>=65536)throw std::runtime_error("symbol lease limit");auto lease=lib->library.symbol(name);auto address=lease.address();lib->leases.push_back(std::move(lease));*out=address;});
 }
 extern "C" void archlld_system_close(archlld_library* lib){delete lib;}
-struct archlld_space {loader::AddressSpace space;};
-struct archlld_plan {loader::AddressSpace::Plan plan;};
-struct archlld_lease {loader::AddressSpace::Lease lease;};
 extern "C" archlld_space* archlld_space_new(){try{return new archlld_space;}catch(...){return nullptr;}}
 extern "C" void archlld_space_free(archlld_space* s){delete s;}
 extern "C" void archlld_plan_free(archlld_plan* p){delete p;}

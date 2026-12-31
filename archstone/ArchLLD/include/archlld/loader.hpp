@@ -1,7 +1,9 @@
 #pragma once
 #include <archbfo/archbfo.hpp>
+#include <archlld/fixup.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,7 +17,15 @@ using Address=std::uint64_t;
 using Bytes=archbfo::Bytes;
 enum Permission : unsigned { read_permission=1,write_permission=2,execute_permission=4 };
 struct Region { Address address{},size{}; unsigned permissions{}; Bytes contents; };
-struct ImportBinding { std::string module,symbol; std::optional<unsigned> ordinal; Address slot{},address{}; };
+struct ImportBinding { std::string module,symbol; std::optional<unsigned> ordinal; Address slot{},address{}; bool delayed=false; };
+struct PETLS {
+    Bytes initial;
+    Address zero_fill{},alignment=1,index_address{};
+    std::optional<unsigned> index;
+    std::vector<Address> callbacks;
+};
+enum class LifecycleKind { tls_callback, image_entry };
+struct LifecycleEvent { LifecycleKind kind; Address address{}; };
 struct Image {
     std::string format;
     Address preferred_base{},entry{};
@@ -24,6 +34,9 @@ struct Image {
     bool position_independent=false;
     bool fixed_base=false;
     std::vector<ImportBinding> bindings;
+    std::optional<PETLS> pe_tls;
+    std::vector<LifecycleEvent> pe_attach;
+    std::vector<Fixup> fixups;
 };
 // Metadata/segment inspection only; no relocations or imports are bound here.
 Image inspect(const archbfo::Object&);
@@ -41,9 +54,12 @@ public:
         std::string name_;
         Image image_;
         Address base_{};
+        bool replace_=false;
     public:
         Address base()const noexcept{return base_;}
         std::uint64_t version()const noexcept{return generation_;}
+        const Image& image()const noexcept{return image_;}
+        std::string_view name()const noexcept{return name_;}
     };
     class Lease {
         friend class AddressSpace;
@@ -56,6 +72,7 @@ public:
         std::uint64_t version()const;
     };
     Plan plan(std::string name,const Image&,std::optional<Address> base={}) const;
+    Plan plan_replace(std::string name,const Image&,std::optional<Address> base={}) const;
     void commit(const Plan&);
     void commit_batch(std::span<const Plan> plans);
     Lease lease(std::string_view)const;
@@ -79,6 +96,16 @@ struct PEExport {
 std::vector<PEExport> pe_exports(const archbfo::Object&);
 // Checked PE32/PE64 guest rebase and IAT binding, without host execution.
 Image prepare_pe(const archbfo::Object&,Address base,const GuestResolver&);
+Image prepare_pe(const archbfo::Object&,Address base,const GuestResolver&,std::optional<unsigned> tls_index);
+struct PEModule { archbfo::Object object; Address base{}; std::optional<unsigned> tls_index; };
+using PEModuleProvider=std::function<std::optional<PEModule>(std::string_view)>;
+struct PEGraphPlan {
+    std::vector<AddressSpace::Plan> plans;
+    std::vector<std::string> dependency_order;
+    std::vector<std::vector<PEExport>> exports;
+};
+// Module names are canonical ASCII lowercase. Provider is explicit, never a filesystem search.
+PEGraphPlan prepare_pe_graph(AddressSpace&,std::string_view root_name,const PEModuleProvider&,const GuestResolver* external=nullptr);
 class HostMapping {
     struct State;
     std::shared_ptr<State> state_;

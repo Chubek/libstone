@@ -41,8 +41,9 @@ edges. An exception means no image was returned or published.
 - No dynamic linker, PIE, GOT, TLS, group/comdat resolution, relaxation,
   linker scripts, unwind registration, host ABI startup, libc or shared
   object emission. Init/fini arrays remain raw allocated bytes, not invoked by
-  the linker. The emitted image has program headers only, not a debug symbol
-  table. SDK symbols/sections remain available in the returned result.
+  the linker. SDK symbols/sections remain available in the returned result.
+  With the optional Yellowstone debug provider, supported nonallocated DWARF
+  sections can be retained; see the debug provider's documented profile.
 - `relocatable=true` validates and preserves **one existing object exactly**;
   partial linking multiple relocatables is not yet implemented. Optional section GC conservatively roots every allocated non-code section,
   every global/weak definition, GNU_RETAIN, and explicit retained/aligned/
@@ -58,11 +59,32 @@ Build/run the regression fixture on Linux AMD64 with GNU assembler and ar
 (the assembler is only a test oracle):
 
 ```sh
-c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror \
-    -Iinclude -I../ArchBFO/include src/link.cpp tests/link_test.cpp -o /tmp/link-test
-/tmp/link-test ../ArchBFO/formats
+cmake -S . -B /tmp/archlld-build -DARCHLLD_WITH_EXTENS1BL=OFF
+cmake --build /tmp/archlld-build --target archlld_link_test
+ctest --test-dir /tmp/archlld-build -R '^archlld-link$' --output-on-failure
 ```
 
 The test assembles objects, extracts a demanded archive member, resolves
 a common symbol and a weak undefined symbol, executes the generated native
 image, compares repeat output for exact equality, checks hard failures, and exercises conservative GC, address-taken retention, exported roots, explicit section ordering and alignment.
+
+## Fine-grained incremental SDK
+
+`incremental_link(registry, inputs, options, cache)` uses the same native
+link algorithm and output verification as `link`. `LinkCache` supplies
+load/save callbacks for immutable byte records keyed by a versioned SHA-256
+digest. The SDK assumes these callbacks provide trusted local cache records;
+they are not an untrusted object-file input mechanism. Parsed ArchBFO
+metadata/entity records are retained independently for objects, archive
+containers and members. The original object bytes remain authoritative for
+payloads. Global analysis is recomputed; unchanged resolved section fragments
+are verified against current raw bytes and relocation values before reuse.
+
+The result's `cache` data reports actual parse hits/misses and fragment
+hits/misses. The session SDK implements the callbacks with ZethaDB-backed
+immutable artifacts (see SESSIONS.md). Supported same-size edits preserve
+layout under identical selection/order/alignment, and differently sized edits
+recompute placement and all affected relocations. The regression test
+compares fresh versus incremental images exactly after both an object edit
+and a symbol address shift, and verifies that the dependent caller fragment
+is rebuilt when its encoded relocation changes.

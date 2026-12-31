@@ -1,4 +1,5 @@
 #include <archlld/archlld.h>
+#include <archlld/embedding.h>
 #include <archlld/rewrite.hpp>
 #include <archbfo/core.hpp>
 #include <iostream>
@@ -40,8 +41,9 @@ void save_text(std::string_view filename,std::string_view text){save(filename,re
 void help(){
     std::cout<<"archlld [--formats DIRECTORY] COMMAND\n"
     "  inspect FILE [--format F] [--dot FILE] [--gbin FILE]\n"
+    "  debug FILE | source FILE ADDRESS\n"
     "  virtual-load FILE [--format F] [--base ADDRESS]\n"
-    "  link -o IMAGE [--entry SYMBOL] [--base ADDRESS] [--structural] [--gc] [-r] [--proof FILE] [--dot FILE] [--gbin FILE] [--script LANGUAGE FILE] INPUT...\n"
+    "  link -o IMAGE [--entry SYMBOL] [--base ADDRESS] [--structural] [--gc] [--strip-debug] [-r] [--proof FILE] [--dot FILE] [--gbin FILE] [--script LANGUAGE FILE] INPUT...\n"
     "  native-link --mode partial|shared|pie -o IMAGE --structural [--needed NAME] INPUT...\n"
     "  session-link DATABASE SESSION [link arguments]\n"
     "  history DATABASE SESSION | fork DATABASE NEW_SESSION REV | restore DATABASE SESSION EXPECTED REV\n"
@@ -71,16 +73,21 @@ int main(int argc,char** argv){
         if(command=="history"){if(!a.empty())throw std::runtime_error("unexpected argument");check(archlld_session_history(c.get(),sess.get(),session.c_str(),&raw),c.get());}
         else if(command=="fork"){if(a.size()!=1)throw std::runtime_error("missing revision");check(archlld_session_fork(c.get(),sess.get(),session.c_str(),number(a[0])),c.get());return 0;}
         else if(command=="restore"){if(a.size()!=2)throw std::runtime_error("restore expects current and source revisions");check(archlld_session_restore(c.get(),sess.get(),session.c_str(),number(a[0]),number(a[1])),c.get());return 0;}
+        else if(command=="debug"||command=="source"){
+            if(a.size()!=(command=="debug"?1u:2u))throw std::runtime_error("debug expects a file; source expects file/address");
+            auto data=archbfo::load_file(a[0]);archlld_input in{a[0].c_str(),data.data(),data.size()};
+            check(command=="debug"?archlld_debug_report(c.get(),&in,&raw):archlld_debug_source(c.get(),&in,number(a[1]),&raw),c.get());
+        }
         else if(command=="verify"){
             if(a.size()!=2)throw std::runtime_error("verify expects image and proof");
             auto b=archbfo::load_file(a[0]);auto proof=archbfo::as_text(archbfo::load_file(a[1],128u<<20));
             archlld_input in{a[0].c_str(),b.data(),b.size()};check(archlld_verify(c.get(),&in,proof.c_str()),c.get());std::cout<<"local LLX certificates verified\n";return 0;
         }
         else{
-            auto opts=archlld_default_options();std::string output,format,entry,dot,gbin,proof,lang,script;uint64_t requested=0;std::vector<std::string> paths,needed;int native_mode=-1;
+            auto opts=archlld_default_options();std::string output,format,entry,dot,gbin,proof,lang,script;uint64_t requested=0;std::vector<std::string> paths,needed;int native_mode=-1;bool strip_debug=false;
             for(size_t i=0;i<a.size();++i){auto x=a[i];auto arg=[&]{if(++i>=a.size())throw std::runtime_error("missing value for "+x);return a[i];};
                 if(x=="-o")output=arg();else if(x=="--mode"){auto mode=arg();native_mode=mode=="partial"?0:mode=="shared"?1:mode=="pie"?2:-1;if(native_mode<0)throw std::runtime_error("unknown native mode");}else if(x=="--needed")needed.push_back(arg());else if(x=="--format")format=arg();else if(x=="--entry")entry=arg();else if(x=="--base")opts.base=requested=number(arg());
-                else if(x=="--dot")dot=arg();else if(x=="--gbin")gbin=arg();else if(x=="--proof")proof=arg();else if(x=="--structural")opts.proof_required=0;else if(x=="--gc")opts.collect=1;else if(x=="-r")opts.relocatable=1;
+                else if(x=="--dot")dot=arg();else if(x=="--gbin")gbin=arg();else if(x=="--proof")proof=arg();else if(x=="--structural")opts.proof_required=0;else if(x=="--gc")opts.collect=1;else if(x=="--strip-debug")strip_debug=true;else if(x=="-r")opts.relocatable=1;
                 else if(x=="--script"){lang=arg();script=archbfo::as_text(archbfo::load_file(arg(),1<<20));}
                 else if(x=="--"){while(++i<a.size())paths.push_back(a[i]);break;}
                 else if(x.starts_with("-"))throw std::runtime_error("unknown option "+x);else paths.push_back(x);
@@ -99,9 +106,9 @@ int main(int argc,char** argv){
             }else if(command=="link"||command=="session-link"){
                 if(native_mode>=0||!needed.empty())throw std::runtime_error("native mode requires native-link");
                 if(output.empty())throw std::runtime_error("link requires -o");if(!format.empty())throw std::runtime_error("link does not accept a forced format");
-                if(command=="session-link"){if(!lang.empty())throw std::runtime_error("session policy scripts require a separately fingerprinted native extension");check(archlld_session_link(c.get(),sess.get(),session.c_str(),in.data(),in.size(),&opts,&raw),c.get());}
-                else if(!lang.empty())check(archlld_policy_link(c.get(),in.data(),in.size(),&opts,lang.c_str(),script.c_str(),&raw),c.get());
-                else check(archlld_link(c.get(),in.data(),in.size(),&opts,&raw),c.get());
+                if(command=="session-link"){if(!lang.empty())throw std::runtime_error("session policy scripts require a separately fingerprinted native extension");auto config=archlld_default_link_config();config.core=opts;config.preserve_debug=!strip_debug;check(archlld_session_link_ex(c.get(),sess.get(),session.c_str(),in.data(),in.size(),&config,&raw),c.get());}
+                else if(!lang.empty()){if(strip_debug)throw std::runtime_error("strip-debug is not supported with script mode");check(archlld_policy_link(c.get(),in.data(),in.size(),&opts,lang.c_str(),script.c_str(),&raw),c.get());}
+                else {auto config=archlld_default_link_config();config.core=opts;config.preserve_debug=!strip_debug;check(archlld_link_ex(c.get(),in.data(),in.size(),&config,&raw),c.get());}
             }else throw std::runtime_error("unknown command "+command);
             Result r(raw,archlld_result_free);raw=nullptr;size_t n=0;
             auto p=archlld_result_bytes(r.get(),&n);

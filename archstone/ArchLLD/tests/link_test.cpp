@@ -1,4 +1,5 @@
 #include <archlld/link.hpp>
+#include <archlld/session.hpp>
 #include <archlld/pipeline.hpp>
 #include <archbfo/archbfo.hpp>
 #include <algorithm>
@@ -16,7 +17,7 @@ int main(int argc,char** argv) {
     try {
         require(argc==2,"pass ArchBFO formats directory");
         auto registry=archbfo::load_catalog(argv[1]);
-#if defined(__unix__) && defined(__x86_64__)
+#if defined(__linux__) && defined(__x86_64__)
         char temp[]="/tmp/archlld-link-XXXXXX";
         auto* raw=mkdtemp(temp);require(raw!=nullptr,"temporary directory");
         std::filesystem::path dir(raw);
@@ -49,9 +50,68 @@ helper:
   ret
 .comm shared,8,8
 )");
+        // A persistent cache across independent store openings. Same-size code
+        // change preserves layout, invalidates the edited object/fragment, and
+        // reuses the caller's parsed metadata and already relocated code.
+        SessionStore db(dir/"cache");
+        auto cached=[&](const std::vector<Input>& objects) {
+            SessionStore reopened(dir/"cache");auto before=reopened.head("main"),next=before;
+            LinkCache cache;
+            cache.load=[&](std::string_view key)->std::optional<Bytes>{
+                auto i=before.outputs.find(std::string(key));if(i==before.outputs.end())return std::nullopt;
+                auto payload=reopened.get(i->second.artifact);return Bytes(payload.begin(),payload.end());
+            };
+            cache.save=[&](std::string_view key,const Bytes& data){
+                next.outputs[std::string(key)]={reopened.put(archbfo::as_text(data)),{}};
+            };
+            auto image=incremental_link(registry,objects,{},cache);
+            reopened.commit("main",before.revision,next);return image;
+        };
+        auto old_image=cached({start,helper});require(old_image.cache.parsed_misses==2,"initial parsed cache miss");
+        auto changed_helper=assemble("helper2",R"(
+.text
+.globl helper
+helper:
+  lea shared(%rip),%rax
+  movl $43,(%rax)
+  movl (%rax),%eax
+  ret
+.comm shared,8,8
+)");
+        changed_helper.name=helper.name;
+        auto increment=cached({start,changed_helper});
+        auto fresh=link(registry,{start,changed_helper});
+        require(increment.image==fresh.image&&old_image.image!=fresh.image,"incremental bytes differ from fresh");
+        require(increment.cache.parsed_hits==1&&increment.cache.parsed_misses==1,"parsed-object reuse not observed");
+        require(increment.cache.fragment_hits>0&&increment.cache.fragment_misses>0,"relocated-fragment reuse not observed");
+        require(increment.entry==old_image.entry&&increment.sections.size()==old_image.sections.size(),"same-size edit changed layout");
+        for(size_t i=0;i<increment.sections.size();++i)
+            require(increment.sections[i].address==old_image.sections[i].address,"same-size placement instability");
+        auto shifted_helper=assemble("helper3",R"(
+.text
+.globl helper
+.space 17
+helper:
+  mov $44,%eax
+  ret
+.comm shared,8,8
+)");
+        shifted_helper.name=helper.name;
+        auto shifted=cached({start,shifted_helper});auto shifted_fresh=link(registry,{start,shifted_helper});
+        require(shifted.image==shifted_fresh.image&&shifted.cache.parsed_hits==1,"symbol move invalidation failed");
+        require(shifted.cache.fragment_misses>=2,"caller relocation fragment was not invalidated");
         auto unused=assemble("unused",".globl not_needed\n.text\nnot_needed: ret\n");
         auto archive=dir/"lib.a";
         require(std::system(("ar rcs "+archive.string()+" "+(dir/"helper.o").string()+" "+(dir/"unused.o").string()).c_str())==0,"archive fixture");
+        auto first_archive=cached({start,{"lib.a",archbfo::load_file(archive)}});
+        auto archive2=dir/"lib2.a";
+        require(std::system(("ar rcs "+archive2.string()+" "+(dir/"helper2.o").string()+" "+(dir/"unused.o").string()).c_str())==0,"changed archive fixture");
+        auto revised_archive=std::vector<Input>{start,{"lib.a",archbfo::load_file(archive2)}};
+        auto archive_hit=cached(revised_archive);
+        require(archive_hit.image==link(registry,revised_archive).image&&archive_hit.image!=first_archive.image,"archive member change mismatch");
+        // The archive container must be reparsed; the unchanged unused member
+        // and caller are independently reusable, even though extraction is redone.
+        require(archive_hit.cache.parsed_hits>=2&&archive_hit.cache.parsed_misses>=1,"unchanged archive member parse not reused");
         auto result=link(registry,{start,{"lib.a",archbfo::load_file(archive)}});
         require(result.inputs.size()==2&&result.inputs[1].find("helper")!=std::string::npos,"archive extraction");
         require(result.dependencies.size()>=1,"missing dependency edge");

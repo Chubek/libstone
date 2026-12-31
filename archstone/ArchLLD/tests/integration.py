@@ -7,7 +7,7 @@ import subprocess as sp
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"python"))
-from archlld import Engine, Options, Error
+from archlld import Engine, Options, PrepareOptions, Error
 
 cli, lib, formats = sys.argv[1:]
 def run(*a, **kw):
@@ -85,10 +85,22 @@ with tempfile.TemporaryDirectory() as tmp:
             db.restore("main",changed.report["revision"],rev)
             assert db.link("main",inputs).report["cache_hit"]
             assert len(db.history("main"))==3
+        with engine.prepare(("linked",result.image)) as prepared:
+            assert prepared.info["proof_checked"] and prepared.info["layout_proofs"]>=2
+            prepared.verify()
+            with engine.address_space() as namespace:
+                with namespace.plan_prepared(prepared) as plan:namespace.commit(plan)
+                with namespace.lease("linked") as lease:
+                    assert lease.read(prepared.info["entry"],1)
+                namespace.unload("linked")
         with engine.address_space() as space:
             base=0x150000000
             guest=("guest",pe64_fixture())
             symbols={("A.dll","Foo"):0x12345000,("A.dll","#17"):0x12346000}
+            with engine.prepare(guest,PrepareOptions("pe64",base),lambda m,s:symbols.get((m,s))) as prepared:
+                assert prepared.info["proof_checked"] and prepared.info["fixups"]==3
+                assert all(prepared.fixup(i)["certificate"] for i in range(3))
+                prepared.verify()
             with space.prepare_pe(guest,base,lambda m,s:symbols.get((m,s)),format="pe64") as plan:
                 space.commit(plan)
                 assert space.version==1
@@ -108,6 +120,31 @@ with tempfile.TemporaryDirectory() as tmp:
                     pass
             space.unload("guest")
             assert space.version==2
+        if engine.capabilities & (1<<4):
+            (t/"debug.c").write_text('#line 77 "fixture.c"\nvoid _start(void) { for (;;) {} }\n')
+            sp.run(["cc","-g","-gdwarf-5","-O0","-ffreestanding","-fno-pic","-fno-asynchronous-unwind-tables","-c","-o",t/"debug.o",t/"debug.c"],check=True)
+            debug_image=engine.link([t/"debug.o"])
+            line=engine.debug(("debug",debug_image.image),debug_image.report["entry"])
+            assert line["line"]==77 and line["file"].endswith("fixture.c")
+            run("link","--strip-debug","-o",t/"stripped",t/"debug.o")
+            assert engine.debug(t/"stripped")["lines"]==[]
+        ipc_exe=Path(cli).with_name("archlld-ipc")
+        if engine.capabilities & (1<<5) and ipc_exe.exists():
+            client,server=engine.ipc_pair()
+            try:
+                rd,wr=server.descriptors
+                process=sp.Popen([ipc_exe,"serve","--formats",formats,"--read-fd",str(rd),"--write-fd",str(wr),"--session-store",str(t/"ipcdb")],pass_fds=(rd,wr))
+                server.close()
+                assert client.request("ping").report["protocol"]==1
+                assert client.request("link",inputs).image==result.image
+                ipc_first=client.session_request("link","ipcmain",inputs)
+                ipc_cache=client.session_request("link","ipcmain",inputs)
+                assert ipc_first.image==result.image and ipc_cache.report["cache_hit"]
+                assert client.session_request("history","ipcmain").report
+                client.close()
+                assert process.wait(timeout=10)==0
+            finally:
+                server.close();client.close()
         llx="(policies (rule (section .text ?module ?size ?flags) (align .text 32)))"
         p=engine.link(inputs,script=("llx",llx))
         assert all(x["address"]%32==0 for x in p.report["sections"] if x["name"]==".text")

@@ -1,5 +1,8 @@
 #include "link_abi_internal.hpp"
 #include <archlld/session.hpp>
+#include <archlld/debug.hpp>
+#include <set>
+namespace archlld::detail {void render(LinkResult,bool,archlld_result&);}
 using namespace archlld;
 using namespace archlld::detail;
 struct archlld_session {SessionStore store;};
@@ -10,13 +13,17 @@ extern "C" int archlld_session_open(archlld_context* c,const char* dir,archlld_s
     return invoke(c,[&]{if(!dir||!out)throw std::runtime_error("missing session directory");*out=new archlld_session{SessionStore(dir)};});
 }
 extern "C" void archlld_session_close(archlld_session* s){delete s;}
-extern "C" int archlld_session_link(archlld_context* c,archlld_session* s,const char* name,const archlld_input* in,size_t n,const archlld_options* opt,archlld_result** out){
+static int session_link_impl(archlld_context* c,archlld_session* s,const char* name,const archlld_input* in,size_t n,const archlld_options* opt,const archlld_link_config* config,archlld_result** out){
     return result(c,out,[&](archlld_result& r){
         if(!s||!name)throw std::runtime_error("missing session");
-        auto inputs_=detail::inputs(in,n);auto o=options(opt);bool req=opt?opt->proof_required!=0:true;
+        auto inputs_=detail::inputs(in,n);auto o=config?extended_options(config):options(opt);bool req=config?extended_proof(config):opt?opt->proof_required!=0:true;
         auto& store=s->store;auto old=store.head(name);auto next=old;next.inputs.clear();
         // Order, entry, base, policy, and descriptor catalogue are all cache inputs.
-        std::ostringstream policy;policy<<"ArchLLD-1\n"<<o.base<<' '<<o.gc_sections<<' '<<o.relocatable<<' '<<req<<' '<<quote(o.entry)<<"\n";
+        std::ostringstream policy;policy<<"ArchLLD-2\n"<<o.base<<' '<<o.gc_sections<<' '<<o.relocatable<<' '<<req<<' '<<o.preserve_debug<<' '<<debug_available()<<' '<<quote(o.entry)<<"\n";
+        policy<<o.limits.file<<' '<<o.limits.rows<<' '<<o.limits.descriptor<<' '<<o.limits.operations<<' '<<o.limits.strings<<"\n";
+        for(auto& [key,alignment]:o.section_alignment)policy<<"align "<<quote(key)<<' '<<alignment<<"\n";
+        for(auto& key:o.retain_sections)policy<<"retain "<<quote(key)<<"\n";
+        for(auto& key:o.section_order)policy<<"order "<<quote(key)<<"\n";
         size_t index=0;
         for(auto& x:inputs_){auto id=std::to_string(index++);next.inputs["input:"+id]=store.put(text(x.bytes));policy<<id<<' '<<quote(x.name)<<"\n";}
         std::ostringstream catalog;
@@ -32,25 +39,40 @@ extern "C" int archlld_session_link(archlld_context* c,archlld_session* s,const 
             r.report="{\"cache_hit\":true,\"revision\":"+std::to_string(old.revision)+",\"link\":"+r.report+"}";
             return;
         }
-        // Inspect only changed objects. These persistent analyses remain available
-        // independently of the final image and are valid across layout policy changes.
-        size_t reused=0, rebuilt=0;
-        for(size_t j=0;j<inputs_.size();++j){
-            auto ordinal=std::to_string(j),key="analysis:"+ordinal,input_key="input:"+ordinal;
-            if(have(key)){++reused;continue;}
-            auto& x=inputs_[j];archlld_input raw{x.name.c_str(),x.bytes.data(),x.bytes.size()};
-            archlld_result* view=nullptr;
-            if(archlld_inspect(c,&raw,nullptr,&view))throw std::runtime_error(c->error);
-            std::unique_ptr<archlld_result,decltype(&archlld_result_free)> inspected(view,archlld_result_free);
-            next.outputs[key]={store.put(inspected->report),{{input_key,next.inputs.at(input_key)},{"catalog",next.inputs.at("catalog")}}};
-            ++rebuilt;
-        }
-        build(*c,inputs_,o,req,r);
+        // A cache hit is an actual parsed-object or relocated-section reuse
+        // inside the native linker. Keys bind all semantic cache inputs.
+        std::set<std::string> used;
+        LinkCache cache;
+        cache.load=[&](std::string_view digest)->std::optional<Bytes>{
+            auto key="native-cache:"+std::string(digest);
+            auto it=next.outputs.find(key);
+            if(it==next.outputs.end())return std::nullopt;
+            used.insert(key);return bytes(store.get(it->second.artifact));
+        };
+        cache.save=[&](std::string_view digest,const Bytes& data){
+            if(data.size()>16u*1024u*1024u-256u)return; // store record ceiling
+            auto key="native-cache:"+std::string(digest);
+            used.insert(key);next.outputs[key]={store.put(text(data)),{}};
+        };
+        auto linked=incremental_link(c->registry,inputs_,o,cache);
+        auto stats=linked.cache;
+        for(auto it=next.outputs.begin();it!=next.outputs.end();)
+            if(it->first.starts_with("analysis:")||
+               (it->first.starts_with("native-cache:")&&!used.contains(it->first)))
+                it=next.outputs.erase(it);
+            else ++it;
+        render(std::move(linked),req,r);
         auto save=[&](std::string key,std::string_view value){next.outputs[std::move(key)]={store.put(value),next.inputs};};
         save("image",text(r.bytes));save("report",r.report);save("proofs",r.proofs);save("dot",r.dot);save("gbin",text(r.gbin));
         auto committed=store.commit(name,old.revision,std::move(next));
-        r.report="{\"cache_hit\":false,\"revision\":"+std::to_string(committed.revision)+",\"reused_input_analyses\":"+std::to_string(reused)+",\"rebuilt_input_analyses\":"+std::to_string(rebuilt)+",\"link\":"+r.report+"}";
+        r.report="{\"cache_hit\":false,\"revision\":"+std::to_string(committed.revision)+",\"reused_input_analyses\":"+std::to_string(stats.input_hits)+",\"rebuilt_input_analyses\":"+std::to_string(stats.input_misses)+",\"reused_parsed_objects\":"+std::to_string(stats.parsed_hits)+",\"rebuilt_parsed_objects\":"+std::to_string(stats.parsed_misses)+",\"reused_fragments\":"+std::to_string(stats.fragment_hits)+",\"rebuilt_fragments\":"+std::to_string(stats.fragment_misses)+",\"link\":"+r.report+"}";
     });
+}
+extern "C" int archlld_session_link(archlld_context* c,archlld_session* s,const char* name,const archlld_input* in,size_t n,const archlld_options* opt,archlld_result** out){
+    return session_link_impl(c,s,name,in,n,opt,nullptr,out);
+}
+extern "C" int archlld_session_link_ex(archlld_context* c,archlld_session* s,const char* name,const archlld_input* in,size_t n,const archlld_link_config* config,archlld_result** out){
+    return session_link_impl(c,s,name,in,n,nullptr,config,out);
 }
 extern "C" int archlld_session_fork(archlld_context* c,archlld_session* s,const char* name,uint64_t rev){
     return invoke(c,[&]{if(!s||!name)throw std::runtime_error("missing session");s->store.fork(name,rev);});
