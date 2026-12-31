@@ -16,8 +16,107 @@ static Module wrapped(std::string_view body,std::string_view extra=".features 1 
 static Word scalar_run(const Module& m,Limits l={}) {
     auto x=Interpreter(m,l).run();check(x.results.size()==1,"one result");return x.results[0].bits;
 }
+static std::string trap(const Module& m) {
+    try { Interpreter(m).run(); }
+    catch (const Error& e) { return e.what(); }
+    return {};
+}
+static void test_optimizer() {
+    using O=Opcode;
+    const auto arithmetic=wrapped("LDI 5 40\nNOP\nLDI 5 2\nADD 5 0\nLDI 5 7\nDROP 5\nLDI 0 1\nPOP\nRET");
+    const auto folded=optimize(arithmetic);
+    check(folded.functions[0].blocks[0].code==std::vector<Instruction>{{O::LDI,{i32,42}},{O::RET,{}}},
+          "fold checked constants and remove dead scalar literals");
+    check(scalar_run(arithmetic)==scalar_run(folded)&&optimize(folded)==folded,"optimizer result and idempotence");
+    check(load_verified(encode(folded))==folded,"optimized binary roundtrip");
+    reject([]{optimize(wrapped("NOP\nPOP\nRET"));});
+
+    struct FoldCase { Id result; const char* text; Word bits; };
+    for (const FoldCase& c : std::initializer_list<FoldCase>{
+         {i8,"LDI 1 127\nLDI 1 1\nADD 1 1",128},
+         {i8,"LDI 1 127\nLDI 1 1\nADD 1 2",127},
+         {i8,"LDI 1 -128\nNEG 1 2",127},
+         {u8,"LDI 2 0\nBNOT 2",255},
+         {i64,"LDI 1 -1\nCONV 1 7 0",~Word{0}},
+         {u8,"LDI 1 -1\nCONV 1 2 2",0},
+         {boolean,"LDI 1 -1\nLDI 1 1\nCMP 1 2",1},
+         {boolean,"LDI 0 1\nLDI 0 0\nCMP 0 1",1},
+         {i8,"LDI 1 -128\nLDI 6 256\nSHR 1 1",255},
+         {i8,"LDI 1 -128\nLDI 6 256\nSHL 1",0},
+         {i8,"LDI 1 -100\nLDI 1 7\nDIV 1 0",242},
+         {i8,"LDI 1 -100\nLDI 1 7\nREM 1",254}}) {
+        const auto m=wrapped(std::string(c.text)+"\nRET",
+                             ".sig 0 1 "+std::to_string(c.result)+"\n.func 0 0 0\n.block 0\n");
+        const auto opt=optimize(m);
+        check(opt.functions[0].blocks[0].code.size()==2,"numeric result folded to one literal");
+        check(scalar_run(m)==c.bits&&scalar_run(opt)==c.bits,"typed numeric fold differential");
+    }
+
+    for (auto body : {"LDI 1 127\nLDI 1 1\nADD 1 0", "LDI 1 -128\nNEG 1 0",
+                      "LDI 1 4\nLDI 1 0\nDIV 1 1", "LDI 1 -128\nLDI 1 -1\nDIV 1 2",
+                      "LDI 1 -128\nLDI 1 -1\nREM 1", "LDI 5 128\nCONV 5 1 0",
+                      "LDI 1 42\nCHK 1 0 1"}) {
+        const auto m=wrapped(std::string(body)+"\nPOP\nLDI 5 42\nRET",
+                             ".const 1 0\n.const 1 1\n.sig 0 1 5\n.func 0 0 0\n.block 0\n");
+        const auto opt=optimize(m);
+        const auto before=trap(m);
+        check(!before.empty()&&trap(opt)==before&&opt==m,"discarded trapping result still traps");
+    }
+    const auto large=wrapped("LDC 8 0\nLDI 8 2\nADD 8 0\nRET",
+                             ".const 8 9223372036854775808\n.sig 0 1 8\n.func 0 0 0\n.block 0\n");
+    check(optimize(large)==large,"leave a wide unsigned result with no existing pool entry");
+    auto pooled=large;
+    pooled.constants.push_back({u64,(Word{1}<<63)+2});
+    const auto pooled_opt=optimize(pooled);
+    check(pooled_opt.constants==pooled.constants&&
+          pooled_opt.functions[0].blocks[0].code.front()==Instruction{O::LDC,{u64,1}},
+          "reuse a wide unsigned constant without changing pool IDs");
+    check(scalar_run(pooled)==scalar_run(pooled_opt),"unsigned constant-pool differential");
+    const auto wider_code=wrapped("LDI 8 1\nLDI 6 62\nSHL 8\nRET",
+                                  ".sig 0 1 8\n.func 0 0 0\n.block 0\n");
+    check(optimize(wider_code)==wider_code,"fold may not grow the encoded code");
+    const auto safepoint=wrapped("LDI 5 40\nSAFEPOINT\nLDI 5 2\nADD 5 0\nRET");
+    check(optimize(safepoint)==safepoint,"preserve the live stack at a safepoint");
+
+    const auto identity=wrapped("LOD 0 0\nLDI 1 0\nADD 1 0\nLDI 1 1\nDIV 1 2\nRET",
+                                ".sig 1 1 1 1\n.func 0 0 0\n.block 0\n");
+    const auto identity_opt=optimize(identity);
+    check(identity_opt.functions[0].blocks[0].code==std::vector<Instruction>{{O::LOD,{0,0}},{O::RET,{}}},
+          "eliminate right identities with an unknown left operand");
+    for (Word bits=0;bits<256;++bits)
+        check(Interpreter(identity).run({bits}).results[0].bits==
+              Interpreter(identity_opt).run({bits}).results[0].bits,"identity differential");
+    const auto poisoned=wrapped("LDI 5 1\nLDI 5 0\nDIV 5 0\nLDI 5 0\nMUL 5 1\nRET");
+    check(optimize(poisoned)==poisoned,"multiplication by zero cannot erase a trapping producer");
+    const auto global=wrapped("GLOD 0\nLDI 5 0\nADD 5 0\nRET",
+                              ".global 5 -\n.sig 0 1 5\n.func 0 0 0\n.block 0\n");
+    check(optimize(global).functions[0].blocks[0].code.size()==2&&
+          trap(optimize(global))=="load of uninitialized global","keep a possibly trapping load");
+
+    const auto branch=parsed(R"(.sig 0 1 5
+.func 0 0 0
+.block 0
+ LDI 5 1
+ LDI 5 1
+ CMP 5 0
+ FJP 1 2
+.block 0
+ LDI 5 9
+ RET
+.block 0
+ LDI 5 42
+ RET
+.end
+)");
+    const auto branch_opt=optimize(branch);
+    check(branch_opt.functions[0].blocks.size()==3&&
+          branch_opt.functions[0].blocks[0].code==std::vector<Instruction>{{O::LDI,{boolean,1}},{O::FJP,{1,2}}},
+          "fold branch condition while retaining verifier-visible edges");
+    check(scalar_run(branch)==scalar_run(branch_opt),"branch differential");
+}
 int main() {
     try {
+        test_optimizer();
         std::set<unsigned> ids;std::set<std::string_view> names;
         for(auto i:isa){check(ids.insert(static_cast<unsigned>(i.code)).second,"unique opcode");check(names.insert(i.name).second,"unique name");
             Instruction sample{i.code,{}};auto kinds=i.operands;
@@ -146,6 +245,10 @@ int main() {
 .end
 )");
         check(scalar_run(reg)==42,"region stack allocation");
+        auto reg_with_nop=reg;
+        auto& reg_code=reg_with_nop.functions[0].blocks[0].code;
+        reg_code.insert(reg_code.begin(),{Opcode::NOP,{}});
+        check(optimize(reg_with_nop)==reg,"optimizer preserves region allocation after shifting its instruction");
         auto stale=reg;stale.functions[0].blocks[0].code.erase(stale.functions[0].blocks[0].code.begin()+2,stale.functions[0].blocks[0].code.begin()+4);reject([&]{verify(stale);});
         const auto regown=parsed(R"(.features 3 0
 .type own 5

@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Drive the Pascal-P8 frontend, P8Code tools, and ArchML backend."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+SCRIPT = Path(__file__).resolve()
+P8CC = SCRIPT.parent.parent
+COMPONENTS = {
+    "pascal-p8": ("PascalP8", ""),
+    "p8code": ("P8Code", "p8code"),
+    "pascal-p8-native": ("PascalP8/native", "native"),
+}
+PASCAL_SUFFIXES = {".pas", ".p8pas"}
+
+
+def program(name, build_dir):
+    component, standalone = COMPONENTS[name]
+    if build_dir:
+        roots = [Path(build_dir)]
+    else:
+        roots = [SCRIPT.parent, P8CC / "build", P8CC.parent.parent / "build"]
+    for root in roots:
+        for directory in (root, root / component, root / standalone,
+                          root / "mortarstone/P8CC" / component):
+            candidate = directory / name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate.resolve())
+    if not build_dir:
+        directories = [P8CC / component / "build", P8CC / "PascalP8/build" / standalone]
+        for directory in directories:
+            candidate = directory / name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate.resolve())
+        candidate = shutil.which(name)
+        if candidate:
+            return candidate
+    hint = " (enable -DPASCALP8_BUILD_NATIVE=ON)" if name == "pascal-p8-native" else ""
+    searched = f" in {build_dir}" if build_dir else "; use --build-dir or put it on PATH"
+    raise FileNotFoundError(f"cannot find {name}{searched}{hint}")
+
+
+def frontend_options(parser):
+    parser.add_argument("--repair", action="store_true", default=argparse.SUPPRESS,
+                        help="try a validated in-memory Pascal source repair")
+    parser.add_argument("--diagnostics", choices=["json"], default=argparse.SUPPRESS,
+                        help="render Pascal source diagnostics as JSON")
+    parser.add_argument("--trace-pipeline", action="store_true", default=argparse.SUPPRESS,
+                        help="show the Pascal frontend stages")
+
+
+def output_options(parser):
+    parser.add_argument("output_path", nargs="?", metavar="OUTPUT")
+    parser.add_argument("-o", "--output", metavar="OUTPUT")
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(
+        prog="p8cc", description="Compile Pascal-P8, work with P8Code, or emit native assembly.")
+    parser.add_argument("--build-dir", default=os.environ.get("P8CC_BUILD_DIR"), metavar="DIR",
+                        help="find tools in this build tree (or set P8CC_BUILD_DIR)")
+    frontend_options(parser)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    summaries = {
+        "compile": "compile Pascal source to verified P8Code",
+        "assemble": "assemble P8Code text into verified P8Code",
+        "disassemble": "print P8Code assembly from Pascal source or P8Code",
+        "check": "check Pascal source or verify P8Code",
+        "optimize": "optimize Pascal source or P8Code and write a P8Code object",
+        "run": "run Pascal source or P8Code in the interpreter",
+        "native": "emit AMD64 ELF assembly from Pascal source or P8Code",
+        "normalize": "print a Dynamo normalization certificate for a P8Code function",
+        "catalogue": "list P8Code instructions",
+        "dynamo-model": "print the Dynamo semantic model",
+    }
+    aliases = {"check": ["verify"], "disassemble": ["assembly"]}
+    for name, summary in summaries.items():
+        command = commands.add_parser(name, aliases=aliases.get(name, []),
+                                      help=summary, description=summary)
+        command.set_defaults(operation=name)
+        if name in {"catalogue", "dynamo-model"}:
+            continue
+        command.add_argument("input", metavar="INPUT")
+        if name != "assemble":
+            frontend_options(command)
+        if name in {"compile", "assemble", "optimize", "native"}:
+            output_options(command)
+        if name in {"compile", "run", "native"}:
+            command.add_argument("-O", "--optimize", action="store_true",
+                                 help="run the verified P8Code optimizer first")
+        if name == "run":
+            command.add_argument("words", nargs="*", metavar="BIT_PATTERN")
+        if name == "normalize":
+            command.add_argument("function", metavar="FUNCTION_ID")
+    args = parser.parse_args(argv)
+    if args.operation in {"compile", "assemble", "optimize", "native"}:
+        if args.output is not None and args.output_path is not None:
+            parser.error("specify OUTPUT once, either as a positional argument or with -o")
+        args.output = args.output if args.output is not None else args.output_path
+        if args.output is None and args.operation != "native":
+            parser.error(f"{args.operation} requires an output file")
+    return parser, args
+
+
+def dispatch(parser, args):
+    operation = args.operation
+    tools = {}
+
+    def invoke(tool, *arguments):
+        if tool not in tools:
+            tools[tool] = program(tool, args.build_dir)
+        subprocess.run([tools[tool], *arguments], check=True)
+
+    if operation in {"catalogue", "dynamo-model"}:
+        invoke("p8code", operation)
+        return
+
+    suffix = Path(args.input).suffix.lower()
+    source = operation == "compile" or (operation != "assemble" and suffix in PASCAL_SUFFIXES)
+    flags = []
+    if getattr(args, "repair", False):
+        flags.append("--repair")
+    if getattr(args, "diagnostics", None):
+        flags.append(f"--diagnostics={args.diagnostics}")
+    if getattr(args, "trace_pipeline", False):
+        flags.append("--trace-pipeline")
+    if flags and not source:
+        parser.error("frontend options require Pascal source input (.p8pas or .pas)")
+
+    def frontend(command, *outputs):
+        invoke("pascal-p8", *flags, command, args.input, *outputs)
+
+    optimize = getattr(args, "optimize", False)
+    if operation in {"check", "disassemble"}:
+        if source:
+            frontend("check" if operation == "check" else "assembly")
+        else:
+            invoke("p8code", "verify" if operation == "check" else "disassemble", args.input)
+        return
+    if operation == "compile" and not optimize:
+        frontend("compile", args.output)
+        return
+    if operation == "assemble" or (operation == "optimize" and not source):
+        invoke("p8code", operation, args.input, args.output)
+        return
+    if operation == "run" and not optimize and source and not args.words:
+        frontend("run")
+        return
+    if not source and not optimize:
+        if operation == "run":
+            invoke("p8code", "run", args.input, *args.words)
+            return
+        if operation == "normalize":
+            invoke("p8code", "normalize", args.input, args.function)
+            return
+        if operation == "native" and suffix != ".p8a":
+            invoke("pascal-p8-native", args.input, *([] if args.output is None else [args.output]))
+            return
+
+    with tempfile.TemporaryDirectory(prefix="p8cc-") as work:
+        artifact = args.input
+        if source or (operation == "native" and suffix == ".p8a" and not optimize):
+            artifact = str(Path(work) / "input.p8")
+            if source:
+                frontend("compile", artifact)
+            else:
+                invoke("p8code", "assemble", args.input, artifact)
+        if operation in {"compile", "optimize"}:
+            invoke("p8code", "optimize", artifact, args.output)
+            return
+        if optimize:
+            optimized = str(Path(work) / "optimized.p8")
+            invoke("p8code", "optimize", artifact, optimized)
+            artifact = optimized
+        if operation == "native":
+            invoke("pascal-p8-native", artifact, *([] if args.output is None else [args.output]))
+        elif operation == "normalize":
+            invoke("p8code", "normalize", artifact, args.function)
+        else:
+            invoke("p8code", "run", artifact, *args.words)
+
+
+def main(argv):
+    parser, args = arguments(argv)
+    try:
+        dispatch(parser, args)
+    except subprocess.CalledProcessError as error:
+        return error.returncode if error.returncode > 0 else 128 - error.returncode
+    except OSError as error:
+        print(f"p8cc: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

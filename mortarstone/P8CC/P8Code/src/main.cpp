@@ -42,7 +42,7 @@ int main(int argc,char** argv) {
     try {
         std::string cmd=argc>1?argv[1]:"help";
         if(cmd=="--help"||cmd=="help") {
-            std::cout<<"p8code catalogue | dynamo-model | assemble INPUT OUTPUT | disassemble INPUT | verify INPUT | run INPUT [bit-patterns...] | normalize INPUT FUNCTION\n";return 0;
+            std::cout<<"p8code catalogue | dynamo-model | assemble INPUT OUTPUT | disassemble INPUT | verify INPUT | run INPUT [bit-patterns...] | optimize INPUT OUTPUT | normalize INPUT FUNCTION\n";return 0;
         }
         if(cmd=="catalogue"&&argc==2) {
             for(const auto& x:isa)std::cout<<static_cast<unsigned>(x.code)<<' '<<x.name<<' '<<(implemented(x.code)?"executable":"declared")<<' '<<x.stack_in<<" -> "<<x.stack_out<<'\n';
@@ -52,6 +52,7 @@ int main(int argc,char** argv) {
         require(argc>=3,"input required");
         auto m=load(argv[2]);
         if(cmd=="disassemble"&&argc==3){std::cout<<disassemble(m);return 0;}
+        if(cmd=="optimize"&&argc==4){write(argv[3],encode(optimize(std::move(m))));return 0;}
         verify(m);
         if(cmd=="verify"&&argc==3){std::cout<<"verified\n";return 0;}
         if(cmd=="assemble"&&argc==4){write(argv[3],encode(m));return 0;}

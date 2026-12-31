@@ -17,6 +17,7 @@ make check
 build/p8code assemble examples/arithmetic.p8a build/arithmetic.p8
 build/p8code verify build/arithmetic.p8
 build/p8code run build/arithmetic.p8
+build/p8code optimize build/arithmetic.p8 build/arithmetic.opt.p8
 build/p8code disassemble build/arithmetic.p8
 build/p8code catalogue
 build/p8code dynamo-model
@@ -29,13 +30,33 @@ ctest --test-dir /tmp/p8-build --output-on-failure`. Installation exports
 Libstone configuration enable `LIBSTONE_BUILD_P8CC=ON`.
 
 C++: include `<p8code/p8code.hpp>` and use `Module`, `assemble`, `verify`,
-`encode`, `decode`, `load_verified`, `Interpreter`, `lift_pure`,
+`encode`, `decode`, `load_verified`, `optimize`, `Interpreter`, `lift_pure`,
 `normalize_pure`. The library also installs `<p8code/p8code.h>`: a C11 ABI
 with opaque immutable module handles, caller-owned error buffers, two-pass
 object serialization and scalar bit-pattern arguments/results. A verified
 module is not a host capability grant. The standalone VM and C ABI grant no native imports or process execution;
 C++ embeddings can supply explicitly authorized HostServices. Raw-address
 conversions are not supported.
+
+## Bytecode optimization
+
+`p8code optimize INPUT OUTPUT` reads assembly or P8BC and writes verified P8BC.
+The C++ equivalent is `p8code::optimize(Module)`, which returns a verified
+module and rejects invalid input using the ordinary verifier.
+
+The optimizer folds block-local scalar literals through the interpreter's
+arithmetic, bitwise, comparison, shift, and conversion semantics. It removes
+`NOP`, scalar literal/discard pairs, and integer operations with a proven
+right-hand identity. Checked operations that would trap stay in executable
+code, even when their result is discarded. Folds must fit in the original
+encoded space and use an immediate or an existing constant-pool entry.
+
+The passes preserve block inputs, terminators, and all descriptors, including
+case tables, handlers, and resume targets. They do not propagate values across
+blocks, remove CFG edges, or move effects, ownership operations, safepoints,
+or suspension points. Successful results and structural traps are preserved
+with sufficient instruction fuel; step counts and the point at which a
+fixed fuel quota is exhausted can change.
 
 ## What Dynamo actually does
 

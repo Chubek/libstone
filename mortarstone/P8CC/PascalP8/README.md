@@ -1,12 +1,12 @@
 # Pascal-P8 0.1
 
-Pascal-P8 is a new, statically typed Pascal dialect designed for P8Code 0.2.
-It is not a translator to C, an interpreter for Pascal syntax, or a historical
-Pascal-P4/P6 bytecode dialect. The C++20 frontend parses source, resolves types,
-routine signatures and storage places, and builds P8Code's typed CFG, ownership
-operations and descriptor tables directly. The existing P8 verifier is the
-final authority for every module, including unused functions and intrinsic
-contracts. Execution and numeric semantics use P8Code and its Dynamo bridge.
+Pascal-P8 is a statically typed Pascal dialect for P8Code 0.2. Its Shiba30
+profile parses source into a byte-spanned Pascal-P8 AST. A semantic provider
+resolves types, routine signatures and storage places and lowers the AST into
+P8Code's typed CFG. The P8 verifier checks every module, including unused routines
+and intrinsic contracts. A Wetstone-backed flow stage runs on the verified CFG,
+then Shiba30 hands off canonical P8Code object bytes. Execution and numeric
+semantics use P8Code and its Dynamo bridge.
 
 ## Quick start
 
@@ -16,13 +16,33 @@ From this directory:
     build/pascal-p8 run examples/arithmetic.p8pas
     build/pascal-p8 assembly examples/ownership.p8pas
     build/pascal-p8 compile examples/async.p8pas build/async.p8
-    ../P8Code/build/p8code verify build/async.p8
-    ../P8Code/build/p8code run build/async.p8
+    build/p8code/p8code verify build/async.p8
+    build/p8code/p8code run build/async.p8
+    build/pascal-p8 --trace-pipeline --diagnostics=json check examples/arithmetic.p8pas
 
 Or configure the parent P8CC directory with CMake and run CTest.
 The existing aggregate Libstone option LIBSTONE_BUILD_P8CC enables both
-libraries. The source compiler needs no external Pascal compiler or parser
-generator. It shares P8Code's C++20/Dynamo dependencies.
+libraries. Pascal-P8 builds Shiba30 from the repository if a parent build has
+not already configured it. See [Shiba30's build notes](../../../cornerstone/Shiba30/README.md)
+for build dependencies. Pascal-P8 uses identity preparation and a native
+language-specific parser, with Shiba30 scripting and imports disabled.
+
+Syntax, semantic and flow reports use Shiba30/LibDiag. Wetstone's bounded
+intraprocedural analysis can report provable zero divisors, checked overflow,
+failed range checks and infeasible branch successors. It forgets facts at
+opaque effects and suspension boundaries. Flow warnings are advisory; P8Code
+verification remains authoritative. Pass `--repair` before
+the command to try machine-applicable edits on a private copy of the input.
+An edit is used only when it is the unique successful candidate in the bounded
+search and a fresh run of the full pipeline accepts it. Without `--repair`,
+suggestions are inspection-only.
+Repair never writes back to the source file.
+
+For AMD64 ELF assembly, enable `-DPASCALP8_BUILD_NATIVE=ON` and use
+`pascal-p8-native` on the `.p8` object emitted by `pascal-p8 compile`. See the
+[ArchML backend notes](native/README.md) for generator dependencies,
+supported operations and linking. You can run `p8code optimize` on the
+object before either native compilation or interpretation.
 
 A small source program:
 
@@ -62,6 +82,7 @@ the frame. Neither example requires a second runtime.
 
 * Case-insensitive ASCII identifiers; whitespace, brace comments, (* comments *),
   and // line comments; Pascal single-quoted UTF-8 strings with doubled quote.
+  Shiba30 source input excludes raw NUL bytes.
 * Fixed-width integer types, boolean, char (8-bit), unicodechar, structural
   enumerations and 64-element sets of byte. integer = i32, longint/int64 = i64,
   byte = u8, word = u16, cardinal = u32, qword = u64. Untyped decimal
@@ -77,6 +98,7 @@ the frame. Neither example requires a second runtime.
   consumes it, clone(x) uses a P8 Clone contract, and drop move(x) releases it.
 * Record/array construction, fields, indexing, direct and projected moves and
   reinitialization. P8 treats aggregates as linear, even if all fields are Copy.
+  Record fields of the same type can be grouped, for example `x, y: integer;`.
   Indirection types and recursive sums are represented by real P8 descriptors.
   Structural layouts, not source names, determine equality. Identical record
   and sum layouts must use the same named fields/variants if names are supplied.
@@ -90,6 +112,8 @@ the frame. Neither example requires a second runtime.
   it returns unit. Non-Copy result initialization is verified on every path.
   Boolean and/or/xor are eager (not short-circuit). No implicit integer
   promotions; use a typed conversion such as i64(x). Division is div.
+  `assert(condition)` evaluates one Boolean expression and takes P8 trap 4
+  if it is false.
 * Explicit capture lists describe by-value environments, and move(...) in a
   capture expression transfers ownership. FnOnce (default), Fn (captures
   shared) and FnMut (captures mut) map to P8 closure type descriptors. invoke
@@ -120,6 +144,7 @@ the frame. Neither example requires a second runtime.
 | cell_new, cell_read, cell_write | CELL.NEW/CELL.BORROW and checked success/error case |
 | safepoint | SAFEPOINT |
 | function calls, tailcall | CAL/TAL |
+| assert | FJP and TRAP |
 | closure, stackclosure, call, invoke | CLNEW.HEAP/CLNEW.STACK/CALC.O/CALC.S/CALC.M |
 | captured values | UPLOD/UPTAK/UPSTR/UPREPL/UPLDA |
 | witness / witness_call | witness table and CALV |
@@ -150,18 +175,20 @@ C++:
     auto bytes = p8code::encode(module);
     auto result = p8code::Interpreter(module).run();
 
-Compile directly to canonical bytes with pascalp8::compile_object(source).
-Diagnostic contains line and column, including source locations for verifier
-instruction failures where available. P8 catalogue/global errors may be reported
-at the end of the source. C++ embedding supports host providers through the
-existing Interpreter constructor. The installed CMake target is
+Compile directly to canonical bytes with `pascalp8::compile_object(source)`.
+`pascalp8::translate(source, options)` exposes the stage trace, structured
+diagnostics, verified module and object bytes (when successful). Set
+`CompileOptions::repair` to opt in to validated repairs and retrieve the
+accepted source in `FrontendResult::repaired_source`. `Diagnostic` carries
+line and column where known. C++ embedding supports host providers through
+the existing Interpreter constructor. The installed CMake target is
 PascalP8::PascalP8, via find_package(PascalP8 CONFIG REQUIRED).
 
 C11: include <pascalp8/pascalp8.h>; pascalp8_compile accepts explicit source
 length, a caller-owned diagnostic buffer and a two-pass object output buffer.
 The returned object is accepted by p8code_load, and scalar results can be
 obtained with p8code_run. No C++ exception crosses the C boundary. Linking
-uses libpascalp8.a, libp8code.a and the C++ standard runtime.
+uses PascalP8, P8Code, Shiba30 and the C++ standard runtime.
 
 ## Explicit boundaries
 
@@ -192,8 +219,8 @@ The regex profile is bounded, capture-free byte regex, with UTF-8 input;
 shell literals are structured exact argv plans, not implicit shell evaluation.
 Native and process/event execution requires an explicitly supplied HostServices
 provider; the standalone CLI grants none. See P8Code's README for all runtime
-limits. There is no claim of native backend, linker, self-hosting or full
-mechanized correctness.
+limits. The optional ArchML backend covers a synchronous scalar subset;
+programs requiring the full P8 runtime can run in the interpreter.
 
 Source/token/descriptor/nesting/instruction limits and P8 verifier/runtime
 budgets reject oversized or malformed programs. Compile does not execute

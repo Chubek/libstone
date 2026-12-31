@@ -6,7 +6,7 @@ CXXFLAGS = -O2 -Wall -Wextra -Wpedantic
 CFLAGS = -O2 -Wall -Wextra -Wpedantic
 CPPFLAGS = -Iinclude -I../../../cornerstone/Dynamo/host/include
 BUILD = build
-HDRS = include/p8code/model.hpp include/p8code/isa.hpp include/p8code/verify.hpp include/p8code/numeric.hpp include/p8code/vm.hpp include/p8code/object.hpp include/p8code/assembly.hpp include/p8code/lift.hpp include/p8code/p8code.hpp include/p8code/p8code.h include/p8code/literals.hpp
+HDRS = include/p8code/model.hpp include/p8code/isa.hpp include/p8code/verify.hpp include/p8code/numeric.hpp include/p8code/vm.hpp include/p8code/object.hpp include/p8code/assembly.hpp include/p8code/lift.hpp include/p8code/optimize.hpp include/p8code/p8code.hpp include/p8code/p8code.h include/p8code/literals.hpp
 
 all: $(BUILD)/p8code $(BUILD)/libp8code.a
 $(BUILD)/capi.o: src/capi.cpp $(HDRS)
@@ -35,6 +35,8 @@ check: all $(BUILD)/test $(BUILD)/c_test $(BUILD)/advanced
 	$(BUILD)/p8code assemble examples/arithmetic.p8a $(BUILD)/arithmetic.p8
 	$(BUILD)/p8code verify $(BUILD)/arithmetic.p8
 	test "$$($(BUILD)/p8code run $(BUILD)/arithmetic.p8)" = 42
+	$(BUILD)/p8code optimize $(BUILD)/arithmetic.p8 $(BUILD)/optimized.p8
+	test "$$($(BUILD)/p8code run $(BUILD)/optimized.p8)" = 42
 	$(BUILD)/p8code disassemble $(BUILD)/arithmetic.p8 > $(BUILD)/roundtrip.p8a
 	$(BUILD)/p8code assemble $(BUILD)/roundtrip.p8a $(BUILD)/roundtrip.p8
 	cmp $(BUILD)/arithmetic.p8 $(BUILD)/roundtrip.p8

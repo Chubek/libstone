@@ -1,18 +1,20 @@
-(* Pascal-P8 0.1 surface grammar. Names and operands have semantic constraints
+(* Pascal-P8 surface grammar. Names and operands have semantic constraints
    specified in README.md; whitespace/comments are ignored. *)
 program       = ["async"] "program" identifier [":" type] ";"
                 {declaration} locals compound "." ;
 declaration   = "type" type-decl {type-decl}
               | "const" const-decl {const-decl}
-              | ("global" | "threadvar" | "taskvar") identifier ":" type ["=" literal] ";"
+              | ("global" | "threadvar" | "taskvar") identifier ":" type ["=" scalar-literal] ";"
               | routine | intrinsic | witness ;
 type-decl     = identifier "=" ["recursive"] type ";" ;
 const-decl    = identifier [":" type] "=" literal ";" ;
-routine       = ["async" | "generator" | "actor" | "native"]
-                ( "function" identifier parameters ":" type
-                | "procedure" identifier parameters )
-                ["yields" type] ["captures" ["shared" | "mut"] parameters] ";"
-                ( "forward" ";" | locals compound ";" | (* native only *) ) ;
+routine       = routine-head ["captures" ["shared" | "mut"] parameters] ";"
+                ( "forward" ";" | locals compound ";" )
+              | ("async" | "actor") routine-head ";" locals compound ";"
+              | "generator" function-head "yields" type ";" locals compound ";"
+              | "native" routine-head ";" ;
+routine-head  = function-head | "procedure" identifier parameters ;
+function-head = "function" identifier parameters ":" type ;
 parameters    = "(" [param-group {";" param-group}] ")" ;
 param-group   = identifiers ":" type ;
 identifiers   = identifier {"," identifier} ;
@@ -26,7 +28,7 @@ type          = identifier
               | identifier "<" type ">"
               | "session" "<" type "," number "," number ">"
               | "array" "[" number "]" "of" type
-              | "record" {identifier ":" type ";"} "end"
+              | "record" {identifiers ":" type ";"} "end"
               | "sum" variant {"|" variant} "end"
               | "set" "of" type | "(" identifiers ")" ;
 variant       = identifier ["(" [type {"," type}] ")"] ;
@@ -52,7 +54,7 @@ statement     = compound
               | "trap" "(" number ")" | "safepoint" | expression ;
 binding       = ["init"|"replace"] identifier ;
 case-arm      = (identifier|number) ["(" [identifiers] ")"] ":" statement ;
-expression    = additive [("="|"<>"|"<"|"<="|">"|">=") additive] ;
+expression    = additive {("="|"<>"|"<"|"<="|">"|">=") additive} ;
 additive      = multiplicative {("+"|"-"|"or"|"xor") multiplicative} ;
 multiplicative= primary {("*"|"div"|"mod"|"and"|"shl"|"shr") primary} ;
 primary       = literal | designator | identifier arguments
@@ -60,8 +62,15 @@ primary       = literal | designator | identifier arguments
               | identifier "<" type ">" arguments
               | ("await"|"not"|"-") primary | "(" expression ")"
               | special-call ;
-special-call  = (* builtins with type, routine, place, literal or witness
+special-call  = "stack_value" "(" type "," expression ")"
+              | (* other builtins with routine, place, literal or witness
                    operands as documented in README.md *) ;
 designator    = identifier { "." (identifier|number) | "[" expression "]" } ;
 arguments     = "(" [expression {"," expression}] ")" ;
-literal       = ["-"] number | string | "true" | "false" ;
+literal       = scalar-literal | string ;
+scalar-literal= ["-"] number | "true" | "false" ;
+
+(* A grouped record field declaration expands its names in source order;
+   "record x, y: integer; end" has the same layout as two separate fields.
+   The standard builtin assert(condition) takes one boolean and returns no
+   values. It evaluates its condition once and traps with code 4 if false. *)

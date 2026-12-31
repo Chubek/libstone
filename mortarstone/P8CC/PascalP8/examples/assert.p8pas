@@ -1,0 +1,10 @@
+program CheckedPair: integer;
+type Pair = record left, right: integer; end;
+var values: Pair;
+var left, right: integer;
+begin
+  values := Pair(19, 23);
+  unpack move(values) into (left, right);
+  assert(left < right);
+  return left + right
+end.

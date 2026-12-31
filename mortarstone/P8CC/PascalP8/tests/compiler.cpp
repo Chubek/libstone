@@ -1,8 +1,10 @@
 #include <pascalp8/compiler.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <set>
 #include <source_location>
 using namespace p8code;
 static unsigned checks=0;
@@ -40,6 +42,47 @@ int main(int argc,char** argv){
     try{
         require(argc==2,"examples directory required");
         std::filesystem::path dir=argv[1];
+        {
+            const auto result = pascalp8::translate("program p: integer; begin return 42 end.");
+            check(result.module && load_verified(result.object) == *result.module, "Shiba30 object handoff");
+            check(result.stages == std::vector<std::string>{
+                "input", "prepare", "parse", "analyze", "wetstone-analysis", "transform", "emit-p8code"
+            }, "Shiba30 stage order");
+            const auto invalid = pascalp8::translate("program p: integer;\nbegin return true end.",
+                                                    {.filename = "example.p8pas"});
+            check(!invalid.module && invalid.object.empty() && !invalid.diagnostics.empty(),
+                  "semantic failure must not emit an object");
+            check(invalid.diagnostics.front().line == 2 &&
+                  invalid.diagnostics.front().file == "example.p8pas", "semantic diagnostic location");
+            auto divides_by_zero = [](const pascalp8::Report& report) {
+                return report.code == "pascalp8.analysis.division-by-zero" &&
+                       report.severity == pascalp8::Severity::warning;
+            };
+            const auto traps = pascalp8::translate("program p: integer;\nbegin return 84 div 0 end.");
+            const auto warning = std::find_if(traps.diagnostics.begin(), traps.diagnostics.end(), divides_by_zero);
+            check(traps.module && warning != traps.diagnostics.end() && warning->line == 2,
+                  "Wetstone zero divisor is advisory and source-spanned");
+            reject([&]{ Interpreter(*traps.module).run(); });
+            const auto unreachable = pascalp8::translate(
+                "program p: integer; begin if false then return 84 div 0 else return 42 end.");
+            check(unreachable.module &&
+                  std::none_of(unreachable.diagnostics.begin(), unreachable.diagnostics.end(), divides_by_zero),
+                  "Wetstone does not warn about a divisor on an infeasible edge");
+            const auto source = "program p: integer; begin return 42 end";
+            check(!pascalp8::translate(source).module, "repair requires opt-in");
+            const auto fixed = pascalp8::translate(source, {.repair = true});
+            check(fixed.repaired_source && *fixed.repaired_source == std::string(source) + "." &&
+                  fixed.module && scalar_result(*fixed.module) == 42 &&
+                  !fixed.original_diagnostics.empty(), "repair must recompile to verified P8Code");
+            const auto assertion = pascalp8::compile("program p: integer; begin assert(false); return 42 end.");
+            bool assertion_trapped = false;
+            try {
+                Interpreter(assertion).run();
+            } catch (const Error& error) {
+                assertion_trapped = std::string_view(error.what()) == "explicit trap 4";
+            }
+            check(assertion_trapped, "a false assertion takes P8 trap 4");
+        }
         std::set<Opcode> reached;
         for(auto& path:std::filesystem::directory_iterator(dir)){
             if(path.path().extension()!=".p8pas"||path.path().stem()=="host")continue;

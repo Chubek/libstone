@@ -1,5 +1,20 @@
 cmake_minimum_required(VERSION 3.20)
 project(P8CC LANGUAGES C CXX)
+include(GNUInstallDirs)
 enable_testing()
 add_subdirectory(P8Code)
 add_subdirectory(PascalP8)
+install(PROGRAMS bin/p8cc DESTINATION "${CMAKE_INSTALL_BINDIR}")
+if(PASCALP8_BUILD_TESTS)
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    set(p8cc_driver_test_args)
+    if(TARGET pascalp8_native_cli)
+      list(APPEND p8cc_driver_test_args --native)
+    endif()
+    add_test(NAME p8cc.driver
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/driver.py"
+              "${CMAKE_CURRENT_SOURCE_DIR}/bin/p8cc" "${CMAKE_CURRENT_BINARY_DIR}"
+              ${p8cc_driver_test_args})
+  endif()
+endif()

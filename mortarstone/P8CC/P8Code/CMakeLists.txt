@@ -27,6 +27,12 @@ if(P8CODE_BUILD_TESTS)
   add_test(NAME p8code.c_abi COMMAND p8code_c_test)
   add_test(NAME p8code.cli COMMAND p8code_cli run ${CMAKE_CURRENT_SOURCE_DIR}/examples/arithmetic.p8a)
   set_tests_properties(p8code.cli PROPERTIES PASS_REGULAR_EXPRESSION "^42")
+  add_test(NAME p8code.optimize_cli COMMAND p8code_cli optimize
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/arithmetic.p8a ${CMAKE_CURRENT_BINARY_DIR}/optimized.p8)
+  set_tests_properties(p8code.optimize_cli PROPERTIES FIXTURES_SETUP p8code_optimized)
+  add_test(NAME p8code.run_optimized_cli COMMAND p8code_cli run ${CMAKE_CURRENT_BINARY_DIR}/optimized.p8)
+  set_tests_properties(p8code.run_optimized_cli PROPERTIES
+    FIXTURES_REQUIRED p8code_optimized PASS_REGULAR_EXPRESSION "^42")
 endif()
 install(TARGETS p8code p8code_cli EXPORT P8CodeTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

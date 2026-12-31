@@ -16,6 +16,23 @@ static Execution tested(const Module& m,const HostServices* host=nullptr){
     auto wire=encode(m);check(decode(wire)==m&&encode(decode(wire))==wire&&assemble(disassemble(m))==m,"advanced roundtrip");
     auto r=Interpreter(load_verified(wire),{},host).run();check(r.results.size()==1&&r.results[0].bits==42,"advanced result");return r;
 }
+static void check_optimized(Module original) {
+    // Force instruction positions to change even in examples without scalar expressions.
+    for (auto& f:original.functions)
+        for (auto& b:f.blocks) b.code.insert(b.code.begin(),{Opcode::NOP,{}});
+    auto optimized=optimize(original);
+    const auto actual=tested(optimized),expected=tested(original);
+    check(actual.results[0].type==expected.results[0].type&&actual.virtual_time==expected.virtual_time&&
+          actual.steps<expected.steps,"optimized execution preserves result and scheduler time");
+    for (std::size_t fi=0;fi<original.functions.size();++fi)
+        for (std::size_t bi=0;bi<original.functions[fi].blocks.size();++bi) {
+            const auto& original_code=original.functions[fi].blocks[bi].code;
+            auto& optimized_code=optimized.functions.at(fi).blocks.at(bi).code;
+            check(optimized_code.back()==original_code.back(),"optimizer preserves terminator");
+            optimized_code=original_code;
+        }
+    check(optimized==original,"optimizer preserves descriptors and block inputs");
+}
 struct Processes : ProcessProvider {
     unsigned starts=0,polls=0,pipes=0,terminates=0,closes=0,pipe_closes=0;
     std::optional<Word> spawn(const CommandPlan& p)override{check(p.program=="/bin/echo"&&p.argv==std::vector<std::string>{"a ; $b"},"exact argv and no shell");++starts;return 101;}
@@ -34,8 +51,8 @@ struct Events : EventProvider {
 int main(int argc,char** argv){
     try{
         require(argc==2,"examples path required");std::filesystem::path dir=argv[1];
-        for(auto name:{"projected","projected-adt","atomic-cas","select-rendezvous","globals","cell","generator","exception","atomic","actor","mutex","managed","rendezvous","session","regex","witness","mobile","stack-closure"}){
-            try{tested(read(dir,name));}catch(const std::exception& e){throw Error(std::string(name)+": "+e.what());}}
+        for(auto name:{"projected","projected-adt","atomic-cas","select-rendezvous","globals","cell","generator","exception","atomic","actor","mutex","managed","rendezvous","session","regex","witness","mobile","stack-closure","async","select","cancel","poll"}){
+            try{check_optimized(read(dir,name));}catch(const std::exception& e){throw Error(std::string(name)+": "+e.what());}}
         auto select=read(dir,"select");check(tested(select).virtual_time==5,"earliest timer select");
         auto cancelled=read(dir,"cancel");check(tested(cancelled).virtual_time==0,"cancel before timer commit");
         auto pending=read(dir,"poll");check(tested(pending).virtual_time==100,"poll pending then await");
@@ -49,7 +66,7 @@ int main(int argc,char** argv){
         HostServices host;auto processes=std::make_shared<Processes>();auto events=std::make_shared<Events>();
         host.native[0]=[](const auto& args){check(args.empty(),"native arity");return std::vector<Word>{7};};
         host.native[1]=[](const auto&){return std::vector<Word>{8};};host.processes[7]=processes;host.events[8]=events;host.wait=[](){return true;};
-        tested(hostmod,&host);
+        tested(optimize(hostmod),&host);
         check(processes->starts==1&&processes->polls==2&&processes->pipes==1&&processes->terminates==1&&processes->closes==1&&processes->pipe_closes==1,"process resource exact cleanup");
         check(events->registered==1&&events->polled==2&&events->released==1,"event registration exact cleanup");
         auto denied=host;denied.processes.clear();reject([&]{Interpreter(hostmod,{},&denied).run();});
