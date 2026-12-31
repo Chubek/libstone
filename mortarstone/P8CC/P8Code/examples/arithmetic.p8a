@@ -1,0 +1,11 @@
+; 42, typed i32, checked overflow mode.
+.features 1 0
+.entry 0
+.sig 0 1 5
+.func 0 0 0
+.block 0
+    LDI 5 40
+    LDI 5 2
+    ADD 5 0
+    RET
+.end

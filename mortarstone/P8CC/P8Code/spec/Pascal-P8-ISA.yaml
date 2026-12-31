@@ -1,0 +1,2484 @@
+format: pascal-p8-isa-draft/0.1
+status: proposed; not executable semantics or frozen ABI
+notation:
+  stack: bottom-to-top; retain untouched lower operand stack except exact-stack/terminator rules
+  types: symbolic type variables and validated descriptor references
+  opcode: u8 primary; 0xF0 extension followed by canonical ULEB128 namespace and operation; 0xF1-0xFF and unassigned values
+    reserved
+  operands: canonical bounded ULEB/SLEB or descriptor-specific fixed-width data; detailed operand codec to be frozen after
+    reference parser
+profiles:
+  core:
+    bit: 0
+    depends: []
+    required: true
+  own:
+    bit: 1
+    depends:
+    - core
+  higher_order:
+    bit: 2
+    depends:
+    - own
+  async:
+    bit: 3
+    depends:
+    - higher_order
+  csp:
+    bit: 4
+    depends:
+    - async
+  pi:
+    bit: 5
+    depends:
+    - csp
+  actors:
+    bit: 6
+    depends:
+    - csp
+  parallel:
+    bit: 7
+    depends:
+    - async
+  dsl:
+    bit: 8
+    depends:
+    - core
+    note: subfeatures regex and process; feature gates below
+  managed:
+    bit: 9
+    depends:
+    - own
+  host:
+    bit: 10
+    depends:
+    - core
+  session:
+    bit: 11
+    depends:
+    - pi
+  pin:
+    bit: 12
+    depends:
+    - own
+  memorder:
+    bit: 13
+    depends:
+    - parallel
+  witness:
+    bit: 14
+    depends:
+    - higher_order
+  unsafe_native:
+    bit: 15
+    depends:
+    - host
+    note: no safe instruction semantics imply permission for native memory
+reserved:
+- first: '0xF0'
+  last: '0xF0'
+  purpose: extension prefix
+- first: '0xF1'
+  last: '0xFF'
+  purpose: reserved
+compatibility: P2/P4/P6/UCSD instructions are translated, not interpreted with these numeric IDs.
+count: 182
+instructions:
+- code: 0
+  hex: '0x00'
+  mnemonic: NOP
+  family: stack
+  requires:
+  - core
+  operands: []
+  stack_in: '[]'
+  stack_out: '[]'
+  terminator: false
+  contract: No observable operation.
+- code: 1
+  hex: '0x01'
+  mnemonic: LDC
+  family: stack
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: type_id
+  - name: constant
+    kind: const_id
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Load immutable constant of declared type; cannot create runtime resource or owner.
+- code: 2
+  hex: '0x02'
+  mnemonic: LDI
+  family: stack
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: int_type
+  - name: value
+    kind: integer_immediate
+  stack_in: '[]'
+  stack_out: '[I]'
+  terminator: false
+  contract: Validate range for declared integer type.
+- code: 3
+  hex: '0x03'
+  mnemonic: DUP
+  family: stack
+  requires:
+  - core
+  operands: []
+  stack_in: '[T]'
+  stack_out: '[T,T]'
+  terminator: false
+  contract: Requires Copy(T); explicitly prohibited on ownership/loan tokens.
+- code: 4
+  hex: '0x04'
+  mnemonic: SWAP
+  family: stack
+  requires:
+  - core
+  operands: []
+  stack_in: '[A,B]'
+  stack_out: '[B,A]'
+  terminator: false
+  contract: Reorder values; no copying.
+- code: 5
+  hex: '0x05'
+  mnemonic: ROT
+  family: stack
+  requires:
+  - core
+  operands: []
+  stack_in: '[A,B,C]'
+  stack_out: '[B,C,A]'
+  terminator: false
+  contract: Rotate top three values without copying.
+- code: 6
+  hex: '0x06'
+  mnemonic: POP
+  family: stack
+  requires:
+  - core
+  operands: []
+  stack_in: '[T]'
+  stack_out: '[]'
+  terminator: false
+  contract: Discard only Copy values with trivial drop.
+- code: 7
+  hex: '0x07'
+  mnemonic: DROP
+  family: stack
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[T]'
+  stack_out: '[]'
+  terminator: false
+  contract: Consume value; execute its deterministic drop contract if any, including cleanup of loan tokens.
+- code: 8
+  hex: '0x08'
+  mnemonic: SAFEPOINT
+  family: stack
+  requires:
+  - core
+  operands: []
+  stack_in: '[]'
+  stack_out: '[]'
+  terminator: false
+  contract: Observe budget/cancellation; root map derived from verified state.
+- code: 9
+  hex: '0x09'
+  mnemonic: TRAP
+  family: stack
+  requires:
+  - core
+  operands:
+  - name: reason
+    kind: trap_id
+  stack_in: '[]'
+  stack_out: terminal
+  terminator: true
+  contract: Terminate instance/task under structural trap policy; not a catchable language exception.
+- code: 10
+  hex: '0x0A'
+  mnemonic: STP
+  family: stack
+  requires:
+  - core
+  operands: []
+  stack_in: '[]'
+  stack_out: terminal
+  terminator: true
+  contract: Stop module entry only; all normal ownership obligations must be discharged.
+- code: 16
+  hex: '0x10'
+  mnemonic: LOD
+  family: places
+  requires:
+  - core
+  operands:
+  - name: depth
+    kind: lex_depth
+  - name: slot
+    kind: slot_id
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Copy initialized lexical place; validate scope and type.
+- code: 17
+  hex: '0x11'
+  mnemonic: STR
+  family: places
+  requires:
+  - core
+  operands:
+  - name: depth
+    kind: lex_depth
+  - name: slot
+    kind: slot_id
+  stack_in: '[T]'
+  stack_out: '[]'
+  terminator: false
+  contract: Initialize empty lexical slot; reject overwriting a live value.
+- code: 18
+  hex: '0x12'
+  mnemonic: TAK
+  family: places
+  requires:
+  - core
+  operands:
+  - name: depth
+    kind: lex_depth
+  - name: slot
+    kind: slot_id
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Move initialized lexical slot; mark source moved. No conflicting loan.
+- code: 19
+  hex: '0x13'
+  mnemonic: REPL
+  family: places
+  requires:
+  - core
+  operands:
+  - name: depth
+    kind: lex_depth
+  - name: slot
+    kind: slot_id
+  stack_in: '[Tnew]'
+  stack_out: '[Told]'
+  terminator: false
+  contract: Replace initialized place and return former value; no conflicting loan.
+- code: 20
+  hex: '0x14'
+  mnemonic: LDA
+  family: places
+  requires:
+  - core
+  operands:
+  - name: depth
+    kind: lex_depth
+  - name: slot
+    kind: slot_id
+  stack_in: '[]'
+  stack_out: '[Place<T>]'
+  terminator: false
+  contract: Construct transient lexical place; not a persistent address.
+- code: 21
+  hex: '0x15'
+  mnemonic: GLOD
+  family: places
+  requires:
+  - core
+  operands:
+  - name: global
+    kind: global_id
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Copy initialized instance global; requires allowed sharing.
+- code: 22
+  hex: '0x16'
+  mnemonic: GSTR
+  family: places
+  requires:
+  - core
+  operands:
+  - name: global
+    kind: global_id
+  stack_in: '[T]'
+  stack_out: '[]'
+  terminator: false
+  contract: Initialize authorized empty global; no concurrent unsafe access.
+- code: 23
+  hex: '0x17'
+  mnemonic: GTAK
+  family: places
+  requires:
+  - core
+  operands:
+  - name: global
+    kind: global_id
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Move from authorized global and mark moved.
+- code: 24
+  hex: '0x18'
+  mnemonic: GREPL
+  family: places
+  requires:
+  - core
+  operands:
+  - name: global
+    kind: global_id
+  stack_in: '[Tnew]'
+  stack_out: '[Told]'
+  terminator: false
+  contract: Exchange live global; requires exclusive safe access.
+- code: 25
+  hex: '0x19'
+  mnemonic: GLDA
+  family: places
+  requires:
+  - core
+  operands:
+  - name: global
+    kind: global_id
+  stack_in: '[]'
+  stack_out: '[Place<T>]'
+  terminator: false
+  contract: Authorized instance-global place.
+- code: 26
+  hex: '0x1A'
+  mnemonic: P.FIELD
+  family: places
+  requires:
+  - core
+  operands:
+  - name: field
+    kind: field_id
+  stack_in: '[Place<R>]'
+  stack_out: '[Place<T>]'
+  terminator: false
+  contract: Project known typed field; preserves provenance and permission.
+- code: 27
+  hex: '0x1B'
+  mnemonic: P.INDEX
+  family: places
+  requires:
+  - core
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[Place<Array<T>>,u64]'
+  stack_out: '[Place<T>]'
+  terminator: false
+  contract: Checked index, multiplication, extent, alignment.
+- code: 28
+  hex: '0x1C'
+  mnemonic: P.LOD
+  family: places
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Place<T>]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Copy only; initialized and authorized access.
+- code: 29
+  hex: '0x1D'
+  mnemonic: P.TAK
+  family: places
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Place<T>]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Move path; update field initialization flag; no live conflicting loans.
+- code: 30
+  hex: '0x1E'
+  mnemonic: P.STR
+  family: places
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Place<T>,T]'
+  stack_out: '[]'
+  terminator: false
+  contract: Initialize previously empty path.
+- code: 31
+  hex: '0x1F'
+  mnemonic: P.REPL
+  family: places
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Place<T>,Tnew]'
+  stack_out: '[Told]'
+  terminator: false
+  contract: Exchange initialized value; no implicit destruction.
+- code: 32
+  hex: '0x20'
+  mnemonic: BRS
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: region
+    kind: region_id
+  stack_in: '[Place<T>]'
+  stack_out: '[Ref<shared,T>]'
+  terminator: false
+  contract: Create shared loan of initialized live storage; no overlapping exclusive loan.
+- code: 33
+  hex: '0x21'
+  mnemonic: BRM
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: region
+    kind: region_id
+  stack_in: '[Place<T>]'
+  stack_out: '[Ref<mut,T>]'
+  terminator: false
+  contract: Create exclusive loan; verify no overlapping loans and correct lifetime.
+- code: 34
+  hex: '0x22'
+  mnemonic: BCLONE
+  family: borrow
+  requires:
+  - own
+  operands: []
+  stack_in: '[Ref<shared,T>]'
+  stack_out: '[Ref<shared,T>,Ref<shared,T>]'
+  terminator: false
+  contract: Explicit additional shared loan token.
+- code: 35
+  hex: '0x23'
+  mnemonic: BEND
+  family: borrow
+  requires:
+  - own
+  operands: []
+  stack_in: '[Ref<T>]'
+  stack_out: '[]'
+  terminator: false
+  contract: End loan; require no live descendants; release overlap restriction as appropriate.
+- code: 36
+  hex: '0x24'
+  mnemonic: BREB
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: mode
+    kind: permission
+  - name: region
+    kind: region_id
+  stack_in: '[RefParent<T>]'
+  stack_out: '[SuspendedParent,ChildRef<T>]'
+  terminator: false
+  contract: Reborrow within parent lifetime; suspend parent token.
+- code: 37
+  hex: '0x25'
+  mnemonic: BJOIN
+  family: borrow
+  requires:
+  - own
+  operands: []
+  stack_in: '[SuspendedParent,ChildRef<T>]'
+  stack_out: '[RefParent<T>]'
+  terminator: false
+  contract: End child and descendants; restore parent; reject mismatched tokens.
+- code: 38
+  hex: '0x26'
+  mnemonic: RLOD
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Ref<T>]'
+  stack_out: '[Ref<T>,T]'
+  terminator: false
+  contract: Read initialized value, preserving token; Copy(T) only.
+- code: 39
+  hex: '0x27'
+  mnemonic: RREPL
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Ref<mut,T>,Tnew]'
+  stack_out: '[Ref<mut,T>,Told]'
+  terminator: false
+  contract: Exchange initialized value through exclusive loan; return old value.
+- code: 40
+  hex: '0x28'
+  mnemonic: BINIT
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: region
+    kind: region_id
+  stack_in: '[Place<Uninit<T>>]'
+  stack_out: '[InitRef<T>]'
+  terminator: false
+  contract: Create checked exclusive builder loan of empty typed storage; normal read forbidden until initialized.
+- code: 41
+  hex: '0x29'
+  mnemonic: RINIT
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[InitRef<T>,T]'
+  stack_out: '[Ref<mut,T>]'
+  terminator: false
+  contract: Initialize checked unique builder reference; distinct builder capability required.
+- code: 42
+  hex: '0x2A'
+  mnemonic: R.FIELD
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: field
+    kind: field_id
+  - name: region
+    kind: region_id
+  stack_in: '[RefParent<R>]'
+  stack_out: '[SuspendedParent,ChildRef<T>]'
+  terminator: false
+  contract: Reborrow field as bounded child; preserve permissions and generation.
+- code: 43
+  hex: '0x2B'
+  mnemonic: R.INDEX
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: type
+    kind: type_id
+  - name: region
+    kind: region_id
+  stack_in: '[RefParent<Array<T>> or Slice<T>,u64]'
+  stack_out: '[SuspendedParent,ChildRef<T>]'
+  terminator: false
+  contract: Checked indexed reborrow; parent suspended, BJOIN restores matching original token.
+- code: 44
+  hex: '0x2C'
+  mnemonic: CLONE
+  family: borrow
+  requires:
+  - own
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[T]'
+  stack_out: '[T,T]'
+  terminator: false
+  contract: Invoke verified Clone contract; not necessarily bitwise copy.
+- code: 48
+  hex: '0x30'
+  mnemonic: ADD
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: numeric_type
+  - name: mode
+    kind: overflow_mode
+  stack_in: '[T,T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Integer checked/wrap/sat; float uses specified IEEE policy, mode must be ieee.
+- code: 49
+  hex: '0x31'
+  mnemonic: SUB
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: numeric_type
+  - name: mode
+    kind: overflow_mode
+  stack_in: '[T,T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Same numeric policy as ADD.
+- code: 50
+  hex: '0x32'
+  mnemonic: MUL
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: numeric_type
+  - name: mode
+    kind: overflow_mode
+  stack_in: '[T,T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Same numeric policy as ADD.
+- code: 51
+  hex: '0x33'
+  mnemonic: DIV
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: numeric_type
+  - name: mode
+    kind: overflow_mode
+  stack_in: '[T,T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Integer toward zero, zero divisor trap; signed MIN/-1 traps; float uses IEEE mode.
+- code: 52
+  hex: '0x34'
+  mnemonic: REM
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: int_type
+  stack_in: '[I,I]'
+  stack_out: '[I]'
+  terminator: false
+  contract: Integer remainder follows truncating division; zero divisor trap; MIN/-1 specified as zero.
+- code: 53
+  hex: '0x35'
+  mnemonic: NEG
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: numeric_type
+  - name: mode
+    kind: overflow_mode
+  stack_in: '[T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Explicit integer policy or float sign negation.
+- code: 54
+  hex: '0x36'
+  mnemonic: ABS
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: numeric_type
+  - name: mode
+    kind: overflow_mode
+  stack_in: '[T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Explicit integer MIN behavior; IEEE for float.
+- code: 55
+  hex: '0x37'
+  mnemonic: BAND
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: bit_type
+  stack_in: '[T,T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Bitwise or boolean AND (not short circuit).
+- code: 56
+  hex: '0x38'
+  mnemonic: BOR
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: bit_type
+  stack_in: '[T,T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Bitwise or boolean OR (not short circuit).
+- code: 57
+  hex: '0x39'
+  mnemonic: BXOR
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: bit_type
+  stack_in: '[T,T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Bitwise or boolean XOR.
+- code: 58
+  hex: '0x3A'
+  mnemonic: BNOT
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: bit_type
+  stack_in: '[T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Bitwise complement or boolean NOT.
+- code: 59
+  hex: '0x3B'
+  mnemonic: SHL
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: int_type
+  stack_in: '[I,u32]'
+  stack_out: '[I]'
+  terminator: false
+  contract: Logical left shift; out-of-width count traps; shifted-out bits discarded.
+- code: 60
+  hex: '0x3C'
+  mnemonic: SHR
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: int_type
+  - name: mode
+    kind: shift_kind
+  stack_in: '[I,u32]'
+  stack_out: '[I]'
+  terminator: false
+  contract: Logical/arithmetic right shift; out-of-width count traps.
+- code: 61
+  hex: '0x3D'
+  mnemonic: CMP
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: comparable_type
+  - name: predicate
+    kind: cmp_predicate
+  stack_in: '[T,T]'
+  stack_out: '[bool]'
+  terminator: false
+  contract: Typed comparison; ownership identities not raw pointer integers.
+- code: 62
+  hex: '0x3E'
+  mnemonic: CONV
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: source
+    kind: type_id
+  - name: dest
+    kind: type_id
+  - name: mode
+    kind: conversion_mode
+  stack_in: '[A]'
+  stack_out: '[B]'
+  terminator: false
+  contract: Explicit cast; validate overflow, rune, enum, subrange and supported domain.
+- code: 63
+  hex: '0x3F'
+  mnemonic: CHK
+  family: arithmetic
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: type_id
+  - name: min
+    kind: const_id
+  - name: max
+    kind: const_id
+  stack_in: '[T]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Trap if value outside declared inclusive bounds.
+- code: 64
+  hex: '0x40'
+  mnemonic: ORD
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: enum
+    kind: ordinal_type
+  stack_in: '[T]'
+  stack_out: '[i64]'
+  terminator: false
+  contract: Validated ordinal position; legacy profile may choose a narrower returned integer.
+- code: 65
+  hex: '0x41'
+  mnemonic: CHR
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: char
+    kind: char_type
+  stack_in: '[u32]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Check scalar validity or char8 range.
+- code: 66
+  hex: '0x42'
+  mnemonic: INC
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: int_type
+  - name: mode
+    kind: overflow_mode
+  stack_in: '[I]'
+  stack_out: '[I]'
+  terminator: false
+  contract: Add one using explicit overflow policy.
+- code: 67
+  hex: '0x43'
+  mnemonic: DEC
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: int_type
+  - name: mode
+    kind: overflow_mode
+  stack_in: '[I]'
+  stack_out: '[I]'
+  terminator: false
+  contract: Subtract one using explicit overflow policy.
+- code: 68
+  hex: '0x44'
+  mnemonic: S.NEW
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[]'
+  stack_out: '[Set]'
+  terminator: false
+  contract: Empty fixed ordinal set.
+- code: 69
+  hex: '0x45'
+  mnemonic: S.ADD
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[Set,Ordinal]'
+  stack_out: '[Set]'
+  terminator: false
+  contract: Checked member insertion.
+- code: 70
+  hex: '0x46'
+  mnemonic: S.REMOVE
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[Set,Ordinal]'
+  stack_out: '[Set]'
+  terminator: false
+  contract: Checked member removal.
+- code: 71
+  hex: '0x47'
+  mnemonic: S.MEM
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[Set,Ordinal]'
+  stack_out: '[bool]'
+  terminator: false
+  contract: Check valid ordinal; test membership.
+- code: 72
+  hex: '0x48'
+  mnemonic: S.UNION
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[Set,Set]'
+  stack_out: '[Set]'
+  terminator: false
+  contract: Union of identical declared domains.
+- code: 73
+  hex: '0x49'
+  mnemonic: S.INTERSECT
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[Set,Set]'
+  stack_out: '[Set]'
+  terminator: false
+  contract: Intersection.
+- code: 74
+  hex: '0x4A'
+  mnemonic: S.DIFF
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[Set,Set]'
+  stack_out: '[Set]'
+  terminator: false
+  contract: Set difference.
+- code: 75
+  hex: '0x4B'
+  mnemonic: S.SUBSET
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[Set,Set]'
+  stack_out: '[bool]'
+  terminator: false
+  contract: Typed subset test.
+- code: 76
+  hex: '0x4C'
+  mnemonic: S.RANGE
+  family: ordinal_sets
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: set_type
+  stack_in: '[Ordinal,Ordinal]'
+  stack_out: '[Set]'
+  terminator: false
+  contract: Inclusive range; reversed range gives empty set, endpoints checked.
+- code: 80
+  hex: '0x50'
+  mnemonic: REC.NEW
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: record_type
+  stack_in: '[field0,...,fieldN]'
+  stack_out: '[Record]'
+  terminator: false
+  contract: Move fields into initialized aggregate in descriptor order.
+- code: 81
+  hex: '0x51'
+  mnemonic: REC.UNPACK
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: record_type
+  stack_in: '[Record]'
+  stack_out: '[field0,...,fieldN]'
+  terminator: false
+  contract: Consume ordinary record; reject inaccessible custom-drop type.
+- code: 82
+  hex: '0x52'
+  mnemonic: ADT.NEW
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: sum_type
+  - name: variant
+    kind: variant_id
+  stack_in: '[field0,...,fieldN]'
+  stack_out: '[Sum]'
+  terminator: false
+  contract: Validate variant, arity and field types; consume inputs.
+- code: 83
+  hex: '0x53'
+  mnemonic: ADT.TAG
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: sum_type
+  stack_in: '[Sum]'
+  stack_out: '[Sum,u32]'
+  terminator: false
+  contract: Inspect discriminator without duplicating payload.
+- code: 84
+  hex: '0x54'
+  mnemonic: ADT.SWITCH
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: sum_type
+  - name: table
+    kind: case_table_id
+  stack_in: '[Sum]'
+  stack_out: edge(Sum refined to variant)
+  terminator: true
+  contract: Terminator dispatches to exhaustive variant block with scrutinee retained; refine verifier.
+- code: 85
+  hex: '0x55'
+  mnemonic: ADT.UNPACK
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: type
+    kind: sum_type
+  - name: variant
+    kind: variant_id
+  stack_in: '[Sum#variant]'
+  stack_out: '[field0,...,fieldN]'
+  terminator: false
+  contract: Consume only statically refined matching variant or use checked branch.
+- code: 86
+  hex: '0x56'
+  mnemonic: ADT.FIELD
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: variant
+    kind: variant_id
+  - name: field
+    kind: field_id
+  stack_in: '[Place<Sum#variant>]'
+  stack_out: '[Place<T>]'
+  terminator: false
+  contract: Project refined variant place without moving payload.
+- code: 87
+  hex: '0x57'
+  mnemonic: UJP
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: target
+    kind: block_id
+  stack_in: '[block args]'
+  stack_out: edge
+  terminator: true
+  contract: Jump to matching block signature.
+- code: 88
+  hex: '0x58'
+  mnemonic: FJP
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: 'false'
+    kind: block_id
+  - name: 'true'
+    kind: block_id
+  stack_in: '[block args,bool]'
+  stack_out: edge
+  terminator: true
+  contract: Consume condition, transfer args to one matching successor.
+- code: 89
+  hex: '0x59'
+  mnemonic: XJP
+  family: aggregate_control
+  requires:
+  - core
+  operands:
+  - name: table
+    kind: case_table_id
+  stack_in: '[block args,i32]'
+  stack_out: edge
+  terminator: true
+  contract: Checked integer dispatch with explicit default.
+- code: 96
+  hex: '0x60'
+  mnemonic: CAL
+  family: calls_exceptions
+  requires:
+  - core
+  operands:
+  - name: function
+    kind: func_id
+  - name: depth
+    kind: env_selector
+  stack_in: '[arguments...]'
+  stack_out: '[results...]'
+  terminator: false
+  contract: Verified signature and lexical parent; create activation.
+- code: 97
+  hex: '0x61'
+  mnemonic: TAL
+  family: calls_exceptions
+  requires:
+  - core
+  operands:
+  - name: function
+    kind: func_id
+  - name: depth
+    kind: env_selector
+  stack_in: '[arguments...]'
+  stack_out: terminal
+  terminator: true
+  contract: Tail replacement after required cleanup and loan validation.
+- code: 98
+  hex: '0x62'
+  mnemonic: RET
+  family: calls_exceptions
+  requires:
+  - core
+  operands: []
+  stack_in: '[results...]'
+  stack_out: terminal
+  terminator: true
+  contract: Exact result stack; transfer results, unwind activation.
+- code: 99
+  hex: '0x63'
+  mnemonic: CAL.NATIVE
+  family: calls_exceptions
+  requires:
+  - core
+  - host
+  operands:
+  - name: import
+    kind: import_id
+  stack_in: '[arguments...]'
+  stack_out: '[results...]'
+  terminator: false
+  contract: Signature/effect/capability checked host ABI call; host profile required.
+- code: 100
+  hex: '0x64'
+  mnemonic: CALC.S
+  family: calls_exceptions
+  requires:
+  - higher_order
+  operands:
+  - name: signature
+    kind: sig_id
+  stack_in: '[Ref<shared,Fn>,arguments...]'
+  stack_out: '[Ref<shared,Fn>,results...]'
+  terminator: false
+  contract: Call shared closure; return loan unchanged on normal edge.
+- code: 101
+  hex: '0x65'
+  mnemonic: CALC.M
+  family: calls_exceptions
+  requires:
+  - higher_order
+  operands:
+  - name: signature
+    kind: sig_id
+  stack_in: '[Ref<mut,FnMut>,arguments...]'
+  stack_out: '[Ref<mut,FnMut>,results...]'
+  terminator: false
+  contract: Call exclusively borrowed closure; requires compatible kind.
+- code: 102
+  hex: '0x66'
+  mnemonic: CALC.O
+  family: calls_exceptions
+  requires:
+  - higher_order
+  operands:
+  - name: signature
+    kind: sig_id
+  stack_in: '[Closure,arguments...]'
+  stack_out: '[results...]'
+  terminator: false
+  contract: Consume owned closure, execute cleanup and transfer results.
+- code: 103
+  hex: '0x67'
+  mnemonic: CALV
+  family: calls_exceptions
+  requires:
+  - higher_order
+  - witness
+  operands:
+  - name: signature
+    kind: sig_id
+  - name: witness
+    kind: witness_id
+  - name: method
+    kind: method_id
+  stack_in: '[authorized receiver,arguments...]'
+  stack_out: '[receiver if retained,results...]'
+  terminator: false
+  contract: Optional checked witness-table virtual dispatch; descriptor defines receiver mode.
+- code: 104
+  hex: '0x68'
+  mnemonic: TRY
+  family: calls_exceptions
+  requires:
+  - core
+  operands:
+  - name: handler
+    kind: handler_id
+  stack_in: '[]'
+  stack_out: '[]'
+  terminator: false
+  contract: Enter declared protected range with matching cleanup depth/stack signature.
+- code: 105
+  hex: '0x69'
+  mnemonic: ENDTRY
+  family: calls_exceptions
+  requires:
+  - core
+  operands: []
+  stack_in: '[]'
+  stack_out: '[]'
+  terminator: false
+  contract: Exit matching protected range.
+- code: 106
+  hex: '0x6A'
+  mnemonic: RAISE
+  family: calls_exceptions
+  requires:
+  - core
+  operands:
+  - name: exception
+    kind: type_id
+  stack_in: '[E]'
+  stack_out: exceptional edge
+  terminator: true
+  contract: Typed exception edge; unwind loans/scopes and drop initialized live values.
+- code: 107
+  hex: '0x6B'
+  mnemonic: DEFER
+  family: calls_exceptions
+  requires:
+  - higher_order
+  operands:
+  - name: scope
+    kind: scope_id
+  stack_in: '[FnOnce<()->unit>]'
+  stack_out: '[]'
+  terminator: false
+  contract: Register nonthrowing nonsuspending cleanup in current scope.
+- code: 112
+  hex: '0x70'
+  mnemonic: REG.ENTER
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: region
+    kind: region_id
+  stack_in: '[]'
+  stack_out: '[]'
+  terminator: false
+  contract: Enter declared new lifetime scope.
+- code: 113
+  hex: '0x71'
+  mnemonic: REG.LEAVE
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: region
+    kind: region_id
+  stack_in: '[]'
+  stack_out: '[]'
+  terminator: false
+  contract: Exit innermost matching region only after required cleanup and no escaping loans.
+- code: 114
+  hex: '0x72'
+  mnemonic: ALLOCA
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: type
+    kind: type_id
+  - name: region
+    kind: region_id
+  stack_in: '[]'
+  stack_out: '[Place<Uninit<T>>]'
+  terminator: false
+  contract: Allocate region storage; initializedness tracked; structural allocation trap on failure.
+- code: 115
+  hex: '0x73'
+  mnemonic: BOX
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[T]'
+  stack_out: '[Own<T>]'
+  terminator: false
+  contract: Move initialized T into heap owner or trap safely on allocation failure.
+- code: 116
+  hex: '0x74'
+  mnemonic: UNBOX
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Own<T>]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Consume owner, move out initialized content, free storage; reject outstanding loans.
+- code: 117
+  hex: '0x75'
+  mnemonic: BUF.NEW
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[u64]'
+  stack_out: '[Builder<T>]'
+  terminator: false
+  contract: Checked allocation of uninitialized sequential builder; structural allocation trap.
+- code: 118
+  hex: '0x76'
+  mnemonic: BUF.PUT
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[Builder<T>,T]'
+  stack_out: '[Builder<T>]'
+  terminator: false
+  contract: Initialize next element; checked capacity, flags, linear builder.
+- code: 119
+  hex: '0x77'
+  mnemonic: BUF.SEAL
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[Builder<T>]'
+  stack_out: '[Buf<T>]'
+  terminator: false
+  contract: Only full initialization; verify/track cursor; consume builder.
+- code: 120
+  hex: '0x78'
+  mnemonic: BUF.BORROW
+  family: allocation
+  requires:
+  - own
+  operands:
+  - name: mode
+    kind: permission
+  - name: region
+    kind: region_id
+  stack_in: '[Place<Buf<T>>]'
+  stack_out: '[Slice<mode,T>]'
+  terminator: false
+  contract: Borrow entire initialized owned buffer with lifetime and bounds.
+- code: 121
+  hex: '0x79'
+  mnemonic: RC.NEW
+  family: allocation
+  requires:
+  - managed
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[T]'
+  stack_out: '[Rc<T>]'
+  terminator: false
+  contract: Create local managed owner; optional managed profile.
+- code: 122
+  hex: '0x7A'
+  mnemonic: ARC.NEW
+  family: allocation
+  requires:
+  - managed
+  - parallel
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[T]'
+  stack_out: '[Arc<T>]'
+  terminator: false
+  contract: Requires safe Sync/Send policy; optional managed+parallel profile.
+- code: 123
+  hex: '0x7B'
+  mnemonic: GC.NEW
+  family: allocation
+  requires:
+  - managed
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[T]'
+  stack_out: '[Gc<T>]'
+  terminator: false
+  contract: Optional tracing managed profile; no deterministic resource finalizer dependence.
+- code: 124
+  hex: '0x7C'
+  mnemonic: PIN.NEW
+  family: allocation
+  requires:
+  - pin
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Own<T>]'
+  stack_out: '[Pin<Own<T>>]'
+  terminator: false
+  contract: Optional pin profile establishes stable referent storage.
+- code: 125
+  hex: '0x7D'
+  mnemonic: PIN.INTO
+  family: allocation
+  requires:
+  - pin
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[Pin<Own<T>>]'
+  stack_out: '[Own<T>]'
+  terminator: false
+  contract: Requires Unpin(T) or verified special projection.
+- code: 128
+  hex: '0x80'
+  mnemonic: CLNEW.STACK
+  family: closure_slice
+  requires:
+  - higher_order
+  operands:
+  - name: env
+    kind: env_id
+  - name: function
+    kind: func_id
+  - name: kind
+    kind: closure_kind
+  - name: region
+    kind: region_id
+  stack_in: '[captures...]'
+  stack_out: '[Closure]'
+  terminator: false
+  contract: Construct stack/region-scoped environment; cannot escape lifetime.
+- code: 129
+  hex: '0x81'
+  mnemonic: CLNEW.HEAP
+  family: closure_slice
+  requires:
+  - higher_order
+  operands:
+  - name: env
+    kind: env_id
+  - name: function
+    kind: func_id
+  - name: kind
+    kind: closure_kind
+  stack_in: '[captures...]'
+  stack_out: '[Closure]'
+  terminator: false
+  contract: Construct heap-owned environment; borrowed captures retain declared lifetimes.
+- code: 130
+  hex: '0x82'
+  mnemonic: UPLOD
+  family: closure_slice
+  requires:
+  - higher_order
+  operands:
+  - name: field
+    kind: field_id
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Copy capture only when initialized, Copy, and callable kind allows.
+- code: 131
+  hex: '0x83'
+  mnemonic: UPLDA
+  family: closure_slice
+  requires:
+  - higher_order
+  operands:
+  - name: field
+    kind: field_id
+  stack_in: '[]'
+  stack_out: '[Place<T>]'
+  terminator: false
+  contract: Authorized capture place; read-only Fn cannot write ordinary captured field.
+- code: 132
+  hex: '0x84'
+  mnemonic: UPTAK
+  family: closure_slice
+  requires:
+  - higher_order
+  operands:
+  - name: field
+    kind: field_id
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Move captured field; only authorized owning call; update drop flag.
+- code: 133
+  hex: '0x85'
+  mnemonic: UPSTR
+  family: closure_slice
+  requires:
+  - higher_order
+  operands:
+  - name: field
+    kind: field_id
+  stack_in: '[T]'
+  stack_out: '[]'
+  terminator: false
+  contract: Initialize authorized empty capture field.
+- code: 134
+  hex: '0x86'
+  mnemonic: UPREPL
+  family: closure_slice
+  requires:
+  - higher_order
+  operands:
+  - name: field
+    kind: field_id
+  stack_in: '[Tnew]'
+  stack_out: '[Told]'
+  terminator: false
+  contract: Exchange captured field; mutable/owning mode and loan checks.
+- code: 135
+  hex: '0x87'
+  mnemonic: CELL.NEW
+  family: closure_slice
+  requires:
+  - higher_order
+  - managed
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[T]'
+  stack_out: '[Rc<Cell<T>>]'
+  terminator: false
+  contract: Optional managed upvalue cell; local not shared across threads.
+- code: 136
+  hex: '0x88'
+  mnemonic: CELL.BORROW
+  family: closure_slice
+  requires:
+  - higher_order
+  - managed
+  operands:
+  - name: mode
+    kind: permission
+  - name: region
+    kind: region_id
+  stack_in: '[Place<Rc<Cell<T>>>]'
+  stack_out: '[Result<Ref<T>,BorrowError>]'
+  terminator: false
+  contract: Runtime checked cell borrow preserving owning-place lifetime.
+- code: 137
+  hex: '0x89'
+  mnemonic: SLICE.MAKE
+  family: closure_slice
+  requires:
+  - own
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[Ref<Array<T>>]'
+  stack_out: '[Slice<T>]'
+  terminator: false
+  contract: Consume array loan into slice; exact extent metadata derived from layout.
+- code: 138
+  hex: '0x8A'
+  mnemonic: SLICE.SUB
+  family: closure_slice
+  requires:
+  - own
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[Slice<T>,u64 start,u64 count]'
+  stack_out: '[Slice<T>]'
+  terminator: false
+  contract: Narrow view without widening/forging bounds; retains original loan obligation.
+- code: 139
+  hex: '0x8B'
+  mnemonic: SLICE.LEN
+  family: closure_slice
+  requires:
+  - own
+  operands: []
+  stack_in: '[Slice<T>]'
+  stack_out: '[Slice<T>,u64]'
+  terminator: false
+  contract: Return element count, preserve slice token.
+- code: 140
+  hex: '0x8C'
+  mnemonic: SLICE.GET
+  family: closure_slice
+  requires:
+  - own
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[Slice<T>,u64]'
+  stack_out: '[Slice<T>,T]'
+  terminator: false
+  contract: Checked read of initialized element; Copy(T) only.
+- code: 141
+  hex: '0x8D'
+  mnemonic: SLICE.SPLITMUT
+  family: closure_slice
+  requires:
+  - own
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[Slice<mut,T>,u64]'
+  stack_out: '[SuspendedParent,Slice<mut,T>,Slice<mut,T>]'
+  terminator: false
+  contract: Checked disjoint split; original suspended.
+- code: 142
+  hex: '0x8E'
+  mnemonic: SLICE.JOIN
+  family: closure_slice
+  requires:
+  - own
+  operands:
+  - name: element
+    kind: type_id
+  stack_in: '[SuspendedParent,Slice<mut,T>,Slice<mut,T>]'
+  stack_out: '[Slice<mut,T>]'
+  terminator: false
+  contract: Require exact matching children and no outstanding descendants; restore original.
+- code: 143
+  hex: '0x8F'
+  mnemonic: SLICE.END
+  family: closure_slice
+  requires:
+  - own
+  operands: []
+  stack_in: '[Slice<T>]'
+  stack_out: '[]'
+  terminator: false
+  contract: End slice loan, require no unresolved descendants.
+- code: 144
+  hex: '0x90'
+  mnemonic: A.NEW
+  family: resumable
+  requires:
+  - async
+  operands:
+  - name: constructor
+    kind: func_id
+  stack_in: '[arguments...]'
+  stack_out: '[Future<T>]'
+  terminator: false
+  contract: Create owned inert stackless future using declared frame descriptor.
+- code: 145
+  hex: '0x91'
+  mnemonic: FRAME.LOD
+  family: resumable
+  requires:
+  - async
+  operands:
+  - name: field
+    kind: frame_slot
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Copy initialized declared coroutine frame field.
+- code: 146
+  hex: '0x92'
+  mnemonic: FRAME.TAK
+  family: resumable
+  requires:
+  - async
+  operands:
+  - name: field
+    kind: frame_slot
+  stack_in: '[]'
+  stack_out: '[T]'
+  terminator: false
+  contract: Move frame field, update initialization/drop flags.
+- code: 147
+  hex: '0x93'
+  mnemonic: FRAME.STR
+  family: resumable
+  requires:
+  - async
+  operands:
+  - name: field
+    kind: frame_slot
+  stack_in: '[T]'
+  stack_out: '[]'
+  terminator: false
+  contract: Initialize empty frame field.
+- code: 148
+  hex: '0x94'
+  mnemonic: FRAME.REPL
+  family: resumable
+  requires:
+  - async
+  operands:
+  - name: field
+    kind: frame_slot
+  stack_in: '[Tnew]'
+  stack_out: '[Told]'
+  terminator: false
+  contract: Exchange live frame field; return old owned value.
+- code: 149
+  hex: '0x95'
+  mnemonic: AWAIT
+  family: resumable
+  requires:
+  - async
+  operands:
+  - name: pending
+    kind: frame_slot
+  - name: ready
+    kind: block_id
+  - name: state
+    kind: state_id
+  stack_in: '[Future<T>] exact'
+  stack_out: ready([T]) or suspended
+  terminator: true
+  contract: Poll once, atomically register Pending, store future and state, release activation; ready edge consumes result
+    once.
+- code: 150
+  hex: '0x96'
+  mnemonic: A.RET
+  family: resumable
+  requires:
+  - async
+  operands: []
+  stack_in: '[T] exact'
+  stack_out: terminal
+  terminator: true
+  contract: Complete future; discharge remaining frame cleanup.
+- code: 151
+  hex: '0x97'
+  mnemonic: A.POLL
+  family: resumable
+  requires:
+  - async
+  operands: []
+  stack_in: '[Future<T>,Waker]'
+  stack_out: '[PollResult<T>]'
+  terminator: false
+  contract: 'Runtime-internal poll protocol: Pending returns future ownership; Ready consumes completed future.'
+- code: 152
+  hex: '0x98'
+  mnemonic: GEN.NEW
+  family: resumable
+  requires:
+  - async
+  operands:
+  - name: constructor
+    kind: func_id
+  stack_in: '[arguments...]'
+  stack_out: '[Generator<Y,R>]'
+  terminator: false
+  contract: Construct inert state-machine generator.
+- code: 153
+  hex: '0x99'
+  mnemonic: GEN.NEXT
+  family: resumable
+  requires:
+  - async
+  operands: []
+  stack_in: '[Generator<Y,R>]'
+  stack_out: '[GenStep<Y,R>]'
+  terminator: false
+  contract: Return Yield(Y,generator) or Done(R); exclusive resumption.
+- code: 154
+  hex: '0x9A'
+  mnemonic: GEN.YIELD
+  family: resumable
+  requires:
+  - async
+  operands:
+  - name: state
+    kind: state_id
+  stack_in: '[Y] exact'
+  stack_out: suspended
+  terminator: true
+  contract: Save next state, transfer yield value; no transient stack borrow.
+- code: 155
+  hex: '0x9B'
+  mnemonic: GEN.RET
+  family: resumable
+  requires:
+  - async
+  operands: []
+  stack_in: '[R] exact'
+  stack_out: terminal
+  terminator: true
+  contract: Complete generator and drop initialized frame fields.
+- code: 160
+  hex: '0xA0'
+  mnemonic: NURS.ENTER
+  family: tasks_events
+  requires:
+  - async
+  operands:
+  - name: policy
+    kind: nursery_policy
+  stack_in: '[]'
+  stack_out: '[Nursery]'
+  terminator: false
+  contract: Create structured-concurrency scope.
+- code: 161
+  hex: '0xA1'
+  mnemonic: NURS.EXIT
+  family: tasks_events
+  requires:
+  - async
+  operands: []
+  stack_in: '[Nursery]'
+  stack_out: '[Future<NurseryOutcome>]'
+  terminator: false
+  contract: Consume nursery; wait/drain all children with declared policy.
+- code: 162
+  hex: '0xA2'
+  mnemonic: TASK.SPAWN
+  family: tasks_events
+  requires:
+  - async
+  operands:
+  - name: affinity
+    kind: task_affinity
+  stack_in: '[Nursery,Future<T>]'
+  stack_out: '[Nursery,Join<T>]'
+  terminator: false
+  contract: Start child and transfer frame ownership; require transfer/migration rules.
+- code: 163
+  hex: '0xA3'
+  mnemonic: TASK.JOIN
+  family: tasks_events
+  requires:
+  - async
+  operands: []
+  stack_in: '[Join<T>]'
+  stack_out: '[Future<TaskOutcome<T>>]'
+  terminator: false
+  contract: Await completion exactly once per unique join owner.
+- code: 164
+  hex: '0xA4'
+  mnemonic: TASK.CANCEL
+  family: tasks_events
+  requires:
+  - async
+  operands: []
+  stack_in: '[Join<T>]'
+  stack_out: '[Join<T>]'
+  terminator: false
+  contract: Request cooperative cancellation; no immediate destruction.
+- code: 165
+  hex: '0xA5'
+  mnemonic: TASK.ID
+  family: tasks_events
+  requires:
+  - async
+  operands: []
+  stack_in: '[]'
+  stack_out: '[TaskId]'
+  terminator: false
+  contract: Return opaque identity, no authority to address task memory.
+- code: 166
+  hex: '0xA6'
+  mnemonic: TASK.YIELD
+  family: tasks_events
+  requires:
+  - async
+  operands:
+  - name: state
+    kind: state_id
+  stack_in: '[] exact'
+  stack_out: suspended
+  terminator: true
+  contract: Optional async cooperative scheduler yield at declared state.
+- code: 167
+  hex: '0xA7'
+  mnemonic: TIMER.NEW
+  family: tasks_events
+  requires:
+  - async
+  operands:
+  - name: clock
+    kind: clock_id
+  stack_in: '[u64 deadline]'
+  stack_out: '[Future<unit>]'
+  terminator: false
+  contract: Monotonic deadline; virtual clock in replay profile.
+- code: 168
+  hex: '0xA8'
+  mnemonic: EVENT.WAIT
+  family: tasks_events
+  requires:
+  - async
+  - host
+  operands:
+  - name: kind
+    kind: event_kind
+  stack_in: '[EventCap,registration]'
+  stack_out: '[EventCap,Future<EventOutcome>]'
+  terminator: false
+  contract: Native event adapter, explicit authority, registration generation.
+- code: 176
+  hex: '0xB0'
+  mnemonic: CHAN.NEW
+  family: channel_select
+  requires:
+  - csp
+  operands:
+  - name: message
+    kind: type_id
+  stack_in: '[u32 capacity]'
+  stack_out: '[Tx<T>,Rx<T>]'
+  terminator: false
+  contract: Allocate typed FIFO; capacity 0 means rendezvous.
+- code: 177
+  hex: '0xB1'
+  mnemonic: CHAN.CLONE_TX
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Tx<T>]'
+  stack_out: '[Tx<T>,Tx<T>]'
+  terminator: false
+  contract: Explicit shared-sender profile only; update live sender count.
+- code: 178
+  hex: '0xB2'
+  mnemonic: CHAN.TRY_SEND
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Tx<T>,T]'
+  stack_out: '[Tx<T>,Result<unit,SendError<T>>]'
+  terminator: false
+  contract: Commit or return unsent payload with reason.
+- code: 179
+  hex: '0xB3'
+  mnemonic: CHAN.TRY_RECV
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Rx<T>]'
+  stack_out: '[Rx<T>,RecvStatus<T>]'
+  terminator: false
+  contract: Return item, empty or closed; drain buffered items after sender close.
+- code: 180
+  hex: '0xB4'
+  mnemonic: CHAN.SEND
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Tx<T>,T]'
+  stack_out: '[Future<(Tx<T>,Result<unit,SendError<T>>)>]'
+  terminator: false
+  contract: Move endpoint and payload into cancellable operation; transfer only at commit.
+- code: 181
+  hex: '0xB5'
+  mnemonic: CHAN.RECV
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Rx<T>]'
+  stack_out: '[Future<(Rx<T>,Option<T>)>]'
+  terminator: false
+  contract: Move endpoint into receive operation; None only closed and drained.
+- code: 182
+  hex: '0xB6'
+  mnemonic: CHAN.CLOSE_TX
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Tx<T>]'
+  stack_out: '[]'
+  terminator: false
+  contract: Consume one sender; close send direction on last sender drop.
+- code: 183
+  hex: '0xB7'
+  mnemonic: CHAN.CLOSE_RX
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Rx<T>]'
+  stack_out: '[]'
+  terminator: false
+  contract: Consume unique receive endpoint; reject/clean queued and uncommitted sends by contract.
+- code: 184
+  hex: '0xB8'
+  mnemonic: OFFER.SEND
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Tx<T>,T]'
+  stack_out: '[SendOffer<T>]'
+  terminator: false
+  contract: Noncommitting linear offer retaining endpoint/payload.
+- code: 185
+  hex: '0xB9'
+  mnemonic: OFFER.RECV
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Rx<T>]'
+  stack_out: '[RecvOffer<T>]'
+  terminator: false
+  contract: Noncommitting linear receive offer.
+- code: 186
+  hex: '0xBA'
+  mnemonic: OFFER.TIMER
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[u64 deadline]'
+  stack_out: '[TimerOffer]'
+  terminator: false
+  contract: Noncommitting monotonic deadline offer.
+- code: 187
+  hex: '0xBB'
+  mnemonic: SELECT.NEW
+  family: channel_select
+  requires:
+  - csp
+  operands:
+  - name: layout
+    kind: select_layout_id
+  stack_in: '[offers...]'
+  stack_out: '[SelectSet<Choice>]'
+  terminator: false
+  contract: Validate offer types and Choice result/loser recovery layout.
+- code: 188
+  hex: '0xBC'
+  mnemonic: SELECT.AWAIT
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[SelectSet<Choice>]'
+  stack_out: '[Future<Choice>]'
+  terminator: false
+  contract: Atomic only-one-winner registration/commit; recover all uncommitted losers.
+- code: 189
+  hex: '0xBD'
+  mnemonic: OFFER.CANCEL
+  family: channel_select
+  requires:
+  - csp
+  operands: []
+  stack_in: '[Offer]'
+  stack_out: '[original operands...]'
+  terminator: false
+  contract: Cancel noncommitted offer and return original endpoint/payload.
+- code: 192
+  hex: '0xC0'
+  mnemonic: ACTOR.SPAWN
+  family: actor_session
+  requires:
+  - actors
+  operands:
+  - name: behavior
+    kind: behavior_id
+  - name: message
+    kind: type_id
+  stack_in: '[State,Behavior, u32 capacity]'
+  stack_out: '[ActorRef<M>]'
+  terminator: false
+  contract: Creates isolated actor state and bounded mailbox; consume state/captures.
+- code: 193
+  hex: '0xC1'
+  mnemonic: ACTOR.TRY_TELL
+  family: actor_session
+  requires:
+  - actors
+  operands: []
+  stack_in: '[ActorRef<M>,M]'
+  stack_out: '[ActorRef<M>,Result<unit,TellError<M>>]'
+  terminator: false
+  contract: Asynchronous mailbox commit or return unsent M.
+- code: 194
+  hex: '0xC2'
+  mnemonic: ACTOR.TELL
+  family: actor_session
+  requires:
+  - actors
+  operands: []
+  stack_in: '[ActorRef<M>,M]'
+  stack_out: '[Future<(ActorRef<M>,Result<unit,TellError<M>>)>]'
+  terminator: false
+  contract: Backpressure operation over bounded mailbox.
+- code: 195
+  hex: '0xC3'
+  mnemonic: ACTOR.SELF
+  family: actor_session
+  requires:
+  - actors
+  operands: []
+  stack_in: '[]'
+  stack_out: '[ActorRef<M>]'
+  terminator: false
+  contract: Obtain current actor's typed clonable identity; actor context only.
+- code: 196
+  hex: '0xC4'
+  mnemonic: ACTOR.RECV
+  family: actor_session
+  requires:
+  - actors
+  operands: []
+  stack_in: '[Mailbox<M>]'
+  stack_out: '[Future<(Mailbox<M>,Option<M>)>]'
+  terminator: false
+  contract: Unique receiver owned by actor loop; no concurrent handler reentry.
+- code: 197
+  hex: '0xC5'
+  mnemonic: ACTOR.BECOME
+  family: actor_session
+  requires:
+  - actors
+  operands:
+  - name: behavior
+    kind: behavior_id
+  stack_in: '[State,Behavior]'
+  stack_out: terminal message turn
+  terminator: true
+  contract: Replace actor behavior/state for next turn; drop former nontransferred state.
+- code: 198
+  hex: '0xC6'
+  mnemonic: SESSION.NEW
+  family: actor_session
+  requires:
+  - session
+  operands:
+  - name: protocol
+    kind: protocol_id
+  stack_in: '[]'
+  stack_out: '[Endpoint<P>,Endpoint<Dual(P)>]'
+  terminator: false
+  contract: Session profile; validate well-formed finite/guarded protocol duality.
+- code: 199
+  hex: '0xC7'
+  mnemonic: SESSION.ADVANCE
+  family: actor_session
+  requires:
+  - session
+  operands:
+  - name: action
+    kind: protocol_action
+  stack_in: '[Endpoint<P>,payload if send]'
+  stack_out: '[Future<SessionResult>]'
+  terminator: false
+  contract: Consume current protocol state; success returns successor, failure before commit restores old state or explicit
+    abort.
+- code: 208
+  hex: '0xD0'
+  mnemonic: TLS.LDA
+  family: threading
+  requires:
+  - core
+  operands:
+  - name: symbol
+    kind: tls_id
+  stack_in: '[]'
+  stack_out: '[Place<T>@thread]'
+  terminator: false
+  contract: Resolve/init current VM thread's typed TLS; affinity restrictions.
+- code: 209
+  hex: '0xD1'
+  mnemonic: TASK.LDA
+  family: threading
+  requires:
+  - async
+  operands:
+  - name: symbol
+    kind: tasklocal_id
+  stack_in: '[]'
+  stack_out: '[Place<T>@task]'
+  terminator: false
+  contract: Resolve/init current logical task's typed slot.
+- code: 210
+  hex: '0xD2'
+  mnemonic: AT.LOAD
+  family: threading
+  requires:
+  - parallel
+  operands:
+  - name: type
+    kind: atomic_type
+  - name: order
+    kind: memory_order
+  stack_in: '[Ref<Atomic<T>>]'
+  stack_out: '[Ref<Atomic<T>>,T]'
+  terminator: false
+  contract: Atomic load; core sequentially consistent order only.
+- code: 211
+  hex: '0xD3'
+  mnemonic: AT.STORE
+  family: threading
+  requires:
+  - parallel
+  operands:
+  - name: type
+    kind: atomic_type
+  - name: order
+    kind: memory_order
+  stack_in: '[Ref<Atomic<T>>,T]'
+  stack_out: '[Ref<Atomic<T>>]'
+  terminator: false
+  contract: Atomic store; validate legal order.
+- code: 212
+  hex: '0xD4'
+  mnemonic: AT.CAS
+  family: threading
+  requires:
+  - parallel
+  operands:
+  - name: type
+    kind: atomic_type
+  - name: success
+    kind: memory_order
+  - name: failure
+    kind: memory_order
+  stack_in: '[Ref<Atomic<T>>,expected:T,desired:T]'
+  stack_out: '[Ref<Atomic<T>>,bool,T observed]'
+  terminator: false
+  contract: Strong CAS; return success and observed value; validate orders.
+- code: 213
+  hex: '0xD5'
+  mnemonic: AT.RMW
+  family: threading
+  requires:
+  - parallel
+  operands:
+  - name: type
+    kind: atomic_type
+  - name: op
+    kind: rmw_op
+  - name: order
+    kind: memory_order
+  stack_in: '[Ref<Atomic<T>>,T]'
+  stack_out: '[Ref<Atomic<T>>,T old]'
+  terminator: false
+  contract: Atomic specified read-modify-write.
+- code: 214
+  hex: '0xD6'
+  mnemonic: FENCE
+  family: threading
+  requires:
+  - parallel
+  operands:
+  - name: order
+    kind: memory_order
+  stack_in: '[]'
+  stack_out: '[]'
+  terminator: false
+  contract: Core sequentially consistent fence; other orders optional.
+- code: 215
+  hex: '0xD7'
+  mnemonic: MUTEX.NEW
+  family: threading
+  requires:
+  - parallel
+  operands:
+  - name: type
+    kind: type_id
+  stack_in: '[T]'
+  stack_out: '[MutexLease<T>]'
+  terminator: false
+  contract: Create owning explicitly clonable synchronization lease; type must allow safe synchronization.
+- code: 216
+  hex: '0xD8'
+  mnemonic: LOCK
+  family: threading
+  requires:
+  - parallel
+  operands: []
+  stack_in: '[MutexLease<T>]'
+  stack_out: '[Future<Guard<T>>]'
+  terminator: false
+  contract: Acquire guard without blocking event loop; lease retains mutex owner, cancellation safe.
+- code: 217
+  hex: '0xD9'
+  mnemonic: UNLOCK
+  family: threading
+  requires:
+  - parallel
+  operands: []
+  stack_in: '[Guard<T>]'
+  stack_out: '[MutexLease<T>]'
+  terminator: false
+  contract: Consume guard; release lock. Dropping guard releases lock and lease.
+- code: 224
+  hex: '0xE0'
+  mnemonic: RX.COMPILE
+  family: literals_process
+  requires:
+  - core
+  - dsl
+  operands:
+  - name: syntax
+    kind: regex_profile_id
+  stack_in: '[utf8,Flags]'
+  stack_out: '[Result<Regex,RegexError>]'
+  terminator: false
+  contract: Bounded validated regex compile, reject unsupported extensions.
+- code: 225
+  hex: '0xE1'
+  mnemonic: RX.ISMATCH
+  family: literals_process
+  requires:
+  - core
+  - dsl
+  operands: []
+  stack_in: '[Regex,utf8]'
+  stack_out: '[Regex,utf8,bool]'
+  terminator: false
+  contract: Bounded match; returns regex and input ownership.
+- code: 226
+  hex: '0xE2'
+  mnemonic: RX.FIND
+  family: literals_process
+  requires:
+  - core
+  - dsl
+  operands: []
+  stack_in: '[Regex,utf8]'
+  stack_out: '[Regex,utf8,Option<MatchRanges>]'
+  terminator: false
+  contract: Return owned offsets plus original input; checked match budget.
+- code: 227
+  hex: '0xE3'
+  mnemonic: CMD.BIND
+  family: literals_process
+  requires:
+  - core
+  - dsl
+  operands:
+  - name: signature
+    kind: command_shape_id
+  stack_in: '[CommandTemplate,arguments...]'
+  stack_out: '[Result<Command,BindError>]'
+  terminator: false
+  contract: Pure structured plan binding; arguments literal, no shell interpretation.
+- code: 228
+  hex: '0xE4'
+  mnemonic: PROC.SPAWN
+  family: literals_process
+  requires:
+  - dsl
+  - async
+  - host
+  operands:
+  - name: import
+    kind: process_import_id
+  stack_in: '[ProcessCap,Command]'
+  stack_out: '[ProcessCap,Result<Process,ProcError>]'
+  terminator: false
+  contract: Capability-controlled start; shell only explicit host policy.
+- code: 229
+  hex: '0xE5'
+  mnemonic: PROC.WAIT
+  family: literals_process
+  requires:
+  - dsl
+  - async
+  - host
+  operands: []
+  stack_in: '[Process]'
+  stack_out: '[Future<(Process,ExitStatus)>]'
+  terminator: false
+  contract: Consume process owner into wait operation; no implied process kill.
+- code: 230
+  hex: '0xE6'
+  mnemonic: PROC.PIPE
+  family: literals_process
+  requires:
+  - dsl
+  - async
+  - host
+  operands:
+  - name: stream
+    kind: pipe_kind
+  stack_in: '[Process]'
+  stack_out: '[Process,Result<Pipe,ProcError>]'
+  terminator: false
+  contract: Transfer authorized pipe resource if available; process retains remaining handles.
+- code: 231
+  hex: '0xE7'
+  mnemonic: PROC.TERMINATE
+  family: literals_process
+  requires:
+  - dsl
+  - async
+  - host
+  operands: []
+  stack_in: '[ProcessCap,Process]'
+  stack_out: '[ProcessCap,Process,Result<unit,ProcError>]'
+  terminator: false
+  contract: Explicit authorized termination request; not confirmation of exit.

@@ -816,6 +816,31 @@ subsystems:
   components:
   - tilly
   - Cephyr
+  - P8CC/P8Code
+- id: mortarstone/P8CC/P8Code
+  parent: mortarstone
+  path: mortarstone/P8CC/P8Code/
+  summary: Pascal P8 typed stack-code catalogue, P8BC draft object codec, verifier, reference interpreter, and Dynamo scalar semantics.
+  tags:
+    scope: component
+    status: experimental
+    principle: stable-boundaries
+    kind: toolchain
+    domain: [runtime, parsing, interoperability]
+  entrypoint: mortarstone/P8CC/P8Code/README.md
+  completion:
+    assessment: Draft catalogue is complete; executable profiles are deliberately bounded and reject unsupported operations.
+    evidence:
+    - mortarstone/P8CC/P8Code/tests/test.cpp
+    - mortarstone/P8CC/P8Code/tests/c_test.c
+  usages:
+  - name: Build and verify P8Code
+    description: Run standalone reference tests using Dynamo semantic headers.
+    example: make -C mortarstone/P8CC/P8Code check
+  docs:
+  - mortarstone/P8CC/P8Code/README.md
+  - mortarstone/P8CC/P8Code/spec/Pascal-P8-Spec.md
+  - mortarstone/P8CC/P8Code/spec/Pascal-P8-ISA.yaml
 - id: sandstone
   path: sandstone/
   summary: 'A retargetable assembler framework and architecture-tooling suite: SandAS with DSymspec profiles

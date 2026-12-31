@@ -1,0 +1,23 @@
+.features 15 0
+.type future 5
+.sig 0 1 5
+.async 0 0 2 9 5
+.resume 0 1
+.block 0
+ LDI 5 40
+ FRAME.STR 1
+ A.NEW 1
+ AWAIT 0 1 0
+.block 1 5
+ FRAME.LOD 1
+ ADD 5 0
+ A.RET
+.end
+.async 0 0 0
+.resume - 1
+.block 0
+ TASK.YIELD 0
+.block 0
+ LDI 5 2
+ A.RET
+.end

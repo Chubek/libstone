@@ -1,0 +1,35 @@
+.features 31 0
+.type tx 5
+.type rx 5
+.type sum 3 0 1 5 1 5
+.type sum 3 1 5 0 0
+.sig 0 1 5
+.func 0 0 1 10
+.case 3 1 2 3
+.block 0
+ LDI 6 1
+ CHAN.NEW 5
+ STR 0 0
+ LDI 5 42
+ CHAN.TRY_SEND
+ DROP 11
+ CHAN.CLOSE_TX
+ TAK 0 0
+ CHAN.TRY_RECV
+ ADT.SWITCH 12 0
+.block 2 10 12:0
+ ADT.UNPACK 12 0
+ SWAP
+ CHAN.CLOSE_RX
+ RET
+.block 2 10 12:1
+ ADT.UNPACK 12 1
+ CHAN.CLOSE_RX
+ LDI 5 -1
+ RET
+.block 2 10 12:2
+ ADT.UNPACK 12 2
+ CHAN.CLOSE_RX
+ LDI 5 -2
+ RET
+.end

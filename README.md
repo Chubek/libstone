@@ -101,6 +101,9 @@ up front in `tag_registry` (design principle, status, scope, kind and domain).
 and the [Tilly language and Marble project manager](mortarstone/Tilly/README.md).
 The `mortarstone` preset builds and tests On1x. Tilly needs the Cephyr runtime,
 whose sources are absent from this checkout.
+[P8CC/P8Code](mortarstone/P8CC/P8Code/README.md) provides the draft Pascal P8
+typed stack IR, assembler, verifier and reference interpreter on Dynamo. It
+builds independently or with `LIBSTONE_BUILD_P8CC=ON`.
 
 ## Building libstone
 

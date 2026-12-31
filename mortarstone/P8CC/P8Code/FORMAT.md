@@ -1,0 +1,107 @@
+# P8Code 0.1 implementation format
+
+This is the concretization of a subset of the supplied P8BC draft: little endian,
+magic P8BC, major/minor 0/1, required and optional feature masks (u64 each),
+section count u32 and directory offset u64 (36). Exactly seven directory
+entries follow, each 32 bytes: section ID u32, flags u32 (zero), offset u64,
+byte length u64, record count u64. Sections must be contiguous, in ID order,
+with no overlaps, gaps, or trailing bytes. All vector lengths and descriptor IDs
+use canonical bounded ULEB128; signed integer immediates use canonical SLEB128.
+Unknown opcode bytes, reserved prefixes and unknown sections are rejected.
+
+| ID | Name | Records |
+|---|---|---|
+| 1 | MANIFEST | entry function ID |
+| 2 | TYPS | kind byte, arg ID, vector of variant field-ID vectors |
+| 3 | SIGS | parameter type-ID vector, result type-ID vector |
+| 4 | CNST | type ID and fixed 8-byte scalar bits |
+| 5 | FUNC | signature ID, captures vector, locals vector, case-table vector, async flag, resume entries (pending ID+1 or zero; ready block), block count |
+| 6 | BLKS | input stack length, pairs of type ID and variant+1 or zero, CODE byte offset, instruction count |
+| 7 | CODE | opcode byte followed by operands from the YAML schema |
+
+Counts are checked against actual consumption. No pointer, host address,
+signature proof or producer-set verified flag exists on the wire. `decode`
+only checks structural validity; `load_verified` additionally runs the
+executable verifier.
+
+## Text assembly
+
+Whitespace-separated tokens, one directive or instruction per line, semicolon
+comments. IDs are zero-based, implicit and ordered. No label relocations yet.
+Unsigned fields accept decimal or 0x hexadecimal; signed LDI immediate uses
+decimal. All operations use the exact mnemonic and operand order in the YAML.
+Canonical disassembly round-trips exactly.
+
+```
+.features <required-mask> <optional-mask>
+.entry <function>
+.type own <pointee>
+.type record <field-count> <field-types...>
+.type sum <variant-count> <field-count> <field-types...> ...
+.type closure <function>           ; FnOnce
+.type fn <function>                ; shared Fn
+.type fnmut <function>             ; exclusive FnMut
+.type builder <element>
+.type buffer <element>
+.type future <result-type>
+.type tx <message-type>
+.type rx <message-type>
+.type set64                         ; fixed domain u8 0..63
+.const <type> <canonical-bits>
+.sig <parameter-type-vector> <result-type-vector>
+.func <sig> <capture-type-vector> <local-type-vector>
+.case <block-target-vector>
+.block <stack-length> <type[:variant]...>
+  ...
+.end
+.async <sig> 0 <persistent-local-type-vector>
+.resume <pending-local-ID or -> <ready-block>
+.block ...
+  ...
+.end
+```
+
+A type vector is its count followed by that many numeric type IDs.
+Builtin type IDs: 0 bool, 1 i8, 2 u8, 3 i16, 4 u16, 5 i32, 6 u32,
+7 i64, 8 u64. Custom type IDs begin at 9. Constructed types (own, closure,
+buffer, future, endpoints) are unique for a given constructor/argument.
+Recursive nominal sums/records must recurse through an indirection.
+Explicit signed LDI values are representable in i64; full u64 constants
+use `.const 8 <bits>`. Integer overflow mode 0 checked, 1 wrap, 2 saturate.
+Division by zero and signed MIN/-1 always trap. CMP predicates 0 eq, 1 ne,
+2 lt, 3 le, 4 gt, 5 ge. SHR mode 0 logical, 1 arithmetic with zero/sign-fill
+for shift counts at least the width. CONV uses the same 0/1/2 range modes.
+CHK uses indices of two inclusive bound constants. LDI bool admits 0 and 1.
+
+Frames contain parameters, captures, then locals. Lexical operations use
+depth 0 and cannot name captures; captures use UP instructions. Slot numbers
+include the capture range. CAL/TAL environment selector 0 means no environment.
+CLNEW.HEAP environment ID equals constructor function ID, kind 0 Fn, 1 FnMut,
+2 FnOnce; CALC.* references a signature ID. LDA yields a transient place; BORROW
+permission 0 shared, 1 exclusive. Region 0 is the implicit activation region.
+ALLOCA is only in the innermost active explicit nonzero region, one allocation
+per instruction site per entry to the region; exit resets sites after verifying
+there are no live places/loans, then destroys initialized scratch storage. BUF.BORROW creates a checked
+slice over an initialized buffer, and SLICE.SUB never widens it.
+
+UJP target, FJP false-block true-block, XJP case-table (last entry default;
+preceding entries indexed by nonnegative i32). ADT.SWITCH case-table contains
+exactly one block per variant in order, preserving/refining the sum on each edge.
+A.NEW references an async function, with exactly one result and no captures;
+AWAIT pending-field ready-block state must agree with the function's resume
+table. TASK.YIELD uses a resume entry with no pending slot. A.RET completes an
+async body. Pending/ready is managed by the interpreter's explicit heap-resident
+continuation chain, not a host call stack. TIMER.NEW clock ID 0 uses virtual
+monotonic time, requires a unique empty record type (unit) and future<unit>.
+
+CHAN.NEW message type requires declared tx<T> and rx<T>. CHAN.TRY_SEND
+uses a unique declared sum with variant field shapes [], [T], [T] (Ok, Full,
+Closed); CHAN.TRY_RECV uses a unique declared sum [T], [], [] (Item, Empty,
+Closed). These are a flattened local status ABI, not a final library ABI.
+Channel queues commit only when space is available. Last sender close drains
+queued items, receiver close disposes queued values. Sender clones are explicit.
+The nonblocking subprofile never fabricates a zero-capacity rendezvous.
+
+Feature bits are exactly those in the YAML. Required masks must include
+dependencies; optional bits do not grant any executable capability and do not
+permit required instructions to be skipped.
