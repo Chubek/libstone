@@ -1,0 +1,93 @@
+name: ArchLLD platform validation
+on:
+  push:
+    paths:
+      - 'archstone/ArchLLD/**'
+      - 'archstone/ArchBFO/**'
+      - 'yellowstone/qdwarf/**'
+      - 'yellowstone/qbfd/**'
+      - 'leadstone/IPCtk/include/**'
+      - 'leadstone/ZethaDB/include/**'
+      - '.github/workflows/archlld-platform.yml'
+  pull_request:
+    paths:
+      - 'archstone/ArchLLD/**'
+      - 'archstone/ArchBFO/**'
+      - 'yellowstone/qdwarf/**'
+      - 'yellowstone/qbfd/**'
+      - 'leadstone/IPCtk/include/**'
+      - 'leadstone/ZethaDB/include/**'
+      - '.github/workflows/archlld-platform.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable-core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      # No traversal of unrelated historical vendor gitlinks. Fetch the exact
+      # workflow commit and materialize the small provider working tree.
+      - name: Sparse checkout
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init .
+          git config core.longpaths true
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git sparse-checkout init --cone
+          git sparse-checkout set archstone/ArchLLD archstone/ArchBFO             cornerstone/Henpeck firestone/libproof leadstone/ZethaDB/include             leadstone/Grafitt/include leadstone/IPCtk/include             yellowstone/qdwarf yellowstone/qbfd yellowstone/common             third_party/metatk/DSLtk third_party/sfsexp
+          export GIT_TERMINAL_PROMPT=0
+          if [ -n "$CHECKOUT_TOKEN" ]; then
+            auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\r\n')
+            printf '::add-mask::%s\n' "$auth"
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader"
+            export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          fi
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git -c submodule.recurse=false checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++ libssl-dev python3 binutils
+      - name: macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja openssl@3
+      - name: Windows GCC toolchain
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+      - name: Build and verify Unix core
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          prefix=""
+          if [ "$RUNNER_OS" = macOS ]; then prefix="$(brew --prefix openssl@3)"; fi
+          cmake -S archstone/ArchLLD -B build-archlld -G Ninja             -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$prefix"             -DARCHLLD_WITH_EXTENS1BL=OFF -DARCHLLD_WITH_OBJCHAIN=OFF             -DARCHLLD_WITH_YELLOWSTONE=ON -DARCHLLD_WITH_IPCTK=ON             -DARCHLLD_SIMDETTE=OFF
+          cmake --build build-archlld --parallel 2
+          ctest --test-dir build-archlld --output-on-failure
+      - name: Build and verify Win32 native provider
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          set -eu
+          cmake -S archstone/ArchLLD -B build-archlld -G Ninja             -DCMAKE_BUILD_TYPE=Release -DARCHLLD_WITH_EXTENS1BL=OFF             -DARCHLLD_WITH_OBJCHAIN=OFF -DARCHLLD_WITH_YELLOWSTONE=ON             -DARCHLLD_WITH_IPCTK=OFF -DARCHLLD_SIMDETTE=OFF
+          cmake --build build-archlld --parallel 2
+          ctest --test-dir build-archlld --output-on-failure
