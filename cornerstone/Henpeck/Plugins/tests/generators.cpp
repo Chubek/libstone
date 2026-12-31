@@ -24,6 +24,7 @@ static hp::Language language(){
     return {"Arithmetic","formula",{{"formula",b},{"expr",i},{"natural",n}},{
         {"Eq","formula",{{"x","expr"},{"y","expr"}},p::equal(x,y)},
         {"True","formula",{},p::Term::truth(true)},
+        {"LiteralEq","formula",{},p::equal(p::Term::number(p::Integer(3),n),p::Term::number(p::Integer(3),n))},
         {"False","formula",{},p::Term::truth(false)},
         {"And","formula",{{"a","formula"},{"c","formula"}},p::conjunction(a,c)},
         {"Not","formula",{{"a","formula"}},p::negate(a)},

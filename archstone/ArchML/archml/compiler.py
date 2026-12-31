@@ -1,6 +1,7 @@
 """Load ArchML modules and elaborate architecture descriptions into ASIR."""
 
 from collections.abc import Mapping
+import hashlib
 from pathlib import Path
 import re
 
@@ -29,7 +30,7 @@ def _fail(node, message):
     raise ArchMLError(message, node["loc"])
 
 
-def _load(path):
+def _load(path, dependencies=None):
     """Flatten the unqualified declarations of a graph of source files."""
     declarations = []
     loaded = set()
@@ -49,7 +50,10 @@ def _load(path):
             return None
 
         try:
-            source = canonical.read_text(encoding="utf-8")
+            raw = canonical.read_bytes()
+            source = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            if dependencies is not None:
+                dependencies[str(canonical)] = hashlib.sha256(raw).hexdigest()
         except (OSError, UnicodeError) as exc:
             raise ArchMLError(f"cannot read {canonical}: {exc}", location) from exc
         unit = parse(source, str(canonical))
@@ -501,15 +505,17 @@ def _instruction(
     }, mnemonic
 
 
-def compile_file(path, *, parameters=None, features=None) -> dict:
+def compile_file(path, *, parameters=None, features=None, dependencies=None) -> dict:
     """Compile an architecture and its relative imports into a JSON-ready ASIR.
 
     Modules contribute unqualified names to one architecture-wide namespace.
     Parameter values select from declared domains; an explicit feature set
     replaces the defaults and must explicitly list all prerequisites. Template
-    instances are validated and emitted like ordinary instructions.
+    instances are validated and emitted like ordinary instructions. When supplied,
+    dependencies receives absolute source paths and SHA-256 digests of the
+    exact bytes read, including transitively imported modules.
     """
-    root, declarations = _load(path)
+    root, declarations = _load(path, dependencies)
     groups = _collect(declarations)
     parameters = _parameters(groups["parameter"], parameters, root)
     enabled = _features(groups["feature"], features, root)

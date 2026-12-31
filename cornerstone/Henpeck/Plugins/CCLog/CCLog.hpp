@@ -96,6 +96,57 @@ public:
         }
         return out+"ws: << \t\r\n>>;\n";
     }
+    // LLSynth uses the same sorted constructor grammar, with names assigned
+    // by index so user constructor/sort names cannot collide with directives.
+    // The result is a flat vector of canonical tokens, not executable code.
+    std::string llsynth()const{
+        const auto& l=spec_.language();
+        std::map<std::string,std::string> rules{{"Int","HpInt"},{"Nat","HpNat"},{"Bool","HpBool"}};
+        for(std::size_t i=0;i<l.sorts.size();++i)
+            rules.emplace(l.sorts[i].name,"HpSort"+std::to_string(i));
+        std::string out=".language "+q(l.name+"CCLog")+"\n.import std.ArchIRGen as IRGen\n.start HpProgram\n"
+            ".token HpUnsigned: String = /0|[1-9][0-9]*/\n"
+            ".token HpNegative: String = /-[1-9][0-9]*/\n"
+            ".skip /[ \\t\\n\\r]+/\n"
+            ".rule HpProgram\n'syntax: v:"+rules.at(l.start)+" EOF\n'semantics: return $v;\n.end\n";
+        // Only emit reachable sorts and scalars. LLSynth otherwise warns
+        // about unused rules for languages that do not use all scalar types.
+        std::set<std::string> reachable{l.start};
+        for(bool changed=true;changed;){
+            changed=false;
+            for(const auto& c:l.constructors)if(reachable.count(c.result))
+                for(const auto& f:c.fields)changed=reachable.insert(f.sort).second||changed;
+        }
+        if(reachable.count("Int"))out+=".rule HpInt\n'syntax: v:(HpUnsigned | HpNegative)\n'semantics: return [$v];\n.end\n";
+        if(reachable.count("Nat"))out+=".rule HpNat\n'syntax: v:HpUnsigned\n'semantics: return [$v];\n.end\n";
+        if(reachable.count("Bool"))out+=".rule HpBool\n'syntax: v:(\"true\" | \"false\")\n'semantics: return [$v];\n.end\n";
+        for(const auto& sort:l.sorts)if(reachable.count(sort.name)){
+            out+=".rule "+rules.at(sort.name)+"\n'syntax: v:(";
+            bool first=true;
+            for(std::size_t i=0;i<l.constructors.size();++i)if(l.constructors[i].result==sort.name){
+                if(!first)out+=" | ";
+                first=false;
+                out+="HpCtor"+std::to_string(i);
+            }
+            out+=")\n'semantics: return $v;\n.end\n";
+        }
+        for(std::size_t i=0;i<l.constructors.size();++i){
+            const auto& c=l.constructors[i];
+            if(!reachable.count(c.result))continue;
+            out+=".rule HpCtor"+std::to_string(i)+"\n'syntax: "+q(c.name)+" \"(\"";
+            for(std::size_t j=0;j<c.fields.size();++j){
+                if(j)out+=" \",\"";
+                out+=" f"+std::to_string(j)+":"+rules.at(c.fields[j].sort);
+            }
+            out+=" \")\"\n'semantics: return IRGen:constructorTokens("+q(c.name)+", [";
+            for(std::size_t j=0;j<c.fields.size();++j){
+                if(j)out+=", ";
+                out+="$f"+std::to_string(j);
+            }
+            out+="]);\n.end\n";
+        }
+        return out;
+    }
     std::string model()const{
         const auto& l=spec_.language();
         std::map<std::string,Shape> shapes;
@@ -202,6 +253,8 @@ end
         auto files=evidence(spec_,laws,policy);
         files.emplace("grammar.tria",tria());
         files.emplace("grammar.nt",neotmg());
+        files.emplace("frontend.llsynth",llsynth());
+        files.emplace("lowering.json",spec_.manifest(true));
         files.emplace("profile.yaml",manifest());
         files.emplace("model.lua",model());
         files.emplace(spec_.language().name+".asdl",DSLGen(spec_).asdl());

@@ -97,6 +97,13 @@ printf '%s\n' 'Plus(12,34)' | shiba-front --manifest profile.yaml --require-chec
 
 The latter requires a Shiba30 build with Tria and CCAMR scripts enabled.
 
+CCLog also emits `frontend.llsynth` and `lowering.json`. The LLSynth
+frontend imports `std.ArchIRGen` and yields sorted constructor tokens.
+ArchML/ArchBE's bridge lowers the range-checked closed scalar subset to
+generated typed TAC. The separate typed manifest preserves the original
+proof evidence format. See the [integration guide](../../LLSynth/docs/archirgen.md)
+for build instructions and limitations.
+
 ## QuoinTeX
 
 The exporter verifies every exact proof before rendering and never

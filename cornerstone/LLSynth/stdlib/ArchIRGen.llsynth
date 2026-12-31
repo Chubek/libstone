@@ -1,0 +1,20 @@
+.library "std.ArchIRGen"
+.summary "ArchML/ArchBE generated IR artifacts and bounded CCLog constructor tokens"
+.extern "ArchIRGen.pm"
+.export constructorTokens
+
+.exception !IRTokenLimit "CCLog constructor token limit exceeded"
+
+.function constructorTokens(name: String, children: Vec<Vec<String>>) -> Vec<String>
+let result: Vec<String> = [name, "("];
+let first = true;
+for child in children {
+    if first == false { push(result, ","); }
+    first = false;
+    require len(child) <= 20000 - len(result) else Throw(!IRTokenLimit);
+    for token in child { push(result, token); }
+}
+push(result, ")");
+require len(result) <= 20000 else Throw(!IRTokenLimit);
+return result;
+.end

@@ -112,6 +112,13 @@ inline std::string semantic_json(const p::Term& t) {
     return s+"]";
 }
 
+inline std::string semantic_types_json(const p::Term& t) {
+    std::string s="["+q(scalar_name(t.type()))+",[";
+    bool first=true;
+    for(const auto& child:t.args()){if(!first)s+=",";first=false;s+=semantic_types_json(child);}
+    return s+"]]";
+}
+
 class CompiledLanguage {
     Language spec_;
     p::Theory theory_;
@@ -189,7 +196,7 @@ public:
         if(!result)throw p::Error("law "+law.name+": "+result.diagnostic.message,result.diagnostic.status);
         return *result.theorem;
     }
-    std::string manifest()const {
+    std::string manifest(bool include_term_types=false)const {
         std::string out="{\"version\":1,\"language\":"+q(spec_.name)+",\"start\":"+q(spec_.start)+",\"sorts\":{";
         bool first=true;
         for(const auto& s:spec_.sorts){if(!first)out+=",";first=false;out+=q(s.name)+":"+q(scalar_name(s.denotation));}
@@ -201,7 +208,9 @@ public:
             out+=q(c.name)+":{\"result\":"+q(c.result)+",\"fields\":[";
             bool initial=true;
             for(const auto& f:c.fields){if(!initial)out+=",";initial=false;out+="["+q(f.name)+","+q(f.sort)+"]";}
-            out+="],\"semantics\":"+semantic_json(c.semantics)+"}";
+            out+="],\"semantics\":"+semantic_json(c.semantics);
+            if(include_term_types)out+=",\"semantic_types\":"+semantic_types_json(c.semantics);
+            out+="}";
             p::bounded(out.size()<=limits_.bytes,"manifest byte limit");
         }
         return out+"}}\n";

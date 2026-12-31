@@ -54,6 +54,7 @@ action budget.
 
 | Library | Exports and behavior |
 | --- | --- |
+| [ArchIRGen](archirgen.md) | Generator-time `.archirgen` blocks expose actual ArchBE artifacts; `constructorTokens` supports CCLog constructor frontends. |
 | [ISel](isel.md) | Adds `.isel` blocks to select concrete ArchML instruction forms and emit Sandstone `.insn` assembly from legalized IR. |
 | [Functional](../stdlib/Functional.llsynth) | `map(items, transform)` applies an `Int -> Int` callback in order. `filter(items, keep)` retains values passing an `Int -> Bool` predicate. `fold(items, seed, combine)` visits left to right as `combine(acc, value)`; empty input returns `seed`. |
 | [Collections](../stdlib/Collections.llsynth) | `slice(items, start, stop)` copies the half-open range within bounds; negative indices clip at zero, and reversed bounds give `[]`. `concat(a, b)` joins two vectors; `flatten(rows)` concatenates all rows in order. |

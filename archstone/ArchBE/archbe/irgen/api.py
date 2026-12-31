@@ -18,6 +18,7 @@ from .core import (
     standard_spec_entry_points,
     write_generated_directory,
 )
+from .llsynth import generate_artifacts as generate_llsynth_artifacts, lower_cclog, read_tokens as read_cclog_tokens
 from .native_target import resolve_native_target
 from .target_ir import (TargetIR, target_ir_catalogue, target_ir_program,
                         target_ir_lift, target_ir_encode, target_ir_render)
@@ -61,6 +62,9 @@ _EXPORTS = {
     "EXPECTED_REPRESENTATIONS": EXPECTED_REPRESENTATIONS,
     "normalize_target_facts": normalize_target_facts,
     "solve_smt": solve_smt,
+    "generate_llsynth_artifacts": generate_llsynth_artifacts,
+    "lower_cclog": lower_cclog,
+    "read_cclog_tokens": read_cclog_tokens,
     **{
         item.__name__: item
         for item in (

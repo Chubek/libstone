@@ -242,3 +242,11 @@ Oracle socket restrictions and sidecar issues; no new legacy failures.
 The new tests exercise the real engines, native round trips, differential
 execution, PGO, adversarial proof/manifest mutation, C99 selector banks,
 and the actual three Extens1bl languages when configured.
+
+### LLSynth and Henpeck CCLog
+
+LLSynth's `std.ArchIRGen` library exposes the canonical IRGen artifacts
+through ArchML's compatibility API. CCLog emits a sorted LLSynth frontend
+and a typed lowering manifest for the closed-expression typed TAC adapter.
+See [integration guide](../../cornerstone/LLSynth/docs/archirgen.md) for
+the generator block, CLI, embedding API and assurance boundaries.
