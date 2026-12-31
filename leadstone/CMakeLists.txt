@@ -18,3 +18,8 @@ if(LIBSTONE_BUILD_LEADSTONE)
   add_subdirectory(Simdette)
   add_subdirectory(TTyPack)
 endif()
+
+option(LIBSTONE_BUILD_LIBEVT "Build LibEvt portable event loop and Frooty" OFF)
+if(LIBSTONE_BUILD_LIBEVT AND NOT TARGET LibEvt::evt)
+  add_subdirectory(LibEvt)
+endif()

@@ -1,0 +1,6 @@
+# milliseconds; lower synthesized rank dispatches first at equal timestamps
+run 20;
+policy synth;
+timer slow after 10 priority 1 emit slow;
+timer fast every 5 priority 3 emit tick;
+prefer fast slow;

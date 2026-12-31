@@ -1,0 +1,16 @@
+execute_process(COMMAND "${TOOL}" --proof-out "${PROOF}" "${SOURCE}"
+ RESULT_VARIABLE status OUTPUT_VARIABLE virtual ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+ message(FATAL_ERROR "compile/run failed: ${error}")
+endif()
+execute_process(COMMAND "${TOOL}" --backend native --proof-in "${PROOF}" "${SOURCE}"
+ RESULT_VARIABLE status OUTPUT_VARIABLE live ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT live STREQUAL virtual)
+ message(FATAL_ERROR "proof replay/live execution differs: ${error}")
+endif()
+file(APPEND "${PROOF}" "tampered")
+execute_process(COMMAND "${TOOL}" --proof-in "${PROOF}" "${SOURCE}" RESULT_VARIABLE status)
+if(status EQUAL 0)
+ message(FATAL_ERROR "tampered artifact accepted")
+endif()
+file(REMOVE "${PROOF}")
