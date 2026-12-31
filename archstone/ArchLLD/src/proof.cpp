@@ -30,7 +30,8 @@ p::Judgment layout(const LayoutClaim& c){
 }
 std::string prove(const p::Judgment& j){
     auto cert=p::run_tactic(p::finite_tactic(),p::Theory{},j);
-    if(!cert)throw std::runtime_error("ArchLLD arithmetic claim was not proved");
+    if(!cert||cert->claim!=j||!p::Kernel().check(p::Theory{},*cert))
+        throw std::runtime_error("ArchLLD arithmetic claim was not proved");
     return p::serialize(*cert);
 }
 bool verify(const p::Judgment& j,std::string_view wire){

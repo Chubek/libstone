@@ -17,6 +17,14 @@ using the Firestone LibProof finite decision rule. `verify_relocation` and
 exact judgment from the supplied data and replay it in the axiom-free kernel.
 The caller must supply independently obtained, authoritative linker inputs.
 
+The producer also replays each tactic certificate against its exact requested
+judgment before returning it; callers verifying an untrusted certificate must
+still invoke the corresponding verification API. Loader evidence additionally
+checks region ordering and extents (using alignment 1), fixup bytes within
+the region's declared size, and non-overlapping claimed fixup fields. It does
+not authenticate the source image, prove all required relocations were
+recorded, or validate the claimed symbol-resolution and relocation semantics.
+
 ## Symbolic pattern-action rules
 
 `rewrite_expression` reads mathematical integer expressions and rewrite
@@ -45,6 +53,10 @@ bounded pass returns the last proven expression and one FSP1 certificate
 for the original/result symbolic equality. `verify_equivalence` accepts
 that exact pair and replays its axiom-free proof independently. No arbitrary
 callbacks or external code execution take place in the LLX-A profile.
+The tactic is bounded and not a complete Presburger solver; rejection can mean
+failure to find a certificate rather than falsity of the equation. Graph
+policy pattern-actions are separately validated proposals, not certified
+equivalences or proofs of link behavior.
 
 The parser limits source to 64 KiB, depth to 64 and tree size to 4096
 nodes; banks contain at most 128 rules. Rewriting is limited to 64 rounds,
@@ -53,3 +65,19 @@ terms, unbound variables, unproved equations, and exhausted budgets are
 errors. These identities are valid over unbounded mathematical integers, not
 machine overflow, pointer provenance, memory, or arbitrary target ISA
 semantics. Run the relocation range checks separately before emitting bits.
+
+## Dependency graph
+
+Edges point from dependent to dependency; affected nodes include the queried
+root. Strong components include endpoints not explicitly declared as vertices,
+and their output is sorted. SCC discovery uses an iterative traversal, so deep
+chains do not consume the C++ call stack. Existing limits are one million
+explicit vertex entries and four million edge entries; implicit endpoints are
+bounded by the edge count, not the explicit-vertex limit.
+
+## Test integration
+
+`tests/loader_proof_test.cpp` exercises internal evidence mutation and can be
+built against the ArchLLD library with the ArchLLD and ArchBFO include paths.
+It is not currently registered with CTest. The standard proof and graph tests
+are registered by the project.

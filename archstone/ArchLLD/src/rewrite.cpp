@@ -58,7 +58,7 @@ p::Term to_term(const Expr& e,bool pattern=false){
 }
 p::Judgment judgment(const Expr& a,const Expr& b,bool pattern=false){auto x=to_term(a,pattern),y=to_term(b,pattern);p::Budget budget; // Reject nonlinear expressions even if syntactically identical.
     (void)p::affine(x,budget);(void)p::affine(y,budget);return {{},p::equal(x,y)};}
-std::string prove(const p::Judgment& j){auto c=p::run_tactic(Henpeck::Presburger::tactic(),p::Theory{},j);if(!c)error("LLX rule is not a proved affine equality");return p::serialize(*c);}
+std::string prove(const p::Judgment& j){auto c=p::run_tactic(Henpeck::Presburger::tactic(),p::Theory{},j);if(!c||c->claim!=j||!p::Kernel().check(p::Theory{},*c))error("LLX rule is not a proved affine equality");return p::serialize(*c);}
 std::string print(const Expr& e){if(!e.list)return e.atom;std::string s="(";for(auto& a:e.args){if(s.size()>1)s+=' ';s+=print(a);}return s+")";}
 std::size_t size(const Expr& e){std::size_t n=1;for(auto& a:e.args)n+=size(a);return n;}
 using Bindings=std::map<std::string,Expr>;
