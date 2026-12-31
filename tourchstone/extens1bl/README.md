@@ -1,4 +1,4 @@
-# Extens1bl 0.1
+# Extens1bl 0.2
 
 Extens1bl is a scripting multiplexer, not another scripting language, FFI
 engine, or code generator. One native function registry is adapted to three
@@ -127,7 +127,8 @@ function arity to 64 and registry size to 4096. Function names consist of
 dot-separated ASCII identifiers. Integer overflow and nonfinite numbers
 cannot silently cross the boundary. All runtime objects, arrays, hashes,
 blocks, foreign pointers, callbacks from script into script, dynamic module
-loading and automatic C signature discovery are outside this scalar ABI.
+loading and automatic C signature discovery are outside the original scalar ABI.
+The additive tree API below transports typed lists and maps by value.
 The underlying interpreters retain their own execution and language
 compatibility limits. CCAMR executes each chunk with its own VM heap; do not
 assume Lua closures or tables persist between evaluations. Xtl script evaluation is not subject to a universal
@@ -138,3 +139,89 @@ Sessions and registries are thread-confined. Native callbacks must not
 close their executing session or allow exceptions to cross C. Reentry into
 the same active session returns `EX1_BUSY`. Independent sessions may share
 host state only under the host's synchronization policy.
+
+## Extens1bl 0.2: structured interfaces
+
+The original scalar ABI remains supported. The additive tree API provides
+typed, recursively nested lists and string-keyed maps. Instead of manually
+constructing a scalar parameter array, a native library declares its
+signature in **Extens1bl's Tria-parsed interface language**:
+
+```text
+(map<list<i64>>, bool) -> list<string>
+```
+
+The signature parser is the real Cornerstone/Tria PEG engine, compiled into
+libextens1bl. Its grammar is in `src/schema.cpp`. Accepted primitives:
+`nil`, `bool`, `i64`, `f64`, `string`; recursive constructors:
+`list<T>` and `map<T>`. Spaces are optional. Map keys are length-delimited
+strings, values have homogeneous declared types. No nil container elements
+are allowed because Lua would erase their slots. Signatures are normalized
+without whitespace, checked at registration, and copied into the registry.
+The tree API is versioned independently through `ex1_tree_api_version()`;
+`ex1_abi_version()` remains 1, and old scalar descriptors and callbacks
+retain the same layout and behavior.
+
+```c
+static void echo(ex1_call *call, void *u,
+                 const ex1_tree *args, size_t n) {
+    (void)u;
+    if (n != 1) { ex1_fail(call, "arity"); return; }
+    ex1_return_tree(call, args);
+}
+
+ex1_tree_function f = {
+    "data.echo", "(map<list<i64>>)->map<list<i64>>", echo, NULL
+};
+ex1_register_tree(registry, &f);
+```
+
+| Interpreter | Call |
+|---|---|
+| CCAMR | `return extens1bl("data.echo", {left={1,2}})` |
+| Lazuli | `extens1bl("data.echo", {"left"=>[1,2]})` |
+| Xtl | `extens1bl data.echo [dict create left {1 2}]` |
+
+A list must be a dense integer-indexed Lua table, a Ruby Array, or a Tcl
+list; a map must be a string-keyed Lua table, a Ruby Hash with String keys,
+or a Tcl dictionary/key-value list. The expected signature resolves Lua's
+empty-table ambiguity and Tcl's string representation. Sparse/mixed Lua
+tables, wrong types, duplicate wire/Tcl map keys, nonfinite floats, and
+out-of-range integers are rejected rather than coerced. Tcl scalar
+conversion remains signature-directed. Types are finite (maximum 16
+container layers), so cyclic interpreter graphs are never transported as
+cycles. Aliased values are copied. Table metatables and Ruby object
+identity are not transported; lookup is raw, not metamethod dispatch.
+
+**Capturing a typed top-level result:** use
+`ex1_eval_tree(session, source, length, "map<list<i64>>", &result)`.
+This explicitly decodes the interpreter's result using the given schema.
+The returned `const ex1_tree *` is borrowed until the next evaluation or
+close. The native callback receives borrowed trees; its
+`ex1_return_tree` deep-copies a result, including strings and map keys,
+before returning to the callback. A scalar uses `value` with a scalar
+tag and no children; a list uses `EX1_LIST`, `items`, and `count`; a map
+uses `EX1_MAP`, `items`, `keys`, and `count`. Its value union is ignored
+for container tags. The tree budget is 4,096 nodes and 1 MiB cumulative
+string/key bytes per call's arguments or result; registration signatures
+are limited to 2,048 bytes. These limits are transport limits, not limits
+on the entire interpreter heap.
+
+**Discovery:** `ex1_registry_count/describe` and
+`ex1_session_count/describe` enumerate the canonical interfaces in lexical
+function-name order. A script can call `extens1bl_list()` and
+`extens1bl_signature("data.echo")` in Lua/Ruby, or
+`extens1bl_list` and `extens1bl_signature data.echo` in Tcl. This reflects
+the exact session snapshot, not registrations added later.
+
+The C++17 SDK header `extens1bl.hpp` supplies move-only RAII Registry and
+Session wrappers and an owning recursive Tree variant. Its result values
+remain valid after additional evaluations and session destruction. The
+native callbacks still use the same C ABI, and do not depend on interpreter
+headers. See `tests/cpp_sdk.cpp` for a complete consumer.
+
+The original scalar-only `ex1_eval` remains unchanged, including Xtl's
+string result; use the typed tree API for composite results. Arbitrary
+heterogeneous records, opaque foreign handles, by-reference object sharing,
+script function callbacks and dynamic library loading are not implemented
+by this release. The library still executes trusted scripts only.

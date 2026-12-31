@@ -3,7 +3,7 @@
 struct ex1_registry { ex1::Registry functions; std::string error; };
 struct ex1_call {
     ex1_language language;
-    ex1_type expected;
+    ex1::Schema expected;
     ex1::Value result;
     ex1_status status=EX1_NATIVE;
     std::string error="native callback did not return";
@@ -15,6 +15,7 @@ struct ex1_session {
     ex1::Value result;
     std::string error;
     bool busy=false;
+    std::unique_ptr<ex1::TreeView> tree;
 };
 namespace {
 void error_text(std::string& out,const char* msg) noexcept {
@@ -46,16 +47,47 @@ const Function& lookup(const Registry& r,std::string_view name,size_t count){
     if(count!=it->second.params.size())fail(EX1_TYPE,"wrong number of arguments");
     return it->second;
 }
+Value copy_tree(const ex1_tree& tree,const Schema& schema,Budget& budget){
+    if(tree.value.type!=schema.type)fail(EX1_TYPE,"tree does not match "+schema_name(schema));
+    if(!container(schema.type)){
+        if(tree.count||tree.items||tree.keys)fail(EX1_INVALID,"scalar tree has children");
+        Value v=Value::copy(tree.value);budget.add(v.s.size());return v;
+    }
+    budget.add();
+    if(tree.count>4096-budget.nodes)fail(EX1_LIMIT,"tree node budget exceeded");
+    if(tree.count&&!tree.items)fail(EX1_INVALID,"missing tree children");
+    if(schema.type==EX1_LIST&&tree.keys)fail(EX1_INVALID,"list has keys");
+    if(schema.type==EX1_MAP&&tree.count&&!tree.keys)fail(EX1_INVALID,"map has no keys");
+    Value v;v.type=schema.type;std::set<std::string> seen;
+    for(size_t i=0;i<tree.count;++i){
+        if(schema.type==EX1_MAP){
+            auto k=tree.keys[i];budget.key(k.size);
+            if(!k.data&&k.size)fail(EX1_INVALID,"null map key");
+            std::string key(k.data?k.data:"",k.size);
+            if(!seen.insert(key).second)fail(EX1_TYPE,"duplicate map key");
+            v.keys.push_back(std::move(key));
+        }
+        v.items.push_back(copy_tree(tree.items[i],*schema.item,budget));
+    }
+    return v;
+}
 Value invoke(const Function& fn,ex1_language lang,const std::vector<Value>& args){
     if(args.size()!=fn.params.size())fail(EX1_TYPE,"wrong number of arguments");
-    std::vector<ex1_value> wire;wire.reserve(args.size());
-    for(size_t j=0;j<args.size();++j){
-        if(args[j].type!=fn.params[j])fail(EX1_TYPE,"argument type mismatch");
-        wire.push_back(args[j].view());
-    }
+    for(size_t j=0;j<args.size();++j)check_type(args[j],fn.params[j]);
     ex1_call call{lang,fn.result,{},EX1_NATIVE,"native callback did not return",false};
-    try{fn.callback(&call,fn.user,wire.data(),wire.size());}
-    catch(const std::exception& e){fail(EX1_NATIVE,e.what());}
+    try{
+        if(fn.tree_callback){
+            std::vector<TreeView> owned;std::vector<ex1_tree> wire;
+            owned.reserve(args.size());wire.reserve(args.size());
+            for(const auto& arg:args)owned.emplace_back(arg);
+            for(const auto& arg:owned)wire.push_back(arg.root);
+            fn.tree_callback(&call,fn.user,wire.data(),wire.size());
+        }else{
+            std::vector<ex1_value> wire;wire.reserve(args.size());
+            for(const auto& arg:args)wire.push_back(arg.view());
+            fn.callback(&call,fn.user,wire.data(),wire.size());
+        }
+    }catch(const std::exception& e){fail(EX1_NATIVE,e.what());}
     catch(...){fail(EX1_NATIVE,"native exception");}
     if(call.status!=EX1_OK)fail(call.status,call.error);
     return std::move(call.result);
@@ -80,11 +112,12 @@ ex1_status ex1_register(ex1_registry* r,const ex1_function* f){
         if(f->argc>ex1::max_args||r->functions.size()>=ex1::max_functions)
             ex1::fail(EX1_LIMIT,"registration limit exceeded");
         if(!valid_name(f->name))ex1::fail(EX1_INVALID,"invalid function name");
-        ex1::Function fn{{},f->result,f->callback,f->user};
+        ex1::Function fn;fn.result={f->result,{}};fn.callback=f->callback;fn.user=f->user;
         for(size_t i=0;i<f->argc;++i){
             if(!ex1::valid_type(f->params[i]))ex1::fail(EX1_TYPE,"invalid parameter type");
-            fn.params.push_back(f->params[i]);
+            fn.params.push_back({f->params[i],{}});
         }
+        fn.signature=ex1::signature_name(fn.params,fn.result);
         if(!r->functions.emplace(f->name,std::move(fn)).second)ex1::fail(EX1_DUPLICATE,"duplicate extension function");
     });
 }
@@ -131,7 +164,7 @@ ex1_status ex1_return(ex1_call* c,const ex1_value* v){
     if(c->completed)return EX1_INVALID;
     c->completed=true;
     c->status=guard(c->error,[&]{
-        if(v->type!=c->expected)ex1::fail(EX1_TYPE,"wrong native result type");
+        if(v->type!=c->expected.type||!ex1::valid_type(v->type))ex1::fail(EX1_TYPE,"wrong native result type");
         c->result=ex1::Value::copy(*v);
     });
     return c->status;
@@ -149,7 +182,58 @@ ex1_status ex1_eval(ex1_session* s,const char* src,size_t len,ex1_value* out){
     return guard(s->error,[&]{
         if(len>ex1::max_bytes)ex1::fail(EX1_LIMIT,"source limit exceeded");
         if(len&&std::memchr(src,0,len))ex1::fail(EX1_INVALID,"NUL in script source");
-        s->result=s->backend->eval({src?src:"",len});*out=s->result.view();
+        s->tree.reset();s->result=s->backend->eval({src?src:"",len});
+        if(!ex1::valid_type(s->result.type))ex1::fail(EX1_TYPE,"scalar result required");
+        *out=s->result.view();
     });
 }
+unsigned ex1_tree_api_version(void){return EXTENS1BL_TREE_API_VERSION;}
+ex1_status ex1_register_tree(ex1_registry* r,const ex1_tree_function* f){
+    if(!r)return EX1_INVALID;
+    return guard(r->error,[&]{
+        if(!f||!f->name||!f->signature||!f->callback||!valid_name(f->name))ex1::fail(EX1_INVALID,"invalid tree descriptor");
+        if(r->functions.size()>=ex1::max_functions)ex1::fail(EX1_LIMIT,"registration limit exceeded");
+        auto sig=ex1::parse_signature(f->signature);
+        ex1::Function fn;fn.params=std::move(sig.params);fn.result=std::move(sig.result);
+        fn.signature=std::move(sig.canonical);fn.tree_callback=f->callback;fn.user=f->user;
+        if(!r->functions.emplace(f->name,std::move(fn)).second)ex1::fail(EX1_DUPLICATE,"duplicate extension function");
+    });
+}
+ex1_status ex1_return_tree(ex1_call* c,const ex1_tree* t){
+    if(!c||!t||c->completed)return EX1_INVALID;
+    c->completed=true;
+    c->status=guard(c->error,[&]{ex1::Budget b;c->result=ex1::copy_tree(*t,c->expected,b);});
+    return c->status;
+}
+size_t ex1_registry_count(const ex1_registry* r){return r?r->functions.size():0;}
+size_t ex1_session_count(const ex1_session* s){return s?s->functions.size():0;}
+static ex1_status describe(const ex1::Registry& r,size_t index,const char** name,const char** signature){
+    if(!name||!signature)return EX1_INVALID;
+    *name=nullptr;*signature=nullptr;
+    if(index>=r.size())return EX1_INVALID;
+    auto it=r.begin();std::advance(it,index);
+    *name=it->first.c_str();*signature=it->second.signature.c_str();return EX1_OK;
+}
+ex1_status ex1_registry_describe(const ex1_registry* r,size_t i,const char** n,const char** sig){
+    return r?describe(r->functions,i,n,sig):EX1_INVALID;
+}
+ex1_status ex1_session_describe(const ex1_session* s,size_t i,const char** n,const char** sig){
+    return s?describe(s->functions,i,n,sig):EX1_INVALID;
+}
+ex1_status ex1_eval_tree(ex1_session* s,const char* src,size_t len,const char* type,const ex1_tree** out){
+    if(!s||!out||(!src&&len)||!type)return EX1_INVALID;
+    *out=nullptr;
+    if(s->busy)return EX1_BUSY;
+    struct Busy{bool& b;explicit Busy(bool& v):b(v){b=true;}~Busy(){b=false;}} busy(s->busy);
+    return guard(s->error,[&]{
+        s->tree.reset();
+        if(len>ex1::max_bytes)ex1::fail(EX1_LIMIT,"source limit exceeded");
+        if(len&&std::memchr(src,0,len))ex1::fail(EX1_INVALID,"NUL in script source");
+        auto schema=ex1::parse_schema(type);
+        s->result=s->backend->eval({src?src:"",len},&schema);
+        ex1::check_type(s->result,schema);
+        s->tree=std::make_unique<ex1::TreeView>(s->result);*out=&s->tree->root;
+    });
+}
+
 }
