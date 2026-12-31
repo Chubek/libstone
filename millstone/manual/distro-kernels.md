@@ -1,6 +1,6 @@
 # Distribution construction kernels
 
-149 new headers plus an extension to existing contentstore. These are bounded C11 primitives. Each manual describes the supported profile. Native distribution and archive formats, full filesystem writers, CDCL, on-disk recovery and device/runtime operations are not fully implemented.
+149 new headers plus an extension to existing contentstore. These are bounded C11 primitives. Each manual describes the supported profile. The bounded native profiles and integration extensions are described below; they do not constitute a complete distribution/package manager.
 
 - [mulib-archive-stream](mulib-archive-stream.md)
 - [mulib-cpio-stream](mulib-cpio-stream.md)
@@ -176,6 +176,28 @@ The original APIs and implementation switches remain intact.
 | zstd | Incremental independent-frame encoding and framed decoding through sinks. Not partial-frame decoding. |
 | contentstore | Verified object length query. |
 
-The extension APIs do not create or alter host boot entries, mount devices, or execute package hooks implicitly. Integration with actual Linux hosts, package repositories, cryptographic trust roots, durable transactions, and image tooling is the responsibility of the embedding application.
+The extension APIs do not create or alter host boot entries, mount devices, or execute package hooks implicitly. The embedding application owns live host policy, repository-specific key provisioning, and durable package operations.
 
 Build the standalone smoke tests using C11, including `millstone/tests/test-distro-amendments.c`. The latter also exercises the existing implementations for CPIO, SAT, SemVer, Zstd, archives and in-memory rootfs.
+
+## Native image, package and runtime hardening
+
+- ext4 / EROFS / SquashFS: deterministic native writers for a bounded root tree, also exposed through `mulib_rootfsbuilder_native`. No external image programs are invoked. See the format-specific restrictions.
+- DEB: strict ar parsing and native package serialization. RPM: typed dual-header and payload parsing and serialization; no RPM signing or complete package-build policy.
+- CDCL: first-UIP learning, nonchronological backjumping and explicit budgets.
+- Repository trust: SHA-256 payload binding, threshold Ed25519 verification and atomic POSIX anti-rollback state.
+- Package transaction: checksummed WAL, reverse intent recovery, fsync-backed append and torn-tail recovery. Actual package file operations are injected and must be durable/idempotent.
+- Boot test: optional POSIX argv runner captures serial milestones and enforces a monotonic timeout and capture quota, reaping the child. Direct kernel boot or raw scratch BIOS/UEFI disk supported; caller supplies emulator and boot artifacts.
+
+Reproduce the local integration checks from the repository root:
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -Wno-misleading-indentation \
+  -I millstone/kernels millstone/tests/test-distro-hardening.c -lcrypto -o /tmp/test-distro-hardening
+/tmp/test-distro-hardening /tmp/mulib-image
+dpkg-deb --info /tmp/mulib-image.deb
+dpkg-deb --contents /tmp/mulib-image.deb
+file /tmp/mulib-image.ext4 /tmp/mulib-image.erofs /tmp/mulib-image.squashfs
+```
+
+The test exercises SAT against an independent exhaustive oracle, RPM typed header round trips, layout/contents of the three images, real Ed25519 signatures, persistent role state, interrupted journal recovery and supervised child success/timeout. On the development host dpkg-deb inspected the generated DEB and file recognized the native headers. Full external filesystem checkers, an RPM command-line implementation, and QEMU were unavailable. Those are required for broader interoperability and actual Linux boot validation.

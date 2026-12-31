@@ -114,6 +114,89 @@ static inline int mulib_bootvm_watch_feed(mulib_bootvm_watch *w,const void *byte
  }
  return 0;
 }
+
+/* POSIX integration is optional to preserve freestanding use. Define
+ * _POSIX_C_SOURCE=200809L before headers, MULIB_BOOTVM_POSIX and
+ * MULIB_IMPL_PROCESS. No shell is invoked by this runner. */
+#if defined(MULIB_BOOTVM_POSIX)
+#include "mulib-process.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <time.h>
+#include <unistd.h>
+typedef int (*mulib_bootvm_capture)(void *,const void *,size_t);
+typedef struct {mulib_process_status_t process;size_t captured;int milestone,timed_out;} mulib_bootvm_result;
+static inline int mulib_bootvm_now_(uint64_t *ms){
+ struct timespec ts;if(clock_gettime(CLOCK_MONOTONIC,&ts)||ts.tv_sec<0||(uint64_t)ts.tv_sec>UINT64_MAX/1000)return 0;
+ *ms=(uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;return 1;
+}
+/* Returns 1 when milestone reached, 0 when child exits without milestone,
+ * -1 I/O/configuration error, -2 timeout, -3 capture bound exceeded.
+ * On every return the child is reaped. Captured bytes may include stderr.
+ * Caller-supplied sink returns 1; success deliberately terminates the child. */
+static inline int mulib_bootvm_run_argv(const char *const *argv,size_t argc,
+ const char *marker,uint64_t timeout_ms,size_t max_capture,mulib_bootvm_capture sink,void *ctx,mulib_bootvm_result *out){
+ if(!argv||!argc||!argv[0]||!marker||!out||!timeout_ms||!max_capture||strlen(marker)>4096)return -1;
+ uint64_t now;if(!mulib_bootvm_now_(&now)||timeout_ms>UINT64_MAX-now)return -1;
+ uint64_t deadline=now+timeout_ms;size_t prefix[4096];mulib_bootvm_watch w;
+ if(!mulib_bootvm_watch_init(&w,marker,prefix,4096,deadline))return -1;
+ int fd[2];if(mulib_process_pipe(fd))return -1;
+ int flags=fcntl(fd[0],F_GETFL);
+ if(flags<0||fcntl(fd[0],F_SETFL,flags|O_NONBLOCK)<0){mulib_process_close(fd[0]);mulib_process_close(fd[1]);return -1;}
+ int input=open("/dev/null",O_RDONLY);if(input<0){mulib_process_close(fd[0]);mulib_process_close(fd[1]);return -1;}
+ if(input<3){int dupfd=fcntl(input,F_DUPFD,3);close(input);input=dupfd;if(input<0){mulib_process_close(fd[0]);mulib_process_close(fd[1]);return -1;}}
+ mulib_process_t child;mulib_process_init(&child);mulib_process_io_t io={input,fd[1],fd[1]};
+ int rc=mulib_process_spawn(&child,argv[0],argv,argc,&io);mulib_process_close(fd[1]);close(input);
+ if(rc){mulib_process_close(fd[0]);return -1;}
+ mulib_bootvm_result r;memset(&r,0,sizeof r);int result=-1,exited=0;
+ for(;;){
+  if(!mulib_bootvm_now_(&now))break;
+  if(now>=deadline){r.timed_out=1;result=-2;break;}
+  struct pollfd poller={fd[0],POLLIN|POLLHUP,0};
+  uint64_t left=deadline-now;int wait=left<50?(int)left:50;
+  int p=poll(&poller,1,wait);if(p<0){if(errno==EINTR)continue;break;}
+  if(p>0){
+   if(poller.revents&(POLLERR|POLLNVAL))break;
+   unsigned char buf[4096];ssize_t z=read(fd[0],buf,sizeof buf);
+   if(z>0){
+    if((size_t)z>max_capture-r.captured){result=-3;break;}
+    if(sink&&sink(ctx,buf,(size_t)z)!=1)break;
+    r.captured+=(size_t)z;
+    int seen=mulib_bootvm_watch_feed(&w,buf,(size_t)z,now);
+    if(seen==1){r.milestone=1;result=1;break;}
+    if(seen<0){result=seen;break;}
+    continue;
+   }
+   if(z==0){
+    if(exited){result=0;break;}
+    /* Pipe closed before exit. Poll child without spinning. */
+    struct timespec nap={0,10000000};nanosleep(&nap,NULL);
+   }else if(errno!=EINTR&&errno!=EAGAIN&&errno!=EWOULDBLOCK)break;
+  }
+  if(!exited){int status=mulib_process_wait(&child,&r.process,1);
+   if(status==0)exited=1;else if(status!=MULIB_PROCESS_RUNNING)break;}
+  if(exited&&!p){result=0;break;}
+ }
+ mulib_process_close(fd[0]);
+ if(!exited&&mulib_process_terminate(&child,&r.process))result=-1;
+ *out=r;return result;
+}
+static inline int mulib_bootvm_run(const mulib_bootvm_t *cfg,const char *marker,uint64_t timeout_ms,
+ size_t max_capture,mulib_bootvm_capture sink,void *ctx,mulib_bootvm_result *out){
+ const char *argv[24];int n=mulib_bootvm_argv(cfg,argv,24);
+ if(n<0)return -1;
+ /* Use explicit raw disk format to avoid unsafe auto detection. This live
+  * wrapper supports direct Linux boot and raw BIOS/UEFI scratch disks. */
+ char drive[4096];
+ if(cfg->mode==MULIB_BOOTVM_BIOS||cfg->mode==MULIB_BOOTVM_UEFI){
+  size_t len=strlen(cfg->disk);if(len>=sizeof drive-17)return -1;
+  memcpy(drive,"file=",5);memcpy(drive+5,cfg->disk,len);memcpy(drive+5+len,",format=raw",12);
+  for(int i=1;i+1<n;i++)if(!strcmp(argv[i],"-drive"))argv[i+1]=drive;
+ }else if(cfg->mode==MULIB_BOOTVM_ARCHVIRT)return -1;
+ return mulib_bootvm_run_argv(argv,(size_t)n,marker,timeout_ms,max_capture,sink,ctx,out);
+}
+#endif
 #ifdef __cplusplus
 }
 #endif

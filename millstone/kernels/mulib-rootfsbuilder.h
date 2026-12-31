@@ -64,6 +64,31 @@ static inline int mulib_rootfsbuilder_export_with(const mulib_rootfs_t *root,mul
  size_t old=out->length;int rc=backend(ctx,root,out);if(rc) out->length=old;
  return rc;
 }
+
+#include "mulib-ext4.h"
+#include "mulib-erofs.h"
+#include "mulib-squashfs.h"
+typedef enum {MULIB_ROOTFS_IMAGE_EXT4,MULIB_ROOTFS_IMAGE_EROFS,MULIB_ROOTFS_IMAGE_SQUASHFS} mulib_rootfs_image_format;
+static inline int mulib_rootfsbuilder_native(const mulib_image_node *nodes,size_t n,
+ mulib_rootfs_image_format format,const unsigned char uuid[16],mulib_buffer_t *out){
+ if(!out)return -1;
+ size_t z=0;int ok=0;
+ switch(format){
+  case MULIB_ROOTFS_IMAGE_EXT4:ok=mulib_ext4_write(nodes,n,NULL,0,&z,uuid);break;
+  case MULIB_ROOTFS_IMAGE_EROFS:ok=mulib_erofs_write(nodes,n,NULL,0,&z,uuid);break;
+  case MULIB_ROOTFS_IMAGE_SQUASHFS:ok=mulib_squashfs_write(nodes,n,NULL,0,&z);break;
+  default:return -1;
+ }
+ if(!ok)return -1;
+ unsigned char *p=(unsigned char *)malloc(z);if(!p)return -2;
+ switch(format){
+  case MULIB_ROOTFS_IMAGE_EXT4:ok=mulib_ext4_write(nodes,n,p,z,&z,uuid);break;
+  case MULIB_ROOTFS_IMAGE_EROFS:ok=mulib_erofs_write(nodes,n,p,z,&z,uuid);break;
+  case MULIB_ROOTFS_IMAGE_SQUASHFS:ok=mulib_squashfs_write(nodes,n,p,z,&z);break;
+  default:break;
+ }
+ int rc=ok&&mulib_buffer_append(out,p,z)?0:-2;free(p);return rc;
+}
 #ifdef __cplusplus
 }
 #endif
