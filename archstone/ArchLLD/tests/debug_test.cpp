@@ -17,7 +17,7 @@ int main(int argc,char** argv)try{
     char name[]="/tmp/archlld-debug-XXXXXX";auto* raw=mkdtemp(name);require(raw,"temporary directory");std::filesystem::path dir(raw);
     struct Cleanup{std::filesystem::path p;~Cleanup(){std::filesystem::remove_all(p);}} cleanup{dir};
     auto compile=[&](std::string stem,std::string source,int version){auto c=dir/(stem+".c"),o=dir/(stem+".o");std::ofstream(c)<<source;
-        auto cmd="cc -c -g -gdwarf-"+std::to_string(version)+" -O0 -ffreestanding -fno-stack-protector -fno-pic -fno-asynchronous-unwind-tables -Wa,--compress-debug-sections=none -Wa,-mx86-used-note=no -o "+o.string()+" "+c.string();require(std::system(cmd.c_str())==0,"gcc DWARF fixture compile");return Input{stem,archbfo::load_file(o)};};
+        auto cmd="cc -c -g -gdwarf-"+std::to_string(version)+" -O0 -ffreestanding -fno-stack-protector -fno-pic -fno-asynchronous-unwind-tables -Wa,--compress-debug-sections=none -o "+o.string()+" "+c.string();require(std::system(cmd.c_str())==0,"gcc DWARF fixture compile");return Input{stem,archbfo::load_file(o)};};
     auto registry=archbfo::load_catalog(argv[1]);
     // Even an object without any debug relocations is not a linked image.
     auto bare=dir/"bare.c",bare_object=dir/"bare.o";
