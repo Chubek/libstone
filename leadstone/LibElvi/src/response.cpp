@@ -1,7 +1,28 @@
 // response.cpp
 #include "domhttp/response.h"
+#include "header_name.h"
+
+#include <utility>
 
 namespace domhttp {
+
+std::optional<std::string_view> Response::header(std::string_view name) const {
+    for (const auto& [key, value] : headers) {
+        if (detail::header_name_equal(key, name)) return value;
+    }
+    return std::nullopt;
+}
+
+void Response::set_header(std::string name, std::string value) {
+    const auto header = headers.insert_or_assign(std::move(name), std::move(value)).first;
+    for (auto it = headers.begin(); it != headers.end();) {
+        if (it != header && detail::header_name_equal(it->first, header->first)) {
+            it = headers.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
 
 Response Response::ok(std::string body, std::string content_type) {
     Response res;

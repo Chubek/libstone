@@ -51,6 +51,8 @@ void append_literal(std::string& out, char c) {
     out.push_back(c);
 }
 
+std::pair<std::string, std::vector<std::string>> compile_pattern(std::string_view pattern);
+
 } // namespace
 
 void Router::add(std::string_view pattern, std::string_view method, HandlerFunc handler) {
@@ -64,38 +66,18 @@ void Router::add(std::string_view pattern, std::string_view method, HandlerFunc 
         throw std::invalid_argument("DomHTTP route handler must not be empty");
     }
 
-    auto [rgx, names] = compile_pattern(pattern);
-    Route route{std::move(rgx), upper_method(method), std::move(handler), std::move(names)};
+    auto [regex, names] = compile_pattern(pattern);
+    CompiledRoute entry{{{}, upper_method(method), std::move(handler), std::move(names)}, {}};
 #ifdef DOMHTTP_HAVE_RE2
-    std::string safe_regex = "^";
-    size_t i = 0;
-    while (i < pattern.size()) {
-        if (pattern[i] == ':' && (i == 0 || pattern[i - 1] != '\\')) {
-            size_t end = i + 1;
-            while (end < pattern.size() && is_parameter_character(pattern[end])) {
-                ++end;
-            }
-            safe_regex += "([^/]+)";
-            i = end;
-        } else if (pattern[i] == '*' && i + 1 < pattern.size() && pattern[i + 1] == '*') {
-            safe_regex += "(.*)";
-            i += 2;
-        } else if (pattern[i] == '*') {
-            safe_regex += "([^/]+)";
-            ++i;
-        } else {
-            append_literal(safe_regex, pattern[i]);
-            ++i;
-        }
-    }
-    safe_regex += "$";
-    auto safe = std::make_shared<re2::RE2>(safe_regex);
+    auto safe = std::make_shared<re2::RE2>(regex);
     if (!safe->ok()) {
         throw std::invalid_argument("invalid DomHTTP route pattern: " + std::string(pattern));
     }
-    safe_patterns_.push_back(std::move(safe));
+    entry.safe_pattern = std::move(safe);
+#else
+    entry.route.pattern = std::regex(regex);
 #endif
-    routes_.push_back(std::move(route));
+    entries_.emplace_back(std::move(entry));
 }
 
 void Router::get(std::string_view pattern, HandlerFunc handler) {
@@ -123,27 +105,77 @@ void Router::options(std::string_view pattern, HandlerFunc handler) {
 }
 
 void Router::use(MiddlewareFunc middleware) {
+    if (!middleware) {
+        throw std::invalid_argument("DomHTTP middleware must not be empty");
+    }
+
+    around([middleware = std::move(middleware)](const Request& req, const NextFunc& next) {
+        if (auto result = middleware(req)) return result;
+        return next(req);
+    });
+}
+
+void Router::around(AroundMiddlewareFunc middleware) {
+    if (!middleware) {
+        throw std::invalid_argument("DomHTTP middleware must not be empty");
+    }
     middlewares_.push_back(std::move(middleware));
 }
 
-std::optional<Response> Router::dispatch(const Request& req) const {
-    for (auto& mw : middlewares_) {
-        auto result = mw(req);
-        if (result) return result;
+void Router::mount(std::string_view prefix, Router child) {
+    if (prefix.empty() || prefix.front() != '/' ||
+        prefix.find_first_of("?#") != std::string_view::npos) {
+        throw std::invalid_argument("DomHTTP mount prefixes must be absolute paths");
     }
+    while (prefix.size() > 1 && prefix.back() == '/') {
+        prefix.remove_suffix(1);
+    }
+    entries_.emplace_back(Mount{std::string(prefix),
+                               std::make_shared<const Router>(std::move(child))});
+}
 
+std::optional<Response> Router::dispatch(const Request& req) const {
+    return dispatch_from(req, 0);
+}
+
+std::optional<Response> Router::dispatch_from(const Request& req, size_t middleware_index) const {
+    if (middleware_index == middlewares_.size()) return dispatch_entries(req);
+
+    const NextFunc next = [this, middleware_index](const Request& next_request) {
+        return dispatch_from(next_request, middleware_index + 1);
+    };
+    return middlewares_[middleware_index](req, next);
+}
+
+std::optional<Response> Router::dispatch_entries(const Request& req) const {
     const auto method = upper_method(req.method);
     const auto fallback_method = method == "HEAD" ? "GET" : method;
-    for (size_t route_index = 0; route_index < routes_.size(); ++route_index) {
-        const auto& route = routes_[route_index];
+    for (const auto& entry : entries_) {
+        if (const auto* mount = std::get_if<Mount>(&entry)) {
+            std::string_view path(req.path);
+            if (path.compare(0, mount->prefix.size(), mount->prefix) != 0) continue;
+
+            if (mount->prefix == "/") {
+                if (auto result = mount->child->dispatch(req)) return result;
+            } else {
+                path.remove_prefix(mount->prefix.size());
+                if (!path.empty() && path.front() != '/') continue;
+
+                Request child_request = req;
+                child_request.path = path.empty() ? "/" : path;
+                if (auto result = mount->child->dispatch(child_request)) return result;
+            }
+            continue;
+        }
+
+        const auto& compiled = std::get<CompiledRoute>(entry);
+        const auto& route = compiled.route;
         if (route.method != method && route.method != fallback_method) continue;
 #ifdef DOMHTTP_HAVE_RE2
-        auto safe_pattern = std::static_pointer_cast<const re2::RE2>(
-            safe_patterns_[route_index]);
+        const auto* safe_pattern = static_cast<const re2::RE2*>(compiled.safe_pattern.get());
         std::vector<re2::StringPiece> captures(route.param_names.size() + 1);
-        if (safe_pattern && safe_pattern->Match(req.path, 0, req.path.size(),
-                                      re2::RE2::ANCHOR_BOTH, captures.data(),
-                                      static_cast<int>(captures.size()))) {
+        if (safe_pattern->Match(req.path, 0, req.path.size(), re2::RE2::ANCHOR_BOTH,
+                                captures.data(), static_cast<int>(captures.size()))) {
             Request mut_req = req;
             for (size_t i = 0; i < route.param_names.size() && i + 1 < captures.size(); ++i) {
                 if (captures[i + 1].data() != nullptr) {
@@ -167,8 +199,9 @@ std::optional<Response> Router::dispatch(const Request& req) const {
     return std::nullopt;
 }
 
-std::pair<std::regex, std::vector<std::string>>
-Router::compile_pattern(std::string_view pattern) {
+namespace {
+
+std::pair<std::string, std::vector<std::string>> compile_pattern(std::string_view pattern) {
     std::string regex_str;
     std::vector<std::string> names;
     std::unordered_set<std::string> used_names;
@@ -221,7 +254,9 @@ Router::compile_pattern(std::string_view pattern) {
     }
     regex_str += '$';
 
-    return {std::regex(regex_str), std::move(names)};
+    return {std::move(regex_str), std::move(names)};
 }
+
+} // namespace
 
 } // namespace domhttp

@@ -1,6 +1,8 @@
 # DomHTTP Configuration
 # Default configuration file for DomHTTP server
 
+websites_directory = "./websites"
+
 [server]
 address = "0.0.0.0"
 port = 8080
@@ -16,8 +18,6 @@ enabled = false
 [programs]
 runtime = "lua"
 directory = "./programs"
-
-websites_directory = "./websites"
 
 [logging]
 level = "info"

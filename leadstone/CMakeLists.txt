@@ -23,3 +23,8 @@ option(LIBSTONE_BUILD_LIBEVT "Build LibEvt portable event loop and Frooty" OFF)
 if(LIBSTONE_BUILD_LIBEVT AND NOT TARGET LibEvt::evt)
   add_subdirectory(LibEvt)
 endif()
+
+option(LIBSTONE_BUILD_LIBELVI "Build LibElvi web server and SDK" OFF)
+if(LIBSTONE_BUILD_LIBELVI AND NOT TARGET LibElvi::elvi)
+  add_subdirectory(LibElvi)
+endif()

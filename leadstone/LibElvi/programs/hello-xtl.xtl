@@ -1,0 +1,3 @@
+set name [extens1bl http.request_query name]
+if {$name eq ""} {set name world}
+extens1bl http.respond 200 "Hello, $name!"

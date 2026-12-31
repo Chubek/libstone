@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BUILD="${ROOT}/build"
+BUILD="${1:-${ROOT}/build}"
 MEM_BIN="${BUILD}/zetha-mem"
 RDB_BIN="${BUILD}/zetha-rdb"
 TMP_MEM="/tmp/zetha_stage10_mem.zdb"

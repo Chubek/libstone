@@ -1,11 +1,22 @@
 // main.cpp — DomHTTP CLI entry point
 #include "domhttp/domhttp.h"
 #include <spdlog/spdlog.h>
-#include <iostream>
+#include <atomic>
 #include <charconv>
-#include <limits>
+#include <chrono>
+#include <csignal>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
 
 namespace {
+
+std::atomic<bool> shutdown_requested{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+void request_shutdown(int) {
+    shutdown_requested.store(true, std::memory_order_relaxed);
+}
 
 template <typename T>
 bool parse_integer(std::string_view text, T& value) {
@@ -33,13 +44,17 @@ static void print_usage(const char* prog) {
               << "  -h, --help           Show this help\n";
 }
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) try {
     domhttp::DomHttpConfig config;
     std::string config_path;
 
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
-        if ((arg == "-c" || arg == "--config") && i + 1 < argc) {
+        if (arg == "-c" || arg == "--config") {
+            if (i + 1 == argc) {
+                std::cerr << "Missing configuration file\n";
+                return 1;
+            }
             config_path = argv[++i];
         }
     }
@@ -102,8 +117,26 @@ int main(int argc, char* argv[]) {
         return domhttp::Response::json(R"({"status":"ok"})");
     });
 
-    spdlog::info("DomHTTP v0.1.0 starting...");
-    server.listen();
+    if (std::signal(SIGINT, request_shutdown) == SIG_ERR ||
+        std::signal(SIGTERM, request_shutdown) == SIG_ERR) {
+        throw std::runtime_error("unable to install shutdown signal handlers");
+    }
+    // Keep signal handlers separate from the server and its LibEvt loop.
+    std::jthread shutdown([&](std::stop_token done) {
+        while (!done.stop_requested()) {
+            if (shutdown_requested.load(std::memory_order_relaxed)) server.stop();
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+    });
 
+    spdlog::info("DomHTTP v0.1.0 starting...");
+    if (!server.serve()) {
+        std::cerr << "domhttp: unable to serve " << config.server.address << ':'
+                  << config.server.port << '\n';
+        return 1;
+    }
     return 0;
+} catch (const std::exception& error) {
+    std::cerr << "domhttp: " << error.what() << '\n';
+    return 1;
 }

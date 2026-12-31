@@ -26,6 +26,15 @@ set_target_properties(zethastorage_crud_unit_tests PROPERTIES CXX_STANDARD 20 CX
 add_noexec_wrapped_test(zethastorage_crud_unit_tests zethastorage_crud_unit_tests)
 set_tests_properties(zethastorage_crud_unit_tests PROPERTIES LABELS "unit;noexec;full_pipeline")
 
+foreach(component IN ITEMS journal session)
+  set(target_name zetha${component}_unit_tests)
+  add_executable(${target_name} unit/test_zetha${component}.cpp)
+  target_link_libraries(${target_name} PRIVATE zethamem)
+  add_noexec_wrapped_test(${target_name} ${target_name})
+  set_tests_properties(${target_name} PROPERTIES LABELS "unit;noexec;full_pipeline")
+endforeach()
+target_include_directories(zethasession_unit_tests PRIVATE ${ZETHA_LEGACY_THIRDPARTY_PATH})
+
 add_executable(zethamem_stage8_unit_tests unit/test_zethamem_stage8.cpp)
 target_include_directories(zethamem_stage8_unit_tests PRIVATE ${ZETHA_TEST_INCLUDES})
 set_target_properties(zethamem_stage8_unit_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
@@ -42,7 +51,8 @@ add_executable(stage10_e2e_azmatest unit/test_stage10_e2e_wrapper.cpp)
 target_include_directories(stage10_e2e_azmatest PRIVATE ${ZETHA_TEST_INCLUDES})
 target_compile_definitions(stage10_e2e_azmatest PRIVATE ZETHADB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 set_target_properties(stage10_e2e_azmatest PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-add_test(NAME stage10_e2e COMMAND bash ${CMAKE_SOURCE_DIR}/tests/e2e/smoke_stage10.sh)
+add_test(NAME stage10_e2e COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/smoke_stage10.sh"
+  "$<TARGET_FILE_DIR:zetha-mem>")
 set_tests_properties(stage10_e2e PROPERTIES LABELS "e2e;noexec;full_pipeline")
 
 add_executable(zethaindex_unit_tests unit/test_zethaindex.cpp)

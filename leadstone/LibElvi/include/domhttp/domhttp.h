@@ -32,6 +32,9 @@ public:
     void use(MiddlewareFunc middleware);
     void add_runtime(RuntimePtr runtime);
 
+    // Run the same route, script, static-file and error-page pipeline in process.
+    Response dispatch(const Request& request) { return handle_request(request); }
+
     void load_program(std::string_view name, std::string_view runtime,
                       std::string_view source);
     void load_programs_from_dir(std::string_view dir);
@@ -41,6 +44,16 @@ public:
 
     void listen();
     void listen(std::string_view address, uint16_t port);
+    // Blocks until stopped; returns false on startup or transport failure.
+    // Plain HTTP uses LibEvt. HTTPS uses cpp-httplib's TLS server loop.
+    bool serve();
+    // Thread-safe while serving. Stops accepting new connections and drains
+    // active responses. Running application handlers are not interrupted.
+    // Join the serving thread before destroying this object or changing config.
+    void stop() noexcept;
+    bool is_running() const noexcept;
+    // Returns the actual listen port (including for port 0), or 0 if inactive.
+    uint16_t bound_port() const noexcept;
 
     // Spec spelling. The snake_case methods remain source-compatible with the
     // original scaffold and these aliases are intentionally thin wrappers.
@@ -66,14 +79,13 @@ private:
     bool serve_error_page(const Request& req, Response& res, int status,
                           const StaticFilesConfig& files,
                           const std::unordered_map<int, std::string>& error_pages) const;
-    void create_server();
+    void validate_tls_config() const;
 
     DomHttpConfig config_;
     Router router_;
     std::vector<RuntimePtr> runtimes_;
     MimeDetector mime_;
     TemplateEngine templates_;
-    bool running_ = false;
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

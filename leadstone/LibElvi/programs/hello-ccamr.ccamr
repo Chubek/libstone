@@ -1,0 +1,3 @@
+local name = extens1bl("http.request_query", "name")
+if name == "" then name = "world" end
+return extens1bl("http.respond", 200, "Hello, " .. name .. "!")

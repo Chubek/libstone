@@ -1,6 +1,11 @@
 // domhttp.cpp — DomHTTP server implementation.
 #include "domhttp/domhttp.h"
 #include "domhttp/lua_runtime.h"
+#include "program_file.h"
+#ifdef LIBELVI_HAS_EXTENS1BL
+#include "domhttp/extens1bl_runtime.h"
+#endif
+#include "http_transport.h"
 
 #include <httplib.h>
 #include <spdlog/sinks/basic_file_sink.h>
@@ -196,7 +201,7 @@ bool is_valid_header_name(std::string_view name) {
 
 bool is_valid_header_value(std::string_view value) {
     for (const unsigned char character : value) {
-        if (character == '\t' || character >= 0x20) continue;
+        if (character == '\t' || (character >= 0x20 && character != 0x7f)) continue;
         return false;
     }
     return true;
@@ -276,15 +281,18 @@ void copy_response(const Request& request,
     for (const auto& [key, value] : src.headers) {
         if (!is_valid_header_name(key) || !is_valid_header_value(value) ||
             equal_fold(key, "Content-Length") || equal_fold(key, "Content-Type") ||
+            equal_fold(key, "Content-Encoding") ||
+            (compressed_payload && equal_fold(key, "Vary")) ||
             is_hop_by_hop_header(key)) continue;
         dst.set_header(key, value);
     }
     if (compressed_payload) {
         dst.set_header("Content-Encoding", "zstd");
         const auto vary = find_header(src.headers, "Vary");
-        dst.set_header("Vary", vary.empty() || contains_token(vary, "Accept-Encoding")
-                                   ? (vary.empty() ? "Accept-Encoding" : vary)
-                                   : vary + ", Accept-Encoding");
+        dst.set_header("Vary", vary.empty() || !is_valid_header_value(vary)
+                                   ? "Accept-Encoding"
+                                   : contains_token(vary, "Accept-Encoding")
+                                         ? vary : vary + ", Accept-Encoding");
     } else if (const auto encoding = find_header(src.headers, "Content-Encoding");
                !encoding.empty() && is_valid_header_value(encoding)) {
         dst.set_header("Content-Encoding", encoding);
@@ -299,10 +307,36 @@ void copy_response(const Request& request,
     }
 }
 
+// cpp-httplib still owns the TLS loop and worker pool. Check stop requests
+// on its listener thread both when idle and under a steady stream of accepts.
+class TlsTaskQueue final : public httplib::TaskQueue {
+public:
+    TlsTaskQueue(size_t threads, httplib::Server& server,
+                 const std::atomic<detail::ServerState>& state)
+        : pool_(threads, threads * 2), server_(server), state_(state) {}
+
+    bool enqueue(std::function<void()> job) override {
+        on_idle();
+        return state_.load() != detail::ServerState::stopping && pool_.enqueue(std::move(job));
+    }
+
+    void shutdown() override { pool_.shutdown(); }
+
+    void on_idle() override {
+        if (state_.load() == detail::ServerState::stopping) server_.stop();
+    }
+
+private:
+    httplib::ThreadPool pool_;
+    httplib::Server& server_;
+    const std::atomic<detail::ServerState>& state_;
+};
+
 } // namespace
 
 struct DomHTTP::Impl {
-    std::unique_ptr<httplib::Server> server;
+    std::atomic<detail::ServerState> state{detail::ServerState::idle};
+    std::atomic<uint16_t> port{0};
 };
 
 const WebsiteConfig* DomHTTP::find_website(const Request& req) const {
@@ -326,11 +360,19 @@ DomHTTP::DomHTTP(DomHttpConfig config)
       templates_(config_.static_files.template_directory),
       impl_(std::make_unique<Impl>()) {
     setup_logging(config_.logging);
-    create_server();
+    validate_tls_config();
 
     auto lua = std::make_unique<LuaRuntime>();
     lua->set_template_engine(&templates_);
     runtimes_.push_back(std::move(lua));
+
+#ifdef LIBELVI_HAS_EXTENS1BL
+    for (auto language : {Extens1blLanguage::ccamr, Extens1blLanguage::lazuli,
+                          Extens1blLanguage::xtl}) {
+        auto runtime = std::make_unique<Extens1blRuntime>(language);
+        if (runtime->available()) add_runtime(std::move(runtime));
+    }
+#endif
 
     if (!config_.programs.directory.empty()) {
         load_programs_from_dir(config_.programs.directory);
@@ -343,19 +385,10 @@ DomHTTP::DomHTTP(DomHttpConfig config)
 
 DomHTTP::~DomHTTP() = default;
 
-void DomHTTP::create_server() {
-    if (config_.tls.enabled) {
-        if (config_.tls.cert_file.empty() || config_.tls.key_file.empty()) {
-            throw std::invalid_argument("TLS is enabled but certificate or private key is missing");
-        }
-        impl_->server = std::make_unique<httplib::SSLServer>(
-            config_.tls.cert_file.c_str(), config_.tls.key_file.c_str());
-    } else {
-        impl_->server = std::make_unique<httplib::Server>();
+void DomHTTP::validate_tls_config() const {
+    if (config_.tls.enabled && (config_.tls.cert_file.empty() || config_.tls.key_file.empty())) {
+        throw std::invalid_argument("TLS is enabled but certificate or private key is missing");
     }
-    impl_->server->new_task_queue = [this] {
-        return new httplib::ThreadPool(config_.server.threads ? config_.server.threads : 1);
-    };
 }
 
 void DomHTTP::add_route(std::string_view pattern, std::string_view method, HandlerFunc handler) {
@@ -437,8 +470,8 @@ void DomHTTP::load_programs_from_dir(std::string_view dir) {
     }
     for (const auto& entry : entries) {
         if (!entry.is_regular_file(ec)) continue;
-        const auto extension = entry.path().extension().string();
-        if (extension != ".lua") {
+        const auto runtime = detail::program_file_runtime(entry.path());
+        if (runtime.empty()) {
             spdlog::debug("Skipping unsupported program file: {}", entry.path().string());
             continue;
         }
@@ -447,26 +480,36 @@ void DomHTTP::load_programs_from_dir(std::string_view dir) {
             spdlog::warn("Unable to read program '{}'", entry.path().string());
             continue;
         }
+#ifdef LIBELVI_HAS_EXTENS1BL
+        if (runtime != "lua") {
+            std::string source(Extens1blRuntime::max_source_size + 1, '\0');
+            file.read(source.data(), static_cast<std::streamsize>(source.size()));
+            if (!file.eof() || file.bad()) {
+                spdlog::warn("Unable to read or oversized program '{}'", entry.path().string());
+                continue;
+            }
+            source.resize(static_cast<size_t>(file.gcount()));
+            load_program(entry.path().stem().string(), runtime, source);
+            continue;
+        }
+#endif
         std::ostringstream source;
         source << file.rdbuf();
-        load_program(entry.path().stem().string(), "lua", source.str());
+        load_program(entry.path().stem().string(), runtime, source.str());
     }
 }
 
 void DomHTTP::enable_tls(std::string_view cert_file, std::string_view key_file) {
+    if (cert_file.empty() || key_file.empty()) {
+        throw std::invalid_argument("TLS is enabled but certificate or private key is missing");
+    }
     config_.tls.enabled = true;
     config_.tls.cert_file = cert_file;
     config_.tls.key_file = key_file;
-    if (!running_) create_server();
 }
 
 void DomHTTP::set_thread_count(size_t count) {
     config_.server.threads = count ? count : 1;
-    if (impl_ && impl_->server) {
-        impl_->server->new_task_queue = [count] {
-            return new httplib::ThreadPool(count ? count : 1);
-        };
-    }
 }
 
 bool DomHTTP::serve_error_page(const Request& req, Response& res, int status,
@@ -610,15 +653,17 @@ void DomHTTP::serve_static_file(const Request& req, Response& res, const StaticF
     }
 }
 
-void DomHTTP::listen() {
-    if (running_) return;
-    if (!impl_ || !impl_->server) create_server();
-    auto& server = *impl_->server;
-    server.set_payload_max_length(config_.server.max_request_size);
-    server.set_read_timeout(config_.server.connection_timeout, 0);
-    server.set_write_timeout(config_.server.connection_timeout, 0);
+bool DomHTTP::serve() {
+    using detail::ServerState;
+    auto expected = ServerState::idle;
+    if (!impl_->state.compare_exchange_strong(expected, ServerState::starting)) return false;
+    struct ResetState {
+        Impl& impl;
+        ~ResetState() { impl.state.store(ServerState::idle); }
+    } reset{*impl_};
 
-    const auto handler = [this](const httplib::Request& request, httplib::Response& response) {
+    const detail::HttpHandler handler = [this](const httplib::Request& request,
+                                               httplib::Response& response) {
         const auto started = std::chrono::steady_clock::now();
         Request dom_request;
         copy_request(request, dom_request);
@@ -634,20 +679,64 @@ void DomHTTP::listen() {
                      dom_response.status, elapsed.count());
     };
 
+    spdlog::info("Starting {} server on {}:{}",
+                 config_.tls.enabled ? "HTTPS" : "HTTP",
+                 config_.server.address, config_.server.port);
+    if (!config_.tls.enabled) {
+        return detail::run_http(config_.server, impl_->state, impl_->port, handler);
+    }
+
+    httplib::SSLServer server(config_.tls.cert_file.c_str(), config_.tls.key_file.c_str());
+    const auto timeout = std::max(1, config_.server.connection_timeout);
+    server.set_payload_max_length(config_.server.max_request_size);
+    server.set_read_timeout(timeout, 0);
+    server.set_write_timeout(timeout, 0);
+    server.set_idle_interval(0, 50'000);
+    server.new_task_queue = [this, &server] {
+        const auto threads = std::clamp<size_t>(config_.server.threads, 1, 64);
+        auto queue = std::make_unique<TlsTaskQueue>(threads, server, impl_->state);
+        auto expected = ServerState::starting;
+        impl_->state.compare_exchange_strong(expected, ServerState::ready);
+        queue->on_idle();
+        return queue.release();
+    };
     server.Get(".*", handler);
     server.Post(".*", handler);
     server.Put(".*", handler);
     server.Patch(".*", handler);
     server.Delete(".*", handler);
     server.Options(".*", handler);
-    running_ = true;
-    spdlog::info("Starting {} server on {}:{}",
-                 config_.tls.enabled ? "HTTPS" : "HTTP",
-                 config_.server.address, config_.server.port);
-    const bool result = server.listen(config_.server.address.c_str(), config_.server.port);
-    running_ = false;
-    if (!result) spdlog::error("DomHTTP failed to bind {}:{}", config_.server.address,
-                              config_.server.port);
+    const auto port = config_.server.port;
+    if (port == 0) {
+        const int chosen = server.bind_to_any_port(config_.server.address);
+        if (chosen < 0) return false;
+        impl_->port.store(static_cast<uint16_t>(chosen));
+    } else {
+        if (!server.bind_to_port(config_.server.address, port)) return false;
+        impl_->port.store(port);
+    }
+    return server.listen_after_bind();
+}
+
+void DomHTTP::stop() noexcept {
+    using detail::ServerState;
+    auto state = impl_->state.load();
+    while (state == ServerState::starting || state == ServerState::ready) {
+        if (impl_->state.compare_exchange_weak(state, ServerState::stopping)) return;
+    }
+}
+
+bool DomHTTP::is_running() const noexcept {
+    return impl_->state.load() == detail::ServerState::ready;
+}
+
+uint16_t DomHTTP::bound_port() const noexcept {
+    return is_running() ? impl_->port.load() : 0;
+}
+
+void DomHTTP::listen() {
+    if (!serve()) spdlog::error("DomHTTP listen failed on {}:{}", config_.server.address,
+                                 config_.server.port);
 }
 
 void DomHTTP::listen(std::string_view address, uint16_t port) {

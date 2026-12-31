@@ -1,5 +1,6 @@
 // domhttpctl.cpp - DomHTTP controller CLI
 #include "domhttp/config.h"
+#include "program_file.h"
 
 extern "C" {
 #include <lua.h>
@@ -8,6 +9,7 @@ extern "C" {
 }
 
 #include <toml++/toml.hpp>
+#include <spdlog/spdlog.h>
 
 #include <filesystem>
 #include <fstream>
@@ -217,13 +219,15 @@ int cmd_program(const ControllerConfig& cfg, const std::vector<std::string>& arg
         const auto& name = args[1];
         const fs::path src = args[2];
         if (!fs::exists(src)) return 1;
-        const fs::path dst = dir / (name + ".lua");
+        auto runtime = domhttp::detail::program_file_runtime(src);
+        if (runtime.empty()) runtime = "lua";
+        const fs::path dst = dir / (name + "." + std::string(runtime));
         if (!copy_path_file(src, dst)) return 1;
         const fs::path hook_path = dir / (name + ".domhttpctl.lua");
         const fs::path manifest = dir / (name + ".domhttpctl.toml");
         std::ostringstream out;
         out << "name = " << escape_toml(name) << '\n';
-        out << "runtime = \"lua\"\n";
+        out << "runtime = " << escape_toml(runtime) << '\n';
         out << "source = " << escape_toml(dst.string()) << '\n';
         if (args.size() >= 4) {
             fs::path hook = args[3];
@@ -252,7 +256,7 @@ int cmd_program(const ControllerConfig& cfg, const std::vector<std::string>& arg
         fs::directory_iterator entries(dir, ec);
         if (ec) return 1;
         for (const auto& entry : entries) {
-            if (entry.path().extension() == ".lua" && entry.path().string().find(".domhttpctl") == std::string::npos) {
+            if (entry.is_regular_file(ec) && !domhttp::detail::program_file_runtime(entry.path()).empty()) {
                 std::cout << trim_extension(entry.path()) << "\n";
             }
         }
@@ -331,6 +335,7 @@ void usage(const char* argv0) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    spdlog::set_level(spdlog::level::warn);
     ControllerConfig cfg;
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {

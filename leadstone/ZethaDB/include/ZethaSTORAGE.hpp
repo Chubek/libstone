@@ -36,6 +36,7 @@
 #include <filesystem>
 #include <functional>
 
+#include "ZethaJOURNAL.hpp"
 #include "zbase64.hpp" // requires zbase64::encode/decode
 
 #if defined(_WIN32)
@@ -217,25 +218,8 @@ struct JournalHeader {
 };
 #pragma pack(pop)
 
-enum class KvJournalOp : std::uint8_t {
-  Put = 1,
-  Erase = 2,
-  TxnBegin = 16,
-  TxnEnd = 17,
-  Defragment = 18,
-};
-
-#pragma pack(push, 1)
-struct KvJournalRecordHeader {
-  std::uint8_t op = 0;
-  std::uint8_t reserved = 0;
-  std::uint16_t flags = 0;
-  std::uint32_t key_len = 0;
-  std::uint32_t value_len = 0;
-  std::uint64_t lsn = 0;
-  std::uint64_t txn_id = 0;
-};
-#pragma pack(pop)
+using journal::KvJournalOp;
+using journal::KvJournalRecordHeader;
 
 // Codex hint: journal payloads should be versioned and self-describing.
 // For now, keep it simple and extensible via tagged payload.
@@ -745,8 +729,8 @@ public:
     std::uint64_t off = fh_.journal_begin;
     std::uint64_t lsn = next_lsn_;
     auto push = [&](KvJournalOp op, std::string_view k, std::string_view v) -> Expected<void> {
-      auto r = write_kv_record_(f, off, op, k, v, lsn++, next_txn_id_);
-      if (std::holds_alternative<Error>(r)) return std::get<Error>(r);
+      auto r = journal::write_kv_record(f, off, op, k, v, lsn++, next_txn_id_);
+      if (const auto* error = std::get_if<journal::Error>(&r)) return journal_error_(*error);
       off = std::get<std::uint64_t>(r);
       return std::nullopt;
     };
@@ -834,8 +818,8 @@ private:
     std::uint64_t off = fh_.journal_end;
     std::uint64_t lsn = next_lsn_;
     auto push = [&](KvJournalOp rec_op, std::string_view k, std::string_view v) -> Expected<void> {
-      auto r = write_kv_record_(f, off, rec_op, k, v, lsn++, next_txn_id_);
-      if (std::holds_alternative<Error>(r)) return std::get<Error>(r);
+      auto r = journal::write_kv_record(f, off, rec_op, k, v, lsn++, next_txn_id_);
+      if (const auto* error = std::get_if<journal::Error>(&r)) return journal_error_(*error);
       off = std::get<std::uint64_t>(r);
       return std::nullopt;
     };
@@ -860,120 +844,30 @@ private:
     return std::nullopt;
   }
 
-  Expected<std::uint64_t> write_kv_record_(std::ostream& f,
-                                           std::uint64_t at,
-                                           KvJournalOp op,
-                                            std::string_view key,
-                                            std::string_view value,
-                                            std::uint64_t lsn,
-                                            std::uint64_t txn_id) {
-    if (key.size() > std::numeric_limits<std::uint32_t>::max() ||
-        value.size() > std::numeric_limits<std::uint32_t>::max() ||
-        key.size() > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()) ||
-        value.size() > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
-      return Error{Errc::InvalidArgument, "journal entry too large"};
-    const auto bytes = sizeof(KvJournalRecordHeader) + std::uint64_t{key.size()} + value.size();
-    const auto max_offset = static_cast<std::uint64_t>(std::numeric_limits<std::streamoff>::max());
-    if (at > max_offset || bytes > max_offset - at ||
-        lsn == std::numeric_limits<std::uint64_t>::max() ||
-        txn_id == std::numeric_limits<std::uint64_t>::max())
-      return Error{Errc::JournalError, "journal capacity exhausted"};
-    KvJournalRecordHeader h{};
-    h.op = static_cast<std::uint8_t>(op);
-    h.key_len = static_cast<std::uint32_t>(key.size());
-    h.value_len = static_cast<std::uint32_t>(value.size());
-    h.lsn = lsn;
-    h.txn_id = txn_id;
-    f.seekp(static_cast<std::streamoff>(at), std::ios::beg);
-    f.write(reinterpret_cast<const char*>(&h), sizeof(h));
-    if (h.key_len) f.write(key.data(), static_cast<std::streamsize>(h.key_len));
-    if (h.value_len) f.write(value.data(), static_cast<std::streamsize>(h.value_len));
-    if (!f) return Error{Errc::Io, "journal write failed"};
-    return at + bytes;
+  static Error journal_error_(const journal::Error& error) {
+    switch (error.code) {
+      case journal::Errc::Io: return Error{Errc::Io, error.message};
+      case journal::Errc::Corrupt: return Error{Errc::Corrupt, error.message};
+      case journal::Errc::InvalidArgument: return Error{Errc::InvalidArgument, error.message};
+      case journal::Errc::JournalError: return Error{Errc::JournalError, error.message};
+    }
+    return Error{Errc::JournalError, error.message};
   }
 
-  struct JournalPosition {
-    std::uint64_t end;
-    std::uint64_t lsn = 0;
-    std::uint64_t txn_id = 0;
-  };
-
-  Expected<JournalPosition> replay_journal_(std::map<std::string, std::string>& target) const {
-    JournalPosition committed{fh_.journal_begin};
-    if (fh_.journal_end == fh_.journal_begin) return committed;
-
+  Expected<journal::Position> replay_journal_(std::map<std::string, std::string>& target) const {
+    if (fh_.journal_end == fh_.journal_begin) return journal::Position{fh_.journal_begin};
     std::ifstream f(path_, std::ios::binary);
     if (!f) return Error{Errc::Io, "cannot open file for journal read"};
-    f.seekg(0, std::ios::end);
-    const auto file_end = f.tellg();
-    if (file_end < 0 || static_cast<std::uint64_t>(file_end) < fh_.journal_begin)
-      return Error{Errc::Io, "cannot read journal region"};
-    const std::uint64_t journal_end = fh_.journal_end;
-    const auto readable_end = std::min(journal_end, static_cast<std::uint64_t>(file_end));
-    f.seekg(static_cast<std::streamoff>(fh_.journal_begin), std::ios::beg);
-    std::uint64_t off = fh_.journal_begin;
-    std::uint64_t last_lsn = 0;
-    std::optional<std::uint64_t> txn_id;
-    std::vector<std::pair<KvJournalOp, std::pair<std::string, std::string>>> pending;
-    while (readable_end - off >= sizeof(KvJournalRecordHeader)) {
-      KvJournalRecordHeader h{};
-      f.read(reinterpret_cast<char*>(&h), sizeof(h));
-      if (!f) return Error{Errc::Io, "journal header read failed"};
-      off += sizeof(h);
-      const auto bytes = static_cast<std::uint64_t>(h.key_len) + h.value_len;
-      if (bytes > fh_.journal_end - off) return Error{Errc::Corrupt, "journal entry bounds"};
-      if (bytes > readable_end - off) break; // Incomplete crash tail.
-      if (bytes > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()) ||
-          bytes > std::string{}.max_size())
-        return Error{Errc::Corrupt, "journal entry too large"};
-      std::string key(h.key_len, '\0');
-      std::string value(h.value_len, '\0');
-      if (h.key_len) f.read(key.data(), static_cast<std::streamsize>(h.key_len));
-      if (h.value_len) f.read(value.data(), static_cast<std::streamsize>(h.value_len));
-      if (!f) return Error{Errc::Io, "journal payload read failed"};
-      off += bytes;
-      if (h.lsn <= last_lsn) return Error{Errc::Corrupt, "non-monotonic lsn"};
-      last_lsn = h.lsn;
-      const auto op = static_cast<KvJournalOp>(h.op);
-      if (op != KvJournalOp::TxnBegin && (!txn_id || *txn_id != h.txn_id))
-        return Error{Errc::Corrupt, "orphan journal record"};
-      switch (op) {
-        case KvJournalOp::TxnBegin:
-          if (txn_id || h.txn_id <= committed.txn_id)
-            return Error{Errc::Corrupt, "invalid transaction sequence"};
-          txn_id = static_cast<std::uint64_t>(h.txn_id);
-          break;
-        case KvJournalOp::Put:
-        case KvJournalOp::Erase:
-          if (key.empty()) return Error{Errc::Corrupt, "empty journal key"};
-          pending.emplace_back(op, std::make_pair(std::move(key), std::move(value)));
-          break;
-        case KvJournalOp::Defragment:
-          break;
-        case KvJournalOp::TxnEnd:
-          for (auto& e : pending) {
-            if (e.first == KvJournalOp::Put) target.insert_or_assign(std::move(e.second.first), std::move(e.second.second));
-            else if (e.first == KvJournalOp::Erase) target.erase(e.second.first);
-          }
-          pending.clear();
-          txn_id.reset();
-          committed = JournalPosition{off, h.lsn, h.txn_id};
-          break;
-        default:
-          return Error{Errc::Corrupt, "unknown journal op"};
-      }
-    }
-    return committed;
+    const auto result = journal::replay(f, fh_.journal_begin, fh_.journal_end, target);
+    if (const auto* error = std::get_if<journal::Error>(&result)) return journal_error_(*error);
+    return std::get<journal::Position>(result);
   }
 
   Expected<void> load_kv_journal_() {
     std::map<std::string, std::string> target;
     const auto replayed = replay_journal_(target);
     if (const auto* error = std::get_if<Error>(&replayed)) return *error;
-    const auto& position = std::get<JournalPosition>(replayed);
-    constexpr auto max = std::numeric_limits<std::uint64_t>::max();
-    if (position.lsn == max || position.txn_id == max)
-      return Error{Errc::Corrupt, "journal sequence exhausted"};
+    const auto& position = std::get<journal::Position>(replayed);
     needs_journal_repair_ = needs_journal_repair_ || position.end != fh_.journal_end;
     fh_.journal_end = position.end;
     next_lsn_ = position.lsn + 1;
