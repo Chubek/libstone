@@ -1,0 +1,8 @@
+(datalog
+ (rule (replace ?a ?left)
+  (ast ?a expr Add integer)
+  (field ?a left ?left)
+  (field ?a right ?right)
+  (ast ?right expr Number integer)
+  (field ?right value ?v)
+  (integer ?v 0)))

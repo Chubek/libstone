@@ -1,6 +1,9 @@
 #include <asdl/execution.hpp>
 #include <asdl/lua.hpp>
 #include <asdl/schema.hpp>
+#ifdef ASDL_WITH_REWRITERS
+#include <asdl/typed_ast.hpp>
+#endif
 
 #include "asdl_loader.h"
 #include "asdl_runtime_paths.hpp"
@@ -24,6 +27,7 @@ namespace fs = std::filesystem;
 constexpr auto usage =
     "Usage: asdl-run [-I DIR] [--stdlib DIR] SCHEMA SCRIPT [ARGS...]\n"
     "       asdl-run [-I DIR] [--stdlib DIR] --check SCHEMA [SCRIPT]\n"
+    "       asdl-run --language LANG --model MODEL --input AST SCHEMA SCRIPT\n"
     "       asdl-run --help\n"
     "Use '-' for a driver script read from stdin. Options precede SCHEMA.\n";
 
@@ -38,6 +42,8 @@ struct Command {
     std::vector<fs::path> imports;
     fs::path schema;
     fs::path script;
+    std::string language;
+    fs::path model, input;
     std::vector<std::string> arguments;
 };
 
@@ -46,7 +52,7 @@ Command parse_command(int argc, char** argv) {
     int i = 1;
     const auto option_value = [&](std::string_view opt) -> fs::path {
         if (++i == argc || std::string_view(argv[i]).empty())
-            throw UsageError(std::string(opt) + " requires a directory");
+            throw UsageError(std::string(opt) + " requires a value");
         return argv[i];
     };
     for (; i < argc; ++i) {
@@ -60,6 +66,9 @@ Command parse_command(int argc, char** argv) {
             break;
         }
         if (word == "--check") result.check = true;
+        else if (word == "--language") result.language = option_value(word).string();
+        else if (word == "--model") result.model = option_value(word);
+        else if (word == "--input") result.input = option_value(word);
         else if (word == "--stdlib") result.stdlib = option_value(word);
         else if (word == "-I" || word == "--import-root") result.imports.push_back(option_value(word));
         else if (word.compare(0, 2, "-I") == 0) result.imports.emplace_back(word.substr(2));
@@ -73,6 +82,14 @@ Command parse_command(int argc, char** argv) {
         throw UsageError(result.check ? "missing SCHEMA" : "expected SCHEMA and SCRIPT");
     if (result.check && i != argc) throw UsageError("--check does not take script arguments");
     for (; i < argc; ++i) result.arguments.emplace_back(argv[i]);
+    if (!result.language.empty()) {
+        if (result.check || result.model.empty() || result.input.empty() || !result.arguments.empty())
+            throw UsageError("Extens1bl script mode needs --model, --input and no --check or trailing arguments");
+#ifndef ASDL_WITH_REWRITERS
+        throw UsageError("native rewrite providers were not built");
+#endif
+    } else if (!result.model.empty() || !result.input.empty())
+        throw UsageError("--model and --input require --language");
     return result;
 }
 
@@ -107,6 +124,28 @@ std::string read_script(std::istream& stream, std::string_view path) {
     return result;
 }
 
+#ifdef ASDL_WITH_REWRITERS
+std::string read_rewrite_file(const fs::path& path) {
+    std::ifstream file(path,std::ios::binary);
+    if(!file) throw std::runtime_error("cannot read file: "+path.string());
+    std::string result;
+    std::array<char,4096> buf{};
+    while(file.read(buf.data(),buf.size())||file.gcount()){
+        result.append(buf.data(),static_cast<std::size_t>(file.gcount()));
+        if(result.size()>8*1024*1024) throw std::runtime_error("rewrite input byte limit");
+    }
+    if(!file.eof()) throw std::runtime_error("cannot read file: "+path.string());
+    return result;
+}
+int run_extens1bl(const Command& cmd,asdl::Schema schema) {
+    asdl::TypedModel model(std::move(schema),read_rewrite_file(cmd.model));
+    auto input=asdl::rewrite::parse(read_rewrite_file(cmd.input));
+    if(cmd.script=="-") throw UsageError("Extens1bl mode requires a script file");
+    auto after=model.apply(input,"script",read_rewrite_file(cmd.script),cmd.language);
+    std::cout<<asdl::rewrite::print(after.tree)<<'\n';
+    return 0;
+}
+#endif
 int attach_loader(lua_State* state) {
     const auto* stdlib = static_cast<const std::string*>(lua_touserdata(state, 2));
     return asdl_loader_install(state, 1, stdlib->c_str());
@@ -138,6 +177,9 @@ int main(int argc, char** argv) try {
     asdl::resolve_options(schema);
     asdl::validate(schema);
 
+#ifdef ASDL_WITH_REWRITERS
+    if(!cmd.language.empty()) return run_extens1bl(cmd,std::move(schema));
+#endif
     auto stdlib = locate_stdlib(cmd.stdlib, argv[0]).string();
     asdl::LuaOptions lua;
     lua.arguments = std::move(cmd.arguments);

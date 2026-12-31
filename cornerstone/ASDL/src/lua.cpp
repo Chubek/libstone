@@ -14,6 +14,10 @@
 #include <utility>
 
 namespace asdl {
+#ifdef ASDL_WITH_REWRITERS
+void install_rewrite(lua_State*);
+#endif
+
 namespace {
 
 constexpr char node_mt[] = "asdl.node";
@@ -1099,6 +1103,10 @@ struct LuaSession::Impl {
         luaL_newlib(l, api);
         luaL_newlib(l, diagnostic);
         lua_setfield(l, -2, "diagnostic");
+
+#ifdef ASDL_WITH_REWRITERS
+        install_rewrite(l);
+#endif
         lua_setglobal(l, "asdl");
         lua_newtable(l);
         lua_Integer index = 0;

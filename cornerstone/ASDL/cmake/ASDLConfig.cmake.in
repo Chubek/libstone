@@ -1,5 +1,10 @@
 @PACKAGE_INIT@
 
-include("${CMAKE_CURRENT_LIST_DIR}/ASDLTargets.cmake")
 set_and_check(ASDL_STDLIB_DIR "@PACKAGE_ASDL_STDLIB_INSTALL_DIR@")
+set(ASDL_REWRITERS_AVAILABLE @ASDL_WITH_REWRITERS@)
+if(ASDL_REWRITERS_AVAILABLE)
+  include(CMakeFindDependencyMacro)
+  find_dependency(Extens1bl CONFIG HINTS "${PACKAGE_PREFIX_DIR}")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/ASDLTargets.cmake")
 check_required_components(ASDL)

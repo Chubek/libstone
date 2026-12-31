@@ -152,3 +152,12 @@ capacity and pending messages, and `cleanup` removes the name. `send` accepts
 a payload on standard input; `receive` prints the validated `ASDL-MQ/1` header
 and the payload bytes. Timeouts return status 3, invalid requests return 2,
 and other errors return 1. See the [wire protocol and shutdown procedure](tools/MQ-PROTOCOL.md).
+
+## Typed AST and custom rewrites
+
+ASDL now includes a native typed AST SDK and the `asdl-rewrite` command.
+It supports sfsexp pattern/actions, EquinoxNG equality saturation, Novostone
+Datalog, and Extens1bl scripts written in CCAMR, Lazuli or Xtl, with checked
+semantic types and effects. The Lua compatibility SDK also exposes all four
+providers. See [REWRITERS.md](REWRITERS.md) for the model syntax, examples,
+build configuration and trust boundaries.

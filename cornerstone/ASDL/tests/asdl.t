@@ -42,7 +42,7 @@ sub run {
     my ($stderr) = tempfile(DIR => $workspace);
     print {$stdin} $input or die "write stdin: $!";
     seek $stdin, 0, 0 or die "rewind stdin: $!";
-    my $pid = open3(['&', $stdin], ['&', $stdout], ['&', $stderr], @command);
+    my $pid = open3("<&" . fileno($stdin), ">&" . fileno($stdout), ">&" . fileno($stderr), @command);
     waitpid($pid, 0) == $pid or die "wait for $command[0]: $!";
     my $status = $?;
     seek $_, 0, 0 or die "rewind process output: $!" for $stdout, $stderr;

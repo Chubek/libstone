@@ -1,0 +1,5 @@
+(rules
+ (rule (node expr Add integer
+   (field left ?x)
+   (field right (node expr Number integer (field value (int 0)))))
+  ?x))

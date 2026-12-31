@@ -52,6 +52,21 @@ with tempfile.TemporaryDirectory(prefix="asdl-install-", dir=build) as scratch:
             assert(type(asdl.lib.require("std.tree")) == "table")
         """)
 
+    if args.tools and (bin_dir / ("asdl-rewrite" + suffix)).is_file():
+        fixture = tests.parent / "examples" / "TypedAST"
+        paths = [fixture / "Expr.asdl", fixture / "rewrites/Expr.model", fixture / "rewrites/input.ast"]
+        for provider, file in (("pattern", "identity.rules"), ("egraph", "identity.rules"),
+                               ("datalog", "identity.datalog")):
+            run([bin_dir / ("asdl-rewrite" + suffix), *paths, provider,
+                 fixture / "rewrites" / file], cwd=cwd)
+        for language, extension in (("ccamr", "lua"), ("lazuli", "rb"), ("xtl", "tcl")):
+            available = subprocess.run([bin_dir / ("asdl-rewrite" + suffix), "--available", language], cwd=cwd)
+            if available.returncode == 77:
+                continue
+            available.check_returncode()
+            run([bin_dir / ("asdl-run" + suffix), "--language", language, "--model", paths[1],
+                 "--input", paths[2], paths[0], fixture / "rewrites" / ("identity." + extension)], cwd=cwd)
+
     # Use C and C++ languages for the C entry point's static-library link.
     (cwd / "CMakeLists.txt").write_text("""
 cmake_minimum_required(VERSION 3.20)
@@ -63,10 +78,24 @@ endif()
 add_executable(consumer abi_consumer.c)
 target_compile_features(consumer PRIVATE c_std_11)
 target_link_libraries(consumer PRIVATE ASDL::runtime)
+if(ASDL_REWRITERS_AVAILABLE)
+  add_executable(typed_consumer typed_consumer.cpp)
+  target_link_libraries(typed_consumer PRIVATE ASDL::runtime)
+  add_test(NAME typed_consumer COMMAND typed_consumer)
+endif()
 enable_testing()
 add_test(NAME consumer COMMAND consumer)
 """, encoding="utf-8")
     (cwd / "abi_consumer.c").write_bytes((tests / "abi_consumer.c").read_bytes())
+    (cwd / "typed_consumer.cpp").write_text("""
+#include <asdl/typed_ast.hpp>
+int main() {
+    auto schema=asdl::parse("module X { expr = N(int value) }");
+    asdl::TypedModel model(std::move(schema), "(model (type integer 0) (signature expr N integer (effects)))");
+    auto out=model.check(asdl::rewrite::parse("(node expr N _ (field value (int 2)))"));
+    return out.pure() && out.type=="integer" ? 0 : 1;
+}
+""", encoding="utf-8")
     child = cwd / "build"
     run([args.cmake, "-S", cwd, "-B", child, "-G", args.generator,
          f"-DCMAKE_C_COMPILER={args.cc}", f"-DCMAKE_CXX_COMPILER={args.cxx}",

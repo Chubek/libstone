@@ -1,0 +1,8 @@
+(model
+ (type integer 0)
+ (type boolean 0)
+ (type pair 2)
+ (signature expr Number integer (effects))
+ (signature expr Flag boolean (effects))
+ (signature expr Add integer (one left integer) (one right integer) (effects))
+ (signature expr Pair (pair ?a ?b) (one first ?a) (one second ?b) (effects)))
