@@ -117,6 +117,10 @@ ordering is stable within a permission group. Explicit LD addresses are
 checked as placement constraints; unsupported or unsatisfied requests fail
 closed rather than silently ignoring them. Section policy identifies names
 globally, not distinct same-name members; this is not full GNU LD semantics.
+If the first selector to match a section name selects only some of its
+same-name input sections, `unix_link` rejects the script rather than silently
+applying the selection to every member. A selector covering all members, such
+as `*(.text)`, remains supported.
 
 `profile_order` accepts per-section measured counts and produces a descending
 hotness order for layout. `speculate` checks up to 64 policy alternatives,

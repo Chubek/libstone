@@ -52,14 +52,23 @@ LinkResult unix_link(const archbfo::Registry& reg,const std::vector<Input>& in,L
     }
     if(ld.sections.empty())return link(reg,ordered,o);
     auto baseline=link(reg,ordered,o);ext::ScriptPolicy proposals;std::set<std::string> seen;
+    std::map<std::string,std::size_t> totals;
+    for(auto& p:baseline.sections)++totals[p.name];
     U rank=0;
-    for(auto& section:ld.sections)for(auto& pattern:section.patterns)for(auto& p:baseline.sections){
-        if(!ext::glob(pattern.file,p.input)||!ext::glob(pattern.section,p.name))continue;
-        if(!seen.insert(p.name).second)continue;
-        if(section.name=="/DISCARD/")proposals.push_back({ext::Action::discard,p.name,{}});
-        else{
-            proposals.push_back({ext::Action::order,p.name,std::to_string(rank++)});
-            if(pattern.keep)proposals.push_back({ext::Action::keep,p.name,{}});
+    for(auto& section:ld.sections)for(auto& pattern:section.patterns){
+        std::map<std::string,std::size_t> matches;
+        for(auto& p:baseline.sections)
+            if(ext::glob(pattern.file,p.input)&&ext::glob(pattern.section,p.name))++matches[p.name];
+        for(auto& p:baseline.sections){
+            if(!matches.contains(p.name)||seen.contains(p.name))continue;
+            archbfo::require(matches.at(p.name)==totals.at(p.name),
+                             "LD selector distinguishes same-name input sections unsupported by policy");
+            seen.insert(p.name);
+            if(section.name=="/DISCARD/")proposals.push_back({ext::Action::discard,p.name,{}});
+            else{
+                proposals.push_back({ext::Action::order,p.name,std::to_string(rank++)});
+                if(pattern.keep)proposals.push_back({ext::Action::keep,p.name,{}});
+            }
         }
     }
     auto r=apply_policy(reg,ordered,o,proposals);
