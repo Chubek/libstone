@@ -11,12 +11,12 @@
     },
     "ir": {
       "status": "partial",
-      "evidence": ["mlvm_ir", "mlvm_ccamr_cli", "mlvm_libdsl_ccamr"],
-      "open": ["Generic user-defined regions, schemas, traits and interfaces", "Composable and parameterized Base dialects", "Generic textual MLVM IR and general ILKERN/CCAMR interchange", "IR-to-native lowering"]
+      "evidence": ["mlvm_ir", "mlvm_ccamr_cli", "mlvm_libdsl_ccamr", "mlvm_mull_pipeline", "mlvm_limestone"],
+      "open": ["Generic user-defined regions, schemas, traits and interfaces", "Composable and parameterized Base dialects", "General ILKERN/CCAMR interchange", "General IR-to-native lowering beyond the documented scalar schemas and scalar CFG"]
     },
     "targets": {
       "status": "partial",
-      "evidence": ["mlvm_bekern", "mlvm_rv64i_reproducibility", "mlvm_amd64_elf_run"],
+      "evidence": ["mlvm_bekern", "mlvm_ilkern", "mlvm_rv64i_reproducibility", "mlvm_amd64_elf_run", "mlvm_pgo_native"],
       "verified_execution": ["AMD64 System V Linux C caller and Sandstone-emitted relocatable ELF"],
       "assembly_only": ["AArch64 ELF64", "RV64 ELF64"],
       "open": ["Complete AMD64, IA-32, ARM, AArch64, RISC-V, PowerPC, MIPS and accelerator ISAs", "Cross-target ABI, relocation, object-format and execution conformance", "Provenanced latency, throughput and scheduling databases", "Unified verified instruction selection, allocation, scheduling, legalization and emission pipeline"]
@@ -36,9 +36,9 @@
       "evidence": ["mlvm_graphics", "mlvm_graphics_reference"],
       "open": ["Generic Tensor, Matrix, Affine, SIMD, GPU, Parallel and Async dialect lowering", "Full geometry/path/stroke/gradient/image/typography/compositing coverage", "Display lists and hardware GPU execution", "Font, windowing and DRM adapters"]
     },
-    "project_tools": {
+    "scripting_tools": {
       "status": "partial",
-      "evidence": ["mlvm_ccamr_cli", "mlvm_xtl_project", "mlvm_install_consumer"],
+      "evidence": ["mlvm_ccamr_cli", "mlvm_extens1bl_cli", "mlvm_interop_script", "mlvm_ilkern", "mlvm_install_consumer"],
       "open": ["Full MLVMfile workspace and toolchain model", "Dependency solving, Git/archive/registry fetch, integrity and lockfiles", "Incremental/cached parallel builds and cross-compilation", "JIT/AOT configurations, package publishing, pass tracing and machine-readable CLI diagnostics"]
     },
     "release_evidence": {

@@ -1,7 +1,7 @@
 #ifndef MLVM_INTERP_INTERP_H
 #define MLVM_INTERP_INTERP_H
 
-/* Legacy borrowed views of source declarations and fallback payloads.
+/* Borrowed views of source declarations and interchange payloads.
  * Use mlvm_catalog_kernel() and mlvm_kernel_run() with the owned value API
  * to execute the supported interpreter operations. */
 #include <stddef.h>

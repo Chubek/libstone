@@ -2,6 +2,7 @@
 #define MLVM_INTERP_EXECUTE_H
 
 #include "../kernel.h"
+#include "bytecode_verify.h"
 #include <limits.h>
 
 /* Stack and register state are integer arrays under "stack"/"registers".
@@ -250,8 +251,70 @@ static inline mlvm_k_value *mlvm_interp_fuel_execute(const char *op,
     return state;
 }
 
+#include "control.h"
+#include "objects.h"
+#include "debug.h"
+#include "peephole.h"
+#include "eval.h"
+#include "calls.h"
+#include "tier.h"
+#include "tail.h"
+
 static inline mlvm_k_executor mlvm_interp_executor_for(const char *name, const char *operation)
 {
+    static const struct {
+        const char *family;
+        const char *operations[5];
+        mlvm_k_executor execute;
+    } families[] = {
+        {"builtin_dispatch", {"register_builtin", "check_arity", "dispatch_builtin", "fallback_slowpath"},
+         mlvm_interp_builtin},
+        {"call_counter", {"increment_counter", "check_threshold", "mark_hot", "request_tier_up"},
+         mlvm_interp_call_counter},
+        {"closure", {"capture_upvalue", "link_cell", "read_captured", "write_captured"},
+         mlvm_interp_closure},
+        {"constant_pool", {"intern_constant", "dedupe_constants", "lookup_constant", "compact_pool"},
+         mlvm_interp_constant_pool},
+        {"control_flow", {"eval_branch", "patch_jump", "chain_calls", "sequence_returns"},
+         mlvm_interp_control},
+        {"cps_eval", {"build_continuation", "apply_continuation", "trampoline_step", "run_cps"},
+         mlvm_interp_evaluate},
+        {"debugger", {"set_breakpoint", "single_step", "inspect_frame", "map_source_offset"},
+         mlvm_interp_debugger},
+        {"deopt", {"bailout_to_interp", "reconstruct_frame", "flush_caches", "resume_interpreted"},
+         mlvm_interp_deopt},
+        {"environment_chain", {"push_scope", "pop_scope", "declare_binding", "resolve_lexical"},
+         mlvm_interp_environment},
+        {"exception", {"push_handler", "throw_error", "dispatch_catch", "restore_resume_point"},
+         mlvm_interp_exception},
+        {"frame", {"push_frame", "pop_frame", "walk_frames", "restore_frame_pointer"},
+         mlvm_interp_frames},
+        {"inline_cache", {"guard_shape", "fill_cache", "probe_cache", "handle_miss"},
+         mlvm_interp_mono_cache},
+        {"line_table", {"record_position", "build_ranges", "lookup_offset", "reverse_lookup"},
+         mlvm_interp_line_table},
+        {"method_dispatch", {"lookup_method", "walk_mro", "bind_method_slot", "call_bound"},
+         mlvm_interp_method},
+        {"native_bindings", {"register_native", "marshal_arguments", "invoke_native", "propagate_native_error"},
+         mlvm_interp_native},
+        {"object_model", {"box_value", "unbox_value", "read_field", "construct_instance"},
+         mlvm_interp_object_model},
+        {"osr", {"check_osr_point", "transfer_frame_state", "swap_entry", "resume_compiled"},
+         mlvm_interp_osr},
+        {"peephole", {"fold_adjacent", "eliminate_redundant_store", "thread_jumps", "rewrite_stream"},
+         mlvm_interp_peephole},
+        {"polymorphic_inline_cache", {"record_shape", "transition_megamorphic", "guard_multi_hit", "evict_entry"},
+         mlvm_interp_poly_cache},
+        {"resource_limits", {"check_watchdog", "abort_with_report", NULL, NULL}, mlvm_interp_watchdog},
+        {"tail_call", {"detect_tail_position", "reuse_caller_frame", "convert_to_loop", "run_tail_sequence"},
+         mlvm_interp_tail},
+        {"tree_eval", {"eval_expression", "exec_statement", "lookup_scoped", "reduce_node"},
+         mlvm_interp_evaluate},
+        {"value_tagging", {"tag_immediate", "tag_pointer", "check_tag", "untag_value"},
+         mlvm_interp_tags}
+    };
+    size_t i, j;
+    const char prefix[] = "langsys.interp.";
     if (!name || !operation) return NULL;
     if (!strcmp(name, "langsys.interp.stack_vm") &&
         (!strcmp(operation, "push_operand") || !strcmp(operation, "pop_operand") ||
@@ -259,6 +322,24 @@ static inline mlvm_k_executor mlvm_interp_executor_for(const char *name, const c
         return mlvm_interp_stack_execute;
     if (!strcmp(name, "langsys.interp.dispatch") && !strcmp(operation, "step_frame"))
         return mlvm_interp_stack_execute;
+    if (!strcmp(name, "langsys.interp.dispatch") &&
+        (!strcmp(operation, "select_strategy") || !strcmp(operation, "build_dispatch_table") ||
+         !strcmp(operation, "thread_code"))) return mlvm_bytecode_dispatch;
+    if (!strcmp(name, "langsys.interp.opcode") &&
+        (!strcmp(operation, "define_opcode") || !strcmp(operation, "assign_codes") ||
+         !strcmp(operation, "layout_operands") || !strcmp(operation, "emit_metadata")))
+        return mlvm_bytecode_opcodes;
+    if (!strcmp(name, "langsys.interp.bytecode_encoder") &&
+        (!strcmp(operation, "encode_instruction") || !strcmp(operation, "resolve_labels") ||
+         !strcmp(operation, "pack_operands") || !strcmp(operation, "assemble_unit")))
+        return mlvm_bytecode_encode;
+    if (!strcmp(name, "langsys.interp.bytecode_decoder") &&
+        (!strcmp(operation, "decode_instruction") || !strcmp(operation, "decode_stream") ||
+         !strcmp(operation, "disassemble"))) return mlvm_bytecode_decode;
+    if (!strcmp(name, "langsys.interp.bytecode_verifier") &&
+        (!strcmp(operation, "check_stack_depth") || !strcmp(operation, "check_jump_targets") ||
+         !strcmp(operation, "check_type_state") || !strcmp(operation, "check_operand_bounds")))
+        return mlvm_bytecode_verify;
     if (!strcmp(name, "langsys.interp.register_vm") &&
         (!strcmp(operation, "read_register") || !strcmp(operation, "write_register") ||
          !strcmp(operation, "eval_three_address") || !strcmp(operation, "check_register_bounds")))
@@ -266,6 +347,14 @@ static inline mlvm_k_executor mlvm_interp_executor_for(const char *name, const c
     if (!strcmp(name, "langsys.interp.resource_limits") &&
         (!strcmp(operation, "set_step_budget") || !strcmp(operation, "consume_fuel")))
         return mlvm_interp_fuel_execute;
+    if (strncmp(name, prefix, sizeof(prefix) - 1)) return NULL;
+    name += sizeof(prefix) - 1;
+    for (i = 0; i < sizeof(families) / sizeof(families[0]); ++i) {
+        if (strcmp(name, families[i].family)) continue;
+        for (j = 0; families[i].operations[j]; ++j)
+            if (!strcmp(operation, families[i].operations[j])) return families[i].execute;
+        break;
+    }
     return NULL;
 }
 

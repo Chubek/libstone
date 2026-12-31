@@ -1,4 +1,4 @@
-#include "MLVM/bekern/modules.h"
+#include "MLVM/backend/native_modules.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -76,7 +76,8 @@ int main(void) {
             assert(strcmp(mlvm_catalog[i].name, mlvm_catalog[j].name));
     }
     assert(langsys_count == 149);
-    assert(ilkern_count == 96);
+    assert(ilkern_count == 97);
+    assert(mlvm_catalog_advertises(mlvm_catalog_find("ilkern.metaprog.script_bridge"), "eval_block"));
     assert(MLVM_CATALOG_COUNT == langsys_count + ilkern_count + bekern_count);
     assert(fold && fold->operation_count == 2);
     assert(mlvm_catalog_advertises(fold, "propagate_literals"));

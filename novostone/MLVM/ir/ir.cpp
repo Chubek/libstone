@@ -1,5 +1,5 @@
 #include "ir.h"
-#include "../ilkern/detail.hpp"
+#include "compiler_detail.hpp"
 
 #include <ccamr/ast_sexpr.hpp>
 #include <ccamr/serialize.hpp>

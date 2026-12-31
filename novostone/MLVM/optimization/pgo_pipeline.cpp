@@ -1,8 +1,8 @@
 #include "pgo_pipeline.h"
 #include "pgo_native.h"
 
-#include "../ilkern/detail.hpp"
-#include "../ilkern/ilkern.h"
+#include "../ir/compiler_detail.hpp"
+#include "../ir/compiler.h"
 
 #include <utility>
 
@@ -46,7 +46,7 @@ extern "C" mlvm_k_value *mlvm_pgo_compile_amd64(const mlvm_k_value *function,
 
         auto payload = object();
         put(payload.get(), "target", string("amd64"));
-        put(payload.get(), "assembly", clone(get(native, "assembly")));
+        put(payload.get(), "machine_ir", clone(get(native, "machine_ir")));
         auto options = object();
         put(options.get(), "operation", string("emit_object"));
         const auto emission = owned(mlvm_ilkern_run("ilkern.lowering.codegen_bridge",

@@ -1,5 +1,5 @@
 #include "MLVM/analyzer/modules.h"
-#include "MLVM/bekern/modules.h"
+#include "MLVM/backend/native_modules.h"
 #include "MLVM/concurrency/modules.h"
 #include "MLVM/extcc/modules.h"
 #include "MLVM/ffi/modules.h"

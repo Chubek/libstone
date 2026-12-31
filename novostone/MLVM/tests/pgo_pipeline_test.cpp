@@ -1,6 +1,6 @@
 #include "MLVM/optimization/pgo_pipeline.h"
 
-#include "MLVM/ilkern/detail.hpp"
+#include "MLVM/ir/compiler_detail.hpp"
 
 #include <cstdlib>
 #include <iostream>

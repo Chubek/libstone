@@ -1,5 +1,5 @@
-#include "MLVM/bekern/bekern.h"
-#include "MLVM/bekern/detail.hpp"
+#include "MLVM/backend/native.h"
+#include "MLVM/backend/detail.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -170,12 +170,17 @@ void test_target_operations()
     auto bfd = result("bekern.arch.bfd_targets", "list_bfd_targets");
     check(!items(get(bfd.get(), "targets")).empty(), "BFD targets must be discoverable");
 
+    auto bit_operation = object();
+    put(bit_operation.get(), "instruction", string("and_not rax, rbx, rcx"));
+    auto and_not = result("bekern.arch.amd64_bitmanip", "lower_bmi", bit_operation.get());
+    check(text(get(and_not.get(), "hex")) == "c4e2e0f2c1",
+          "BMI lowering must encode ANDN with the selected registers");
     auto bmi = run("bekern.arch.amd64_bitmanip", "lower_bmi", payload.get());
     const auto *bmi_result = get(bmi.get(), "result");
     const auto bmi_diagnostics = items(get(bmi_result, "diagnostics"));
     check(text(get(bmi_result, "status")) == "error" && bmi_diagnostics.size() == 1 &&
-              text(get(bmi_diagnostics.front(), "code")) == "unimplemented-operation",
-          "BMI lowering must not report successful pass-through");
+              text(get(bmi_diagnostics.front(), "code")) == "invalid-input",
+           "BMI lowering must reject a payload without selected instructions");
 
     auto frame = object();
     auto slots = array();

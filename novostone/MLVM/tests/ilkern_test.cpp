@@ -1,4 +1,4 @@
-#include "MLVM/ilkern/ilkern.h"
+#include "MLVM/ir/compiler.h"
 
 #include <cstdlib>
 #include <initializer_list>
@@ -75,7 +75,11 @@ const mlvm_k_value *result_value(const Tree &envelope)
 void expect_error(const Tree &envelope, std::string_view code)
 {
     const auto *result = field(envelope.get(), "result");
-    check(equals(field(result, "status"), "error"), "expected failed kernel run");
+    if (!equals(field(result, "status"), "error")) {
+        std::cerr << field(envelope.get(), "kernel")->as.string << '/'
+                  << field(result, "operation")->as.string << ": expected " << code << '\n';
+        std::exit(EXIT_FAILURE);
+    }
     const auto *diagnostics = field(result, "diagnostics");
     check(diagnostics->kind == MLVM_K_ARRAY && diagnostics->as.array.len == 1,
           "expected one error diagnostic");
@@ -143,13 +147,16 @@ int main()
 
     auto failing_stages = own(mlvm_k_new(MLVM_K_ARRAY));
     check(mlvm_k_push(failing_stages.get(), mlvm_k_string("ilkern.core.il_module")), "append module stage");
-    check(mlvm_k_push(failing_stages.get(), mlvm_k_string("langsys.optimization.constant_folding")),
-          "append unavailable stage");
+    auto invalid_stage = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto invalid_stage_options = options("not_a_pass");
+    set(invalid_stage.get(), "module", mlvm_k_string("langsys.optimization.strength_reduction"));
+    set(invalid_stage.get(), "options", invalid_stage_options.release());
+    check(mlvm_k_push(failing_stages.get(), invalid_stage.release()), "append invalid stage");
     check(mlvm_k_push(failing_stages.get(), mlvm_k_string("unused.stage")), "append skipped stage");
     auto failing_pipeline = own(mlvm_k_new(MLVM_K_OBJECT));
     set(failing_pipeline.get(), "stages", failing_stages.release());
     const auto failed = own(mlvm_ilkern_run("ilkern.compose.pipeline", failing_pipeline.get(), nullptr));
-    expect_error(failed, "unimplemented-operation");
+    expect_error(failed, "unsupported-operation");
     const auto *failed_value = field(field(failed.get(), "result"), "value");
     check(!field(failed_value, "composed")->as.boolean, "failed pipeline reported success");
     check(field(field(failed_value, "data"), "module")->kind == MLVM_K_OBJECT, "pipeline lost last good output");
@@ -157,7 +164,7 @@ int main()
     check(trace->as.array.len == 2, "pipeline should stop at the failing stage");
     check(equals(field(trace->as.array.items[0], "status"), "ok") &&
           equals(field(trace->as.array.items[1], "status"), "error"), "pipeline trace was not truthful");
-    check(equals(field(trace->as.array.items[1], "operation"), "fold_constants"), "failed operation was lost");
+    check(equals(field(trace->as.array.items[1], "operation"), "not_a_pass"), "failed operation was lost");
 
     auto lowering_rule = own(mlvm_k_new(MLVM_K_OBJECT));
     set(lowering_rule.get(), "lower_to", mlvm_k_string("arith.add"));
@@ -186,18 +193,47 @@ int main()
     const auto versioned = own(mlvm_ilkern_run("ilkern.dialects.dialect_evolution",
                                               dialect_payload.get(), operation.get()));
     const auto *handshake = field(result_value(versioned), "langsys");
-    check(equals(field(handshake, "status"), "error"),
-          "unavailable LANGSYS version handshake was reported as successful");
+    check(equals(field(handshake, "status"), "ok") &&
+          equals(field(field(handshake, "value"), "version"), "1.0.0"),
+          "LANGSYS version handshake did not advertise the dialect version");
 
-    auto lua = own(mlvm_k_new(MLVM_K_OBJECT));
-    set(lua.get(), "code", mlvm_k_string(
-        "ldomil.define('limit', 8)\nldomil.emit_string('a,b', true)\nldomil.emit_bytes({1, 2,})"));
-    const auto metaprogram = own(mlvm_ilkern_run("ilkern.metaprog.lua_bridge", lua.get(), nullptr));
-    const auto *lua_result = result_value(metaprogram);
-    check(field(field(lua_result, "symbols"), "limit")->as.integer == 8, "Lua symbol was lost");
-    const auto *emitted = field(lua_result, "emitted");
-    check(emitted->as.array.len == 2 && equals(emitted->as.array.items[0], ".asciiz \"a,b\"") &&
-          equals(emitted->as.array.items[1], ".byte 1, 2"), "Lua emitted incorrect assembly");
+    constexpr char script_bridge[] = "ilkern.metaprog.script_bridge";
+    operation = options("describe_bridge");
+    const auto described = own(mlvm_ilkern_run(script_bridge, nullptr, operation.get()));
+    const auto *languages = field(result_value(described), "languages");
+    auto script = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(script.get(), "code", mlvm_k_string(
+        "local n = 0; for i = 1, 4 do n = n + i end\n"
+        "ldomil.define('limit', n)\nldomil.emit_string('a,b', true)\nldomil.emit_bytes({1, 2,})\n"
+        "ldomil.emit_u64(42)"));
+    const auto metaprogram = own(mlvm_ilkern_run("ilkern.metaprog.lua_bridge", script.get(), nullptr));
+    bool ccamr = false;
+    for (size_t i = 0; i < languages->as.array.len; ++i)
+        ccamr = ccamr || equals(languages->as.array.items[i], "ccamr");
+    if (ccamr) {
+        const auto *script_result = result_value(metaprogram);
+        check(equals(field(script_result, "engine"), "extens1bl"), "metaprogram did not use Extens1bl");
+        check(field(field(script_result, "symbols"), "limit")->as.integer == 10, "computed symbol was lost");
+        const auto *emitted = field(script_result, "emitted");
+        check(emitted->as.array.len == 3 && equals(emitted->as.array.items[0], ".asciiz \"a,b\"") &&
+              equals(emitted->as.array.items[1], ".byte 1, 2") &&
+              equals(emitted->as.array.items[2], ".u64 42"), "script emitted incorrect assembly");
+
+        auto source = own(mlvm_k_new(MLVM_K_OBJECT));
+        set(source.get(), "source", mlvm_k_string(".text\n.script ccamr\n"
+            "extens1bl('ldomil.define_i64', 'width', 6 * 7)\n"
+            "extens1bl('ldomil.emit_bytes', {4, 2})\n.end\n.data\n"));
+        const auto imported = own(mlvm_ilkern_run("ilkern.frontend.directive_import", source.get(), nullptr));
+        const auto *expanded = result_value(imported);
+        check(equals(field(expanded, "source"), ".text\n.byte 4, 2\n.data\n"), "script block did not expand");
+        check(field(field(expanded, "symbols"), "width")->as.integer == 42, "expansion lost symbol");
+        set(source.get(), "source", mlvm_k_string(".script ccamr\nreturn 42\n"));
+        expect_error(own(mlvm_ilkern_run("ilkern.frontend.directive_import", source.get(), nullptr)), "invalid-input");
+        set(script.get(), "code", mlvm_k_string("extens1bl('ldomil.emit_bytes', {256})"));
+        expect_error(own(mlvm_ilkern_run(script_bridge, script.get(), nullptr)), "invalid-input");
+    } else {
+        expect_error(metaprogram, "unimplemented-operation");
+    }
 
     auto scop = own(mlvm_k_new(MLVM_K_OBJECT));
     set(scop.get(), "domain", mlvm_k_string("{ S[i] : 0 <= i < 10 }"));
@@ -216,8 +252,17 @@ int main()
 
     operation = options("not_an_operation");
     expect_error(own(mlvm_ilkern_run(entry->name, nullptr, operation.get())), "unsupported-operation");
-    expect_error(own(mlvm_ilkern_run("ilkern.frontend.ast_schema_import", nullptr, nullptr)),
-                 "unimplemented-operation");
+    auto schema_payload = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto specs = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto spec = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(spec.get(), "kind", mlvm_k_string("Number"));
+    check(mlvm_k_push(specs.get(), spec.release()), "append AST kind");
+    set(schema_payload.get(), "specs", specs.release());
+    const auto schema_result = own(mlvm_ilkern_run("ilkern.frontend.ast_schema_import",
+                                                 schema_payload.get(), nullptr));
+    const auto *schema = field(result_value(schema_result), "schema");
+    const auto *kinds = field(field(schema, "value"), "kinds");
+    check(field(field(kinds, "Number"), "fields")->kind == MLVM_K_ARRAY, "AST kind was not described");
 
     constexpr char codegen_name[] = "ilkern.lowering.codegen_bridge";
     operation = options("emit_object");
@@ -235,6 +280,46 @@ int main()
 #else
     expect_error(object, "unimplemented-operation");
 #endif
+    auto machine = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto instructions = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto mov = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto operands = own(mlvm_k_new(MLVM_K_ARRAY));
+    check(mlvm_k_push(operands.get(), mlvm_k_string("rax")), "append register");
+    check(mlvm_k_push(operands.get(), mlvm_k_integer(42)), "append immediate");
+    set(mov.get(), "operands", operands.release());
+    set(mov.get(), "opcode", mlvm_k_string("movabs"));
+    check(mlvm_k_push(instructions.get(), mov.release()), "append mov");
+    check(mlvm_k_push(instructions.get(), mlvm_k_string("ret")), "append ret");
+    set(machine.get(), "instructions", instructions.release());
+    set(machine.get(), "target", mlvm_k_string("amd64"));
+    const auto rendered = own(mlvm_ilkern_run(codegen_name, machine.get(), nullptr));
+    check(equals(field(result_value(rendered), "assembly"), "movabs rax, 42\nret"),
+          "machine operands were lost in native assembly");
+    operation = options("encode_binary");
+    const auto encoded = own(mlvm_ilkern_run(codegen_name, machine.get(), operation.get()));
+#ifdef MLVM_HAVE_SANDSTONE
+    check(equals(field(field(result_value(encoded), "binary"), "hex"), "48b82a00000000000000c3"),
+          "native assembly and binary did not encode the same machine instructions");
+#else
+    expect_error(encoded, "unimplemented-operation");
+#endif
+    auto raw = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto words = own(mlvm_k_new(MLVM_K_ARRAY));
+    check(mlvm_k_push(words.get(), mlvm_k_integer(0x12345678)), "append word");
+    set(raw.get(), "words", words.release());
+    const auto packed = own(mlvm_ilkern_run(codegen_name, raw.get(), operation.get()));
+    check(equals(field(field(result_value(packed), "binary"), "hex"), "78563412"), "raw word encoding failed");
+
+    auto route = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto route_input = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(route.get(), "kernel", mlvm_k_string("bekern.arch.riscv64_encoding"));
+    set(route.get(), "operation", mlvm_k_string("encode_rv64i"));
+    set(route_input.get(), "instruction", mlvm_k_string("addi a0, a1, -2048"));
+    set(route.get(), "payload", route_input.release());
+    operation = options("route_arch_operation");
+    const auto routed = own(mlvm_ilkern_run("ilkern.backend.arch_bridge", route.get(), operation.get()));
+    check(equals(field(field(result_value(routed), "backend_result"), "hex"), "13850580"),
+          "architecture bridge did not route to the native encoder");
 
     constexpr char bekern_name[] = "bekern.isel.instruction_selection";
     const auto *bekern_entry = mlvm_catalog_find(bekern_name);

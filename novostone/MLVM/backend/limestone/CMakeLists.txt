@@ -6,7 +6,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   function(mlvm_limestone_add_dependency)
     set(LIMESTONE_BUILD_TESTS OFF)
     set(LIMESTONE_BUILD_TOOLS OFF)
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../../limestone"
+    set(repository "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
+    if(NOT DEFINED LIBSTONE_EXOLANGTK_SOURCE_DIR AND NOT DEFINED MLVM_EXOLANGTK_SOURCE_DIR
+       AND NOT DEFINED LIBSTONE_THIRD_PARTY_DIR AND NOT DEFINED MLVM_THIRD_PARTY_DIR
+       AND NOT EXISTS "${repository}/third_party/exolangtk/CMakeLists.txt")
+      set(LIBSTONE_EXOLANGTK_SOURCE_DIR "${repository}/leadstone/Exolangtk" CACHE PATH
+        "ExolangTk source directory")
+    endif()
+    add_subdirectory("${repository}/limestone"
       "${CMAKE_CURRENT_BINARY_DIR}/limestone" EXCLUDE_FROM_ALL)
   endfunction()
   mlvm_limestone_add_dependency()

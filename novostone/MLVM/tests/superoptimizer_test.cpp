@@ -1,7 +1,7 @@
-#include "MLVM/ilkern/ilkern.h"
+#include "MLVM/ir/compiler.h"
 #include "MLVM/optimization/superoptimizer.h"
 
-#include "MLVM/ilkern/detail.hpp"
+#include "MLVM/ir/compiler_detail.hpp"
 
 #include <cstdlib>
 #include <iostream>

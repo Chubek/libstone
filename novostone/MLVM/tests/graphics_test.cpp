@@ -1,5 +1,5 @@
 #include "MLVM/graphics/graphics.h"
-#include "MLVM/ilkern/detail.hpp"
+#include "MLVM/ir/compiler_detail.hpp"
 
 #include <algorithm>
 #include <cstdlib>

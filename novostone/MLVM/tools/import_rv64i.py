@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 INFOBANK = Path(".aux/sources-of-truth/infobank/RISCV-Opdoes/extensions")
 CURATED = Path("limestone/metacode/infobank/isa/riscv64.isa")
-OUTPUT = ROOT / "novostone/MLVM/bekern/rv64i_facts.inc"
+OUTPUT = ROOT / "novostone/MLVM/backend/rv64i_facts.inc"
 FIXED = re.compile(r"(\d+)(?:\.\.(\d+))?=(0x[0-9a-fA-F]+|\d+)")
 ENCODING = re.compile(r"encoding\s+(\w+)\s*\{\s*width = 32;\s*base = (0x[\da-fA-F]+);([^}]*)\}")
 VARIABLE_FIELD = re.compile(r"\b\w+(?:\[\d+:\d+\])?\s*=\s*(\d+):(\d+)\s*;")
@@ -63,7 +63,7 @@ def import_rows():
             if not tokens or tokens[0].startswith("$"):
                 continue
             mnemonic, *fields = tokens
-            # The legacy assembler handles the default no-operand FENCE.
+            # The assembler handles the default no-operand FENCE.
             if mnemonic == "fence":
                 continue
             matches = [FIXED.fullmatch(field) for field in fields]

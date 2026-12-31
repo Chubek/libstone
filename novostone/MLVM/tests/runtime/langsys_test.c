@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <string.h>
-#include "MLVM/runtime/langsys.h"
+#include "MLVM/runtime/records.h"
 
 int main(void) {
     const char *keys[] = {"z", "a"};

@@ -1,6 +1,7 @@
 #include <MLVM/bekern/bekern.h>
 #include <MLVM/dialect/registry.h>
 #include <MLVM/ilkern/ilkern.h>
+#include <MLVM/interop/lifetimes.h>
 #include <MLVM/optimization/pgo_pipeline.h>
 
 #include <stdio.h>
@@ -37,6 +38,21 @@ static int pgo_rejects_missing_function(void)
     return rejected;
 }
 
+static int interop_promise_works(void)
+{
+    mlvm_interop_context *context = mlvm_interop_context_create(2);
+    if (!context)
+        return 0;
+    mlvm_k_value *future = mlvm_interop_make_promise(context);
+    mlvm_k_value *value = mlvm_k_integer(42);
+    int passed = future && value &&
+        mlvm_interop_resolve_promise(context, future, value) == MLVM_INTEROP_LIFETIME_OK &&
+        mlvm_interop_forget_future(context, future) == MLVM_INTEROP_LIFETIME_OK;
+    mlvm_k_free(value);
+    mlvm_k_free(future);
+    return mlvm_interop_context_destroy(context) == MLVM_INTEROP_LIFETIME_OK && passed;
+}
+
 int main(void)
 {
     const char *name = "bekern.codegen.frame_lowering";
@@ -63,13 +79,13 @@ int main(void)
     const mlvm_k_value *value = mlvm_k_get(mlvm_k_get(result, "result"), "value");
     const mlvm_k_value *size = mlvm_k_get(value, "size");
     passed = size && size->kind == MLVM_K_INTEGER && size->as.integer == 16 &&
-             pgo_rejects_missing_function() && dialect_registry_works();
+             pgo_rejects_missing_function() && dialect_registry_works() && interop_promise_works();
 done:
     mlvm_k_free(result);
     mlvm_k_free(slots);
     mlvm_k_free(options);
     mlvm_k_free(payload);
     if (!passed)
-        fputs("installed MLVM failed the kernel, frame lowering, PGO, or dialect check\n", stderr);
+        fputs("installed MLVM failed a kernel, frame lowering, PGO, dialect, or interop check\n", stderr);
     return !passed;
 }

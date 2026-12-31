@@ -1,4 +1,4 @@
-#include "MLVM/ilkern/detail.hpp"
+#include "MLVM/ir/compiler_detail.hpp"
 #include "MLVM/optimization/pgo_pipeline.h"
 #include "MLVM/optimization/pgo_train.h"
 

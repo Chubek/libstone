@@ -1,6 +1,6 @@
 #include "pgo_train.h"
 
-#include "../ilkern/detail.hpp"
+#include "../ir/compiler_detail.hpp"
 
 #include <cstdint>
 #include <limits>

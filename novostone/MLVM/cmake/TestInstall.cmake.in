@@ -11,12 +11,17 @@ execute_process(
   COMMAND "@CMAKE_COMMAND@" --install "@CMAKE_CURRENT_BINARY_DIR@"
     --prefix "${work_dir}/prefix" ${config_args}
   COMMAND_ERROR_IS_FATAL ANY)
+set(cli "${work_dir}/prefix/@CMAKE_INSTALL_BINDIR@/mlvm")
+if(EXISTS "${cli}")
+  execute_process(COMMAND "${cli}" script --languages COMMAND_ERROR_IS_FATAL ANY)
+endif()
 execute_process(
   COMMAND "@CMAKE_COMMAND@" -S "@CMAKE_CURRENT_SOURCE_DIR@/cmake/consumer"
     -B "${work_dir}/build"
     -G "@CMAKE_GENERATOR@" -A "@CMAKE_GENERATOR_PLATFORM@" -T "@CMAKE_GENERATOR_TOOLSET@"
     "-DMLVM_DIR=${work_dir}/prefix/@CMAKE_INSTALL_LIBDIR@/cmake/MLVM"
-    "-DCMAKE_PREFIX_PATH=@CMAKE_PREFIX_PATH@"
+    "-DCMAKE_PREFIX_PATH=${work_dir}/prefix;@CMAKE_PREFIX_PATH@"
+    "-DExtens1bl_DIR=@Extens1bl_DIR@"
     "-DSandstone_DIR=@Sandstone_DIR@"
     "-DCMAKE_BUILD_TYPE=@CMAKE_BUILD_TYPE@"
     "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@"

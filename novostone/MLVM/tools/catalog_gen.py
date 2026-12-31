@@ -150,7 +150,16 @@ for path in paths:
 if errors:
     sys.exit("\n".join(errors))
 
-bekern_source = out.parent / "bekern/catalog.json"
+# The source contracts still publish the original ID. Keep it as an alias
+# while giving new builds and clients the provider-independent contract.
+script_bridge = next(entry for entry in records if entry["name"] == "ilkern.metaprog.lua_bridge")
+script_bridge["metadata"] = {"dependencies": ["tourchstone/extens1bl"]}
+script_bridge["description"] = "Compatibility name for Extens1bl metaprogramming (includes the CCAMR ldomil wrapper)."
+directive_import = next(entry for entry in records if entry["name"] == "ilkern.frontend.directive_import")
+directive_import["description"] = "Scan or expand supported DOMIL directives and Extens1bl script blocks."
+directive_import["metadata"] = {"dependencies": ["ilkern.metaprog.script_bridge"]}
+
+bekern_source = out.parent / "backend/catalog.json"
 bekern_catalog = json.loads(bekern_source.read_text(encoding="utf-8"))
 for module, record in sorted(bekern_catalog["kernels"].items()):
     name = record["name"]
@@ -168,6 +177,15 @@ for module, record in sorted(bekern_catalog["kernels"].items()):
 
 if "bekern" not in modules:
     sys.exit(f"{bekern_source}: no BEKERN declarations found")
+
+modules["ilkern"].append(("metaprog_script_bridge", len(records)))
+records.append({
+    **script_bridge,
+    "name": "ilkern.metaprog.script_bridge",
+    "description": "Evaluate a trusted metaprogram with the Extens1bl registry and collect symbols and emitted text.",
+    "declaration": "novostone/MLVM/runtime/metaprogramming.cpp",
+    "input_types": ["script_source", "script_language", "symbol_table"],
+})
 
 
 def coverage_manifest():
@@ -542,7 +560,10 @@ for category, entries in modules.items():
             f"{{\n    return &mlvm_catalog[{index}];\n}}\n"
         )
     parts.append("\n#endif\n")
-    destination = out.parent / category / "modules.h"
+    destination = out.parent / {
+        "bekern": "backend/native_modules.h",
+        "ilkern": "ir/compiler_modules.h",
+    }.get(category, f"{category}/modules.h")
     if not check:
         destination.parent.mkdir(exist_ok=True)
     emit(destination, "".join(parts))

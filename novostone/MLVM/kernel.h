@@ -295,17 +295,20 @@ static inline int mlvm_k_cmp_strings(const void *a, const void *b) {
     const mlvm_k_value *const *y = (const mlvm_k_value *const *)b;
     return strcmp((*x)->as.string, (*y)->as.string);
 }
-/* Explicit legacy reference projection. This does not execute compiler passes. */
+/* Structural operations on borrowed records. Unknown requests return NULL. */
 static inline mlvm_k_value *mlvm_k_default(const char *op, const mlvm_k_value *payload) {
-    const mlvm_k_value *data = mlvm_k_get(payload, "data");
-    mlvm_k_value *r = mlvm_k_new(MLVM_K_OBJECT), *a = NULL, *b = NULL;
+    const mlvm_k_value *data;
+    mlvm_k_value *r, *a = NULL, *b = NULL;
     size_t i, n;
+    if (!op || !payload) return NULL;
+    data = mlvm_k_get(payload, "data");
+    r = mlvm_k_new(MLVM_K_OBJECT);
     if (!r) return NULL;
     if (!data) data = payload;
-    if (strstr(op, "validate")) {
+    if (!strcmp(op, "validate") || !strcmp(op, "validate_input")) {
         if (!mlvm_k_put(r, "valid", mlvm_k_bool(data->kind == MLVM_K_OBJECT || data->kind == MLVM_K_ARRAY)) ||
             !mlvm_k_put(r, "type", mlvm_k_string(mlvm_k_type(data)))) goto fail;
-    } else if (strstr(op, "summar") || !strncmp(op, "describe", 8)) {
+    } else if (!strcmp(op, "summarize")) {
         if (data->kind == MLVM_K_OBJECT) {
             a = mlvm_k_new(MLVM_K_ARRAY); if (!a) goto fail;
             for (i = 0; i < data->as.object.len; ++i)
@@ -321,7 +324,7 @@ static inline mlvm_k_value *mlvm_k_default(const char *op, const mlvm_k_value *p
             if (!mlvm_k_put(r, "type", mlvm_k_string(mlvm_k_type(data)))) goto fail;
         }
         if (!mlvm_k_put(r, "count", mlvm_k_integer((long long)n))) goto fail;
-    } else if (strstr(op, "normalize")) {
+    } else if (!strcmp(op, "normalize")) {
         if (data->kind == MLVM_K_OBJECT) {
             a = mlvm_k_new(MLVM_K_ARRAY); b = mlvm_k_new(MLVM_K_OBJECT);
             if (!a || !b) goto fail;
@@ -363,14 +366,8 @@ static inline mlvm_k_value *mlvm_k_default(const char *op, const mlvm_k_value *p
         a = NULL;
         if (!mlvm_k_object_set(r, "edges", b)) goto fail;
         b = NULL;
-    } else if (strstr(op, "fold") || strstr(op, "propagat")) {
-        if (!mlvm_k_put(r, "data", mlvm_k_clone(data)) ||
-            !mlvm_k_put(r, "changed", mlvm_k_bool(0)) ||
-            !mlvm_k_put(r, "diagnostics", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
     } else {
-        if (!mlvm_k_put(r, "data", mlvm_k_clone(data)) ||
-            !mlvm_k_put(r, "operation", mlvm_k_string(op)) ||
-            !mlvm_k_put(r, "executed", mlvm_k_bool(0))) goto fail;
+        goto fail;
     }
     return r;
 fail: mlvm_k_free(a); mlvm_k_free(b); mlvm_k_free(r); return NULL;

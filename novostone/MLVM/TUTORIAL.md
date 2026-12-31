@@ -28,22 +28,19 @@ serialized semantic IR artifact. `verify` reopens it and checks it. `run`
 reopens the artifact, lowers verified semantic IR to bytecode, and executes it
 in a fresh CCAMR state.
 
-## Scaffold and run an Xtl project
-
-With Xtl's `xtlsh` and `ildump` on `PATH`, or set through `MLVM_XTLSH` and
-`MLVM_ILDUMP` in the environment:
+## Run a trusted script with Extens1bl
 
 ```sh
-build/mlvm/mlvm xtl init build/mlvm/demo-xtl Example::Demo 1.0
-build/mlvm/mlvm xtl run build/mlvm/demo-xtl
-build/mlvm/mlvm xtl build build/mlvm/demo-xtl -o build/mlvm/demo.il
-build/mlvm/mlvm xtl package build/mlvm/demo-xtl -o build/mlvm/demo-package
+build/mlvm/mlvm script --languages
+cat > build/mlvm/check.tcl <<'EOF'
+extens1bl mlvm.check_ccamr {return 6 * 7}
+EOF
+build/mlvm/mlvm script xtl build/mlvm/check.tcl
 ```
 
-`run` prints `42`. The generated `mlvm.xtl` file identifies the project and
-Tcl package. `build` writes an IL listing for inspection, while `run` executes
-`main.tcl`. The output package directory contains `pkgIndex.tcl` and
-`package.tcl` and can be added to Tcl or Xtl's `auto_path`.
+This prints `1` when the Xtl adapter is enabled. `mlvm.check_ccamr`
+verifies a CCAMR program without evaluating it. The same callable is
+available in CCAMR and Lazuli when their Extens1bl adapters are enabled.
 
 For embedding, use `<MLVM/ir/ir.h>` and link `MLVM::ir`. `mlvm_ir_run()`
 accepts borrowed inputs and returns an owned result with `status`, `value` and

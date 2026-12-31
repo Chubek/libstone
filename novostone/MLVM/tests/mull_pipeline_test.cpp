@@ -1,6 +1,6 @@
 #include "MLVM/backend/mull/pipeline.hpp"
 #include "MLVM/dialect/registry.hpp"
-#include "MLVM/ilkern/detail.hpp"
+#include "MLVM/ir/compiler_detail.hpp"
 #include "MLVM/syntax/module.hpp"
 
 #include <fstream>
@@ -123,7 +123,7 @@ std::string test_scalar(const backend::Options& native)
     check(assembly.find("mulsd %xmm1, %xmm0") != std::string::npos, "typed IR did not select mulsd");
 
     put(first_record, "type", string("i64"));
-    rejects([&] { backend::lower_typed_scalar_to_mull(module.get()); }, "const requires a finite f64 or bool");
+    rejects([&] { backend::lower_typed_scalar_to_mull(module.get()); }, "operand type mismatch");
     put(first_record, "type", string("f64"));
     auto* old = operand_records->as.array.items[0];
     auto missing = string("%undefined");

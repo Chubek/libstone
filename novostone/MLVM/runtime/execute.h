@@ -1,7 +1,8 @@
 #ifndef MLVM_RUNTIME_EXECUTE_H
 #define MLVM_RUNTIME_EXECUTE_H
 
-#include "../kernel.h"
+#include "inline_cache.h"
+#include "rtti.h"
 
 static inline const mlvm_k_value *mlvm_runtime_input(const mlvm_k_value *payload)
 {
@@ -185,6 +186,35 @@ static inline mlvm_k_value *mlvm_runtime_unwind(const char *op, const mlvm_k_val
     return mlvm_k_new(MLVM_K_NULL);
 }
 
+static inline mlvm_k_value *mlvm_runtime_dispatch_cache(const char *op, const mlvm_k_value *payload,
+    const mlvm_k_value *options, void *ctx, const char **error)
+{
+    const mlvm_k_value *input = mlvm_runtime_input(payload);
+    const mlvm_k_value *cache = mlvm_k_get(input, "cache");
+    const mlvm_k_value *selector = mlvm_k_get(input, "method");
+    const mlvm_k_value *cached_selector = mlvm_k_get(cache, "method");
+    mlvm_k_value *resolved = NULL, *result;
+    if ((selector && !mlvm_runtime_string(selector)) ||
+        (cached_selector && !mlvm_runtime_string(cached_selector)))
+        return mlvm_value_error(error, "invalid cache method selector");
+    if (selector && cached_selector && !mlvm_value_equal(selector, cached_selector)) {
+        if (!strcmp(op, "guard_polymorphic")) return mlvm_k_new(MLVM_K_NULL);
+        return mlvm_value_error(error, "cache belongs to a different method");
+    }
+    if (!strcmp(op, "cache_method")) {
+        resolved = mlvm_runtime_class_lookup("resolve_virtual", payload, options, ctx, error);
+        if (!resolved) return NULL;
+    }
+    result = mlvm_runtime_cache_update(op, input, resolved, 1, error);
+    mlvm_k_free(resolved);
+    if (result && strcmp(op, "guard_polymorphic") && (selector || cached_selector) &&
+        !mlvm_k_put(result, "method", mlvm_k_clone(selector ? selector : cached_selector))) {
+        mlvm_k_free(result);
+        return NULL;
+    }
+    return result;
+}
+
 static inline mlvm_k_executor mlvm_runtime_executor_for(const char *name, const char *operation)
 {
     if (!name || !operation) return NULL;
@@ -195,6 +225,14 @@ static inline mlvm_k_executor mlvm_runtime_executor_for(const char *name, const 
     if ((!strcmp(name, "langsys.runtime.dyn_dispatch") && !strcmp(operation, "resolve_virtual")) ||
         (!strcmp(name, "langsys.runtime.rtti") && !strcmp(operation, "dynamic_cast_check")))
         return mlvm_runtime_class_lookup;
+    if (!strcmp(name, "langsys.runtime.dyn_dispatch") &&
+        (!strcmp(operation, "cache_method") || !strcmp(operation, "guard_polymorphic") ||
+         !strcmp(operation, "emit_inline_cache")))
+        return mlvm_runtime_dispatch_cache;
+    if (!strcmp(name, "langsys.runtime.rtti") &&
+        (!strcmp(operation, "emit_typeid") || !strcmp(operation, "emit_typeinfo") ||
+         !strcmp(operation, "emit_base_offset")))
+        return mlvm_runtime_rtti;
     if (!strcmp(name, "langsys.runtime.stack_unwind") &&
         (!strcmp(operation, "unwind_frame") || !strcmp(operation, "restore_callee_saved") ||
          !strcmp(operation, "find_handler") || !strcmp(operation, "phase1_search")))

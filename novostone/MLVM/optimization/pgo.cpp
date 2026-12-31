@@ -1,6 +1,6 @@
 #include "pgo.h"
 
-#include "../ilkern/detail.hpp"
+#include "../ir/compiler_detail.hpp"
 
 #include <algorithm>
 #include <limits>

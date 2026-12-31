@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <string.h>
-#include "MLVM/optimization/langsys.h"
+#include "MLVM/optimization/operations.h"
 #include "MLVM/transformer/policies.h"
 #include "MLVM/transformer/invariants.h"
 #include "MLVM/transformer/dominators.h"

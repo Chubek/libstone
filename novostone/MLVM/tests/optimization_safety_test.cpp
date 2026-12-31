@@ -1,4 +1,4 @@
-#include "MLVM/ilkern/ilkern.h"
+#include "MLVM/ir/compiler.h"
 
 #include <cassert>
 #include <cstring>
@@ -63,6 +63,10 @@ int main()
     assert(!std::strcmp(get(instructions->as.array.items[0], "op")->as.string, "add"));
     assert(!std::strcmp(get(instructions->as.array.items[2], "op")->as.string, "const"));
     assert(!std::strcmp(get(instructions->as.array.items[4], "op")->as.string, "add"));
+
+    auto folded = run("langsys.optimization.constant_folding", "fold_constants",
+        arr({block("entry", arr({instruction("add", "n", {mlvm_k_integer(20), mlvm_k_integer(22)})}), arr({}))}));
+    assert(get(body(folded, 0)->as.array.items[0], "value")->as.integer == 42);
 
     auto dce = run("ilkern.opt.dead_code", "eliminate_dead_code",
         arr({block("entry", arr({instruction("add", "a", {mlvm_k_integer(1), mlvm_k_integer(2)}),

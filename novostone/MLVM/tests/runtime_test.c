@@ -99,7 +99,7 @@ static void interpreter(void)
     assert(mlvm_k_get(next, "halted")->as.boolean && !mlvm_k_get(next, "fuel")->as.integer);
     assert(mlvm_k_get(next, "popped")->as.integer == 1);
     check_failure(run("langsys.interp.resource_limits", "consume_fuel", next), "invalid-input");
-    check_failure(run(dispatch_name, "thread_code", p), "unimplemented-operation");
+    check_failure(run(dispatch_name, "thread_code", p), "invalid-input");
     mlvm_k_free(p);
     mlvm_k_free(value);
     mlvm_k_free(next);

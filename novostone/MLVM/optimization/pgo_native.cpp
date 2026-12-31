@@ -1,8 +1,10 @@
 #include "pgo_native.h"
 
-#include "../ilkern/detail.hpp"
+#include "../ir/compiler_detail.hpp"
+#include "../backend/native.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <utility>
 
@@ -37,24 +39,41 @@ std::string block_label(size_t index)
     return ".Lpgo_" + std::to_string(index);
 }
 
-struct Assembly {
-    std::string source = ".text\n.globl mlvm_pgo_entry\nmlvm_pgo_entry:\n";
+struct MachineFunction {
+    Value instructions = array();
     long long conditional_branches = 0;
     long long unconditional_jumps = 0;
     long long fallthroughs = 0;
+
+    void line(std::string_view text)
+    {
+        push(instructions.get(), string(text));
+    }
+
+    void instruction(std::string_view opcode, std::initializer_list<std::string_view> operands = {})
+    {
+        auto value = object();
+        auto arguments = array();
+        for (const auto operand : operands)
+            push(arguments.get(), string(operand));
+        put(value.get(), "opcode", string(opcode));
+        put(value.get(), "operands", std::move(arguments));
+        put(value.get(), "indent", boolean(true));
+        push(instructions.get(), std::move(value));
+    }
 
     void transfer(size_t target, size_t next)
     {
         if (target == next) {
             ++fallthroughs;
         } else {
-            source += "    jmp " + block_label(target) + "\n";
+            instruction("jmp", {block_label(target)});
             ++unconditional_jumps;
         }
     }
 };
 
-void emit_block(Assembly &out, const BlockIndex &indices, Record block, size_t index,
+void emit_block(MachineFunction &out, const BlockIndex &indices, Record block, size_t index,
                 std::string_view parameter)
 {
     const auto body = get(block, "instructions");
@@ -66,19 +85,19 @@ void emit_block(Assembly &out, const BlockIndex &indices, Record block, size_t i
     const auto op = text(get(term, "op"));
     // The first position beyond the array cannot match any resolved target.
     const size_t next = index + 1;
-    out.source += block_label(index) + ":\n";
+    out.line(block_label(index) + ":");
 
     if (op == "ret" || op == "return") {
         require(!targets.len, "return cannot have successors");
         const auto value = get(term, "value");
         if (is(value, MLVM_K_INTEGER)) {
             require(std::in_range<std::int64_t>(value->as.integer), "return literal must fit in i64");
-            out.source += "    movabs rax, " + std::to_string(value->as.integer) + "\n";
+            out.instruction("movabs", {"rax", std::to_string(value->as.integer)});
         } else {
             require(text(value) == parameter, "return value must be an i64 integer or the parameter");
-            out.source += "    mov rax, rdi\n";
+            out.instruction("mov", {"rax", "rdi"});
         }
-        out.source += "    ret\n";
+        out.instruction("ret");
     } else if (op == "jump" || op == "br") {
         require(targets.len == 1, "unconditional branch must have one successor");
         auto target = get(term, "target");
@@ -96,13 +115,13 @@ void emit_block(Assembly &out, const BlockIndex &indices, Record block, size_t i
         const auto on_false = target_index(indices, targets.items[1], get(term, "false_target"));
         require(on_true != on_false, "cond_br targets must be distinct");
 
-        out.source += "    test rdi, rdi\n";
+        out.instruction("test", {"rdi", "rdi"});
         ++out.conditional_branches;
         if (on_true == next) {
-            out.source += "    je " + block_label(on_false) + "\n";
+            out.instruction("je", {block_label(on_false)});
             ++out.fallthroughs;
         } else {
-            out.source += "    jne " + block_label(on_true) + "\n";
+            out.instruction("jne", {block_label(on_true)});
             out.transfer(on_false, next);
         }
     } else {
@@ -132,13 +151,27 @@ Value emit(Record function)
     require(text(get(function, "entry")) == text(get(blocks.items[0], "name")),
             "entry must be the first block");
 
-    Assembly out;
+    MachineFunction out;
+    out.line(".text");
+    out.line(".globl mlvm_pgo_entry");
+    out.line("mlvm_pgo_entry:");
     for (size_t i = 0; i < blocks.len; ++i)
         emit_block(out, indices, blocks.items[i], i, parameter);
-    out.source += ".section .note.GNU-stack,\"\",@progbits\n";
+    out.line(".section .note.GNU-stack,\"\",@progbits");
+    out.line("");
+
+    auto machine = object();
+    put(machine.get(), "instructions", std::move(out.instructions));
+    auto flags = object();
+    put(flags.get(), "operation", string("print_asm"));
+    const auto rendered = owned(mlvm_bekern_run("bekern.codegen.assembler_emission", machine.get(), flags.get()));
+    const auto *reply = get(rendered.get(), "result");
+    if (text(get(reply, "status")) != "ok")
+        throw std::invalid_argument("could not emit machine instructions");
 
     auto result = object();
-    put(result.get(), "assembly", string(out.source));
+    put(result.get(), "assembly", clone(get(get(reply, "value"), "assembly")));
+    put(result.get(), "machine_ir", std::move(machine));
     put(result.get(), "conditional_branches", integer(out.conditional_branches));
     put(result.get(), "unconditional_jumps", integer(out.unconditional_jumps));
     put(result.get(), "fallthroughs", integer(out.fallthroughs));

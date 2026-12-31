@@ -8,6 +8,7 @@
 #include <string_view>
 
 namespace mlvm::dialect { class Registry; }
+namespace mlvm::ir::scalar { class Block; }
 namespace mlvm::syntax { struct Module; }
 
 namespace mlvm::backend::mull {
@@ -43,6 +44,7 @@ std::string compile(std::string_view source, Stage stage, const Options& options
 // Numeric operations use MuLL's finite binary64 semantics (including traps
 // for division by zero and nonfinite results). Unsupported IR throws.
 std::string lower_typed_scalar_to_mull(const mlvm_k_value* module);
+std::string lower_typed_scalar_to_mull(const ir::scalar::Block& block);
 
 // Register the flat scalar schemas in the arith and func namespaces.
 // arith.constant() [literal] defines f64; arith.constant_bool() [literal]

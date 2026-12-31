@@ -1,6 +1,6 @@
 # Targets and provenance
 
-Inspect the shared catalog (`mlvm_catalog_find()` and `MLVM/bekern/modules.h`)
+Inspect the shared catalog (`mlvm_catalog_find()` and `MLVM/backend/native_modules.h`)
 for operation names and contracts. `bekern.arch.bfd_targets` lists backend
 target metadata; that result does not imply the corresponding encoder, ABI,
 object writer, linker and runtime all work end to end.

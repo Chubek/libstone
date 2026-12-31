@@ -2,6 +2,8 @@
 
 #include <limestone/limestone.hpp>
 
+#include "../../ir/scalar.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -30,6 +32,9 @@ struct ScalarInstruction {
 ::limestone::Result<::limestone::unisel::Program>
 lower_scalar(std::span<const ScalarInstruction> instructions);
 
+::limestone::Result<::limestone::unisel::Program>
+lower_block(const ir::scalar::Block& block);
+
 // Lower and run the existing Limestone pipeline against supplied ISA metadata.
 // The target must provide selection rules for this scalar contract. By default
 // the result is scheduled virtual MachineIR. Allocation and encoding are opt-in
@@ -37,7 +42,12 @@ lower_scalar(std::span<const ScalarInstruction> instructions);
 // TraceML execution tracing is not available for a scalar block.
 ::limestone::Result<::limestone::Module>
 compile_scalar(std::span<const ScalarInstruction> instructions,
-               const ::limestone::metacode::Architecture& architecture,
-               const ::limestone::PipelineOptions& options = {});
+                const ::limestone::metacode::Architecture& architecture,
+                const ::limestone::PipelineOptions& options = {});
+
+::limestone::Result<::limestone::Module>
+compile_block(const ir::scalar::Block& block,
+              const ::limestone::metacode::Architecture& architecture,
+              const ::limestone::PipelineOptions& options = {});
 
 } // namespace mlvm::backend::limestone

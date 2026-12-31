@@ -1,11 +1,13 @@
 #include "cli_io.hpp"
-#include "xtl_project.hpp"
+#include "../interop/extens1bl.hpp"
+#include "../runtime/scripting.hpp"
 
 #include "MLVM/ir/ir.h"
 
 #include <charconv>
 #include <iostream>
 #include <memory>
+#include <span>
 
 namespace mlvm_cli {
 namespace {
@@ -20,13 +22,10 @@ void usage(std::ostream &out) {
            "  mlvm compile SOURCE -o ARTIFACT   Compile CCAMR source to serialized semantic IR\n"
            "  mlvm verify ARTIFACT              Verify a CCAMR semantic IR artifact\n"
            "  mlvm run ARTIFACT                 Run verified CCAMR IR and print its first scalar result\n"
-           "  mlvm xtl init PROJECT NAME VERSION\n"
-           "  mlvm xtl build PROJECT -o FILE     Compile main.tcl to an Xtl IL listing\n"
-           "  mlvm xtl run PROJECT [-- ARGS...]  Run main.tcl with xtlsh\n"
-           "  mlvm xtl package PROJECT -o DIR    Stage package.tcl and a Tcl package index\n"
+           "  mlvm script --languages           List available Extens1bl languages\n"
+           "  mlvm script LANGUAGE SOURCE       Evaluate trusted source through Extens1bl\n"
            "\n"
-           "Xtl tools are found on PATH or via MLVM_XTLSH and MLVM_ILDUMP.\n"
-           "Native code emission, other language drivers, and package registries are unsupported by this CLI.\n";
+           "Native code emission and package registries are unsupported by this CLI.\n";
 }
 
 std::string_view text(const mlvm_k_value *value) {
@@ -173,6 +172,36 @@ void run(const mlvm_ir_module *semantic) {
     }
     std::cout << '\n';
 }
+
+void script(std::string_view language, const fs::path& source)
+{
+    const auto id = mlvm::scripting::language(language);
+    if (!ex1_available(id))
+        throw std::runtime_error("Extens1bl backend unavailable: " + std::string(language));
+    extens1bl::Registry registry;
+    mlvm::interop::register_ccamr_check(registry);
+    extens1bl::Session session(registry, id);
+    const auto input = read_text(source, max_source_bytes);
+    try {
+        const auto result = mlvm::scripting::evaluate(session, input);
+        switch (result.type) {
+        case EX1_NIL: return;
+        case EX1_BOOL: std::cout << (result.as.boolean ? "true" : "false"); break;
+        case EX1_I64: std::cout << result.as.i64; break;
+        case EX1_F64:
+            std::cout.precision(std::numeric_limits<double>::max_digits10);
+            std::cout << result.as.f64;
+            break;
+        case EX1_STRING:
+            std::cout.write(result.as.string.data, static_cast<std::streamsize>(result.as.string.size));
+            break;
+        default: throw std::runtime_error("Extens1bl returned an unsupported scalar");
+        }
+        std::cout << '\n';
+    } catch (const extens1bl::Error& error) {
+        throw std::runtime_error(source.string() + ": " + error.what());
+    }
+}
 }
 
 int dispatch(std::span<char *> args) {
@@ -182,8 +211,12 @@ int dispatch(std::span<char *> args) {
     const std::string_view operation(args[0]);
     if ((operation == "--help" || operation == "-h") && args.size() == 1) {
         usage(std::cout);
-    } else if (operation == "xtl") {
-        return xtl_project(args.subspan(1));
+    } else if (operation == "script" && args.size() == 2 && std::string_view(args[1]) == "--languages") {
+        for (const auto& language : mlvm::scripting::languages)
+            if (ex1_available(language.id))
+                std::cout << language.name << '\n';
+    } else if (operation == "script" && args.size() == 3) {
+        script(args[1], args[2]);
     } else if (operation == "compile" && args.size() == 4 && std::string_view(args[2]) == "-o") {
         compile(args[1], args[3]);
     } else if ((operation == "verify" || operation == "run") && args.size() == 2) {

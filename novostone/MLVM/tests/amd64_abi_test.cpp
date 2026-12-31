@@ -1,5 +1,5 @@
-#include "MLVM/bekern/bekern.h"
-#include "MLVM/bekern/detail.hpp"
+#include "MLVM/backend/native.h"
+#include "MLVM/backend/detail.hpp"
 
 #include <cstdlib>
 #include <iostream>

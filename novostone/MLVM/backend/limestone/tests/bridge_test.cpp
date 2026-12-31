@@ -149,6 +149,24 @@ void diagnostics() {
     fails(bridge::lower_scalar(block), Code::InvalidArgument);
 }
 
+void shared_block()
+{
+    namespace scalar = mlvm::ir::scalar;
+    scalar::Block block;
+    block.append({1, "const", scalar::Type::i64, {}, int64_t{42}, "scalar.ir:1"});
+    block.append({2, "ret", scalar::Type::none, {1}, {}, "scalar.ir:2"});
+    const auto graph = take(bridge::lower_block(block));
+    CHECK(graph.nodes.size() == 2);
+    CHECK(graph.nodes[0].origin == "scalar.ir:1");
+    CHECK(graph.nodes[0].constant == 42);
+    CHECK(graph.outputs == std::vector<uint32_t>{1});
+
+    scalar::Block float_block;
+    float_block.append({1, "const", scalar::Type::f64, {}, 42.0, {}});
+    float_block.append({2, "ret", scalar::Type::none, {1}, {}, {}});
+    fails(bridge::lower_block(float_block), Code::Unsupported);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -157,5 +175,6 @@ int main(int argc, char** argv) {
         selection();
         native_slice(argv[1]);
         diagnostics();
+        shared_block();
     });
 }

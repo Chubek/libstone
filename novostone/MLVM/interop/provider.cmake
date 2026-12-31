@@ -1,0 +1,38 @@
+function(mlvm_add_disabled_interop_plugin_test)
+  if(TARGET mlvm_test_interop_lifetimes)
+    add_executable(mlvm_test_interop_plugins_disabled
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tests/interop_lifetimes_disabled_test.cpp")
+    target_compile_features(mlvm_test_interop_plugins_disabled PRIVATE cxx_std_20)
+    target_link_libraries(mlvm_test_interop_plugins_disabled PRIVATE MLVM::interop_lifetimes)
+    add_test(NAME mlvm_interop_plugins_disabled COMMAND mlvm_test_interop_plugins_disabled)
+    set_tests_properties(mlvm_interop_plugins_disabled PROPERTIES TIMEOUT 20)
+  endif()
+endfunction()
+
+function(mlvm_configure_interop_plugins)
+  if(NOT TARGET Tourchstone::dynload OR NOT TARGET Novostone::SequentIR)
+    mlvm_add_disabled_interop_plugin_test()
+    return()
+  endif()
+  target_compile_definitions(mlvm_interop_lifetimes PRIVATE MLVM_HAVE_INTEROP_PLUGINS)
+  target_link_libraries(mlvm_interop_lifetimes PRIVATE Tourchstone::dynload Novostone::SequentIR)
+
+  if(NOT TARGET mlvm_test_interop_lifetimes)
+    return()
+  endif()
+  set(sequentir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../SequentIR")
+  add_library(mlvm_interop_fixture MODULE "${sequentir}/tests/extension_fixture.c")
+  add_library(mlvm_interop_fixture_no_query MODULE "${sequentir}/tests/extension_fixture.c")
+  add_library(mlvm_interop_fixture_bad_init MODULE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lifetimes_fixture.c")
+  target_compile_definitions(mlvm_interop_fixture_no_query PRIVATE SEQUENTIR_FIXTURE_NO_QUERY)
+  foreach(fixture IN ITEMS mlvm_interop_fixture mlvm_interop_fixture_no_query mlvm_interop_fixture_bad_init)
+    target_compile_features(${fixture} PRIVATE c_std_11)
+    target_include_directories(${fixture} PRIVATE "${sequentir}/include")
+  endforeach()
+  add_dependencies(mlvm_test_interop_lifetimes
+    mlvm_interop_fixture mlvm_interop_fixture_no_query mlvm_interop_fixture_bad_init)
+  add_test(NAME mlvm_interop_plugins COMMAND mlvm_test_interop_lifetimes
+    $<TARGET_FILE:mlvm_interop_fixture> $<TARGET_FILE:mlvm_interop_fixture_no_query>
+    $<TARGET_FILE:mlvm_interop_fixture_bad_init>)
+  set_tests_properties(mlvm_interop_plugins PROPERTIES TIMEOUT 20)
+endfunction()

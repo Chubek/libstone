@@ -1,15 +1,18 @@
 # Building and consuming MLVM
 
 The standalone build requires CMake 3.20 or newer, a C11 compiler, a C++20
-compiler and a build tool supported by CMake. No sibling Libstone build is
-needed for the C11 and native kernel targets. If `pkg-config` finds `isl`,
+compiler and a build tool supported by CMake. MLVM reuses
+`Tourchstone::extens1bl` from the enclosing build or an installed `Extens1bl`
+package, otherwise it builds the repository copy. Select script adapters with
+`EXTENS1BL_WITH_CCAMR`, `EXTENS1BL_WITH_LAZULI`, and `EXTENS1BL_WITH_XTL` when
+building that copy. If `pkg-config` finds `isl`,
 MLVM builds the native polyhedral operations. To build without it, configure
 with `-DMLVM_WITH_ISL=OFF`.
 
 The Linux `mlvm` command is built by default (`-DMLVM_BUILD_CLI=OFF` disables
-it). Xtl project commands call `xtlsh` and `ildump` from `headstone/Xtl`; use
-`PATH` or set the corresponding executable paths in `MLVM_XTLSH` and
-`MLVM_ILDUMP` in the environment. The MLVM build has no link dependency on Xtl.
+it). `mlvm script --languages` lists the language adapters linked through
+Extens1bl. Script execution is in-process; external interpreter executables
+are unnecessary.
 
 BEKERN assembly is enabled when the Sandstone assembler SDK is discoverable.
 Use `-DCMAKE_PREFIX_PATH=/path/to/sandstone-prefix` to locate the SDK and its
@@ -48,10 +51,15 @@ lookup to find ISL as well. The `mlvm_install_consumer` test installs into a
 fresh prefix, links a separate C client and checks a native frame result and an
 unknown-kernel failure.
 
-To register optional integration tests in a standalone build, set the CMake
-paths `MLVM_XTLSH`, `MLVM_ILDUMP` and `MLVM_VMWEAVE`. A build inside Libstone
-can use existing `xtlsh`, `ildump` and `vmweave-cli` CMake targets. Python is
-used for the CLI tests and generated-source checks when available.
+Canonical C headers are `MLVM/ir/compiler.h` and `MLVM/backend/native.h`.
+Old public include paths are forwarded by CMake in build trees and installed
+packages. Source-only consumers should use the canonical paths. The
+`mlvm_ilkern` and `mlvm_bekern` archive names are unchanged. Link
+`Tourchstone::extens1bl` when linking the compiler archive manually.
+
+To register the optional VMWeave tests, set `MLVM_VMWEAVE` to the tool path
+or build MLVM in a project that already defines `vmweave-cli`. Python is used
+for the CLI tests and generated-source checks when available.
 
 For a GCC or Clang ASan/UBSan build, configure a separate directory with:
 

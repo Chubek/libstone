@@ -1225,6 +1225,9 @@ static const char *const mlvm_cat_385_output_types[] = {"machine_ir", "diagnosti
 static const char *const mlvm_cat_386_operations[] = {"validate_input", "normalize", "summarize", NULL};
 static const char *const mlvm_cat_386_input_types[] = {"machine_ir", "instructions", NULL};
 static const char *const mlvm_cat_386_output_types[] = {"machine_ir", "diagnostics", NULL};
+static const char *const mlvm_cat_387_operations[] = {"eval_block", "describe_bridge", NULL};
+static const char *const mlvm_cat_387_input_types[] = {"script_source", "script_language", "symbol_table", NULL};
+static const char *const mlvm_cat_387_output_types[] = {"emitted_text", "symbol_table", "diagnostics", NULL};
 
 static const mlvm_catalog_entry mlvm_catalog[] = {
     {"langsys.analyzer.escape_analysis", "analyzer", "middle", "Escape analysis: determine which allocations never escape their creating function, enabling stack allocation or scalar replacement.", mlvm_cat_0_operations, 4, mlvm_cat_0_input_types, 2, mlvm_cat_0_output_types, 1, "{}", NULL, NULL, "default"},
@@ -1416,7 +1419,7 @@ static const mlvm_catalog_entry mlvm_catalog[] = {
     {"ilkern.forms.cps_ir", "form", "middle", "Represent ILKERN control flow as explicit continuations.", mlvm_cat_186_operations, 3, mlvm_cat_186_input_types, 2, mlvm_cat_186_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.interp.cps_eval\"]}", "O(n)", NULL, "custom"},
     {"ilkern.frontend.ast_schema_import", "frontend", "ast", "Bridge fekern AST schema contracts into ILKERN module seeds.", mlvm_cat_187_operations, 3, mlvm_cat_187_input_types, 2, mlvm_cat_187_output_types, 4, "{\"dependencies\":[\"domainlet.fekern.ast.schema\"]}", "O(n)", NULL, "custom"},
     {"ilkern.frontend.directive_emit", "frontend", "preprocessing", "Emit canonical DomIL textual sources from neutral modules.", mlvm_cat_188_operations, 3, mlvm_cat_188_input_types, 1, mlvm_cat_188_output_types, 2, "{\"dependencies\":[\"domil.textual.parser\"]}", "O(n)", NULL, "custom"},
-    {"ilkern.frontend.directive_import", "frontend", "preprocessing", "Expand preprocessor/Lua directives from DomIL textual sources.", mlvm_cat_189_operations, 3, mlvm_cat_189_input_types, 2, mlvm_cat_189_output_types, 3, "{\"dependencies\":[\"domil.textual.directives\",\"ilkern.metaprog.lua_bridge\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.frontend.directive_import", "frontend", "preprocessing", "Scan or expand supported DOMIL directives and Extens1bl script blocks.", mlvm_cat_189_operations, 3, mlvm_cat_189_input_types, 2, mlvm_cat_189_output_types, 3, "{\"dependencies\":[\"ilkern.metaprog.script_bridge\"]}", "O(n)", NULL, "custom"},
     {"ilkern.frontend.lexical_import", "frontend", "lexing", "Project fekern lexer output into ILKERN token-stream metadata.", mlvm_cat_190_operations, 3, mlvm_cat_190_input_types, 2, mlvm_cat_190_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.parsing.lexer\"]}", "O(n)", NULL, "custom"},
     {"ilkern.frontend.rewrite_import", "frontend", "normalization", "Project fekern term/e-graph rewrite facilities into ILKERN normalization inputs.", mlvm_cat_191_operations, 3, mlvm_cat_191_input_types, 3, mlvm_cat_191_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.rewrite.term_rewrite\",\"domainlet.fekern.rewrite.system\"]}", "O(n)", NULL, "custom"},
     {"ilkern.frontend.semantic_import", "frontend", "semantic", "Normalize fekern semantic results into ILKERN symbol and diagnostic metadata.", mlvm_cat_192_operations, 3, mlvm_cat_192_input_types, 2, mlvm_cat_192_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.semantic.name_resolution\",\"domainlet.fekern.semantic.type_check\",\"domainlet.fekern.semantic.effect_analysis\",\"domainlet.fekern.semantic.constant_evaluation\"]}", "O(n)", NULL, "custom"},
@@ -1453,7 +1456,7 @@ static const mlvm_catalog_entry mlvm_catalog[] = {
     {"ilkern.memory.semispace_plan", "memory", "runtime-ffi", "Plan semispace copying, forwarding, and space flipping.", mlvm_cat_223_operations, 3, mlvm_cat_223_input_types, 3, mlvm_cat_223_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"semispace\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
     {"ilkern.memory.write_barrier", "memory", "runtime-ffi", "Lower heap mutations into DomMEMTk write-barrier records.", mlvm_cat_224_operations, 3, mlvm_cat_224_input_types, 3, mlvm_cat_224_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"barrier\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
     {"ilkern.meta.source_map", "meta", "metadata", "Build and query source-location back-pointers for neutral modules.", mlvm_cat_225_operations, 3, mlvm_cat_225_input_types, 2, mlvm_cat_225_output_types, 2, "{\"dependencies\":[]}", "O(n)", NULL, "custom"},
-    {"ilkern.metaprog.lua_bridge", "metaprog", "metaprogramming", "Evaluate textual .lua metaprogramming blocks against the ldomil library.", mlvm_cat_226_operations, 2, mlvm_cat_226_input_types, 2, mlvm_cat_226_output_types, 3, "{\"dependencies\":[\"domil.textual.directives\",\"third_party/lua\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.metaprog.lua_bridge", "metaprog", "metaprogramming", "Compatibility name for Extens1bl metaprogramming (includes the CCAMR ldomil wrapper).", mlvm_cat_226_operations, 2, mlvm_cat_226_input_types, 2, mlvm_cat_226_output_types, 3, "{\"dependencies\":[\"tourchstone/extens1bl\"]}", "O(n)", NULL, "custom"},
     {"ilkern.opt.constant_sccp", "opt", "middle", "Fold constants, propagate literals, and run sparse conditional propagation over ILKERN modules.", mlvm_cat_227_operations, 4, mlvm_cat_227_input_types, 2, mlvm_cat_227_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.optimization.constant_folding\",\"domainlet.langsys.optimization.sparse_conditional_constant_propagation\",\"domainlet.langsys.optimization.range_analysis\"]}", "O(n)", NULL, "custom"},
     {"ilkern.opt.dead_code", "opt", "middle", "Classify effects, eliminate dead code and stores, prune unreachable blocks, and collapse copies.", mlvm_cat_228_operations, 5, mlvm_cat_228_input_types, 3, mlvm_cat_228_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.optimization.dead_code_elimination\",\"domainlet.langsys.optimization.dead_store_elimination\",\"domainlet.langsys.optimization.copy_propagation\",\"domainlet.langsys.analyzer.side_effect\",\"domainlet.langsys.transformer.licm\",\"domainlet.fekern.semantic.effect_analysis\"]}", "O(n)", NULL, "custom"},
     {"ilkern.opt.value_numbering", "opt", "middle", "Number values, fold equivalences, and reuse common subexpressions across ILKERN functions.", mlvm_cat_229_operations, 4, mlvm_cat_229_input_types, 2, mlvm_cat_229_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.ir.value_numbering\",\"domainlet.langsys.optimization.global_value_numbering\",\"domainlet.langsys.optimization.common_subexpression_elimination\"]}", "O(n)", NULL, "custom"},
@@ -1614,6 +1617,7 @@ static const mlvm_catalog_entry mlvm_catalog[] = {
     {"bekern.schedule.post_ra_scheduling", "schedule", "backend", "Post-register-allocation scheduling: adjust schedule for spill code and anti-dependencies.", mlvm_cat_384_operations, 3, mlvm_cat_384_input_types, 2, mlvm_cat_384_output_types, 1, "{\"contract\":{\"algorithm\":\"post ra scheduling\",\"family\":\"post\",\"complexity\":\"O(V+E)\",\"deterministic\":true,\"operation_contracts\":{\"reschedule_after_ra\":{\"name\":\"reschedule_after_ra\",\"pure\":true,\"failure\":\"diagnostics\"},\"fix_anti_deps\":{\"name\":\"fix_anti_deps\",\"pure\":true,\"failure\":\"diagnostics\"},\"reorder_spills\":{\"name\":\"reorder_spills\",\"pure\":true,\"failure\":\"diagnostics\"}},\"invariants\":[\"machine IR remains well-formed\",\"register and calling-convention constraints are preserved\"]}}", "O(V+E)", NULL, "native"},
     {"bekern.schedule.resource_model", "schedule", "analysis", "BEKERN schedule kernel: resource model.", mlvm_cat_385_operations, 3, mlvm_cat_385_input_types, 2, mlvm_cat_385_output_types, 2, "{\"contract\":{\"algorithm\":\"resource model\",\"family\":\"resource\",\"complexity\":\"O(n)\",\"deterministic\":true,\"operation_contracts\":{\"validate_input\":{\"name\":\"validate_input\",\"pure\":true,\"failure\":\"diagnostics\"},\"normalize\":{\"name\":\"normalize\",\"pure\":true,\"failure\":\"diagnostics\"},\"summarize\":{\"name\":\"summarize\",\"pure\":true,\"failure\":\"diagnostics\"}},\"invariants\":[\"machine IR remains well-formed\",\"register and calling-convention constraints are preserved\"]}}", "O(n)", NULL, "native"},
     {"bekern.schedule.scoreboard", "schedule", "analysis", "BEKERN schedule kernel: scoreboard.", mlvm_cat_386_operations, 3, mlvm_cat_386_input_types, 2, mlvm_cat_386_output_types, 2, "{\"contract\":{\"algorithm\":\"scoreboard\",\"family\":\"scoreboard\",\"complexity\":\"O(n)\",\"deterministic\":true,\"operation_contracts\":{\"validate_input\":{\"name\":\"validate_input\",\"pure\":true,\"failure\":\"diagnostics\"},\"normalize\":{\"name\":\"normalize\",\"pure\":true,\"failure\":\"diagnostics\"},\"summarize\":{\"name\":\"summarize\",\"pure\":true,\"failure\":\"diagnostics\"}},\"invariants\":[\"machine IR remains well-formed\",\"register and calling-convention constraints are preserved\"]}}", "O(n)", NULL, "native"},
+    {"ilkern.metaprog.script_bridge", "metaprog", "metaprogramming", "Evaluate a trusted metaprogram with the Extens1bl registry and collect symbols and emitted text.", mlvm_cat_387_operations, 2, mlvm_cat_387_input_types, 3, mlvm_cat_387_output_types, 3, "{\"dependencies\":[\"tourchstone/extens1bl\"]}", "O(n)", NULL, "custom"},
 };
 #define MLVM_CATALOG_COUNT (sizeof(mlvm_catalog)/sizeof(mlvm_catalog[0]))
 static inline const mlvm_catalog_entry *mlvm_catalog_find(const char *name) {
@@ -9819,8 +9823,7 @@ static inline mlvm_k_value *mlvm_catalog_metadata(const mlvm_catalog_entry *entr
     if (entry == &mlvm_catalog[189]) {
         if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
         mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
-        if (!mlvm_k_push(node1, mlvm_k_string("domil.textual.directives"))) goto fail;
-        if (!mlvm_k_push(node1, mlvm_k_string("ilkern.metaprog.lua_bridge"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ilkern.metaprog.script_bridge"))) goto fail;
     }
     if (entry == &mlvm_catalog[190]) {
         if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
@@ -10074,8 +10077,7 @@ static inline mlvm_k_value *mlvm_catalog_metadata(const mlvm_catalog_entry *entr
     if (entry == &mlvm_catalog[226]) {
         if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
         mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
-        if (!mlvm_k_push(node1, mlvm_k_string("domil.textual.directives"))) goto fail;
-        if (!mlvm_k_push(node1, mlvm_k_string("third_party/lua"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("tourchstone/extens1bl"))) goto fail;
     }
     if (entry == &mlvm_catalog[227]) {
         if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
@@ -14807,6 +14809,11 @@ static inline mlvm_k_value *mlvm_catalog_metadata(const mlvm_catalog_entry *entr
         mlvm_k_value *node6 = (mlvm_k_value *)mlvm_k_get(node1, "invariants");
         if (!mlvm_k_push(node6, mlvm_k_string("machine IR remains well-formed"))) goto fail;
         if (!mlvm_k_push(node6, mlvm_k_string("register and calling-convention constraints are preserved"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[387]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("tourchstone/extens1bl"))) goto fail;
     }
     return m;
 fail: mlvm_k_free(m); return NULL;

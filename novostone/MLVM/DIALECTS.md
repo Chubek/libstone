@@ -13,26 +13,21 @@ truth for the flat textual IR. `MLVM::syntax` parses it against the same registr
 and checks SSA definitions, operand types, and result counts. See
 [`syntax/README.md`](syntax/README.md) for the syntax and its current scope.
 
-Lua and Tcl can author the same schemas. Evaluate a trusted Lua script with
-`mlvm::interop::load_ccamr_dialect(state, source)` from `interop/ccamr_dialect.hpp`,
-or a trusted Tcl script with `load_xtl_dialect(interp, source)` from
-`interop/xtl_dialect.hpp`. Pass the returned schema to `Registry::add`. For example:
+CCAMR, Lazuli, and Xtl scripts can author the same schemas through Extens1bl.
+Link `MLVM::scripting`, then call `mlvm::interop::load_script_dialect(language,
+source)` from `MLVM/interop/extens1bl.hpp` and pass the result to `Registry::add`.
+For example:
 
 ```lua
-return {
-    namespace = "arith",
-    operations = {
-        {name = "arith.add", operands = {"f64", "f64"},
-         results = {"f64"}, effects = {"pure"}}
-    }
-}
+extens1bl("mlvm.dialect_name", "arith")
+extens1bl("mlvm.dialect_operation", "arith.add", {"f64", "f64"}, {"f64"}, 0, 0, {"pure"})
 ```
 
 In Tcl the equivalent is:
 
 ```tcl
-return [dict create namespace arith operations \
-    [list [dict create name arith.add operands {f64 f64} results {f64} effects {pure}]]]
+extens1bl mlvm.dialect_name arith
+extens1bl mlvm.dialect_operation arith.add {f64 f64} {f64} 0 0 {pure}
 ```
 
 These are schema definitions; registering one makes its signature available to
@@ -53,7 +48,9 @@ module {
 }
 ```
 
-`lower_typed_scalar_to_mull(module)` returns MuLL source. Pass that source to
+`lower_typed_scalar_to_mull(module)` verifies the scalar form and returns MuLL
+source. It accepts flat syntax, a typed module record, or the shared
+`mlvm::ir::scalar::Block`. Pass that source to
 `compile` to get the transformed MuLL graph, Mu3AC, or final assembly. The
 assembly stage currently supports `linux-amd64` and requires Firestone's
 `rwbank/mull-native.sexpr` via `Options::selection_rules`. Link the emitted
@@ -63,10 +60,12 @@ finite `f64` and Boolean semantics.
 ### Limestone scalar bridge
 
 `backend/limestone` provides a separate `MLVM::limestone` CMake target linked
-to `Limestone::core`. It accepts a typed, straight-line `i64` block and builds
-Unisel IR. Its compile path uses caller-supplied Metacode target metadata for
-Unisel or Limeburg selection, scheduling, and optional RegTL allocation and
-encoding. It does not feed the MuLL backend.
+to `Limestone::core`. `lower_block` and `compile_block` take the same scalar
+SSA representation; the `ScalarInstruction` overloads adapt existing input
+records to it. Limestone accepts `i64` constants, addition, subtraction,
+multiplication and return. Its compile path uses caller-supplied Metacode
+target metadata for Unisel or Limeburg selection, scheduling, and optional
+RegTL allocation and encoding.
 
 To build and test the bridge with the repository's Limestone dependencies:
 
@@ -76,9 +75,9 @@ cmake --build build/mlvm-limestone
 ctest --test-dir build/mlvm-limestone --output-on-failure
 ```
 
-## Legacy dialect kernels
+## Catalog dialect kernels
 
-The legacy dialect kernels live in `ilkern/dialects.cpp`; their interchange
+These kernels live in `dialect/kernels.cpp`; their interchange
 contract comes from the dialect declarations under `.aux/sources-of-truth/ilkern`.
 Inspect their individual operations before using them as compiler passes:
 descriptive dialect metadata and a verifier for concrete operation instances
