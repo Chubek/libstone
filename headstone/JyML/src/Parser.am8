@@ -336,6 +336,20 @@
       (expr (call jy_advance))
       (take JY_LC (string "expected '{' after embedded language"))
       (let int body_start (last-end))
+      (if (== language JY_JS)
+        (block
+          (if (at JY_EMBED_TEXT) (expr (call jy_advance)))
+          (let int body_end (here))
+          (take JY_RC (string "expected end of JavaScript hatch"))
+          (let int buffer (call jy_string_buffer))
+          (let int offset body_start)
+          (while (< offset body_end)
+            (block
+              (let int byte (call jy_source_byte offset))
+              (if (! byte) (return (call jy_error offset "NUL in JavaScript hatch")))
+              (expr (call jy_append_byte buffer byte))
+              (set offset (+ offset 1))))
+          (return (call jy_text_node kind start (last-end) (call jy_buffer_text buffer)))))
       (if (|| (== language JY_CSS) (== language JY_XPATH))
         (return (call jy_query kind language start body_start depth)))
       (let int node (call jy_node kind start start -1))
@@ -359,6 +373,7 @@
         (splice (embedded-kind-case (quote JY_DOM) "dom"))
         (splice (embedded-kind-case (quote JY_CSS) "css"))
         (splice (embedded-kind-case (quote JY_XPATH) "xpath"))
+        (splice (embedded-kind-case (quote JY_JS) "js"))
         (return 0)))))
 
   (fn int jy_expression_atom_token ((int token))

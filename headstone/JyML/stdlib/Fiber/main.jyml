@@ -1,1 +1,5 @@
 external sleep : int -> unit Promise = "../../runtime/stdlib.mjs" "delay";;
+
+external sleep_until : int -> unit Promise = "../../runtime/stdlib.mjs" "sleep_until";;
+external all_text : string Promise array -> string array Promise = "../../runtime/stdlib.mjs" "fiber_all_text";;
+external race_text : string Promise array -> string Promise = "../../runtime/stdlib.mjs" "fiber_race_text";;

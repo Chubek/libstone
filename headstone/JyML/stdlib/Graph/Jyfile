@@ -1,0 +1,10 @@
+{
+  "name": "Graph",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Graph.mjs",
+      "kind": "module"
+    }
+  }
+}

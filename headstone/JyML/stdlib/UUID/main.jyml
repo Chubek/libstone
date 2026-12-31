@@ -1,0 +1,6 @@
+
+external v4 : unit -> string = "../../runtime/stdlib.mjs" "uuid_v4";;
+external valid : string -> bool = "../../runtime/stdlib.mjs" "uuid_valid";;
+external parse : string -> (bytes,string) result = "../../runtime/stdlib.mjs" "uuid_parse";;
+external format : bytes -> (string,string) result = "../../runtime/stdlib.mjs" "uuid_format";;
+external version : string -> (int,string) result = "../../runtime/stdlib.mjs" "uuid_version";;

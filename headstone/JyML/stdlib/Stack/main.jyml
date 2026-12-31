@@ -4,3 +4,9 @@ let peek stack = match stack with [] -> None | x :: _ -> Some x;;
 let pop stack = match stack with [] -> None | x :: xs -> Some (x,xs);;
 let size stack = List.length stack;;
 let is_empty stack = match stack with [] -> true | _ :: _ -> false;;
+
+let of_list xs = xs;;
+let to_list xs = xs;;
+let push_all xs stack = List.fold_left (fun acc x -> push x acc) stack xs;;
+let map f stack = List.map f stack;;
+let fold f init stack = List.fold_left f init stack;;

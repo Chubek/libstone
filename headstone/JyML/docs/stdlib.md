@@ -62,3 +62,64 @@ point routines use ECMAScript Number arithmetic.
 Run `make check-stdlib` for JyML import, optimization, type rejection, HTML
 packaging and Node runtime tests. Run `make check-platform` to check every
 stdlib Jyfile and the existing platform integration fixtures.
+
+
+## Expanded packages and APIs
+
+The standard library now has 71 packages. These additions supply real
+operations rather than empty placeholders. Inferred signatures can be
+inspected with `build/jymlc --infer stdlib/NAME/main.jyml`.
+
+| Package | New operations or capabilities |
+| --- | --- |
+| Option / Result | fold, filter, zip, flatten, iter, exists, for_all; result recovery and traversal |
+| Lists | last, find, exists, for_all, split_at, take/drop_while, zip/unzip, concat, flat_map, indexed, chunks |
+| Queue / Stack | of_list, mapping, folding, append or push_all |
+| Assoc / IntSet | update, merge, keyed filter, remove, subset, set equality, symmetric difference |
+| Range / IntMath | range count and membership; Euclidean modulo, extended GCD, modular inverse/exponentiation, integer square root |
+| Rational / Interval / Combinatorics | reciprocal, compare, truncation, overlap, clamp, Catalan and multinomial |
+| Sort | stable merge sort with explicit comparator, merge, sortedness |
+| Deque | persistent double-ended queue; push/pop both ends and reverse |
+| Heap | persistent leftist heap, merge, insert, peek/pop and sorted extraction |
+| OrderedMap | persistent AVL string-key map with caller comparator, insertion, deletion, lookup, ordered fold |
+| Graph | directed adjacency, reverse, undirected conversion, BFS and shortest unweighted path |
+| Validation | composable validation returning accumulated errors |
+| IntArray | bounded range, sort, unique, sum, min/max and sorted binary search |
+| Bitwise | exact BigInt bit operations, bounded shifts, masks, test and popcount |
+| BytesExt | compare, equality, XOR, bounded fill and endian-aware integer reads/writes |
+| Checksum | CRC-32 (IEEE) and Adler-32 |
+| Regex | checked regex test, first match, all matches, replacement, split and escaping |
+| UUID | host cryptographic v4 generation, syntax check, parse/format and version |
+| Math | finite float parsing, logarithms, exponentiation, atan2, constants and rounding |
+| StringExt | Unicode-codepoint index/slice, bounded repetition, split/join and trim |
+| Statistics / Vector / Matrix | quantile, extrema, standard deviation, cross product, normalize, distance, determinant with partial pivoting, trace |
+| Unicode / Crypto / URL | normalization forms, graphemes, SHA-512, HMAC-SHA256, byte equality, URL component access |
+| JSON | null, float, keys, array items and indexing, pretty formatting |
+| SExpr | bounded nested reader, multiple forms, atom/list construction, list children |
+| TOML / YAML | structured table/dotted-key or indentation-based mapping/sequence subset, scalar arrays and comments |
+| RPC / Fiber | JSON-RPC 2.0 request/response ID validation, text promise all/race, absolute sleep deadline |
+
+### Scope and limits
+
+- Comparator-based containers require a consistent total order. Deque end
+  operations reverse the opposite list when necessary; not a worst-case
+  constant-time deque. Graph traversal uses lists for adjacency and visited
+  vertices, suitable for moderate graphs.
+- Sequence and shift limits reject oversized host allocations, negative
+  offsets and invalid dimensions. BigInt helpers retain exact integer
+  arithmetic. Floating-point determinant uses standard pivoted elimination
+  without an exact-arithmetic guarantee.
+- The TOML/YAML readers are explicitly **subsets**, not full standards
+  implementations. TOML supports single-line bare/dotted keys, tables,
+  quoted character strings, booleans, finite/safe numbers and nested arrays.
+  YAML supports indentation-based bare-key maps, block sequences, scalar
+  arrays, simple plain/quoted scalars and comments. Unsupported dates,
+  multiline strings, aliases, anchors, tags, flow maps and complex keys are
+  rejected. `parse_flat` remains available for compatibility.
+- Regex uses native ECMAScript regular expressions; it has no execution
+  timeout or protection from worst-case regex matching. Use trusted patterns.
+  UUID and crypto functions require host Web Crypto support; the equality
+  helper makes no constant-time guarantee. RPC uses host Fetch and does not
+  provide retries, authentication or a server implementation.
+- `make check-stdlib` runs normal/optimized compiled JyML cases and host
+  edge-case tests. `make check-platform` type-checks every package.

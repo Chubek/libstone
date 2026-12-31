@@ -1,0 +1,10 @@
+{
+  "name": "BytesExt",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/BytesExt.mjs",
+      "kind": "module"
+    }
+  }
+}

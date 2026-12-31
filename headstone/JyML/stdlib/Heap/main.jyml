@@ -1,0 +1,15 @@
+(* Persistent leftist heap, caller supplies consistent comparator. *)
+type 'a t = Empty | H of (int * 'a * 'a t * 'a t);;
+let empty () = Empty;;
+let rank h = match h with Empty -> 0 | H (r,_,_,_) -> r;;
+let make x a b = if rank a >= rank b then H (rank b+1,x,a,b) else H (rank a+1,x,b,a);;
+let rec merge cmp a b = match a with Empty -> b | H (_,x,l,r) ->
+  match b with Empty -> a | H (_,y,m,n) ->
+    if cmp x y <= 0 then make x l (merge cmp r b) else make y m (merge cmp a n);;
+let insert cmp x h = merge cmp (H (1,x,Empty,Empty)) h;;
+let peek h = match h with Empty -> None | H (_,x,_,_) -> Some x;;
+let pop cmp h = match h with Empty -> None | H (_,x,l,r) -> Some (x,merge cmp l r);;
+let of_list cmp xs = List.fold_left (fun h x -> insert cmp x h) Empty xs;;
+let to_list cmp h =
+  let rec loop tree acc = match pop cmp tree with None -> List.reverse acc | Some (x,tail) -> loop tail (x::acc)
+  in loop h [];;

@@ -1540,6 +1540,7 @@
     (block
       (let int tag (call jyi_primitive (call jy_kind node)))
       (if tag (return (base tag)))
+      (if (kind node "js") (return (base JYT_UNIT)))
       (if (kind node "name") (return (call jyi_resolve node scope level)))
       (if (kind node "constructor") (return (call jyi_ctor node level)))
       (if (kind node "group") (return (call jyi_expression (child node 0) scope level)))
@@ -1582,9 +1583,18 @@
           (return expected)))
       (if (kind node "annotated")
         (block
+          (let int annotation (child node 1))
+          (let int hatch (child node 0))
+          (if (kind hatch "js")
+            (block
+              (let int names (allocate 2))
+              (put names JYI_ITEM 2)
+              (let int declared (call jyi_annotation annotation names level))
+              (need declared)
+              (typed hatch declared)
+              (return declared)))
           (let int actual (call jyi_expression (child node 0) scope level))
           (need actual)
-          (let int annotation (child node 1))
           (let int expected (call jyi_annotation annotation (allocate 2) level))
           (need (call jyi_unify actual expected annotation (string "annotation mismatch")))
           (return actual)))

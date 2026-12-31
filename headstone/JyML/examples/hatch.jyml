@@ -1,0 +1,5 @@
+let increment = (js { return n => n + 1n; } : int -> int);;
+let answer = increment 41;;
+let message = (js { return `Answer: ${42n}`; } : string);;
+let display = (js { return text => { console.log(text); }; } : string -> unit);;
+let () = display message;;

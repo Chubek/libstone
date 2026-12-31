@@ -5,3 +5,12 @@ let bind f x = match x with Ok a -> f a | Error e -> Error e;;
 let fold success failure x = match x with Ok a -> success a | Error e -> failure e;;
 let to_option x = match x with Ok a -> Some a | Error _ -> None;;
 let value fallback x = match x with Ok a -> a | Error _ -> fallback;;
+
+let is_error x = match x with Error _ -> true | Ok _ -> false;;
+let recover f x = match x with Ok a -> Ok a | Error e -> f e;;
+let zip a b = match a with Error e -> Error e | Ok x -> (match b with Error e -> Error e | Ok y -> Ok (x,y));;
+let flatten x = match x with Ok y -> y | Error e -> Error e;;
+let iter f x = match x with Ok a -> f a | Error _ -> ();;
+let rec traverse f xs = match xs with [] -> Ok [] | x :: tail ->
+  match f x with Error e -> Error e | Ok y ->
+    match traverse f tail with Error e -> Error e | Ok ys -> Ok (y :: ys);;

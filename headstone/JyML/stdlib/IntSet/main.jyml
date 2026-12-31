@@ -4,3 +4,10 @@ let of_list xs = List.fold_left (fun acc x -> add x acc) [] xs;;
 let union a b = of_list (a @ b);;
 let intersect a b = List.fold_left (fun acc x -> if contains x b then add x acc else acc) [] a;;
 let difference a b = List.fold_left (fun acc x -> if contains x b then acc else add x acc) [] a;;
+
+let empty () = [];;
+let remove x xs = List.reverse (List.fold_left (fun acc y -> if x = y then acc else y :: acc) [] xs);;
+let size xs = List.length (of_list xs);;
+let subset a b = List.fold_left (fun ok x -> ok && contains x b) true a;;
+let equal a b = subset a b && subset b a;;
+let symmetric_difference a b = union (difference a b) (difference b a);;

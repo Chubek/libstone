@@ -127,6 +127,46 @@ def bundled_runtime(specifier):
     return None
 
 
+def hatch_module(specifier, signature):
+    """Translate a compiler-generated hatch import into a static ES module.
+    Check ECMAScript syntax without executing user code.
+    """
+    if not specifier.startswith("jyml:js:"):
+        return None
+    body = specifier[len("jyml:js:"):]
+    if not isinstance(signature, list) or len(signature) != 2 or signature[0] != "unit":
+        raise ValueError("invalid compiler-generated hatch signature")
+    # Keep compiler-private bindings out of the user's lexical body. The
+    # primitive ABI is checked at the hatch boundary and returned closures.
+    check = """function jymlHatchCheck(value,type) {
+      if (Array.isArray(type)) {
+        if (typeof value !== "function") throw new TypeError("JyML hatch: expected function");
+        return arg => jymlHatchCheck(value(jymlHatchCheck(arg,type[0])),type[1]);
+      }
+      const valid = type === "int" ? typeof value === "bigint" :
+        type === "bool" ? typeof value === "boolean" :
+        type === "string" ? typeof value === "string" :
+        type === "unit" ? value === undefined :
+        type === "Float" ? typeof value === "number" :
+        type === "Bytes" ? value instanceof Uint8Array :
+        type === "Char" ? typeof value === "string" && Array.from(value).length === 1 : true;
+      if (!valid) throw new TypeError("JyML hatch: expected " + type);
+      return value;
+    }
+    """
+    code = ("function jymlHatchBody() {\n" + body + "\n}\n" + check +
+            "export const hatch = () => jymlHatchCheck(jymlHatchBody(), " +
+            json.dumps(signature[1], ensure_ascii=True) + ");\n")
+    try:
+        checked = subprocess.run(["node", "--input-type=module", "--check"],
+                                 input=code, text=True, capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("JavaScript hatch syntax check timed out") from exc
+    if checked.returncode:
+        raise ValueError("invalid JavaScript hatch: " + checked.stderr.strip())
+    return "data:text/javascript;base64," + b64encode(code.encode("utf-8")).decode("ascii")
+
+
 def prepare_unit(unit, aliases, output, previous=None):
     if aliases:
         unit['exports'] = [[name, aliases[name]] if name in aliases else name
@@ -136,6 +176,10 @@ def prepare_unit(unit, aliases, output, previous=None):
     embedded = {}
     for imported in unit.get('imports', []):
         specifier = imported[1]
+        hatch = hatch_module(specifier, imported[3])
+        if hatch is not None:
+            imported[1] = hatch
+            continue
         path = bundled_runtime(specifier)
         if path is not None:
             if path not in embedded:
@@ -369,7 +413,7 @@ def main():
             data = compiled['unit']
             dependencies = set(compiled['sources'])
             if not args.emit_anf:
-                if args.html and any(bundled_runtime(item[1]) is None for item in data.get('imports', [])):
+                if args.html and any(bundled_runtime(item[1]) is None and not item[1].startswith('jyml:js:') for item in data.get('imports', [])):
                     raise ValueError("--html cannot embed external JavaScript modules; emit an ES module instead")
                 dependencies.update(prepare_unit(data, compiled['aliases'], args.o))
                 am8sdk, target = javascript_target()

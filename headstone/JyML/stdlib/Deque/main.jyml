@@ -1,0 +1,13 @@
+type 'a t = D of ('a list * 'a list);;
+let empty () = D ([],[]);;
+let of_list xs = D (xs,[]);;
+let to_list (D (a,b)) = a @ List.reverse b;;
+let push_front x (D (a,b)) = D (x::a,b);;
+let push_back x (D (a,b)) = D (a,x::b);;
+let pop_front (D (a,b)) = match a with x::xs -> Some (x,D (xs,b)) | [] ->
+  match List.reverse b with [] -> None | x::xs -> Some (x,D (xs,[]));;
+let pop_back (D (a,b)) = match b with x::xs -> Some (x,D (a,xs)) | [] ->
+  match List.reverse a with [] -> None | x::xs -> Some (x,D ([],xs));;
+let length (D (a,b)) = List.length a + List.length b;;
+let is_empty q = length q = 0;;
+let reverse (D (a,b)) = D (b,a);;

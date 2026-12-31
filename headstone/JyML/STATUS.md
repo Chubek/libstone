@@ -287,3 +287,34 @@ the new runtime. See docs/stdlib.md and the check-stdlib Makefile target.
 - Repeating tests/check_stdlib.py with JYML_TEST_COMPILER pointing to
   the staged install passed, as did python3 tests/check_install.py.
 - Browser execution of these new libraries remains unverified.
+
+## Expanded standard library and typed JavaScript hatch
+
+- Expanded 28 existing packages and added 13 new packages (71 total):
+  Bitwise, BytesExt, Checksum, Deque, Graph, Heap, IntArray, Math,
+  OrderedMap, Regex, Sort, UUID and Validation.
+- Extended portable algorithms and host-runtime operations in
+  runtime/portable.mjs and runtime/stdlib.mjs; preserved existing imports
+  and Jyfile conventions. See docs/stdlib.md for the supported APIs and
+  format subsets.
+- Implemented `js { ... }` in Lexer.am8, Parser.am8, Infer.am8,
+  Lower.am8, Linker.am8 and scripts/jymlc.py. Hatches use typed curried
+  operands, effectful evaluation, static imports and primitive/function
+  boundary checks. See docs/javascript-hatch.md and examples/hatch.jyml.
+- Added tests/check_hatch.py and expanded tests/check_stdlib.py and
+  tests/portable_runtime.mjs; integrated check-hatch into the Makefile.
+
+| Command/run | Observed result |
+|---|---|
+| Baseline `make clean && make check` | Gates 1–3 passed; Gate 4 blocked by missing Firefox. |
+| Amalgam8 SDK unittest discovery | 44 tests passed. |
+| `make -j2 check-3` | Passed after changes. |
+| `make check-hatch check-stdlib` | Passed: normal and optimized Node execution, hatch type/syntax negative tests, 46 package cases and portable runtime edge cases. |
+| `make check-platform` | Passed: all 71 packages type-checked and platform assertions passed. |
+| `python3 tests/check_install.py` | Passed. |
+
+Real-browser execution remains unverified. TOML and YAML support documented
+subsets, not complete specifications. JavaScript hatches are trusted host
+code, not a sandbox; their delimiter scanner does not implement full
+ECMAScript regular-expression lexical-goal disambiguation, and internal
+JavaScript stack frames are not mapped back to JyML offsets.

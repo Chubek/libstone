@@ -1,0 +1,10 @@
+{
+  "name": "Validation",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Validation.mjs",
+      "kind": "module"
+    }
+  }
+}

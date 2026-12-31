@@ -1,0 +1,10 @@
+{
+  "name": "Regex",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Regex.mjs",
+      "kind": "module"
+    }
+  }
+}

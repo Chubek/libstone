@@ -5,3 +5,10 @@ let add (a,b) (c,d) = make (a*d + b*c) (b*d);;
 let subtract (a,b) (c,d) = make (a*d - b*c) (b*d);;
 let multiply (a,b) (c,d) = make (a*c) (b*d);;
 let divide (a,b) (c,d) = if d = 0 then None else make (a*d) (b*c);;
+
+let negate (n,d) = make (0-n) d;;
+let reciprocal (n,d) = if d = 0 then None else make d n;;
+let compare (a,b) (c,d) =
+  match make a b with None -> None | Some (x,y) -> (match make c d with None -> None | Some (u,v) ->
+   Some (if x*v < u*y then -1 else if x*v > u*y then 1 else 0));;
+let trunc (n,d) = if d = 0 then None else Some (n/d);;

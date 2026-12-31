@@ -2,3 +2,9 @@ external resolve : string -> string -> (string, string) result = "../../runtime/
 external origin : string -> (string, string) result = "../../runtime/stdlib.mjs" "url_origin";;
 external encode : string -> string = "../../runtime/stdlib.mjs" "url_encode";;
 external decode : string -> (string, string) result = "../../runtime/stdlib.mjs" "url_decode";;
+
+external scheme : string -> (string,string) result = "../../runtime/stdlib.mjs" "url_scheme";;
+external host : string -> (string,string) result = "../../runtime/stdlib.mjs" "url_host";;
+external path : string -> (string,string) result = "../../runtime/stdlib.mjs" "url_path";;
+external query : string -> (string,string) result = "../../runtime/stdlib.mjs" "url_query";;
+external fragment : string -> (string,string) result = "../../runtime/stdlib.mjs" "url_fragment";;

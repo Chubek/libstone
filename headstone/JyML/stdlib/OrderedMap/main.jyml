@@ -1,0 +1,28 @@
+(* Persistent AVL map; string keys ordered by explicit comparator. *)
+type 'a t = Empty | B of (int * string * 'a * 'a t * 'a t);;
+let empty () = Empty;;
+let height tree = match tree with Empty -> 0 | B (h,_,_,_,_) -> h;;
+let node key value l r = B (1 + (if height l > height r then height l else height r),key,value,l,r);;
+let balance k v l r =
+  if height l > height r + 1 then
+    match l with Empty -> node k v l r | B (_,lk,lv,ll,lr) ->
+      if height ll >= height lr then node lk lv ll (node k v lr r) else
+        (match lr with Empty -> node k v l r | B (_,mk,mv,ml,mr) -> node mk mv (node lk lv ll ml) (node k v mr r))
+  else if height r > height l + 1 then
+    match r with Empty -> node k v l r | B (_,rk,rv,rl,rr) ->
+      if height rr >= height rl then node rk rv (node k v l rl) rr else
+        (match rl with Empty -> node k v l r | B (_,mk,mv,ml,mr) -> node mk mv (node k v l ml) (node rk rv mr rr))
+  else node k v l r;;
+let rec set cmp key value tree = match tree with Empty -> node key value Empty Empty | B (_,k,v,l,r) ->
+  let c = cmp key k in if c = 0 then node key value l r else if c < 0 then balance k v (set cmp key value l) r else balance k v l (set cmp key value r);;
+let rec get cmp key tree = match tree with Empty -> None | B (_,k,v,l,r) ->
+  let c = cmp key k in if c = 0 then Some v else if c < 0 then get cmp key l else get cmp key r;;
+let rec take_min tree = match tree with Empty -> None | B (_,k,v,Empty,r) -> Some (k,v,r) | B (_,k,v,l,r) ->
+  match take_min l with None -> None | Some (mk,mv,rest) -> Some (mk,mv,balance k v rest r);;
+let rec remove cmp key tree = match tree with Empty -> Empty | B (_,k,v,l,r) ->
+  let c = cmp key k in if c < 0 then balance k v (remove cmp key l) r else if c > 0 then balance k v l (remove cmp key r)
+  else match take_min r with None -> l | Some (mk,mv,rest) -> balance mk mv l rest;;
+let rec fold f acc tree = match tree with Empty -> acc | B (_,k,v,l,r) -> fold f (f (fold f acc l) k v) r;;
+let to_list tree = List.reverse (fold (fun acc k v -> (k,v)::acc) [] tree);;
+let size tree = fold (fun n _ _ -> n+1) 0 tree;;
+let contains cmp key tree = match get cmp key tree with None -> false | Some _ -> true;;

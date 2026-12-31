@@ -1,0 +1,3 @@
+
+external crc32 : bytes -> int = "../../runtime/portable.mjs" "crc32";;
+external adler32 : bytes -> int = "../../runtime/portable.mjs" "adler32";;

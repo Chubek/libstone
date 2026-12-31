@@ -1,0 +1,10 @@
+{
+  "name": "Sort",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Sort.mjs",
+      "kind": "module"
+    }
+  }
+}

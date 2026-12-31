@@ -3,3 +3,11 @@ let flip f a b = f b a;;
 let on f project x y = f (project x) (project y);;
 let tap f x = let () = f x in x;;
 let rec iterate n f x = if n <= 0 then x else iterate (n - 1) f (f x);;
+
+let identity x = x;;
+let constant x _ = x;;
+let compose3 f g h x = f (g (h x));;
+let twice f x = f (f x);;
+let until limit pred step x =
+  let rec loop n current = if pred current then Some current else if n <= 0 then None else loop (n - 1) (step current)
+  in loop limit x;;

@@ -37,6 +37,23 @@ CASES = {
     "Statistics": "match M.median [|9.0;1.0;3.0|] with Some x -> int_of_float x = 3 | None -> false",
     "Vector": "match M.dot [|2.0;4.0|] [|1.0;10.0|] with Ok x -> int_of_float x = 42 | Error _ -> false",
     "Matrix": "match M.multiply 1 2 1 [|2.0;4.0|] [|1.0;10.0|] with Ok a -> int_of_float (Array.get a 0) = 42 | Error _ -> false",
+    "Sort": "match M.ints [5;1;3;1] with [1;1;3;5] -> true | _ -> false",
+    "Deque": "match M.pop_back (M.push_front 1 (M.push_back 42 (M.empty ()))) with Some (n,q) -> n = 42 && M.length q = 1 | None -> false",
+    "Heap": "match M.to_list (fun a b -> a-b) (M.of_list (fun a b -> a-b) [3;1;2]) with [1;2;3] -> true | _ -> false",
+    "OrderedMap": "let cmp = fun a b -> String.length a - String.length b in let m = M.set cmp \"xx\" 42 (M.set cmp \"x\" 1 (M.empty ())) in (match M.get cmp \"xx\" m with Some n -> n=42 && M.size (M.remove cmp \"x\" m)=1 | None -> false)",
+    "Graph": "match M.shortest_path 1 4 [(1,2);(1,3);(2,4);(3,5);(4,1)] with Some [1;2;4] -> true | _ -> false",
+    "Validation": "match M.all [M.positive;M.between 1 5] 3 with Ok n -> n=3 | Error _ -> false",
+    "BytesExt": "match M.encode_u32be 305419896 with Ok b -> (match M.u32be b 0 with Ok n -> n=305419896 | Error _ -> false) | Error _ -> false",
+    "Bitwise": "match M.popcount (M.bxor 255 15) with Ok n -> n=4 | Error _ -> false",
+    "IntArray": "match M.binary_search (M.sorted [|9;1;4;1|]) 4 with Some i -> i=2 | None -> false",
+    "Regex": "match M.find_all \"[0-9]+\" \"\" \"a12b34\" with Ok xs -> Array.length xs=2 && String.equal (Array.get xs 1) \"34\" | Error _ -> false",
+    "UUID": "match M.parse \"00112233-4455-4677-8899-aabbccddeeff\" with Ok b -> (match M.format b with Ok s -> M.valid s | Error _ -> false) | Error _ -> false",
+    "Math": "match M.parse \"42.5\" with Ok x -> int_of_float x=42 && M.is_finite x | Error _ -> false",
+    "Checksum": 'M.crc32 b"123456789" = 3421780262 && M.adler32 b"Wikipedia" = 300286872',
+    "TOML": 'match M.parse "[server]\\nports = [80,443]\\n" with Ok s -> String.equal s "{\\"server\\":{\\"ports\\":[80,443]}}" | Error _ -> false',
+    "YAML": 'match M.parse "server:\\n  ports:\\n    - 80\\n    - 443\\n" with Ok s -> String.equal s "{\\"server\\":{\\"ports\\":[80,443]}}" | Error _ -> false',
+    "SExpr": 'match M.children "(a (b c) \\"x y\\")" with Ok items -> Array.length items=3 && String.equal (Array.get items 1) "(b c)" | Error _ -> false',
+
 }
 
 def main():

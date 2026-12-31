@@ -10,3 +10,20 @@ let filter_map f xs = List.reverse (List.fold_left (fun acc x ->
 let partition p xs =
   let (a,b) = List.fold_left (fun (yes,no) x -> if p x then (x :: yes,no) else (yes,x :: no)) ([],[]) xs
   in (List.reverse a,List.reverse b);;
+
+let last xs = List.fold_left (fun _ x -> Some x) None xs;;
+let rec find p xs = match xs with [] -> None | x :: tail -> if p x then Some x else find p tail;;
+let rec exists p xs = match xs with [] -> false | x :: tail -> p x || exists p tail;;
+let rec for_all p xs = match xs with [] -> true | x :: tail -> p x && for_all p tail;;
+let split_at n xs = (take n xs,drop n xs);;
+let rec take_while p xs = match xs with [] -> [] | x :: tail -> if p x then x :: take_while p tail else [];;
+let rec drop_while p xs = match xs with [] -> [] | x :: tail -> if p x then drop_while p tail else xs;;
+let rec zip a b = match a with [] -> [] | x :: xs -> (match b with [] -> [] | y :: ys -> (x,y) :: zip xs ys);;
+let unzip xs = (List.map (fun (x,_) -> x) xs,List.map (fun (_,y) -> y) xs);;
+let concat xs = List.reverse (List.fold_left (fun acc row -> List.fold_left (fun rev x -> x::rev) acc row) [] xs);;
+let flat_map f xs = concat (List.map f xs);;
+let indexed xs =
+  let (_,out) = List.fold_left (fun (i,acc) x -> (i+1,(i,x)::acc)) (0,[]) xs in List.reverse out;;
+let chunks size xs =
+  let rec loop rest acc = match rest with [] -> List.reverse acc | _ :: _ -> loop (drop size rest) (take size rest :: acc)
+  in if size <= 0 then Error "nonpositive chunk size" else Ok (loop xs []);;

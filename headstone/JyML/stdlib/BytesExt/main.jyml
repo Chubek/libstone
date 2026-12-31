@@ -1,0 +1,8 @@
+
+external equal : bytes -> bytes -> bool = "../../runtime/portable.mjs" "bytes_equal";;
+external compare : bytes -> bytes -> int = "../../runtime/portable.mjs" "bytes_compare";;
+external xor : bytes -> bytes -> (bytes,string) result = "../../runtime/portable.mjs" "bytes_xor";;
+external fill : int -> int -> (bytes,string) result = "../../runtime/portable.mjs" "bytes_fill";;
+external u16le : bytes -> int -> (int,string) result = "../../runtime/portable.mjs" "bytes_get_u16le";;
+external u32be : bytes -> int -> (int,string) result = "../../runtime/portable.mjs" "bytes_get_u32be";;
+external encode_u32be : int -> (bytes,string) result = "../../runtime/portable.mjs" "bytes_u32be";;

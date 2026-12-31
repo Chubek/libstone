@@ -1,0 +1,10 @@
+{
+  "name": "OrderedMap",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/OrderedMap.mjs",
+      "kind": "module"
+    }
+  }
+}

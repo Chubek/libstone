@@ -76,7 +76,7 @@ See [STATUS.md](STATUS.md) for verification details.
 
 ## Platform libraries and project builds
 
-Use `import "std:Basis"` (or any of the 26 shipped packages) for the
+Use `import "std:Basis"` (or any of the 71 shipped packages) for the
 standard library. WebAssembly and WebGPU use native host runtimes with
 checked JyML interfaces. `jybuild` builds projects described by a JSON
 `Jyfile`, and is included in installation and distribution.
@@ -92,3 +92,21 @@ See [Platform libraries and builds](docs/platform.md) for all APIs, the
 manifest format, examples, capabilities, and limitations.
 
 See the [portable standard library reference](docs/stdlib.md) for collection, arithmetic, encoding, text, date and numerical packages.
+
+
+## JavaScript hatch
+
+A hatch is a trusted host-language escape, with an explicit JyML type for
+value-producing blocks, analogous to the input/output contract of inline
+assembly. A bare block has type unit.
+
+```jyml
+let warn = js { console.warn("JyML hatch"); };;
+let add = (js { return a => b => a + b; } : int -> int -> int);;
+let answer = add 20 22;;
+```
+
+Hatches are compiled to static JavaScript module imports, not evaluated
+during compilation. Explicitly pass JyML operands via curried functions.
+See [JavaScript hatch semantics](docs/javascript-hatch.md) for the ABI and
+limitations, and run `make check-hatch` for executable regressions.

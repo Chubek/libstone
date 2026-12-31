@@ -1,0 +1,19 @@
+import "std:IntSet" as S;;
+import "std:Queue" as Q;;
+type edge = int * int;;
+let neighbors vertex edges = List.reverse (List.fold_left (fun acc (from,to_node) -> if from = vertex then to_node::acc else acc) [] edges);;
+let vertices edges = S.of_list (List.fold_left (fun acc (a,b) -> a::b::acc) [] edges);;
+let reverse edges = List.map (fun (a,b) -> (b,a)) edges;;
+let undirected edges = edges @ reverse edges;;
+let bfs start edges =
+  let rec loop q seen acc = match Q.dequeue q with None -> List.reverse acc | Some (v,rest) ->
+    if S.contains v seen then loop rest seen acc else
+      loop (List.fold_left (fun todo n -> Q.enqueue n todo) rest (neighbors v edges)) (S.add v seen) (v::acc)
+  in loop (Q.enqueue start (Q.empty ())) [] [];;
+let reachable start target edges = S.contains target (bfs start edges);;
+let shortest_path start target edges =
+  let rec loop q seen = match Q.dequeue q with None -> None | Some ((v,path),rest) ->
+    if v = target then Some (List.reverse path) else
+    if S.contains v seen then loop rest seen else
+      loop (List.fold_left (fun todo n -> Q.enqueue (n,n::path) todo) rest (neighbors v edges)) (S.add v seen)
+  in loop (Q.enqueue (start,[start]) (Q.empty ())) [];;

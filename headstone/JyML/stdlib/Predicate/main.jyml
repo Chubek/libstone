@@ -3,3 +3,9 @@ let both p q x = p x && q x;;
 let either p q x = p x || q x;;
 let contramap f p x = p (f x);;
 let between lo hi x = lo <= x && x <= hi;;
+
+let always _ = true;;
+let never _ = false;;
+let xor p q x = if p x then negate q x else q x;;
+let rec all ps x = match ps with [] -> true | p :: tail -> p x && all tail x;;
+let rec any ps x = match ps with [] -> false | p :: tail -> p x || any tail x;;

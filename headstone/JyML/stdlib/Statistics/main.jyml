@@ -2,3 +2,8 @@ external mean : float array -> float option = "../../runtime/portable.mjs" "stat
 external median : float array -> float option = "../../runtime/portable.mjs" "statistics_median";;
 external variance : float array -> float option = "../../runtime/portable.mjs" "statistics_variance";;
 external sum : float array -> float = "../../runtime/portable.mjs" "statistics_sum";;
+
+external min : float array -> float option = "../../runtime/portable.mjs" "statistics_min";;
+external max : float array -> float option = "../../runtime/portable.mjs" "statistics_max";;
+external stddev : float array -> float option = "../../runtime/portable.mjs" "statistics_stddev";;
+external quantile : float -> float array -> (float,string) result = "../../runtime/portable.mjs" "statistics_quantile";;

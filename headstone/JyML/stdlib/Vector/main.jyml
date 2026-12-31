@@ -2,3 +2,9 @@ external dot : float array -> float array -> (float, string) result = "../../run
 external add : float array -> float array -> (float array, string) result = "../../runtime/portable.mjs" "vector_add";;
 external scale : float -> float array -> float array = "../../runtime/portable.mjs" "vector_scale";;
 external norm : float array -> float = "../../runtime/portable.mjs" "vector_norm";;
+
+external subtract : float array -> float array -> (float array,string) result = "../../runtime/portable.mjs" "vector_subtract";;
+external hadamard : float array -> float array -> (float array,string) result = "../../runtime/portable.mjs" "vector_hadamard";;
+external distance : float array -> float array -> (float,string) result = "../../runtime/portable.mjs" "vector_distance";;
+external normalize : float array -> (float array,string) result = "../../runtime/portable.mjs" "vector_normalize";;
+external cross : float array -> float array -> (float array,string) result = "../../runtime/portable.mjs" "vector_cross";;

@@ -1,0 +1,10 @@
+{
+  "name": "Deque",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Deque.mjs",
+      "kind": "module"
+    }
+  }
+}

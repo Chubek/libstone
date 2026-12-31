@@ -1,0 +1,13 @@
+
+external parse : string -> (float,string) result = "../../runtime/stdlib.mjs" "float_parse";;
+external log : float -> float = "../../runtime/stdlib.mjs" "math_log";;
+external exp : float -> float = "../../runtime/stdlib.mjs" "math_exp";;
+external pow : float -> float -> float = "../../runtime/stdlib.mjs" "math_pow";;
+external atan2 : float -> float -> float = "../../runtime/stdlib.mjs" "math_atan2";;
+external abs : float -> float = "../../runtime/stdlib.mjs" "math_abs";;
+external is_finite : float -> bool = "../../runtime/stdlib.mjs" "math_is_finite";;
+external is_nan : float -> bool = "../../runtime/stdlib.mjs" "math_is_nan";;
+external ceil : float -> float = "../../runtime/stdlib.mjs" "math_ceil";;
+external round : float -> float = "../../runtime/stdlib.mjs" "math_round";;
+external pi : unit -> float = "../../runtime/stdlib.mjs" "math_pi";;
+external e : unit -> float = "../../runtime/stdlib.mjs" "math_e";;

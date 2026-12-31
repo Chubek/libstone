@@ -5,3 +5,12 @@ let by step start stop = if step = 0 then Error "zero step" else Ok (collect ste
 let ascending start stop = collect 1 stop start [];;
 let descending start stop = collect (-1) stop start [];;
 let indices n = ascending 0 n;;
+
+let count step start stop =
+  if step = 0 then None else
+  if step > 0 then Some (if start >= stop then 0 else (stop-start+step-1)/step)
+  else Some (if start <= stop then 0 else (start-stop-step-1)/(0-step));;
+let contains step start stop value =
+  if step = 0 then false else
+  ((step > 0 && value >= start && value < stop) || (step < 0 && value <= start && value > stop))
+  && (value-start) mod step = 0;;

@@ -1,0 +1,15 @@
+(* Stable merge sort with explicit comparator (negative, zero, positive). *)
+let merge cmp a b =
+  let rec loop left right acc = match left with [] -> List.reverse acc @ right | x :: xs ->
+    match right with [] -> List.reverse acc @ left | y :: ys ->
+      if cmp x y <= 0 then loop xs right (x::acc) else loop left ys (y::acc)
+  in loop a b [];;
+let split n xs =
+  let rec loop i rest acc = if i <= 0 then (List.reverse acc,rest) else
+    match rest with [] -> (List.reverse acc,[]) | x :: tail -> loop (i-1) tail (x::acc)
+  in loop n xs [];;
+let rec stable cmp xs = match xs with [] -> [] | [_] -> xs | _ :: _ :: _ ->
+  let (a,b) = split (List.length xs/2) xs in merge cmp (stable cmp a) (stable cmp b);;
+let int_compare a b = if a < b then -1 else if a > b then 1 else 0;;
+let ints xs = stable int_compare xs;;
+let rec is_sorted cmp xs = match xs with [] -> true | [_] -> true | x :: y :: rest -> cmp x y <= 0 && is_sorted cmp (y::rest);;

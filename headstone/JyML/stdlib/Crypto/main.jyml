@@ -1,2 +1,6 @@
 external sha256 : bytes -> bytes Promise = "../../runtime/stdlib.mjs" "crypto_sha256";;
 external random : int -> bytes = "../../runtime/stdlib.mjs" "crypto_random";;
+
+external sha512 : bytes -> bytes Promise = "../../runtime/stdlib.mjs" "crypto_sha512";;
+external hmac_sha256 : bytes -> bytes -> bytes Promise = "../../runtime/stdlib.mjs" "crypto_hmac256";;
+external equal : bytes -> bytes -> bool = "../../runtime/stdlib.mjs" "crypto_equal";;

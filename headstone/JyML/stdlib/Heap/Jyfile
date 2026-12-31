@@ -1,0 +1,10 @@
+{
+  "name": "Heap",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Heap.mjs",
+      "kind": "module"
+    }
+  }
+}

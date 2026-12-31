@@ -1,0 +1,8 @@
+
+external range : int -> int -> (int array,string) result = "../../runtime/portable.mjs" "intarray_range";;
+external sorted : int array -> int array = "../../runtime/portable.mjs" "intarray_sorted";;
+external sum : int array -> int = "../../runtime/portable.mjs" "intarray_sum";;
+external min : int array -> int option = "../../runtime/portable.mjs" "intarray_min";;
+external max : int array -> int option = "../../runtime/portable.mjs" "intarray_max";;
+external unique : int array -> int array = "../../runtime/portable.mjs" "intarray_unique";;
+external binary_search : int array -> int -> int option = "../../runtime/portable.mjs" "intarray_binary_search";;

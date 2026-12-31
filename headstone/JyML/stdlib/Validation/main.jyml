@@ -1,0 +1,9 @@
+let check p message value = if p value then Ok value else Error message;;
+let nonnegative n = check (fun x -> x >= 0) "expected nonnegative integer" n;;
+let positive n = check (fun x -> x > 0) "expected positive integer" n;;
+let nonempty text = check (fun x -> String.length x > 0) "empty text" text;;
+let between low high n = check (fun x -> x >= low && x <= high) "outside interval" n;;
+let all checks value =
+  let rec loop xs errors = match xs with [] -> (match errors with [] -> Ok value | _ :: _ -> Error (List.reverse errors))
+    | f :: tail -> match f value with Ok _ -> loop tail errors | Error e -> loop tail (e::errors)
+  in loop checks [];;

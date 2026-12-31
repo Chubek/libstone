@@ -9,3 +9,9 @@ let dequeue q = let (front,back) = normalize q in
 let peek q = match dequeue q with None -> None | Some (x,_) -> Some x;;
 let to_list (Q (front,back)) = front @ List.reverse back;;
 let size (Q (front,back)) = List.length front + List.length back;;
+
+let is_empty q = match peek q with None -> true | Some _ -> false;;
+let of_list xs = Q (xs,[]);;
+let append a b = List.fold_left (fun q x -> enqueue x q) a (to_list b);;
+let map f q = of_list (List.map f (to_list q));;
+let fold f init q = List.fold_left f init (to_list q);;

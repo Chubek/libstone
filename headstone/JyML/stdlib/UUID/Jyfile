@@ -1,0 +1,10 @@
+{
+  "name": "UUID",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/UUID.mjs",
+      "kind": "module"
+    }
+  }
+}

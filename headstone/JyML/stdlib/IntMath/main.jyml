@@ -6,3 +6,21 @@ let pow base exponent =
   let rec loop b e acc = if e = 0 then acc else if e = 1 then acc * b
     else loop (b * b) (e / 2) (if e mod 2 = 0 then acc else acc * b)
   in if exponent < 0 then None else Some (loop base exponent 1);;
+
+let sign x = if x < 0 then -1 else if x > 0 then 1 else 0;;
+let min a b = if a < b then a else b;;
+let max a b = if a > b then a else b;;
+let clamp low high x = if low > high then None else Some (max low (min high x));;
+let modulo n m = if m <= 0 then None else let r = n mod m in Some (if r < 0 then r + m else r);;
+let extended_gcd a b =
+  let rec loop r s x y u v = if s = 0 then (r,x,y) else let q = r / s in
+    loop s (r - q*s) u v (x-q*u) (y-q*v)
+  in let (g,x,y) = loop (abs a) (abs b) 1 0 0 1 in (g,x*sign a,y*sign b);;
+let inverse_mod a m = if m <= 1 then None else let (g,x,_) = extended_gcd a m in if g <> 1 then None else modulo x m;;
+let pow_mod base exponent modulus =
+  let rec loop b e acc = if e = 0 then acc else loop ((b*b) mod modulus) (e/2) (if e mod 2 = 1 then (acc*b) mod modulus else acc)
+  in if exponent < 0 || modulus <= 0 then None else
+    match modulo base modulus with None -> None | Some b -> Some (loop b exponent (1 mod modulus));;
+let isqrt n =
+  let rec loop x = let y = (x+n/x)/2 in if y >= x then x else loop y
+  in if n < 0 then None else if n <= 1 then Some n else Some (loop n);;

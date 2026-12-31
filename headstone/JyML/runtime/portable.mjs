@@ -243,3 +243,117 @@ export const matrix_multiply = rows => inner => cols => a => b => checked(() => 
             for (let l=0; l<n; ++l) out[i*n+l] += a[i*k+j] * b[j*n+l];
     return out;
 });
+
+// Additional portable numeric and binary algorithms. Every index crossing
+// the ML BigInt ABI is checked before Number conversion.
+function boundedInt(value, min, max, label) {
+    requireValue(typeof value === "bigint" && value >= BigInt(min) && value <= BigInt(max), label);
+    return Number(value);
+}
+const uint8 = v => boundedInt(v, 0, 255, "byte outside 0..255");
+export const bytes_equal = a => b => a.length === b.length && a.every((v,i)=>v===b[i]);
+export const bytes_compare = a => b => {
+    for(let i=0;i<Math.min(a.length,b.length);i++) if(a[i]!==b[i]) return a[i]<b[i]?-1n:1n;
+    return a.length===b.length?0n:a.length<b.length?-1n:1n;
+};
+export const bytes_xor = a => b => checked(() => {
+    requireValue(a.length===b.length,"byte length mismatch"); return a.map((v,i)=>v^b[i]);
+});
+export const bytes_fill = n => byte => checked(() => new Uint8Array(boundedInt(n,0,16777216,"byte allocation limit")).fill(uint8(byte)));
+export const bytes_get_u16le = a => offset => checked(() => {
+    const i=boundedInt(offset,0,a.length-2,"byte offset"); return BigInt(a[i]|(a[i+1]<<8));
+});
+export const bytes_get_u32be = a => offset => checked(() => {
+    const i=boundedInt(offset,0,a.length-4,"byte offset"); return BigInt(new DataView(a.buffer,a.byteOffset,a.byteLength).getUint32(i,false));
+});
+export const bytes_u32be = value => checked(() => {
+    const a=new Uint8Array(4);new DataView(a.buffer).setUint32(0,boundedInt(value,0,4294967295,"u32 range"),false);return a;
+});
+export const bits_and = a => b => a&b;
+export const bits_or = a => b => a|b;
+export const bits_xor = a => b => a^b;
+export const bits_not = a => ~a;
+export const bits_shift_left = a => n => checked(()=>a<<BigInt(boundedInt(n,0,1000000,"shift limit")));
+export const bits_shift_right = a => n => checked(()=>a>>BigInt(boundedInt(n,0,1000000,"shift limit")));
+export const bits_mask = width => checked(()=> (1n<<BigInt(boundedInt(width,0,1000000,"bit width limit")))-1n);
+export const bits_popcount = n => checked(()=>{
+    requireValue(n>=0n,"negative population count");
+    let count=0n; while(n){n&=n-1n;count++;}return count;
+});
+export const bits_test = n => i => checked(()=>Boolean(n & (1n<<BigInt(boundedInt(i,0,1000000,"bit index limit")))));
+export const intarray_range = start => stop => checked(()=>{
+    const size=boundedInt(stop>start?stop-start:0n,0,1000000,"array size limit");
+    return Array.from({length:size},(_,i)=>start+BigInt(i));
+});
+export const intarray_sorted = a => a.slice().sort((x,y)=>x<y?-1:x>y?1:0);
+export const intarray_sum = a => a.reduce((x,y)=>x+y,0n);
+export const intarray_min = a => option(a.length?a.reduce((x,y)=>x<y?x:y):null);
+export const intarray_max = a => option(a.length?a.reduce((x,y)=>x>y?x:y):null);
+export const intarray_unique = a => [...new Set(a)];
+export const intarray_binary_search = a => value => {
+    let lo=0,hi=a.length;while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(a[mid]<value)lo=mid+1;else hi=mid;}
+    return option(lo<a.length&&a[lo]===value?BigInt(lo):null);
+};
+export const stringext_trim = s => s.trim();
+export const stringext_repeat = s => n => checked(()=>{
+    const count=boundedInt(n,0,1000000,"repeat limit");requireValue(s.length*count<=16777216,"text size limit");return s.repeat(count);
+});
+export const stringext_split = sep => s => s.split(sep);
+export const stringext_join = sep => a => a.join(sep);
+export const stringext_index = needle => s => {
+    const hay=Array.from(s),sub=Array.from(needle);if(!sub.length)return option(0n);
+    outer:for(let i=0;i<=hay.length-sub.length;i++){for(let j=0;j<sub.length;j++)if(hay[i+j]!==sub[j])continue outer;return option(BigInt(i));}
+    return option(null);
+};
+export const stringext_slice = start => stop => s => checked(()=>{
+    const a=Array.from(s);const lo=boundedInt(start,0,a.length,"string start"),hi=boundedInt(stop,lo,a.length,"string stop");return a.slice(lo,hi).join("");
+});
+export const vector_subtract = zipVectors((a,b)=>a.map((x,i)=>x-b[i]));
+export const vector_hadamard = zipVectors((a,b)=>a.map((x,i)=>x*b[i]));
+export const vector_distance = zipVectors((a,b)=>vector_norm(a.map((x,i)=>x-b[i])));
+export const vector_normalize = a => checked(()=>{
+    const n=vector_norm(a);requireValue(Number.isFinite(n)&&n>0,"zero or nonfinite vector norm");return a.map(x=>x/n);
+});
+export const vector_cross = a => b => checked(()=>{
+    requireValue(a.length===3&&b.length===3,"cross product requires 3-dimensional vectors");
+    return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+});
+export const statistics_min = a => option(a.length?a.reduce((x,y)=>Math.min(x,y)):null);
+export const statistics_max = a => option(a.length?a.reduce((x,y)=>Math.max(x,y)):null);
+export const statistics_stddev = a => {
+    const r=statistics_variance(a);return r.tag===-1n?r:option(Math.sqrt(r.payload));
+};
+export const statistics_quantile = p => a => checked(()=>{
+    requireValue(a.length>0&&Number.isFinite(p)&&p>=0&&p<=1,"quantile requires nonempty sample and probability 0..1");
+    requireValue(a.every(Number.isFinite),"nonfinite sample");
+    const sorted=a.slice().sort((x,y)=>x-y),i=(sorted.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i);
+    return sorted[lo]+(sorted[hi]-sorted[lo])*(i-lo);
+});
+export const matrix_trace = n => a => checked(()=>{
+    const d=boundedInt(n,1,4096,"matrix dimension");requireValue(a.length===d*d,"matrix size mismatch");
+    let trace=0;for(let i=0;i<d;i++)trace+=a[i*d+i];return trace;
+});
+export const matrix_add = a => b => checked(()=>{
+    requireValue(a.length===b.length,"matrix size mismatch");return a.map((x,i)=>x+b[i]);
+});
+export const matrix_determinant = n => a => checked(()=>{
+    const d=boundedInt(n,1,512,"determinant dimension");requireValue(a.length===d*d&&a.every(Number.isFinite),"invalid matrix");
+    const m=a.slice();let determinant=1;
+    for(let i=0;i<d;i++){
+        let pivot=i;for(let j=i+1;j<d;j++)if(Math.abs(m[j*d+i])>Math.abs(m[pivot*d+i]))pivot=j;
+        if(m[pivot*d+i]===0)return 0;
+        if(pivot!==i){for(let j=i;j<d;j++)[m[i*d+j],m[pivot*d+j]]=[m[pivot*d+j],m[i*d+j]];determinant=-determinant;}
+        const v=m[i*d+i];determinant*=v;
+        for(let j=i+1;j<d;j++){const f=m[j*d+i]/v;for(let k=i+1;k<d;k++)m[j*d+k]-=f*m[i*d+k];}
+    }
+    return determinant;
+});
+export const crc32 = bytes => {
+    let crc=0xffffffff;
+    for(const byte of bytes){crc^=byte;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+    return BigInt((crc^0xffffffff)>>>0);
+};
+export const adler32 = bytes => {
+    let a=1,b=0;for(const byte of bytes){a=(a+byte)%65521;b=(b+a)%65521;}
+    return BigInt(b)*65536n+BigInt(a);
+};

@@ -1,0 +1,10 @@
+{
+  "name": "Checksum",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Checksum.mjs",
+      "kind": "module"
+    }
+  }
+}

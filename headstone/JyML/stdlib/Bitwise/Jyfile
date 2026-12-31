@@ -1,0 +1,10 @@
+{
+  "name": "Bitwise",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Bitwise.mjs",
+      "kind": "module"
+    }
+  }
+}

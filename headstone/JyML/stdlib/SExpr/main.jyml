@@ -1,1 +1,6 @@
 external parse : string -> (string, string) result = "../../runtime/stdlib.mjs" "sexpr_parse";;
+external parse_many : string -> (string array,string) result = "../../runtime/stdlib.mjs" "sexpr_many";;
+external children : string -> (string array,string) result = "../../runtime/stdlib.mjs" "sexpr_children";;
+external atom_value : string -> (string,string) result = "../../runtime/stdlib.mjs" "sexpr_atom_value";;
+external atom : string -> string = "../../runtime/stdlib.mjs" "sexpr_atom";;
+external list : string array -> (string,string) result = "../../runtime/stdlib.mjs" "sexpr_list";;

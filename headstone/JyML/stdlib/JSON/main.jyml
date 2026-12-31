@@ -11,6 +11,14 @@ module Api : sig
   val as_int : t -> int option;;
   val array : t array -> t;;
   val object : (string * t) array -> t;;
+  val null : unit -> t;;
+  val float : float -> (t,string) result;;
+  val as_float : t -> float option;;
+  val is_null : t -> bool;;
+  val items : t -> t array option;;
+  val keys : t -> string array option;;
+  val pretty : t -> string;;
+  val at : t -> int -> t option;;
 end = struct
   type t = string;;
   let stringify (value : t) = value;;
@@ -24,4 +32,12 @@ external as_bool : t -> bool option = "../../runtime/stdlib.mjs" "json_as_bool";
 external as_int : t -> int option = "../../runtime/stdlib.mjs" "json_as_int";;
 external array : t array -> t = "../../runtime/stdlib.mjs" "json_array";;
 external object : (string * t) array -> t = "../../runtime/stdlib.mjs" "json_object";;
+external null : unit -> t = "../../runtime/stdlib.mjs" "json_null";;
+external float : float -> (t,string) result = "../../runtime/stdlib.mjs" "json_float";;
+external as_float : t -> float option = "../../runtime/stdlib.mjs" "json_as_float";;
+external is_null : t -> bool = "../../runtime/stdlib.mjs" "json_is_null";;
+external items : t -> t array option = "../../runtime/stdlib.mjs" "json_items";;
+external keys : t -> string array option = "../../runtime/stdlib.mjs" "json_keys";;
+external pretty : t -> string = "../../runtime/stdlib.mjs" "json_pretty";;
+external at : t -> int -> t option = "../../runtime/stdlib.mjs" "json_at";;
 end;;

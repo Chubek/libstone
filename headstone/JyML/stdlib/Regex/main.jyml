@@ -1,0 +1,7 @@
+
+external test : string -> string -> string -> (bool,string) result = "../../runtime/stdlib.mjs" "regex_test";;
+external first :  string -> string -> string -> (string array option,string) result = "../../runtime/stdlib.mjs" "regex_match";;
+external find_all : string -> string -> string -> (string array,string) result = "../../runtime/stdlib.mjs" "regex_find_all";;
+external replace :  string -> string -> string -> string -> (string,string) result = "../../runtime/stdlib.mjs" "regex_replace";;
+external split : string -> string -> string -> (string array,string) result = "../../runtime/stdlib.mjs" "regex_split";;
+external escape : string -> string = "../../runtime/stdlib.mjs" "regex_escape";;

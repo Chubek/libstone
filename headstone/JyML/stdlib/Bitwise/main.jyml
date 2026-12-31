@@ -1,0 +1,10 @@
+
+external band : int -> int -> int = "../../runtime/portable.mjs" "bits_and";;
+external bor : int -> int -> int = "../../runtime/portable.mjs" "bits_or";;
+external bxor : int -> int -> int = "../../runtime/portable.mjs" "bits_xor";;
+external bnot : int -> int = "../../runtime/portable.mjs" "bits_not";;
+external shift_left : int -> int -> (int,string) result = "../../runtime/portable.mjs" "bits_shift_left";;
+external shift_right : int -> int -> (int,string) result = "../../runtime/portable.mjs" "bits_shift_right";;
+external mask : int -> (int,string) result = "../../runtime/portable.mjs" "bits_mask";;
+external popcount : int -> (int,string) result = "../../runtime/portable.mjs" "bits_popcount";;
+external test : int -> int -> (bool,string) result = "../../runtime/portable.mjs" "bits_test";;

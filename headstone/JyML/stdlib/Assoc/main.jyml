@@ -5,3 +5,10 @@ let remove key xs = List.reverse (List.fold_left (fun acc (k,v) ->
 let put key value xs = (key,value) :: remove key xs;;
 let keys xs = List.map (fun (k,_) -> k) xs;;
 let values xs = List.map (fun (_,v) -> v) xs;;
+
+let contains key xs = match find key xs with None -> false | Some _ -> true;;
+let get_default default key xs = match find key xs with None -> default | Some x -> x;;
+let update key f xs = match f (find key xs) with None -> remove key xs | Some x -> put key x xs;;
+let merge left right = List.fold_left (fun acc (k,v) -> put k v acc) left right;;
+let map_values f xs = List.map (fun (k,v) -> (k,f v)) xs;;
+let filter p xs = List.reverse (List.fold_left (fun acc (k,v) -> if p k v then (k,v)::acc else acc) [] xs);;

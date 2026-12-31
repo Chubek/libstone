@@ -5,3 +5,9 @@ let swap (a,b) = (b,a);;
 let map f g (a,b) = (f a,g b);;
 let curry f a b = f (a,b);;
 let uncurry f (a,b) = f a b;;
+
+let map_first f (x,y) = (f x,y);;
+let map_second f (x,y) = (x,f y);;
+let duplicate x = (x,x);;
+let combine f (x,y) = f x y;;
+let compare cmp_a cmp_b (a,b) (c,d) = let n = cmp_a a c in if n = 0 then cmp_b b d else n;;

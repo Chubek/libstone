@@ -1,0 +1,10 @@
+{
+  "name": "Math",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Math.mjs",
+      "kind": "module"
+    }
+  }
+}

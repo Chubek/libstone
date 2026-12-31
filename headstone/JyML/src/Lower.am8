@@ -1282,6 +1282,15 @@
       (let (ptr (const char)) kind (call jy_kind node))
       (if (call jy_same kind "signature_view")
         (return (call jyl_expr (call jy_at node 0) scope subst self)))
+      (if (call jy_same kind "js")
+        (block
+          (let int type (call jyl_type (call jy_type_of node) subst node 0))
+          (need-lower type)
+          (let int foreign (call jyl_foreign 0 node
+            (call jy_join "jyml:js:" (call jy_text node))
+            "hatch" (call jyl_arrow (call jyl_primitive JYT_UNIT) type) node))
+          (need-lower foreign)
+          (return (call jyl_form2 "apply" foreign (call jyl_unit)))))
       (if (call jy_same kind "unit") (return (call jyl_unit)))
       (if (call jy_same kind "bool") (return (call jyl_bool (call jy_same (call jy_text node) "true"))))
       (if (call jy_same kind "int")

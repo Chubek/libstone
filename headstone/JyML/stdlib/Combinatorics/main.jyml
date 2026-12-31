@@ -5,3 +5,9 @@ let factorial n = permutations n n;;
 let choose n k =
   let rec loop i limit acc = if i > limit then acc else loop (i + 1) limit (acc * (n - i + 1) / i)
   in if k < 0 || k > n then None else Some (loop 1 (if k < n - k then k else n - k) 1);;
+
+let catalan n = if n < 0 then None else match choose (2*n) n with None -> None | Some c -> Some (c/(n+1));;
+let multinomial counts =
+  let rec loop xs total acc = match xs with [] -> Some acc | n :: tail ->
+    if n < 0 then None else match choose (total+n) n with None -> None | Some c -> loop tail (total+n) (acc*c)
+  in loop counts 0 1;;

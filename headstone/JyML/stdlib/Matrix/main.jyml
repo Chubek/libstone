@@ -1,3 +1,7 @@
 external identity : int -> (float array, string) result = "../../runtime/portable.mjs" "matrix_identity";;
 external transpose : int -> int -> float array -> (float array, string) result = "../../runtime/portable.mjs" "matrix_transpose";;
 external multiply : int -> int -> int -> float array -> float array -> (float array, string) result = "../../runtime/portable.mjs" "matrix_multiply";;
+
+external trace : int -> float array -> (float,string) result = "../../runtime/portable.mjs" "matrix_trace";;
+external add : float array -> float array -> (float array,string) result = "../../runtime/portable.mjs" "matrix_add";;
+external determinant : int -> float array -> (float,string) result = "../../runtime/portable.mjs" "matrix_determinant";;

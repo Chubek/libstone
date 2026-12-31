@@ -1,1 +1,3 @@
 external post : string -> string -> string Promise = "../../runtime/stdlib.mjs" "fetch_post_json";;
+
+external call : string -> string -> string -> int -> (string,string) result Promise = "../../runtime/stdlib.mjs" "rpc_call";;

@@ -10,7 +10,7 @@
     JY_COMMA JY_DOT JY_COLON JY_SEMI JY_SEP JY_BAR JY_WILDCARD
     JY_EQ JY_NE JY_LT JY_LE JY_GT JY_GE JY_PLUS JY_MINUS JY_TIMES JY_DIV
     JY_MOD JY_CONCAT JY_APPEND JY_CONS JY_ASSIGN JY_OROR JY_ANDAND JY_BANG
-    JY_ARROW JY_HTML JY_DOM JY_CSS JY_XPATH JY_EMBED_TEXT JY_HOLE_OPEN JY_HOLE_CLOSE)
+    JY_ARROW JY_HTML JY_DOM JY_CSS JY_XPATH JY_EMBED_TEXT JY_HOLE_OPEN JY_HOLE_CLOSE JY_JS)
   (enum JyToken
     ((JY_EOF 0) JY_NAME JY_CONSTRUCTOR JY_INT JY_FLOAT JY_STRING JY_CHAR JY_BYTES
      JY_TYPEVAR JY_TRUE JY_FALSE JY_LET JY_IN JY_REC JY_AND JY_FUN JY_IF JY_THEN
@@ -20,7 +20,7 @@
      JY_COMMA JY_DOT JY_COLON JY_SEMI JY_SEP JY_BAR JY_WILDCARD
      JY_EQ JY_NE JY_LT JY_LE JY_GT JY_GE JY_PLUS JY_MINUS JY_TIMES JY_DIV
      JY_MOD JY_CONCAT JY_APPEND JY_CONS JY_ASSIGN JY_OROR JY_ANDAND JY_BANG
-     JY_ARROW JY_HTML JY_DOM JY_CSS JY_XPATH JY_EMBED_TEXT JY_HOLE_OPEN JY_HOLE_CLOSE))
+     JY_ARROW JY_HTML JY_DOM JY_CSS JY_XPATH JY_EMBED_TEXT JY_HOLE_OPEN JY_HOLE_CLOSE JY_JS))
 
   (extern int jy_byte ((int offset)))
   (extern int jy_token ((int kind) (int start) (int end)))
@@ -109,6 +109,7 @@
       (token-name JY_EMBED_TEXT "EMBED_TEXT")
       (token-name JY_HOLE_OPEN "HOLE_OPEN")
       (token-name JY_HOLE_CLOSE "HOLE_CLOSE")
+      (token-name JY_JS "JS")
       (return (string "UNKNOWN"))))
 
   (fn int jy_matches ((int at) ((ptr (const char)) spelling))
@@ -251,6 +252,7 @@
       (keyword "dom" JY_DOM)
       (keyword "css" JY_CSS)
       (keyword "xpath" JY_XPATH)
+      (keyword "js" JY_JS)
       (return JY_NAME)))
 
   (fn int jy_hex_value ((int c))
@@ -512,6 +514,147 @@
                       (set at (+ at (call jy_width c)))))))))))
       (return -1)))
 
+  ; ECMAScript hatch scanner. Preserve every byte; only the outer delimiter
+  ; belongs to JyML. Template interpolation is JavaScript, not ML.
+  (fn int jy_js_quote ((int at) (int delimiter))
+    (block
+      (let int start at)
+      (set at (+ at 1))
+      (while (!= (byte at) delimiter)
+        (block
+          (let int c (byte at))
+          (if (== c -1) (bad-end start "unterminated JavaScript string"))
+          (if (== c (ascii "\\"))
+            (block
+              (set at (+ at 1))
+              (if (== (byte at) -1) (bad-end start "unterminated JavaScript escape"))
+              (if (call jy_matches at "\r\n") (set at (+ at 1)))))
+          (set at (+ at (call jy_width (byte at))))))
+      (return (+ at 1))))
+
+  (fn int jy_js_regex ((int at))
+    (block
+      (let int start at)
+      (let int in_class 0)
+      (set at (+ at 1))
+      (while 1
+        (block
+          (let int c (byte at))
+          (if (|| (== c -1) (|| (== c 10) (== c 13)))
+            (bad-end start "unterminated JavaScript regular expression"))
+          (if (&& (== c (ascii "/")) (! in_class))
+            (return (+ at 1)))
+          (if (== c (ascii "["))
+            (set in_class 1))
+          (if (== c (ascii "]"))
+            (set in_class 0))
+          (if (== c (ascii "\\"))
+            (block
+              (set at (+ at 1))
+              (if (== (byte at) -1) (bad-end start "unterminated JavaScript regex escape"))))
+          (set at (+ at (call jy_width (byte at))))))
+      (return -1)))
+
+  (fn int jy_js_template ((int at) (int depth))
+    (block
+      (let int start at)
+      (set at (+ at 1))
+      (while 1
+        (block
+          (let int c (byte at))
+          (if (== c -1) (bad-end start "unterminated JavaScript template"))
+          (if (== c (ascii "`")) (return (+ at 1)))
+          (if (call jy_matches at "${")
+            (block
+              (set at (call jy_js_brace (+ at 1) (+ depth 1)))
+              (if (< at 0) (return -1))
+              (set at (+ at 1)))
+            (block
+              (if (== c (ascii "\\"))
+                (block
+                  (set at (+ at 1))
+                  (if (== (byte at) -1) (bad-end start "unterminated JavaScript template escape"))))
+              (set at (+ at (call jy_width (byte at))))))))
+      (return -1)))
+
+  (fn int jy_js_brace ((int start) (int depth))
+    (block
+      (if (>= depth 256) (bad-end start "JavaScript hatch nesting exceeds 256"))
+      (let int at (+ start 1))
+      (let int operand 1)
+      (while 1
+        (block
+          (let int c (byte at))
+          (if (== c -1) (bad-end start "unterminated JavaScript hatch"))
+          (if (== c (ascii "}")) (return at))
+          (let int handled 0)
+          (if (&& (! handled) (call jy_matches at "//"))
+            (block
+              (while (&& (!= (byte at) -1) (&& (!= (byte at) 10) (!= (byte at) 13)))
+                (set at (+ at 1)))
+              (set handled 1)))
+          (if (&& (! handled) (call jy_matches at "/*"))
+            (block
+              (set at (call jy_raw_comment_end at 2 "*/" 2))
+              (if (< at 0) (return -1))
+              (set handled 1)))
+          (if (&& (! handled) (|| (== c (ascii "'")) (== c (ascii "\""))))
+            (block
+              (set at (call jy_js_quote at c))
+              (if (< at 0) (return -1))
+              (set operand 0)
+              (set handled 1)))
+          (if (&& (! handled) (== c (ascii "`")))
+            (block
+              (set at (call jy_js_template at (+ depth 1)))
+              (if (< at 0) (return -1))
+              (set operand 0)
+              (set handled 1)))
+          (if (&& (! handled) (== c (ascii "{")))
+            (block
+              (set at (call jy_js_brace at (+ depth 1)))
+              (if (< at 0) (return -1))
+              (set at (+ at 1))
+              (set operand 0)
+              (set handled 1)))
+          (if (&& (! handled) (&& operand (== c (ascii "/"))))
+            (block
+              (set at (call jy_js_regex at))
+              (if (< at 0) (return -1))
+              (set operand 0)
+              (set handled 1)))
+          (if (&& (! handled) (|| (call jy_name_start c) (== c (ascii "$"))))
+            (block
+              (let int from at)
+              (set at (+ at (call jy_width c)))
+              (while (|| (call jy_name_start (byte at))
+                         (|| (call jy_digit (byte at)) (== (byte at) (ascii "$"))))
+                (set at (+ at (call jy_width (byte at)))))
+              (set operand (|| (&& (== (- at from) 6) (call jy_matches from "return"))
+                               (|| (&& (== (- at from) 5) (call jy_matches from "throw"))
+                                   (|| (&& (== (- at from) 4) (call jy_matches from "case"))
+                                       (&& (== (- at from) 5) (call jy_matches from "yield"))))))
+              (set handled 1)))
+          (if (&& (! handled) (|| (call jy_matches at "++") (call jy_matches at "--")))
+            (block
+              (set at (+ at 2))
+              (set handled 1)))
+          (if (! handled)
+            (block
+              (if (> c 32)
+                (set operand (! (|| (call jy_digit c)
+                               (|| (== c (ascii ")")) (== c (ascii "]")))))))
+              (set at (+ at (call jy_width c)))))))
+      (return -1)))
+
+  (fn int jy_js_embed ((int start) (int depth))
+    (block
+      (let int end (call jy_js_brace start depth))
+      (if (< end 0) (return -1))
+      (if (! (call jy_token JY_LC start (+ start 1))) (return -1))
+      (if (! (call jy_embed_chunk (+ start 1) end)) (return -1))
+      (return (call jy_finish JY_RC end (+ end 1)))))
+
   (fn int jy_scan_name ((int start) (int depth))
     (block
       (let int end (call jy_name_end start 1))
@@ -524,6 +667,7 @@
             (block
               (if (>= depth 256) (bad-end brace "embedded literal nesting exceeds 256"))
               (if (! (call jy_token embed start end)) (return -1))
+              (if (== embed JY_JS) (return (call jy_js_embed brace (+ depth 1))))
               (return (call jy_embed brace embed (+ depth 1)))))
           (if (! (call jy_token JY_NAME start end)) (return -1))
           (return brace)))

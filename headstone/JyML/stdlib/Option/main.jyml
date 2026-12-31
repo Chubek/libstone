@@ -6,3 +6,11 @@ let or_else fallback x = match x with None -> fallback () | Some a -> Some a;;
 let value fallback x = match x with None -> fallback | Some a -> a;;
 let to_list x = match x with None -> [] | Some a -> [a];;
 let to_result err x = match x with None -> Error err | Some a -> Ok a;;
+
+let fold none some x = match x with None -> none () | Some a -> some a;;
+let filter p x = match x with None -> None | Some a -> if p a then Some a else None;;
+let zip a b = match a with None -> None | Some x -> (match b with None -> None | Some y -> Some (x,y));;
+let flatten x = match x with Some y -> y | None -> None;;
+let exists p x = match x with None -> false | Some a -> p a;;
+let for_all p x = match x with None -> true | Some a -> p a;;
+let iter f x = match x with None -> () | Some a -> f a;;

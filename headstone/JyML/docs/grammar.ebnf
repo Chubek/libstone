@@ -79,7 +79,9 @@ pattern-field   = name, [ "=", pattern ] ;
 literal         = integer | float | string | character | bytes | "true" | "false" ;
 embedded        = ( "html" | "dom" ), "{", markup, "}"
                 | "css", "{", css-selector-list, "}"
-                | "xpath", "{", xpath-expression, "}" ;
+                | "xpath", "{", xpath-expression, "}"
+                | "js", "{", javascript-function-body, "}" ;
+javascript-function-body = ? ECMAScript synchronous function body; balanced delimiters and raw text; no JyML interpolation ? ;
 (* css-selector-list and xpath-expression use the respective browser query
    grammars described in language.md. Neither has JyML interpolation. *)
 

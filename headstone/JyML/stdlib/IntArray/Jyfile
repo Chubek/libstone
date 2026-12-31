@@ -1,0 +1,10 @@
+{
+  "name": "IntArray",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/IntArray.mjs",
+      "kind": "module"
+    }
+  }
+}

@@ -6,3 +6,8 @@ let intersect (a,b) (c,d) =
   let lo = if a > c then a else c in let hi = if b < d then b else d in
   if lo > hi then None else Some (lo,hi);;
 let hull (a,b) (c,d) = (if a < c then a else c,if b > d then b else d);;
+
+let overlaps a b = match intersect a b with Some _ -> true | None -> false;;
+let subset (a,b) (c,d) = c <= a && b <= d;;
+let midpoint (a,b) = a + (b-a)/2;;
+let clamp (a,b) x = if x < a then a else if x > b then b else x;;
