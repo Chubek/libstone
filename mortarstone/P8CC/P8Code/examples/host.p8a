@@ -1,0 +1,70 @@
+.features 1295 0
+.type utf8
+.type record 1 9
+.type command_template 10
+.type command
+.type sum 2 1 12 1 5
+.type process_cap
+.type process
+.type pipe
+.type sum 2 1 15 1 5
+.type sum 2 1 16 1 5
+.type sum 2 0 1 5
+.type record 2 15 5
+.type future 20
+.type event_cap
+.type future 8
+.command 2f62696e2f6563686f 1 1 s:0
+.text 61203b202462
+.const 11 0
+.const 9 0
+.sig 0 1 14
+.sig 0 1 22
+.sig 0 1 5
+.import 0
+.import 1
+.async 2 0 3 21 23 5
+.case 2 1 2
+.case 2 3 4
+.resume 0 5
+.resume 1 6
+.block 0
+ CAL.NATIVE 0
+ LDC 11 0
+ LDC 9 1
+ CMD.BIND 10
+ ADT.SWITCH 13 0
+.block 2 14 13:0
+ ADT.UNPACK 13 0
+ PROC.SPAWN 7
+ ADT.SWITCH 17 1
+.block 2 14 13:1
+ TRAP 1
+.block 2 14 17:0
+ ADT.UNPACK 17 0
+ PROC.PIPE 1
+ DROP 18
+ PROC.TERMINATE
+ DROP 19
+ SWAP
+ DROP 14
+ PROC.WAIT
+ AWAIT 0 5 0
+.block 2 14 17:1
+ TRAP 2
+.block 1 20
+ REC.UNPACK 20
+ SWAP
+ DROP 15
+ STR 0 2
+ CAL.NATIVE 1
+ LDI 8 99
+ EVENT.WAIT 3
+ SWAP
+ DROP 22
+ AWAIT 1 6 1
+.block 1 8
+ POP
+ LOD 0 2
+ A.RET
+.end

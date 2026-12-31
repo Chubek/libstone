@@ -12,6 +12,17 @@ inline std::int64_t parse_signed(std::string_view s) {
     std::int64_t n=0;auto r=std::from_chars(s.data(),s.data()+s.size(),n);
     require(!s.empty()&&r.ec==std::errc{}&&r.ptr==s.data()+s.size(),"invalid signed immediate");return n;
 }
+inline std::string unhex(std::string_view s){
+    if(s=="-")return {};
+    require(s.size()%2==0&&s.size()<=2097152,"invalid text hex length");std::string r;r.reserve(s.size()/2);
+    auto digit=[](char c){if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='f')return c-'a'+10;if(c>='A'&&c<='F')return c-'A'+10;throw Error("bad hex digit");};
+    for(std::size_t i=0;i<s.size();i+=2)r.push_back(static_cast<char>(16*digit(s[i])+digit(s[i+1])));
+    return r;
+}
+inline std::string hex_text(std::string_view s){
+    if(s.empty())return "-";
+    std::string r;for(unsigned char c:s){r+="0123456789abcdef"[c>>4];r+="0123456789abcdef"[c&15];}return r;
+}
 class Tokens {
     std::istringstream input_;
 public:
@@ -37,11 +48,30 @@ inline Module assemble(std::string_view text) {
                 require(!f&&m.types.size()<max_items,"type declaration limit/misplaced");auto k=t.get();Type ty{};
                 if(k=="own"||k=="closure"||k=="builder"||k=="buffer"||k=="fn"||k=="fnmut"||k=="future"||k=="tx"||k=="rx"){ty.kind=k=="own"?Kind::own:k=="closure"?Kind::closure:k=="builder"?Kind::builder:k=="buffer"?Kind::buffer:k=="fn"?Kind::closure_shared:k=="fnmut"?Kind::closure_mut:k=="future"?Kind::future:k=="tx"?Kind::tx:Kind::rx;ty.arg=t.id();}
                 else if(k=="set64"){ty.kind=Kind::set64;ty.arg=u8;}
+                else if(auto d=kind_decl(k)){ty.kind=d->kind;
+                    if(ty.kind==Kind::array){auto elem=t.id(),count=t.id();require(count<=max_items,"array length limit");ty.arg=count;ty.variants.push_back(std::vector<Id>(count,elem));}
+                    else if(ty.kind==Kind::generator){ty.arg=t.id();ty.variants.push_back({t.id()});}
+                    else if(ty.kind==Kind::session_endpoint){ty.arg=t.id();ty.variants.push_back({t.id(),t.id()});}
+                    else if(d->typed||ty.kind==Kind::character||ty.kind==Kind::enumeration||ty.kind==Kind::behavior)ty.arg=t.id();
+                }
                 else if(k=="record"){ty.kind=Kind::record;ty.variants.push_back(t.ids());}
                 else if(k=="sum"){ty.kind=Kind::sum;auto n=t.word();require(n<=max_items,"variant limit");while(n--)ty.variants.push_back(t.ids());}
                 else throw Error("unknown type constructor");
                 m.types.push_back(std::move(ty));
             } else if(directive==".const"){require(!f&&m.constants.size()<max_items,"constant limit/misplaced");m.constants.push_back({t.id(),t.word()});}
+            else if(directive==".global"||directive==".tls"||directive==".tasklocal"){
+                require(!f,"storage declaration inside function");auto& ds=directive==".global"?m.globals:directive==".tls"?m.tls:m.tasklocals;
+                auto type=t.id();auto c=t.get();auto initial=c=="-"?none:parse_word(c);require(ds.size()<max_items&&initial<=none,"storage declaration limit");ds.push_back({type,static_cast<Id>(initial)});
+            }
+            else if(directive==".handler"){require(!f,"handler descriptor inside function");m.handlers.push_back({t.id(),t.id(),t.id()});}
+            else if(directive==".import"){require(!f,"import descriptor inside function");m.imports.push_back(t.id());}
+            else if(directive==".witness"){require(!f,"witness descriptor inside function");m.witnesses.push_back({t.id(),t.ids()});}
+            else if(directive==".text"){require(!f,"text descriptor inside function");m.texts.push_back(unhex(t.get()));}
+            else if(directive==".command"){
+                require(!f,"command descriptor inside function");CommandDesc c{unhex(t.get()),t.id(),{}};auto n=t.word();require(n<=1024,"command arg count");
+                while(n--){auto v=t.get();require(v.size()>2&&v[1]==':',"invalid command part");if(v[0]=='s'){auto slot=parse_word(v.substr(2));require(slot<none,"command slot overflow");c.args.push_back({static_cast<Id>(slot),{}});}
+                    else {require(v[0]=='l',"unknown command part");c.args.push_back({none,unhex(v.substr(2))});}}
+                m.commands.push_back(std::move(c));}
             else if(directive==".sig"){require(!f&&m.signatures.size()<max_items,"signature limit/misplaced");m.signatures.push_back({t.ids(),t.ids()});}
             else if(directive==".func"||directive==".async"){require(!f&&m.functions.size()<max_items,"function limit/nesting");
                 m.functions.push_back({t.id(),t.ids(),t.ids(),{}, {},directive==".async",{}});f=&m.functions.back();b=nullptr;}
@@ -79,11 +109,22 @@ inline std::string disassemble(const Module& m) {
         const auto& t=m.types[i];s<<".type ";
         if(t.kind==Kind::own||closure_kind(t.kind)||t.kind==Kind::builder||t.kind==Kind::buffer||t.kind==Kind::future||t.kind==Kind::tx||t.kind==Kind::rx)s<<(t.kind==Kind::own?"own ":t.kind==Kind::closure?"closure ":t.kind==Kind::builder?"builder ":t.kind==Kind::buffer?"buffer ":t.kind==Kind::closure_shared?"fn ":t.kind==Kind::closure_mut?"fnmut ":t.kind==Kind::future?"future ":t.kind==Kind::tx?"tx ":"rx ")<<t.arg;
         else if(t.kind==Kind::set64)s<<"set64";
+        else if(auto d=kind_decl(t.kind)){s<<d->name;if(t.kind==Kind::array)s<<' '<<t.variants[0][0]<<' '<<t.arg;
+            else if(t.kind==Kind::generator)s<<' '<<t.arg<<' '<<t.variants[0][0];
+            else if(t.kind==Kind::session_endpoint)s<<' '<<t.arg<<' '<<t.variants[0][0]<<' '<<t.variants[0][1];
+            else if(d->typed||t.kind==Kind::character||t.kind==Kind::enumeration||t.kind==Kind::behavior)s<<' '<<t.arg;}
         else if(t.kind==Kind::record){s<<"record ";list(t.variants[0]);}
         else {s<<"sum "<<t.variants.size();for(const auto& v:t.variants){s<<' ';list(v);}}
         s<<" ; "<<i<<'\n';
     }
     for(auto c:m.constants)s<<".const "<<c.type<<' '<<c.bits<<'\n';
+    auto storage=[&](std::string_view kind,const std::vector<StorageDecl>& ds){for(auto d:ds)s<<kind<<' '<<d.type<<' '<<(d.initial==none?"-":std::to_string(d.initial))<<'\n';};
+    storage(".global",m.globals);storage(".tls",m.tls);storage(".tasklocal",m.tasklocals);
+    for(auto h:m.handlers)s<<".handler "<<h.function<<' '<<h.type<<' '<<h.block<<'\n';
+    for(auto i:m.imports)s<<".import "<<i<<'\n';
+    for(const auto& w:m.witnesses){s<<".witness "<<w.signature<<' ';list(w.methods);s<<'\n';}
+    for(const auto& t:m.texts)s<<".text "<<hex_text(t)<<'\n';
+    for(const auto& c:m.commands){s<<".command "<<hex_text(c.program)<<' '<<c.arity<<' '<<c.args.size();for(const auto& a:c.args){if(a.slot==none)s<<" l:"<<hex_text(a.literal);else s<<" s:"<<a.slot;}s<<'\n';}
     for(const auto& x:m.signatures){s<<".sig ";list(x.params);s<<' ';list(x.results);s<<'\n';}
     for(const auto& f:m.functions){
         s<<(f.async?".async ":".func ")<<f.signature<<' ';list(f.captures);s<<' ';list(f.locals);s<<'\n';

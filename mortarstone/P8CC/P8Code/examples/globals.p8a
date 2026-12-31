@@ -1,0 +1,27 @@
+.features 15 0
+.const 5 1
+.global 5 -
+.tls 5 0
+.tasklocal 5 0
+.sig 0 1 5
+.func 0 0 0
+.block 0
+ LDI 5 40
+ GSTR 0
+ GLOD 0
+ GLDA 0
+ P.TAK 5
+ POP
+ GSTR 0
+ TLS.LDA 0
+ P.LOD 5
+ TASK.LDA 0
+ P.LOD 5
+ ADD 5 0
+ GLOD 0
+ ADD 5 0
+ GREPL 0
+ POP
+ GTAK 0
+ RET
+.end

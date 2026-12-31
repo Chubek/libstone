@@ -1,0 +1,26 @@
+.features 3 0
+.type sum 2 0 1 5
+.type array 5 1
+.sig 0 1 5
+.func 0 0 2 9 10
+.block 0
+ LDI 5 40
+ ADT.NEW 9 1
+ STR 0 0
+ LDA 0 0
+ ADT.FIELD 1 0
+ P.LOD 5
+ LDI 5 2
+ REC.NEW 10
+ STR 0 1
+ LDA 0 1
+ LDI 8 0
+ P.INDEX 5
+ P.LOD 5
+ ADD 5 0
+ TAK 0 0
+ DROP 9
+ TAK 0 1
+ DROP 10
+ RET
+.end

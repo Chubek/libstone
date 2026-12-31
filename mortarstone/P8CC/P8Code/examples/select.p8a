@@ -1,0 +1,36 @@
+.features 31 0
+.type record 0
+.type timer_offer
+.type record 2 10 10
+.type sum 2 2 9 10 2 9 10
+.type select_set 11
+.type future 12
+.sig 0 1 5
+.async 0 0 1 14
+.resume 0 1
+.case 2 2 3
+.block 0
+ LDI 8 100
+ OFFER.TIMER
+ LDI 8 5
+ OFFER.TIMER
+ SELECT.NEW 11
+ SELECT.AWAIT
+ AWAIT 0 1 0
+.block 1 12
+ ADT.SWITCH 12 0
+.block 1 12:0
+ ADT.UNPACK 12 0
+ OFFER.CANCEL
+ POP
+ DROP 9
+ LDI 5 0
+ A.RET
+.block 1 12:1
+ ADT.UNPACK 12 1
+ OFFER.CANCEL
+ POP
+ DROP 9
+ LDI 5 42
+ A.RET
+.end

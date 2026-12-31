@@ -1,0 +1,28 @@
+.features 7 0
+.type closure 1
+.const 5 0
+.global 5 0
+.handler 0 5 1
+.sig 0 1 5
+.sig 0 0
+.func 0 0 0
+.block 0
+ TRY 0
+ REG.ENTER 1
+ LDI 5 2
+ CLNEW.HEAP 1 1 2
+ DEFER 1
+ LDI 5 40
+ RAISE 5
+.block 1 5
+ GLOD 0
+ ADD 5 0
+ RET
+.end
+.func 1 1 5 0
+.block 0
+ UPLOD 0
+ GREPL 0
+ POP
+ RET
+.end

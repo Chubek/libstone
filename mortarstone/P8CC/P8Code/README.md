@@ -1,4 +1,4 @@
-# P8Code 0.1 (draft)
+# P8Code 0.2 (draft)
 
 P8CC's portable typed intermediate code, derived from the supplied
 [Pascal P8 design](spec/Pascal-P8-Spec.md) and its
@@ -59,61 +59,85 @@ execution or raw-address conversions in this release.
 
 ## Executable scope
 
-The complete draft instruction catalogue (all 182 original numeric codes and
-16 profile declarations) is generated into `isa.hpp`. The structural codec
-can encode/decode every declared instruction's operand schema. **Executable
-support is narrower**. `p8code catalogue` identifies each supported opcode;
-**107** are currently implemented. The verifier rejects unsupported opcodes
-and unsupported required profiles, including in unused functions.
-No unimplemented opcode is interpreted as NOP.
+The generated catalogue retains all 182 original opcode numbers and 16 profile
+declarations. Every mnemonic now has a concrete verifier transfer and reference
+execution path. This is instruction coverage, not unrestricted P8 conformance:
+unsupported operand contracts fail closed. The unsafe-native profile is rejected.
 
-| Profile | Operational support in this release |
+| Profile | Operational support |
 |---|---|
-| core | Fixed-width bool/int8/16/32/64, constants, checked/wrap/sat arithmetic and comparisons, checked ranges/conversions, typed blocks and joins, local slots, direct calls/tail calls, records and discriminator-refined recursive ADTs. |
-| own | Linear boxed values, explicit move/drop/replace, whole-place shared/exclusive/initialization loans and one-level reborrow; region allocation sites, sequential buffers, bounded fat slices including disjoint split/join. |
-| higher_order | Heap closure environments with by-value captures, Fn/FnMut/FnOnce modes, borrowed and owning calls, explicit upvalue reads/moves/replacements. |
-| async | Inert future construction, persistent typed frame slots, exact-stack await, verified resume table, cooperative yield, virtual monotonic timers. Explicit continuation chain; no suspended C++ call stacks. |
-| csp | Typed bounded nonblocking FIFO send/receive, explicit sending endpoint cloning, close/drain, unsent payload returned in full/closed status; zero-capacity endpoints do not commit without an offer. |
-| other profiles | Recognized structurally where possible; not executable. |
+| core | Fixed-width scalars and ordinal sets, enum ordinals and char8/Unicode scalar checks, typed CFG, local/global/worker-local/task-local storage, direct and tail calls, records, arrays and recursive sums. |
+| own | Linear boxed values, tracked partial field moves/reinitialization, checked field/array/sum projections, projected loans, region allocation, sequential buffers, bounded fat slices including mutable split/join. |
+| higher-order / witness | Heap and nonescaping region closure environments, Fn/FnMut/FnOnce, capture places and checked witness methods. |
+| async | Heap-resident generator/future frames, poll/await/yield, virtual timers, deterministic runnable tasks, nurseries, join and cooperative cancellation. |
+| CSP / Pi | Bounded FIFO and zero-capacity rendezvous, asynchronous send/receive, offers, atomic select with loser recovery, explicitly cloned senders and acyclic mobile endpoint payload graphs. |
+| actors / session | Typed actor mailbox tasks, self identity, nonblocking/backpressure send, receive and become; finite dual linear session states with explicit abort. |
+| managed / pin | Rc/Arc/checked cells, dynamic borrow results, explicit clone, tracing collection of immutable resource-free GC graphs, stable owned pinning and conservative Unpin check. |
+| parallel / memorder | Atomic load/store/CAS/RMW and fences with checked C++ memory orders; asynchronous mutex leases and guards. |
+| DSL | UTF-8 literal descriptors, bounded byte-regex compile/search, structured command templates and exact argv binding. |
+| host | Explicit native callback bindings, capability-authorized event registration and process-provider spawn/wait/pipe/terminate, deterministic resource release. |
 
-Important boundaries:
+### Boundaries
 
-- No general lexical-depth evaluator, stack closures, shared capture cells,
-  witness dispatch, indirect field/index places, arbitrary drop hooks, or
-  exception unwind. Fixed 0–63 ordinal sets are supported; no general set domains, float, enum, vector or character model yet.
-- Only whole-storage borrows, with ephemeral loan/slice/place values confined
-  to one CFG block and one activation. Reference data cannot be encoded in
-  constants, returned, stored in ordinary values or cross suspension.
-  Reborrow/split is one level; nested projections and general lifetime
-  inference are future work. Region allocation sites are single-use per
-  active region, reset at exit. Owners must be explicitly discharged before
-  normal return, except retained borrowed-closure captures. REG.LEAVE
-  explicitly destroys its initialized scratch storage after loan checks.
-- Async is a deterministic single-chain scheduler with a virtual clock, not a
-  multithreaded runtime, OS event reactor or full structured-concurrency
-  implementation. No nursery/spawn/join/cancel, generator or external waker
-  API yet. Fuel failure traps and destroys the owned continuation chain.
-- CSP is nonblocking only: no rendezvous pairing, async offers, atomic select,
-  actor mailboxes, Pi-calculus name mobility or session protocols. Endpoint
-  payload graphs exclude endpoint values, executable captures and futures.
-- No TLS/task-local migration, atomics/locks, regex/shell execution, managed
-  GC, host capability imports, native/AOT backend, linker/relocations,
-  legacy dialect translators or Pascal source frontend yet.
-- The object layout is a concrete **draft subprofile**, not the final ABI
-  described in the design. Additional sections/types will need independent
-  conformance work. See [FORMAT.md](FORMAT.md).
+- The reference scheduler is cooperative and single-worker with deterministic
+  task order and virtual time. True multi-worker execution, task migration,
+  host OS thread-local scheduling, and remote/distributed actor transport are
+  not claimed. TLS resolves the VM worker; nested await shares logical task
+  storage. Atomics use actual std::atomic_ref operations and valid order
+  combinations; this is not a full parallel happens-before proof.
+- A nursery owns child lifetimes. Joins transfer the result once; cancellation
+  is observed at scheduler boundaries and drains live frame values and registered
+  function-scope defers. Structural traps terminate the instance rather than
+  becoming recoverable language failures. The cancel-siblings-on-error policy
+  has no recoverable cross-task exception propagation in this profile.
+  In-process deadlock is reported rather than fabricated completion.
+- Sessions are finite sequences, not recursive branching protocol languages.
+  Mobile endpoint payloads may not create channel ownership cycles; cross-VM
+  capability serialization is not implemented. Actors are scoped to the run;
+  behavior descriptors select async state/mailbox bodies. Waiting actors are
+  cancelled at root shutdown. No selective receive or external supervisor.
+- Projected moves are tracked for statically identified paths; arbitrary dynamic
+  partial moves are rejected. Whole storage overlap is used conservatively, and
+  projected external partial moves are disallowed. Places/references cannot be
+  stored in regular values or cross suspension. Cell-borrow results carry their
+  linear loan through the explicit result switch; the successful loan cannot
+  escape into an ordinary aggregate. Region closures are immediately consumed
+  or dropped within the block, not escaping captures. Reborrow/split is one level.
+- Typed raises unwind to the innermost matching handler in the same function,
+  dropping exited region storage and running defers. No cross-function typed
+  exception propagation. Suspended generator drop releases owned values;
+  explicit defer registration inside generator bodies is deliberately rejected.
+  Defer cleanup functions must be synchronous and unit-returning.
+- GC performs mark/sweep of immutable, resource-free managed graphs. General
+  cyclic mutable GC graphs, arbitrary finalizers, unrestricted Sync/Send
+  inference, precise language-specific alias models and pinned self-references
+  across await are not implemented. Arc/mutex payloads use a conservative
+  structural shareability profile.
+- Host execution requires an embedding-supplied HostServices including explicitly
+  registered native callbacks, ProcessProvider and EventProvider implementations.
+  The standalone interpreter grants none. The process interface uses opaque
+  provider-owned handles, exact argv, nonblocking poll, explicit termination and
+  RAII release. It does not silently invoke a shell or provide an unrestricted
+  default OS process launcher. Provider conformance tests use deterministic
+  in-process providers; a real service/OS adapter must implement its own allowlist,
+  event wait/reaping, concurrency and shutdown policies.
+- The P8CC Pascal source frontend, legacy dialect translators, relocatable linker
+  and AOT/native backend are separate components still to be built. The P8BC
+  layout remains a draft subprofile, not a frozen ABI.
 
-## Compiler-side literal helpers
+## Literal helpers and host authority
 
-`literals.hpp` includes a bounded, capture-free Thompson byte-regex compiler
-with explicit work budgets and leftmost-longest byte-offset search. Its subset
-supports groups, alternation, quantifiers, byte classes and anchors; no
-backreferences, lookaround or Unicode/capture semantics. It also provides a
-pure `CommandTemplate::bind` API whose arguments are either fixed strings
-or whole argument slots. Metacharacters in a supplied argument remain ordinary
-argv bytes, and NUL is rejected. Neither helper uses a shell or starts a process.
-These APIs are available to P8 compiler frontends; their descriptors are not
-yet wired into the P8BC constant pool or RX./CMD./PROC. instruction execution.
+The literal helper header contains a bounded, capture-free Thompson byte-regex
+compiler with explicit work budgets and leftmost-longest byte-offset search.
+Its subset supports groups, alternation, quantifiers, byte classes and anchors;
+no backreferences, lookaround or Unicode/capture semantics. RX.COMPILE can
+return a typed compile error; RX.ISMATCH and RX.FIND retain regex and input.
+The text literal is validated UTF-8; match coordinates are byte offsets.
+
+CMD.BIND preserves fixed arguments and whole argument slots. Metacharacters
+remain ordinary argv bytes and NUL is rejected. PROC instructions execute only
+through an explicitly granted host provider, whose capability is injected by
+an authorized native import. No command construction by itself executes a process.
 
 ## Verification and resource model
 
@@ -142,6 +166,4 @@ values; C++ can inspect returned owned aggregates.
   frame and resume descriptors.
 - `channel.p8a` nonblocking channel send, close and drain.
 
-See the conformance test for recursive sums, FnMut capture replacement,
-region allocation, exclusive reborrowing, buffer slices and malformed
-P8BC inputs.
+The advanced tests exercise actor transitions, sessions, mobile channels, cancellation, rendezvous/select, cell alias conflicts, GC and pinning, generators, typed exceptions/defers, atomic orders, projected moves, regex, witness calls and capability-restricted process/event providers. The original conformance test retains its arithmetic differential and object fuzz checks.

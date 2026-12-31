@@ -1,0 +1,18 @@
+.features 8335 0
+.type atomic 5
+.const 9 40
+.global 9 0
+.sig 0 1 5
+.func 0 0 0
+.block 0
+ GLDA 0
+ BRS 0
+ LDI 5 2
+ AT.RMW 9 0 4
+ POP
+ AT.LOAD 9 2
+ SWAP
+ BEND
+ FENCE 0
+ RET
+.end

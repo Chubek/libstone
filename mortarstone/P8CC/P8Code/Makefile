@@ -25,9 +25,13 @@ $(BUILD)/c_test.o: tests/c_test.c include/p8code/p8code.h include/p8code/literal
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -c tests/c_test.c -o $@
 $(BUILD)/c_test: $(BUILD)/c_test.o $(BUILD)/libp8code.a
 	$(CXX) $(CXXFLAGS) $(BUILD)/c_test.o $(BUILD)/libp8code.a -o $@
-check: all $(BUILD)/test $(BUILD)/c_test
+$(BUILD)/advanced: tests/advanced.cpp $(HDRS)
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 tests/advanced.cpp -o $@
+check: all $(BUILD)/test $(BUILD)/c_test $(BUILD)/advanced
 	$(BUILD)/test
 	$(BUILD)/c_test
+	$(BUILD)/advanced examples
 	$(BUILD)/p8code assemble examples/arithmetic.p8a $(BUILD)/arithmetic.p8
 	$(BUILD)/p8code verify $(BUILD)/arithmetic.p8
 	test "$$($(BUILD)/p8code run $(BUILD)/arithmetic.p8)" = 42

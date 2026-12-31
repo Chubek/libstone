@@ -1,0 +1,21 @@
+.features 8335 0
+.type atomic 5
+.const 9 0
+.global 9 0
+.sig 0 1 5
+.func 0 0 0
+.block 0
+ GLDA 0
+ BRS 0
+ LDI 5 40
+ AT.STORE 9 3
+ LDI 5 40
+ LDI 5 42
+ AT.CAS 9 4 2
+ POP
+ POP
+ AT.LOAD 9 2
+ SWAP
+ BEND
+ RET
+.end

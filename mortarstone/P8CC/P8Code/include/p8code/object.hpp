@@ -63,6 +63,8 @@ public:
     Id id(){auto n=u();require(n<none,"ID overflow");return static_cast<Id>(n);}
     std::size_t count(std::size_t max=max_items){auto n=u();require(n<=max&&n<=remaining(),"count limit/truncated items");return static_cast<std::size_t>(n);}
 };
+inline void put_text(Bytes& b,std::string_view s){put_u(b,s.size());b.insert(b.end(),s.begin(),s.end());}
+inline std::string get_text(Reader& r){auto n=r.count(1048576);auto b=r.take(n);return std::string(b.begin(),b.end());}
 inline void put_ids(Bytes& b,const std::vector<Id>& v){put_u(b,v.size());for(auto x:v)put_u(b,x);}
 inline std::vector<Id> get_ids(Reader& r,std::size_t max=max_items){
     auto n=r.count(max);std::vector<Id> v;v.reserve(n);while(n--)v.push_back(r.id());return v;
@@ -96,6 +98,16 @@ inline Bytes encode(const Module& m) {
     validate_catalogue(m); // structural serialization can preserve not-yet-executable opcodes
     std::array<SectionData,7> sec;
     auto& man=sec[MANIFEST-1];man.count=1;put_u(man.bytes,m.entry);
+    if(!m.globals.empty()||!m.tls.empty()||!m.tasklocals.empty()||extended_manifest(m)){
+        for(const auto* ds:{&m.globals,&m.tls,&m.tasklocals}){put_u(man.bytes,ds->size());for(auto d:*ds){put_u(man.bytes,d.type);put_u(man.bytes,d.initial==none?0:Word{d.initial}+1);}}
+    }
+    if(extended_manifest(m)){
+        put_u(man.bytes,m.handlers.size());for(auto h:m.handlers){put_u(man.bytes,h.function);put_u(man.bytes,h.type);put_u(man.bytes,h.block);}
+        put_ids(man.bytes,m.imports);
+        put_u(man.bytes,m.witnesses.size());for(const auto& w:m.witnesses){put_u(man.bytes,w.signature);put_ids(man.bytes,w.methods);}
+        put_u(man.bytes,m.texts.size());for(const auto& x:m.texts)put_text(man.bytes,x);
+        put_u(man.bytes,m.commands.size());for(const auto& c:m.commands){put_text(man.bytes,c.program);put_u(man.bytes,c.arity);put_u(man.bytes,c.args.size());for(const auto& a:c.args){put_u(man.bytes,a.slot==none?0:Word{a.slot}+1);put_text(man.bytes,a.literal);}}
+    }
     auto& typ=sec[TYPS-1];typ.count=m.types.size();
     for(const auto& t:m.types) {
         typ.bytes.push_back(static_cast<std::uint8_t>(t.kind));put_u(typ.bytes,t.arg);
@@ -153,10 +165,22 @@ inline Module decode(std::span<const std::uint8_t> bytes) {
         auto e=directory[id-1];return Reader(bytes.subspan(static_cast<std::size_t>(e.offset),static_cast<std::size_t>(e.size)));
     };
     auto count=[&](Section id){return directory[id-1].count;};
-    auto man=section(MANIFEST);require(count(MANIFEST)==1,"manifest count");m.entry=man.id();man.end();
+    auto man=section(MANIFEST);require(count(MANIFEST)==1,"manifest count");m.entry=man.id();
+    if(man.remaining()){
+        for(auto* ds:{&m.globals,&m.tls,&m.tasklocals}){auto n=man.count();while(n--){auto t=man.id(),c=man.id();ds->push_back({t,c?c-1:none});}}
+        if(man.remaining()){
+            auto n=man.count();while(n--)m.handlers.push_back({man.id(),man.id(),man.id()});
+            m.imports=get_ids(man);
+            n=man.count();while(n--)m.witnesses.push_back({man.id(),get_ids(man)});
+            n=man.count();while(n--)m.texts.push_back(get_text(man));
+            n=man.count();while(n--){CommandDesc c{get_text(man),man.id(),{}};auto nargs=man.count(1024);while(nargs--){auto slot=man.id();c.args.push_back({slot?slot-1:none,get_text(man)});}m.commands.push_back(std::move(c));}
+            require(extended_manifest(m),"noncanonical empty descriptor extension");
+        }
+        require(!m.globals.empty()||!m.tls.empty()||!m.tasklocals.empty()||extended_manifest(m),"noncanonical empty storage extension");
+    }man.end();
     auto typ=section(TYPS);m.types.clear();
     for(Word j=0;j<count(TYPS);++j) {
-        auto kind=typ.byte();require(kind<=static_cast<unsigned>(Kind::set64),"unknown type kind");
+        auto kind=typ.byte();require(kind<=static_cast<unsigned>(Kind::event_cap),"unknown type kind");
         Type t{static_cast<Kind>(kind),typ.id(),{}};
         auto n=typ.count();while(n--)t.variants.push_back(get_ids(typ));m.types.push_back(std::move(t));
     }typ.end();

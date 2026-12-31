@@ -1,0 +1,17 @@
+.features 16391 0
+.sig 0 1 5
+.sig 1 5 1 5
+.witness 1 1 1
+.func 0 0 0
+.block 0
+ LDI 5 40
+ CALV 1 0 0
+ RET
+.end
+.func 1 0 0
+.block 0
+ LOD 0 0
+ LDI 5 2
+ ADD 5 0
+ RET
+.end

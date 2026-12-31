@@ -1,0 +1,72 @@
+.features 95 0
+.type record 0
+.type mailbox 5
+.type actor_ref 5
+.type behavior 1
+.type behavior 2
+.type sum 3 0 1 5 1 5
+.type sum 2 0 1 5
+.type record 2 10 15
+.type future 16
+.const 12 0
+.const 13 0
+.const 5 0
+.global 5 2
+.sig 0 1 5
+.sig 2 5 10 1 9
+.async 0 0 0
+.resume - 1
+.block 0
+ LDI 5 40
+ LDC 12 0
+ LDI 6 1
+ ACTOR.SPAWN 1 5
+ LDI 5 2
+ ACTOR.TRY_TELL
+ DROP 14
+ DROP 11
+ TASK.YIELD 0
+.block 0
+ GLOD 0
+ LDI 5 42
+ CMP 5 0
+ FJP 2 3
+.block 0
+ TASK.YIELD 0
+.block 0
+ GLOD 0
+ A.RET
+.end
+.async 1 0 1 17
+.resume 2 1
+.case 2 2 3
+.block 0
+ ACTOR.SELF
+ DROP 11
+ FRAME.TAK 1
+ ACTOR.RECV
+ AWAIT 2 1 0
+.block 1 16
+ REC.UNPACK 16
+ SWAP
+ FRAME.STR 1
+ ADT.SWITCH 15 0
+.block 1 15:0
+ TRAP 1
+.block 1 15:1
+ ADT.UNPACK 15 1
+ FRAME.LOD 0
+ ADD 5 0
+ LDC 13 1
+ ACTOR.BECOME 2
+.end
+.async 1 0 0
+.block 0
+ FRAME.LOD 0
+ GREPL 0
+ POP
+ FRAME.TAK 1
+ DROP 10
+ REC.NEW 9
+ A.RET
+.end

@@ -1,0 +1,49 @@
+.features 3 0
+.type record 2 5 5
+.type array 5 2
+.sig 0 1 5
+.func 0 0 3 9 10 5
+.block 0
+ LDI 5 10
+ LDI 5 32
+ REC.NEW 9
+ STR 0 0
+ LDA 0 0
+ P.FIELD 0
+ P.TAK 5
+ LDA 0 0
+ P.FIELD 0
+ SWAP
+ P.STR 5
+ LDA 0 0
+ BRM 0
+ R.FIELD 1 0
+ RLOD 5
+ STR 0 2
+ BJOIN
+ BEND
+ LDI 5 10
+ LDI 5 1
+ REC.NEW 10
+ STR 0 1
+ LDA 0 1
+ BRS 0
+ SLICE.MAKE 5
+ LDI 8 0
+ R.INDEX 5 0
+ RLOD 5
+ REPL 0 2
+ POP
+ BJOIN
+ SLICE.END
+ LDA 0 0
+ P.FIELD 1
+ P.LOD 5
+ LOD 0 2
+ ADD 5 0
+ TAK 0 0
+ DROP 9
+ TAK 0 1
+ DROP 10
+ RET
+.end

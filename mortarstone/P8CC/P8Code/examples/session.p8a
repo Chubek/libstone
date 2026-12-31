@@ -1,0 +1,58 @@
+.features 2111 0
+.type tx 5
+.type record 1 9
+.type session 10 0 0
+.type session 10 0 1
+.type session 10 1 0
+.type session 10 1 1
+.type sum 2 1 13 0
+.type sum 2 2 14 5 0
+.type future 15
+.type future 16
+.type record 0
+.type nursery
+.type join 15
+.type sum 3 1 15 0 0
+.type future 22
+.type future 19
+.sig 0 1 5
+.async 0 0 7 20 21 12 18 23 24 5
+.resume 3 1
+.resume 4 4
+.resume 5 5
+.case 2 2 3
+.block 0
+ SESSION.NEW 10
+ STR 0 2
+ LDI 5 42
+ SESSION.ADVANCE 0
+ NURS.ENTER 0
+ SWAP
+ TASK.SPAWN 0
+ STR 0 1
+ STR 0 0
+ TAK 0 2
+ SESSION.ADVANCE 1
+ AWAIT 3 1 0
+.block 1 16
+ ADT.SWITCH 16 0
+.block 1 16:0
+ ADT.UNPACK 16 0
+ SWAP
+ DROP 14
+ STR 0 6
+ TAK 0 1
+ TASK.JOIN
+ AWAIT 4 4 1
+.block 1 16:1
+ TRAP 1
+.block 1 22
+ DROP 22
+ TAK 0 0
+ NURS.EXIT
+ AWAIT 5 5 2
+.block 1 19
+ DROP 19
+ LOD 0 6
+ A.RET
+.end

@@ -1,0 +1,22 @@
+.features 143 0
+.type mutex 5
+.type guard 5
+.type future 10
+.sig 0 1 5
+.async 0 0 2 11 10
+.resume 0 1
+.block 0
+ LDI 5 42
+ MUTEX.NEW 5
+ LOCK
+ AWAIT 0 1 0
+.block 1 10
+ FRAME.STR 1
+ LDA 0 1
+ P.FIELD 0
+ P.LOD 5
+ FRAME.TAK 1
+ UNLOCK
+ DROP 9
+ A.RET
+.end

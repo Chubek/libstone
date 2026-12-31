@@ -1,0 +1,39 @@
+.features 519 0
+.type cell 5
+.type cell_result 5
+.sig 0 1 5
+.func 0 0 2 9 9
+.case 2 1 2
+.case 2 3 4
+.block 0
+ LDI 5 40
+ CELL.NEW 5
+ CLONE 9
+ STR 0 0
+ STR 0 1
+ LDA 0 0
+ CELL.BORROW 1 0
+ LDA 0 1
+ CELL.BORROW 0 0
+ ADT.SWITCH 10 0
+.block 2 10 10:0
+ TRAP 1
+.block 2 10 10:1
+ ADT.UNPACK 10 1
+ ADT.SWITCH 10 1
+.block 1 10:0
+ ADT.UNPACK 10 0
+ LDI 5 42
+ RREPL 5
+ POP
+ RLOD 5
+ SWAP
+ BEND
+ TAK 0 0
+ DROP 9
+ TAK 0 1
+ DROP 9
+ RET
+.block 1 10:1
+ TRAP 2
+.end

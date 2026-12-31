@@ -829,10 +829,11 @@ subsystems:
     domain: [runtime, parsing, interoperability]
   entrypoint: mortarstone/P8CC/P8Code/README.md
   completion:
-    assessment: Draft catalogue is complete; executable profiles are deliberately bounded and reject unsupported operations.
+    assessment: All 182 draft mnemonics have verifier and reference execution paths; concrete operand, scheduling and host profiles remain bounded and fail closed.
     evidence:
     - mortarstone/P8CC/P8Code/tests/test.cpp
     - mortarstone/P8CC/P8Code/tests/c_test.c
+    - mortarstone/P8CC/P8Code/tests/advanced.cpp
   usages:
   - name: Build and verify P8Code
     description: Run standalone reference tests using Dynamo semantic headers.

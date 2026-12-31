@@ -1,0 +1,47 @@
+.features 257 0
+.type utf8
+.type regex
+.type sum 2 1 10 1 5
+.type record 2 8 8
+.type sum 2 0 1 12
+.text 5e612b24
+.text 616161
+.const 9 0
+.const 9 1
+.sig 0 1 5
+.func 0 0 0
+.case 2 1 2
+.case 2 5 6
+.block 0
+ LDC 9 0
+ LDI 6 0
+ RX.COMPILE 0
+ ADT.SWITCH 11 0
+.block 1 11:0
+ ADT.UNPACK 11 0
+ LDC 9 1
+ RX.ISMATCH
+ FJP 3 4
+.block 1 11:1
+ TRAP 1
+.block 2 10 9
+ TRAP 2
+.block 2 10 9
+ RX.FIND
+ ADT.SWITCH 13 1
+.block 3 10 9 13:0
+ TRAP 3
+.block 3 10 9 13:1
+ ADT.UNPACK 13 1
+ REC.UNPACK 12
+ SWAP
+ POP
+ CONV 8 5 0
+ LDI 5 39
+ ADD 5 0
+ SWAP
+ DROP 9
+ SWAP
+ DROP 10
+ RET
+.end

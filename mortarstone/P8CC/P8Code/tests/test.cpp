@@ -430,7 +430,7 @@ int main() {
             catch(const Error&){++checks;}
         }
         // Unimplemented opcodes are round-trippable structurally, never executable.
-        auto unknown=wrapped("LDI 5 42\nRET");unknown.required=63;
+        auto unknown=wrapped("LDI 5 42\nRET");unknown.required=33793;
         check(decode(encode(unknown))==unknown,"structural advanced profile roundtrip");reject([&]{verify(unknown);});
         std::cout<<"checks="<<checks<<" supported_opcodes="<<std::count_if(isa.begin(),isa.end(),[](auto i){return implemented(i.code);})<<'\n';
         return 0;

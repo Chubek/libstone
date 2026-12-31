@@ -1,4 +1,4 @@
-# P8Code 0.1 implementation format
+# P8Code 0.2 implementation format (P8BC 0.1-compatible extension)
 
 This is the concretization of a subset of the supplied P8BC draft: little endian,
 magic P8BC, major/minor 0/1, required and optional feature masks (u64 each),
@@ -105,3 +105,107 @@ The nonblocking subprofile never fabricates a zero-capacity rendezvous.
 Feature bits are exactly those in the YAML. Required masks must include
 dependencies; optional bits do not grant any executable capability and do not
 permit required instructions to be skipped.
+
+## 0.2 extension descriptors
+
+The original seven-directory-section format is unchanged. The MANIFEST may
+append three storage declaration vectors (global, TLS, logical task-local),
+each record containing type and initializer constant ID+1 (zero = uninitialized).
+An optional descriptor tail contains handlers (function, exception type, block),
+native import signature IDs, witness signatures/method vectors, length-prefixed
+UTF-8 text bytes, and command templates (program bytes, arity, argument slot+1
+or zero for a literal, literal bytes). Empty extension tails are rejected.
+Existing 0.1 objects with none of these tables keep exactly their old bytes.
+
+Assembler additions use implicit zero-based descriptor IDs:
+
+    .global <type> <constant-or->
+    .tls <type> <constant-or->
+    .tasklocal <type> <constant-or->
+    .handler <function> <exception-type> <block>
+    .import <signature>
+    .witness <signature> <function-vector>
+    .text <hex-utf8-or->
+    .command <hex-program> <arity> <part-count> <s:index|l:hex-or->...
+    .type char <8-or-32>
+    .type enum <cardinality>
+    .type array <element-type> <length>
+    .type nursery
+    .type taskid
+    .type join <child-result>
+    .type send_offer <message>
+    .type recv_offer <message>
+    .type timer_offer
+    .type select_set <record-of-offer-types>
+    .type generator <async-function> <yield-type>
+    .type behavior <async-function>
+    .type actor_ref <message>
+    .type mailbox <message>
+    .type session <protocol-record> <position> <role-0-or-1>
+    .type rc <element>
+    .type arc <element>
+    .type gc <element>
+    .type cell <element>
+    .type cell_result <element>
+    .type pinned <own-type>
+    .type atomic <scalar>
+    .type mutex <element>
+    .type guard <element>
+    .type regex
+    .type utf8
+    .type command_template <record-of-utf8-argument-types>
+    .type command
+    .type process_cap
+    .type process
+    .type pipe
+    .type event_cap
+    .type waker
+
+Additional type kinds append to model.hpp. Async body and generator descriptors
+use the FUNC async bit; generator bodies are identified by their unique generator
+type with the yield metadata. Endpoint metadata stores position and role, not
+field types. Arrays hold repeated homogeneous fields. Region closures are
+ephemeral. CELL.BORROW returns a special linear transient cell_result<T>,
+variant 0 containing the loan, variant 1 containing no payload.
+
+Result types use exact unique declared structural layouts: TaskOutcome<T> is
+sum [T], [], [] (Ready, Failed-reserved, Cancelled); nursery completion is unit.
+A.POLL is sum [Future<T>], [T] (Pending, Ready); GEN.NEXT is
+sum [Y, Generator], [R] (Yield, Done). For CHAN.SEND use record [Tx<T>,SendStatus<T>],
+CHAN.RECV record [Rx<T>,Option<T>], with Option<T> sum [], [T]. Actor operation
+results substitute ActorRef or Mailbox for Tx or Rx. A select layout is a record
+of offer types; Choice has one variant per offer, containing the winner result
+followed by other offers in original order. Timer offers yield unit; cancelling
+one returns its original u64 deadline.
+
+Session protocol layout is a record of tx<T> / rx<T> type IDs as directions from
+role 0; role 1 is its dual. Each successor endpoint state has a declared type.
+SESSION.ADVANCE 0 sends, 1 receives; its future returns sum
+[successor, received payload if any], [] (Committed, Aborted). Receiver and
+sender advance atomically. Aborts consume old endpoints in the explicit abort
+contract. Actor behavior IDs are function IDs and actor bodies take
+[State, Mailbox<M>] and return unit. BECOME consumes replacement state/behavior
+and transfers its mailbox in frame slot 1.
+
+Native imports use explicitly registered callbacks by import index. Arguments
+and ordinary results are canonical scalar bit patterns. A callback can return
+an event/process capability ID only if a provider is granted by the embedder.
+No module constant may encode these capabilities. Waker descriptor constant 0
+is an inert local scheduler token usable for polling in an async body.
+EVENT.WAIT registers event kind and u64 with the selected provider and returns a
+future<u64>. Process operations use opaque provider-owned handles: spawn returns
+sum [Process],[i32 error]; wait returns record [Process,i32 exit-status]; pipe
+returns sum [Pipe],[i32 error]; terminate returns sum [],[i32 error]. The process
+owner survives wait/pipe/terminate and all capability tokens remain explicit.
+
+Memory orders: 0 seqcst, 1 relaxed, 2 acquire, 3 release, 4 acquire-release.
+Nonzero modes require memorder; illegal load/store/CAS combinations are rejected.
+RMW operations 0 add, 1 sub, 2 and, 3 or, 4 xor, 5 exchange. Mutex leases clone
+explicitly, LOCK awaits a unique guard, and the protected value can be projected
+as field 0. Guard drop or UNLOCK releases the lock. A guard may not persist
+across suspension.
+
+Regex syntax profile 0 and flags 0 select the byte engine. RX.COMPILE returns
+sum [Regex],[i32 error], RX.FIND returns Option<record [u64,u64]>. Command binding
+shape is a record of utf8 argument types; CMD.BIND returns sum [Command],[i32 error].
+No literal implicitly executes a shell.

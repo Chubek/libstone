@@ -1,0 +1,52 @@
+.features 4751 0
+.type own 5
+.type pinned 9
+.type rc 5
+.type arc 5
+.type gc 5
+.sig 0 1 5
+.func 0 0 4 11 12 13 5
+.block 0
+ LDI 5 42
+ BOX 5
+ PIN.NEW 5
+ PIN.INTO 5
+ UNBOX 5
+ RC.NEW 5
+ CLONE 11
+ DROP 11
+ STR 0 0
+ LDA 0 0
+ BRS 0
+ R.FIELD 0 0
+ RLOD 5
+ STR 0 3
+ BJOIN
+ BEND
+ TAK 0 0
+ DROP 11
+ LOD 0 3
+ ARC.NEW 5
+ STR 0 1
+ TAK 0 1
+ DROP 12
+ LDI 5 42
+ GC.NEW 5
+ CLONE 13
+ DROP 13
+ STR 0 2
+ SAFEPOINT
+ LDA 0 2
+ BRS 0
+ R.FIELD 0 0
+ RLOD 5
+ REPL 0 3
+ POP
+ BJOIN
+ BEND
+ LOD 0 3
+ TAK 0 2
+ DROP 13
+ SAFEPOINT
+ RET
+.end
