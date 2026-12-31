@@ -55,6 +55,21 @@ int main(int argc,char** argv){assert(argc>=2);auto registry=archbfo::load_catal
         bad=raw;put(bad,0x380,width,wide?UINT64_MAX:UINT32_MAX);rejects([&]{prepare_pe(registry.open(bad,wide?"pe64":"pe32"),base,resolver);});
         bad=raw;auto dir=0x98u+(wide?112:96);put(bad,dir+40,4,0);put(bad,dir+44,4,0);rejects([&]{prepare_pe(registry.open(bad,wide?"pe64":"pe32"),base,resolver);});
         bad=raw;put(bad,dir+13*8,4,0x1000);put(bad,dir+13*8+4,4,16);rejects([&]{prepare_pe(registry.open(bad,wide?"pe64":"pe32"),base,resolver);});
+        // Inspection and export enumeration must not silently accept a
+        // directory count that extends past the declared optional header.
+        bad=raw;put(bad,0x98u+(wide?108:92),4,17);
+        auto truncated_dirs=registry.open(bad,wide?"pe64":"pe32");
+        rejects([&]{inspect(truncated_dirs);});
+        rejects([&]{pe_exports(truncated_dirs);});
+        bad=raw;put(bad,0x22c,4,0);
+        auto missing_name=registry.open(bad,wide?"pe64":"pe32");
+        rejects([&]{inspect(missing_name);});
+        bad=raw;bad[0x280]=0;
+        auto empty_name=registry.open(bad,wide?"pe64":"pe32");
+        rejects([&]{inspect(empty_name);});
+        auto no_dirs=raw;put(no_dirs,0x98u+(wide?108:92),4,0);
+        auto no_dirs_obj=registry.open(no_dirs,wide?"pe64":"pe32");
+        assert(inspect(no_dirs_obj).imports.empty()&&pe_exports(no_dirs_obj).empty());
     }
     for(bool wide:{false,true}){
         auto raw=pe(wide);const unsigned width=wide?8:4,dir=0x98u+(wide?112:96);

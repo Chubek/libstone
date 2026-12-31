@@ -27,12 +27,20 @@ std::string bounded_string(archbfo::View bytes){auto n=std::find(bytes.begin(),b
 void validate(const Image& image){check(!image.regions.empty()&&image.regions.size()<=1024,"empty or oversized image region list");Address end=image.preferred_base;
     for(auto& r:image.regions){check(r.size&&r.address>=end&&r.contents.size()<=r.size&&!(r.permissions&~7u),"invalid/overlapping image regions");end=add(r.address,r.size);check(end-image.preferred_base<=max_extent,"image extent limit");}
 }
+std::pair<Address,Address> pe_directory(archbfo::View b,bool wide,unsigned index){
+    auto word=[&](Address a,unsigned w){return archbfo::read(b,a,w,archbfo::Endian::little);};
+    auto pe=word(60,4),opt=add(pe,24),optsize=word(add(pe,20),2);
+    Address countat=wide?108:92,dir=wide?112:96;
+    check(optsize>=dir,"short PE optional header");
+    auto count=word(add(opt,countat),4);
+    check(count<=(optsize-dir)/8,"truncated PE data directories");
+    if(index>=count)return {0,0};
+    return {word(add(opt,dir+8*index),4),word(add(opt,dir+8*index+4),4)};
+}
 void imports_pe(Image& out,const archbfo::Object& obj,bool wide){auto b=archbfo::View(*obj.native);auto word=[&](Address a,unsigned w){return archbfo::read(b,a,w,archbfo::Endian::little);};
-    const auto pe=word(60,4),opt=pe+24,optsize=word(pe+20,2);const Address countat=wide?108:92,dir=wide?112:96;
-    if(optsize<dir+16||word(opt+countat,4)<2)return;
-    auto rva=word(opt+dir+8,4),size=word(opt+dir+12,4);if(!rva&&!size)return;check(rva&&size>=20,"invalid PE import directory");Address gas=1000000;
+    auto [rva,size]=pe_directory(b,wide,1);if(!rva&&!size)return;check(rva&&size>=20&&add(rva,size)<=UINT32_MAX+Address(1),"invalid PE import directory");Address gas=1000000;
     auto [offset,length]=archbfo::pe_file_range(b,rva,gas);check(size<=length,"PE import directory extent");bool terminated=false;
-    for(Address i=0;i+20<=size;i+=20){bool empty=true;for(unsigned j=0;j<20;++j)empty&=b[offset+i+j]==0;if(empty){terminated=true;break;}check(out.imports.size()<4096,"import count limit");auto name=word(offset+i+12,4);auto [p,n]=archbfo::pe_file_range(b,name,gas);out.imports.push_back(bounded_string(archbfo::slice(b,p,n)));}
+    for(Address i=0;i+20<=size;i+=20){bool empty=true;for(unsigned j=0;j<20;++j)empty&=b[offset+i+j]==0;if(empty){terminated=true;break;}check(out.imports.size()<4096,"import count limit");auto name=word(offset+i+12,4);check(name,"missing PE import module name");auto [p,n]=archbfo::pe_file_range(b,name,gas);auto module=bounded_string(archbfo::slice(b,p,n));check(!module.empty(),"empty PE import module name");out.imports.push_back(std::move(module));}
     check(terminated,"unterminated PE import directory");
 }
 }
@@ -63,10 +71,7 @@ Image inspect(const archbfo::Object& obj){check(bool(obj.native)&&bool(obj.forma
 std::vector<PEExport> pe_exports(const archbfo::Object& obj){
     check(obj.native&&obj.format&&(obj.format->name=="pe32"||obj.format->name=="pe64"),"PE export inspection requires PE");
     bool wide=obj.format->name=="pe64";auto b=archbfo::View(*obj.native);
-    auto word=[&](Address at,unsigned n){return archbfo::read(b,at,n,archbfo::Endian::little);};
-    auto pe=word(60,4),opt=pe+24,optsize=word(pe+20,2);Address countat=wide?108:92,dir=wide?112:96;
-    if(optsize<dir+8||!word(opt+countat,4))return {};
-    auto rva=word(opt+dir,4),size=word(opt+dir+4,4);
+    auto [rva,size]=pe_directory(b,wide,0);
     if(!rva&&!size)return {};
     check(rva&&size>=40&&add(rva,size)<=UINT32_MAX+Address(1),"invalid export directory");
     Address gas=1000000;auto fetch=[&](Address a,Address n){auto [off,span]=archbfo::pe_file_range(b,a,gas);check(n<=span,"PE export table exceeds file span");return archbfo::slice(b,off,n);};

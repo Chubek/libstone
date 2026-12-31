@@ -69,6 +69,11 @@ Bound-import directories, CLR images, initializer execution and foreign calling
 conventions are not implemented. Prepared PE images cannot request executable
 host mapping via this API.
 
+PE inspection and export enumeration validate that the declared data-directory
+count fits the optional header; an absent directory is distinct from a truncated
+directory array. Inspection also rejects missing or empty import module names
+and import-directory RVA ranges that exceed the 32-bit RVA space.
+
 `HostMapping::map(lease)` maps anonymous host memory, copies initial bytes and
 applies page-granular protection with `mmap`/`mprotect` or
 `VirtualAlloc`/`VirtualProtect`. Region starts must align to the host page size,
