@@ -116,6 +116,75 @@ local function arguments(s)
   return out
 end
 
+-- The host namespace is installed only by the typed embedding SDK. It uses
+-- actual Tilly forms, nested evaluation and the same lexical environments.
+if embedded then
+  local host = { embedded = true, children = true,
+    forms = { Call=true, Signature=true, List=true, Value=true, Nil=true,
+              Array=true, Map=true, Entry=true, Real=true },
+    options = { Call={name="string"}, Signature={name="string"}, Entry={key="string"} } }
+  local function value(f, env)
+    local raw = trim(f.raw)
+    local v = env[raw]
+    if v == nil then v = decode(raw) end
+    return v
+  end
+  function host.lower(f)
+    local op = f.op
+    if op == "Call" or op == "Signature" then
+      assert(f.a.name and f.a.name ~= "", "Host:" .. op .. " requires name")
+      assert(trim(f.raw) == "", "Host:" .. op .. " expects nested forms")
+      if op == "Signature" then
+        assert(#f.kids == 0, "Host:Signature takes no arguments")
+        return function() return tilly_embed_call("signature", f.a.name) end
+      end
+      return function(env)
+        local values = {}
+        for i, child in ipairs(f.kids) do values[i] = child.evaluate(env) end
+        return tilly_embed_call("call", f.a.name, table.unpack(values, 1, #f.kids))
+      end
+    elseif op == "List" or op == "Nil" then
+      assert(#f.kids == 0 and trim(f.raw) == "", "Host:" .. op .. " takes no body")
+      if op == "Nil" then return function() return nil end end
+      return function() return tilly_embed_call("list") end
+    elseif op == "Value" or op == "Real" then
+      assert(#f.kids == 0 and trim(f.raw) ~= "", "Host:" .. op .. " requires a raw value")
+      if op == "Real" then
+        return function() return assert(tonumber(trim(f.raw)), "invalid real") + 0.0 end
+      end
+      return function(env) return value(f, env) end
+    elseif op == "Array" then
+      assert(trim(f.raw) == "", "Host:Array expects nested values")
+      return function(env)
+        local a = {}
+        for i, child in ipairs(f.kids) do
+          local v = child.evaluate(env)
+          assert(v ~= nil, "nil collection element is not representable in Tilly")
+          a[i] = v
+        end
+        return a
+      end
+    elseif op == "Entry" then
+      assert(f.a.key and #f.kids == 1 and trim(f.raw) == "", "Host:Entry requires key and one value")
+      return function(env) return f.kids[1].evaluate(env) end
+    elseif op == "Map" then
+      assert(trim(f.raw) == "", "Host:Map expects nested entries")
+      for _, child in ipairs(f.kids) do assert(child.module == host and child.op == "Entry", "Host:Map expects Host:Entry") end
+      return function(env)
+        local m = {}
+        for _, child in ipairs(f.kids) do
+          local key, v = child.a.key, child.evaluate(env)
+          assert(m[key] == nil and v ~= nil, "duplicate key or nil map value")
+          m[key] = v
+        end
+        return m
+      end
+    end
+    error("unknown embedded operation")
+  end
+  aliases.Host = host
+end
+
 local function resolve(form)
   local ns, op = form.head:match("^([%w_]+):([%w_]+)$")
   if ns == "Meta" then
@@ -144,7 +213,7 @@ local function resolve(form)
   -- Kernel operations are execution-local; never leave their names in the
   -- reusable SDK directive registry.
   local present
-  if module.kernel then present = module.forms[op]
+  if module.kernel or module.embedded then present = module.forms[op]
   else present = tilly_directive_present(ns, op) end
   assert(present, "unknown form " .. form.head .. " at byte " .. form.offset)
   form.module = module
@@ -330,6 +399,7 @@ for _, form in ipairs(forms) do
   assert(form.head ~= "G:Declare", "duplicate G:Declare")
   if form.head == "G:ImportKernel" then
     assert(kind == "Program", "G:ImportKernel requires a Program file")
+    assert(have_kerncc, "this Tilly build has no KernCC backend")
     local name = identifier(trim(form.args))
     local path = trim(form.raw)
     assert(path:match("^kernels%.millstone%.[%w_+%.%-]+$") ~= nil,
@@ -425,6 +495,7 @@ modules["std.types.core"].finish()
 
 -- 6. Run ------------------------------------------------------------------
 local web
+assert(not embedded or not site, "embedded Tilly cannot open an HTTP listener")
 if site then web = site.module.website(site, procedures) end
 if inspecting then
   return (kind == "Program" and manifest_json or kind .. " " .. trim(declaration.raw)) .. "\n"
@@ -452,10 +523,16 @@ if proc then
 end
 local globals = {}
 tilly_meta_start()
+local last
 for _, statement in ipairs(statements) do
   local value = statement(globals)
-  assert(not closure.is(value), "CLI cannot print a Closure; call it from a procedure")
-  if value ~= nil then tilly_print(tostring(value)) end
+  assert(not closure.is(value), "cannot export a Closure; call it from a procedure")
+  last = value
+  if not embedded and value ~= nil then tilly_print(tostring(value)) end
+end
+if embedded then
+  tilly_embed_result(last)
+  return ""
 end
 if web then web(false, globals) end
 if procedure then

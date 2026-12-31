@@ -21,7 +21,7 @@ if(LIBSTONE_BUILD_CEPHYR)
   option(CEPHYR_BUILD_TESTS "Build and register Cephyr tests" "${LIBSTONE_BUILD_TESTS}")
   add_subdirectory(Cephyr)
 endif()
-if(LIBSTONE_BUILD_TILLY)
+if(LIBSTONE_BUILD_TILLY AND NOT TARGET Tilly::sdk)
   add_subdirectory(Tilly)
 endif()
 

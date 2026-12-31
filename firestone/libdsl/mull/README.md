@@ -71,6 +71,32 @@ Each instance is single-threaded; independent instances have independent state.
 Reentering `run` from a native callback throws. Native callbacks can invoke a
 function argument with `Value.call` instead.
 
+## Tilly and Extens1bl interoperability
+
+MuLL is an Extens1bl execution backend (`EX1_MULL`) and can use its native
+registry through `extens1bl(name, ...)`. See
+[Extens1bl](../../../tourchstone/extens1bl/README.md) for registry signatures,
+integer precision checks, and structured lists and records.
+
+The reverse integration is optional. Build/install Extens1bl with
+`EXTENS1BL_WITH_TILLY=ON`, then configure MuLL with `-DMULL_WITH_TILLY=ON`
+and `CMAKE_PREFIX_PATH` pointing to that installation. In interpreted MuLL
+(including the C API), `Tilly:Available()` reports whether Tilly exists and
+`Tilly:Eval(source, result_schema)` evaluates a complete Tilly Program using
+the actual typed SDK. For example:
+
+```mull
+val script <- "G:Declare(Program, type: CLI, specs: YAML){\n $schema: \"CLISpecs.schema.json@v1\"\n name: \"Example\"\n}; Expr:Eval{6*7};";
+return Tilly:Eval(script, "i64");
+```
+
+For C++ embedders, include `mull/native/tilly/Native.hpp` and call
+`mull::tilly::install(vm, registry)`; the optional registry is snapshotted
+by Extens1bl, and lets Tilly scripts invoke host functions as `Host:Call`.
+The result schema is mandatory, including for scalars. Values are copied
+into MuLL; i64 results must fit binary64 exactly. This integration is not
+available in the Mu3AC native backend. Execute trusted source only.
+
 ## Syntax
 
 ```mull

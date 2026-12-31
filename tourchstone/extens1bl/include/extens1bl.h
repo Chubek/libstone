@@ -20,7 +20,7 @@ extern "C" {
 #define EXTENS1BL_TREE_API_VERSION 1u
 /* Scalar transport. Strings are length-delimited; no interpreter pointers cross. */
 typedef enum ex1_type { EX1_NIL=0, EX1_BOOL, EX1_I64, EX1_F64, EX1_STRING, EX1_LIST, EX1_MAP } ex1_type;
-typedef enum ex1_language { EX1_CCAMR=1, EX1_LAZULI, EX1_XTL } ex1_language;
+typedef enum ex1_language { EX1_CCAMR=1, EX1_LAZULI, EX1_XTL, EX1_TILLY, EX1_MULL } ex1_language;
 typedef enum ex1_status { EX1_OK=0, EX1_INVALID, EX1_DUPLICATE, EX1_TYPE,
     EX1_SCRIPT, EX1_NATIVE, EX1_LIMIT, EX1_MEMORY, EX1_BUSY, EX1_UNAVAILABLE } ex1_status;
 typedef struct ex1_string { const char *data; size_t size; } ex1_string;
@@ -89,7 +89,8 @@ EX1_API ex1_status ex1_return(ex1_call *call, const ex1_value *value);
 EX1_API ex1_status ex1_fail(ex1_call *call, const char *message);
 /* Result strings and errors are borrowed until next eval or close.
  * Xtl top-level results are strings, as Tcl values have string semantics.
- * Lua/Ruby return scalars; non-scalars are reported as type errors.
+ * Lua/Ruby/Tilly return scalars; MuLL numbers are f64 unless a tree schema
+ * explicitly requests i64. Non-scalars require ex1_eval_tree.
  * Never reenter or close the currently executing session from a callback. */
 EX1_API ex1_status ex1_eval(ex1_session *session, const char *source, size_t size, ex1_value *out);
 EX1_API const char *ex1_error(const ex1_session *session);

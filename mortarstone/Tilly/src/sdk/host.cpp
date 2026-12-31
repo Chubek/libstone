@@ -38,7 +38,7 @@ struct HostState {
     std::vector<MarkupNode> markup;
 };
 
-tilly_executor_t *g_host = nullptr;
+thread_local tilly_executor_t *g_host = nullptr;
 
 HostState &deck(tilly_executor *executor) {
     if (!executor->host_state) executor->host_state = new HostState();

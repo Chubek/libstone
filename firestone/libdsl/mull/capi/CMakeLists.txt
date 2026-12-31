@@ -15,6 +15,14 @@ target_link_libraries(mull_c PRIVATE Threads::Threads)
 target_include_directories(mull_c PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+option(MULL_WITH_TILLY "Enable the Extens1bl-backed Tilly native binding" OFF)
+if(MULL_WITH_TILLY)
+  if(NOT TARGET Tourchstone::extens1bl)
+    find_package(Extens1bl CONFIG REQUIRED)
+  endif()
+  target_link_libraries(mull_c PRIVATE Tourchstone::extens1bl)
+  target_compile_definitions(mull_c PRIVATE MULL_WITH_TILLY)
+endif()
 set_target_properties(mull_c PROPERTIES OUTPUT_NAME mull EXPORT_NAME c
   VERSION 1.0.0 SOVERSION 1 CXX_EXTENSIONS OFF CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES)
@@ -26,6 +34,13 @@ install(FILES mull.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT MuLLCConfig NAMESPACE MuLL:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MuLLC)
 
 if(FIRESTONE_BUILD_TESTS)
+  if(MULL_WITH_TILLY)
+    add_executable(mull_tilly_test ../native/tilly/test.cpp)
+    target_compile_features(mull_tilly_test PRIVATE cxx_std_20)
+    target_link_libraries(mull_tilly_test PRIVATE Tourchstone::extens1bl)
+    add_test(NAME firestone.mull.tilly COMMAND mull_tilly_test)
+    set_tests_properties(firestone.mull.tilly PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
   enable_language(C)
   foreach(name IN ITEMS test example)
     add_executable(mull_c_${name} ${name}.c)

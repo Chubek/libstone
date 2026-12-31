@@ -1,3 +1,6 @@
+#ifdef MULL_WITH_TILLY
+#include "../native/tilly/Native.hpp"
+#endif
 #include "mull.h"
 #include "../stdlib/Stdlib.hpp"
 #include <atomic>
@@ -12,7 +15,11 @@ struct mull_vm {
     char error[2048]{};
     size_t callbacks = 0;
 
-    mull_vm() { mull::stdlib::install(runtime); }
+    mull_vm() { mull::stdlib::install(runtime);
+#ifdef MULL_WITH_TILLY
+        mull::tilly::install(runtime);
+#endif
+    }
 
     void fail(const char *message) noexcept {
         std::snprintf(error, sizeof error, "%s", message ? message : "MuLL error");

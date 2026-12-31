@@ -112,4 +112,11 @@ std::unique_ptr<Backend> make_lazuli(const Registry&);
 #ifdef EX1_XTL_ENABLED
 std::unique_ptr<Backend> make_xtl(const Registry&);
 #endif
+#ifdef EX1_TILLY_ENABLED
+std::unique_ptr<Backend> make_tilly(const Registry&);
+#endif
+#ifdef EX1_MULL_ENABLED
+std::unique_ptr<Backend> make_mull(const Registry&);
+#endif
+
 }

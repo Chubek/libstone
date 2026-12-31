@@ -21,6 +21,13 @@ configure_file(bin/MuLL "${mull_bin}/MuLL" @ONLY)
 configure_file(cli/mull.py "${mull_bin}/mull.py" COPYONLY)
 
 add_executable(mull-cpp cli/worker.cpp)
+if(MULL_WITH_TILLY)
+  if(NOT TARGET Tourchstone::extens1bl)
+    find_package(Extens1bl CONFIG REQUIRED)
+  endif()
+  target_link_libraries(mull-cpp PRIVATE Tourchstone::extens1bl)
+  target_compile_definitions(mull-cpp PRIVATE MULL_WITH_TILLY)
+endif()
 set_target_properties(mull-cpp PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${mull_bin}/$<0:>"
   CXX_EXTENSIONS OFF)

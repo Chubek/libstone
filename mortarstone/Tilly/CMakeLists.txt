@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(Tilly LANGUAGES C CXX)
 include(CTest)
+include(GNUInstallDirs)
+option(TILLY_BUILD_CLI "Build Tilly CLI and its tests" ON)
+option(TILLY_WITH_KERNCC "Enable native KernCC kernel imports" ON)
 find_package(Perl REQUIRED)
 find_path(TILLY_YAML_INCLUDE_DIR yaml.h REQUIRED)
 find_library(TILLY_YAML_LIBRARY yaml REQUIRED)
@@ -24,37 +27,69 @@ add_custom_command(OUTPUT marble_schema.cpp
   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/embed.pl"
     tilly_marble_schema "${CMAKE_CURRENT_SOURCE_DIR}/schemas/Marble.schema.json@v1" marble_schema.cpp
   DEPENDS src/embed.pl schemas/Marble.schema.json@v1 VERBATIM)
-add_executable(tilly
-  src/marble.cpp "${stone}/third_party/tomlc99/toml.c" marble_schema.cpp
-  src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/meta.cpp
+add_library(tilly_sdk SHARED
+  src/manifest.cpp src/system.cpp src/web.cpp src/meta.cpp
   src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
   src/sdk/directive.cpp src/sdk/frontend.cpp src/sdk/loader.cpp
-  src/sdk/intrin.cpp src/sdk/ffi.cpp src/sdk/kerncc_import.cpp
+  src/sdk/intrin.cpp src/sdk/ffi.cpp
   src/sdk/executor.cpp src/sdk/host.cpp src/sdk/sdk.cpp
   TillyAST.c TillyParser.c engine_source.cpp)
+add_library(Tilly::sdk ALIAS tilly_sdk)
+set_target_properties(tilly_sdk PROPERTIES VERSION 1.0.0 SOVERSION 1
+  CXX_VISIBILITY_PRESET default C_VISIBILITY_PRESET default VISIBILITY_INLINES_HIDDEN OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set_target_properties(tilly_sdk PROPERTIES INSTALL_RPATH "$ORIGIN")
+endif()
+target_include_directories(tilly_sdk PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${stone}/headstone/CCAMR/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+if(TILLY_BUILD_CLI)
+  add_executable(tilly src/main.cpp src/marble.cpp "${stone}/third_party/tomlc99/toml.c" marble_schema.cpp)
+  target_link_libraries(tilly PRIVATE Tilly::sdk)
+  target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    file(RELATIVE_PATH tilly_lib_from_bin "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+    set_target_properties(tilly PROPERTIES INSTALL_RPATH "$ORIGIN/${tilly_lib_from_bin}")
+  endif()
+endif()
 set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRING "Comma-separated Tilly preludes")
-target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
-target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
+target_compile_definitions(tilly_sdk PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}" TILLY_WITH_KERNCC=$<BOOL:${TILLY_WITH_KERNCC}>)
+target_compile_features(tilly_sdk PUBLIC cxx_std_20 PRIVATE c_std_11)
+if(TILLY_BUILD_CLI)
+  target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
+endif()
 # KernCC is built separately using its documented Makefile. DynLOAD and
 # libffi provide checked native integer calls; Cephyr is no longer involved.
-find_library(TILLY_KERNCC_LIBRARY NAMES kerncc HINTS "${stone}/millstone/kerncc/build" REQUIRED)
-find_library(TILLY_DYNLOAD_LIBRARY NAMES tdynload HINTS "${stone}/tourchstone/dynload/build" REQUIRED)
-find_path(TILLY_FFI_INCLUDE_DIR ffi.h REQUIRED)
-find_library(TILLY_FFI_LIBRARY NAMES ffi REQUIRED)
 find_path(TILLY_JSON_INCLUDE_DIR nlohmann/json.hpp HINTS
   "${stone}/third_party/openaipp/third_party/nlohmann-json/single_include" REQUIRED)
-set(TILLY_KERNCC_CATALOG "${stone}/millstone" CACHE PATH "Default Millstone catalog directory")
-set(TILLY_KERNIR_NEOTMG "${stone}/cornerstone/NeoTMG/bin/neotmg" CACHE FILEPATH "NeoTMG IDLGen executable")
-string(JOIN ":" tilly_kernel_includes ${CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES})
-configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/sdk/kerncc_config.hpp.in"
-  "${CMAKE_CURRENT_BINARY_DIR}/kerncc_config.hpp" @ONLY)
-target_include_directories(tilly PRIVATE
-  "${stone}/millstone/kerncc/include" "${stone}/cornerstone/Amalgam8/KernIR/include"
-  "${stone}/tourchstone/dynidl/include" "${stone}/tourchstone/dynload"
-  "${TILLY_JSON_INCLUDE_DIR}" "${TILLY_FFI_INCLUDE_DIR}")
-target_link_libraries(tilly PRIVATE "${TILLY_KERNCC_LIBRARY}" "${TILLY_DYNLOAD_LIBRARY}"
-  "${TILLY_FFI_LIBRARY}" ${CMAKE_DL_LIBS} "${TILLY_YAML_LIBRARY}" Threads::Threads)
-target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}" "${stone}/third_party/tomlc99")
+# The CLI's lockfile hashing uses KernIR, so it still requires KernCC even if
+# the SDK is configured without runtime kernel imports.
+if(TILLY_WITH_KERNCC OR TILLY_BUILD_CLI)
+  find_library(TILLY_KERNCC_LIBRARY NAMES kerncc HINTS "${stone}/millstone/kerncc/build" REQUIRED)
+endif()
+if(TILLY_WITH_KERNCC)
+  find_library(TILLY_DYNLOAD_LIBRARY NAMES tdynload HINTS "${stone}/tourchstone/dynload/build" REQUIRED)
+  find_path(TILLY_FFI_INCLUDE_DIR ffi.h REQUIRED)
+  find_library(TILLY_FFI_LIBRARY NAMES ffi REQUIRED)
+  set(TILLY_KERNCC_CATALOG "${stone}/millstone" CACHE PATH "Default Millstone catalog directory")
+  set(TILLY_KERNIR_NEOTMG "${stone}/cornerstone/NeoTMG/bin/neotmg" CACHE FILEPATH "NeoTMG IDLGen executable")
+  string(JOIN ":" tilly_kernel_includes ${CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES})
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/sdk/kerncc_config.hpp.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/kerncc_config.hpp" @ONLY)
+  target_sources(tilly_sdk PRIVATE src/sdk/kerncc_import.cpp)
+  target_include_directories(tilly_sdk PRIVATE
+    "${stone}/millstone/kerncc/include" "${stone}/cornerstone/Amalgam8/KernIR/include"
+    "${stone}/tourchstone/dynidl/include" "${stone}/tourchstone/dynload" "${TILLY_FFI_INCLUDE_DIR}")
+  target_link_libraries(tilly_sdk PRIVATE "${TILLY_KERNCC_LIBRARY}" "${TILLY_DYNLOAD_LIBRARY}" "${TILLY_FFI_LIBRARY}")
+endif()
+target_link_libraries(tilly_sdk PRIVATE ${CMAKE_DL_LIBS} "${TILLY_YAML_LIBRARY}" Threads::Threads)
+target_include_directories(tilly_sdk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${TILLY_JSON_INCLUDE_DIR}" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}")
+if(TILLY_BUILD_CLI)
+  target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${stone}/third_party/tomlc99"
+    "${stone}/cornerstone/Amalgam8/KernIR/include" "${TILLY_JSON_INCLUDE_DIR}")
+  target_link_libraries(tilly PRIVATE "${TILLY_KERNCC_LIBRARY}")
+endif()
 set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/io/path std/text/string std/imperative/proc
   std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/types/core std/system/env std/system/dynamic
   std/web/http std/web/html std/web/json)
@@ -66,11 +101,16 @@ list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
 add_custom_command(OUTPUT bundle.cpp
   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp ${lua}
   DEPENDS src/bundle.pl ${lua} VERBATIM)
-target_sources(tilly PRIVATE bundle.cpp)
+target_sources(tilly_sdk PRIVATE bundle.cpp)
+install(TARGETS tilly_sdk LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/tilly DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+if(TILLY_BUILD_CLI)
+  install(TARGETS tilly RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
-if(BUILD_TESTING)
+if(BUILD_TESTING AND TILLY_BUILD_CLI)
   add_test(NAME tilly_marble COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/marble.sh" "$<TARGET_FILE:tilly>")
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  if(TILLY_WITH_KERNCC AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME tilly_kerncc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kerncc.sh"
       "$<TARGET_FILE:tilly>" "${stone}/millstone")
     set_tests_properties(tilly_kerncc PROPERTIES TIMEOUT 300)
@@ -103,6 +143,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/std/imperative/closure.lua" "${CMAKE_CURRENT_SOURCE_DIR}/tests/closure_cells.lua")
   add_test(NAME tilly_closures COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/closures.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
-add_custom_target(tilly_check_stdlib ALL
-  COMMAND $<TARGET_FILE:tilly> check "${CMAKE_CURRENT_SOURCE_DIR}/examples/MD2HTML.tly"
-  DEPENDS tilly VERBATIM)
+if(TILLY_BUILD_CLI)
+  add_custom_target(tilly_check_stdlib ALL
+    COMMAND $<TARGET_FILE:tilly> check "${CMAKE_CURRENT_SOURCE_DIR}/examples/MD2HTML.tly"
+    DEPENDS tilly VERBATIM)
+endif()

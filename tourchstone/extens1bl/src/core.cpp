@@ -132,12 +132,18 @@ int ex1_available(ex1_language lang){
 #ifdef EX1_XTL_ENABLED
     case EX1_XTL:return 1;
 #endif
+#ifdef EX1_TILLY_ENABLED
+    case EX1_TILLY:return 1;
+#endif
+#ifdef EX1_MULL_ENABLED
+    case EX1_MULL:return 1;
+#endif
     default:return 0;}
 }
 ex1_status ex1_open(const ex1_registry* r,ex1_language lang,ex1_session** out){
     if(!out)return EX1_INVALID;
     *out=nullptr;
-    if(!r||lang<EX1_CCAMR||lang>EX1_XTL)return EX1_INVALID;
+    if(!r||lang<EX1_CCAMR||lang>EX1_MULL)return EX1_INVALID;
     if(!ex1_available(lang))return EX1_UNAVAILABLE;
     std::string error;
     return guard(error,[&]{
@@ -151,6 +157,12 @@ ex1_status ex1_open(const ex1_registry* r,ex1_language lang,ex1_session** out){
 #endif
 #ifdef EX1_XTL_ENABLED
         case EX1_XTL:s->backend=ex1::make_xtl(s->functions);break;
+#endif
+#ifdef EX1_TILLY_ENABLED
+        case EX1_TILLY:s->backend=ex1::make_tilly(s->functions);break;
+#endif
+#ifdef EX1_MULL_ENABLED
+        case EX1_MULL:s->backend=ex1::make_mull(s->functions);break;
 #endif
         default:ex1::fail(EX1_UNAVAILABLE,"backend unavailable");
         }

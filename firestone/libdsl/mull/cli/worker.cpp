@@ -1,3 +1,6 @@
+#ifdef MULL_WITH_TILLY
+#include "../native/tilly/Native.hpp"
+#endif
 #include "../mu3ac/Mu3AC.hpp"
 #include "../stdlib/Stdlib.hpp"
 #include <iterator>
@@ -40,6 +43,9 @@ int main(int argc, char **argv) {
     if (!rules.empty()) vm.rewrites.loadDirectory(rules);
     for (const auto &path : options.paths) vm.addLibraryPath(path);
     if (options.stdlib) mull::stdlib::install(vm);
+#ifdef MULL_WITH_TILLY
+    mull::tilly::install(vm);
+#endif
     mull::Value::List values; for (const auto &arg : args) values.emplace_back(arg); vm.define("Args",mull::Value(values));
     for (const auto &f : options.foreign) {
       if (!mull::mu3ac::identifier(f.name) || !mull::mu3ac::identifier(f.symbol) || f.arity > 8) throw mull::Error("invalid foreign declaration");

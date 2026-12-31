@@ -1,7 +1,7 @@
 # Extens1bl 0.2
 
 Extens1bl is a scripting multiplexer, not another scripting language, FFI
-engine, or code generator. One native function registry is adapted to three
+engine, or code generator. One native function registry is adapted to five
 real Libstone interpreters. An application links **libextens1bl** and any native
 libraries it wants to expose; those libraries publish functions using the
 same C11 SDK. No interpreter headers or language-specific glue are required
@@ -12,9 +12,9 @@ in the native library.
                  | ex1_register
           libextens1bl registry
                  |
-       +---------+---------+
-       |         |         |
-    CCAMR      Lazuli      Xtl
+       +---------+---------+---------+---------+
+       |         |         |         |         |
+    CCAMR      Lazuli      Xtl     Tilly      MuLL
      Lua        Ruby       Tcl
 ```
 
@@ -36,8 +36,15 @@ ctest --test-dir /tmp/extens1bl-build --output-on-failure
 cmake --install /tmp/extens1bl-build --prefix "$HOME/.local"
 ```
 
-All three backends are enabled by default. Turn off individual adapters with
-`EXTENS1BL_WITH_CCAMR`, `EXTENS1BL_WITH_LAZULI`, `EXTENS1BL_WITH_XTL`.
+CCAMR, Lazuli, Xtl and MuLL are enabled by default. Turn off individual
+adapters with `EXTENS1BL_WITH_CCAMR`, `EXTENS1BL_WITH_LAZULI`,
+`EXTENS1BL_WITH_XTL`, or `EXTENS1BL_WITH_MULL`. Tilly is opt-in with
+`-DEXTENS1BL_WITH_TILLY=ON`: it builds the real `Tilly::sdk` target unless
+a parent already supplied it. The default Tilly SDK requires KernCC and
+its native dependencies (see [Tilly](../../mortarstone/Tilly/README.md)).
+For an embedding-only build without native kernels, use
+`-DTILLY_WITH_KERNCC=OFF -DTILLY_BUILD_CLI=OFF`; `G:ImportKernel` then fails
+with an explicit unavailable diagnostic, not a fallback.
 The Xtl backend uses the Libstone Xtl target, not system Tcl. If Xtl is not
 already supplied by a parent or installed CMake package, its repository
 interpreter is built; its optional JIT, FFI, and interactive shell dependencies
@@ -83,6 +90,8 @@ available through a single command named `extens1bl`:
 | CCAMR | `return extens1bl("math.twice", 21)` |
 | Lazuli | `extens1bl("math.twice", 21)` |
 | Xtl | `extens1bl math.twice 21` |
+| MuLL | `return extens1bl("math.twice",21);` |
+| Tilly | `Host:Call(name: "math.twice"){Expr:Eval{21};};` (inside a Program) |
 
 Each executes the same native function. No conversion to another scripting
 language or subprocess is involved. The first call above returns integer
@@ -210,7 +219,7 @@ on the entire interpreter heap.
 **Discovery:** `ex1_registry_count/describe` and
 `ex1_session_count/describe` enumerate the canonical interfaces in lexical
 function-name order. A script can call `extens1bl_list()` and
-`extens1bl_signature("data.echo")` in Lua/Ruby, or
+`extens1bl_signature("data.echo")` in Lua/Ruby/MuLL, `Host:List` and `Host:Signature(name: "data.echo")` in Tilly, or
 `extens1bl_list` and `extens1bl_signature data.echo` in Tcl. This reflects
 the exact session snapshot, not registrations added later.
 
@@ -225,3 +234,54 @@ string result; use the typed tree API for composite results. Arbitrary
 heterogeneous records, opaque foreign handles, by-reference object sharing,
 script function callbacks and dynamic library loading are not implemented
 by this release. The library still executes trusted scripts only.
+
+
+## Tilly backend
+
+`EX1_TILLY` is additive (the three historical enum values are unchanged).
+Tilly executes the complete source through its ASDL/Aurocks frontend and its
+actual bundled directive engine. Each evaluation creates a fresh Tilly SDK
+and validates the usual YAML Program manifest. The last evaluated top-level
+form is the typed result, including nil; CLI output is not parsed. For example:
+
+```tilly
+G:Declare(Program, type: CLI, specs: YAML){
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Extension"
+};
+Host:Call(name: "math.twice"){Expr:Eval{21};};
+```
+
+The `Host` namespace exists only in embedded runs. `Host:Call(name: "f")`
+accepts positional nested expressions; `Host:Signature(name: "f")` and
+`Host:List;` expose the session snapshot. Construct typed arguments with
+`Host:Value{42}`, `Host:Real{1.5}`, `Host:Nil;`, `Host:Array{...}` and
+`Host:Map{Host:Entry(key: "left"){Host:Array{Host:Value{1};};};};`.
+Nested values use the registered schema, so an empty array/map is interpreted
+according to that schema. CCAMR/Lua tables cannot represent nil collection
+members; those are rejected, not silently deleted. Nil scalar arguments work.
+Web listeners and CLI procedure selection are unavailable in embedded runs;
+normal Tilly procedures, types, imports and system forms are otherwise used.
+KernCC imports still require the normal explicit native trust opt-in.
+
+## MuLL backend
+
+`EX1_MULL` executes the real LibDSL MuLL `Runtime`. The host bindings are
+`extens1bl(name, ...)`, `extens1bl_signature(name)`, `extens1bl_list()`.
+The runtime retains MuLL globals between evaluations; it has no automatic
+package search roots or extra native packages. Lists and records travel
+through the tree API. For example:
+
+```mull
+return extens1bl("data.echo", {left: [1,2]});
+```
+
+MuLL numbers are finite binary64: the scalar `ex1_eval` returns `EX1_F64`
+for all numbers. When a registered signature or result schema requests
+`i64`, only integral values in signed 64-bit range are accepted. Returned
+native integers must be exactly representable in binary64, otherwise the
+call fails. This avoids silently losing precision above 2^53. Functions and
+references cannot cross the Extens1bl value ABI.
+
+Both adapters share the existing registry snapshot, signature checking,
+transport bounds and callback status machinery. Neither is a sandbox.

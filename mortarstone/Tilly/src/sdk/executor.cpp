@@ -1,7 +1,14 @@
 #include "internal.hpp"
+#ifndef TILLY_WITH_KERNCC
+#define TILLY_WITH_KERNCC 1
+#endif
 
 #include "host.hpp"
+#if TILLY_WITH_KERNCC
 #include "kerncc_import.hpp"
+#endif
+#include "manifest.hpp"
+#include "tilly/TillyEmbed.hpp"
 #include "meta.hpp"
 #include "system.hpp"
 #include "web.hpp"
@@ -30,11 +37,12 @@ using Args = std::span<const ccamr::Value>;
 using Value = ccamr::Value;
 
 /* The SDK is a C ABI and callbacks receive no user pointer, so the executor
- * for the current run lives here.  Tilly embeds one executor per process. */
-tilly_executor_t *g_executor = nullptr;
-std::vector<const tilly_form_t *> g_flat;
-std::vector<size_t> g_roots;
-std::unordered_map<const tilly_form_t *, size_t> g_ids;
+ * for the current run lives here. Independent threads have independent runs. */
+thread_local tilly_executor_t *g_executor = nullptr;
+thread_local tilly::EmbeddedHost *g_embedded = nullptr;
+thread_local std::vector<const tilly_form_t *> g_flat;
+thread_local std::vector<size_t> g_roots;
+thread_local std::unordered_map<const tilly_form_t *, size_t> g_ids;
 
 void flatten(const tilly_forms_t *forms) {
     g_flat.clear();
@@ -285,6 +293,11 @@ tilly_status_t tilly_executor_dispatch(tilly_executor_t *executor,
 tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_t *forms,
                                   const tilly_run_options_t *options) {
     if (!executor || !forms) return TILLY_INVALID_ARGUMENT;
+    if (g_executor) return tilly_detail::fail(executor->diagnostics, "tilly.executor.reentry",
+        TILLY_STRING("recursive Tilly execution is not supported"), TILLY_REJECT);
+    struct RunCleanup {
+        ~RunCleanup() { g_executor = nullptr; g_flat.clear(); g_roots.clear(); g_ids.clear(); }
+    } cleanup;
     const tilly_run_options_t defaults{sizeof(tilly_run_options_t), TILLY_MODE_CHECK,
                                        nullptr, nullptr, 0, nullptr};
     const tilly_run_options_t *run = options ? options : &defaults;
@@ -346,6 +359,8 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
     chunk += "}\n";
     chunk += "local daemon_log = " +
              quote_lua(run->daemon_log ? run->daemon_log : "") + "\n";
+    chunk += g_embedded ? "local embedded = true\n" : "local embedded = false\n";
+    chunk += TILLY_WITH_KERNCC ? "local have_kerncc = true\n" : "local have_kerncc = false\n";
     chunk += executor->engine;
     if (chunk.empty() || chunk.back() != '\n') chunk.push_back('\n');
 
@@ -359,6 +374,18 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
     state_options.heap_budget = 256u * 1024u * 1024u;
     ccamr::State state(state_options);
     register_system(state);
+    if (g_embedded) {
+        register_callback(state, "tilly_embed_call", [](ccamr::State& state, Args args, ccamr::Span) {
+            if (!g_embedded || args.empty()) throw std::runtime_error("missing embedded host operation");
+            return g_embedded->invoke(state, text(args, 0), args.subspan(1));
+        });
+        register_callback(state, "tilly_embed_result", [](ccamr::State& state, Args args, ccamr::Span) {
+            if (!g_embedded || args.size() != 1) throw std::runtime_error("invalid embedded result");
+            g_embedded->result(state, args[0]);
+            return Value();
+        });
+    }
+
     register_callback(state, "tilly_meta_names", [](ccamr::State &, Args, ccamr::Span) {
         return Value(tilly_meta::active().names());
     });
@@ -484,8 +511,10 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
         tilly_meta::Active activation(meta);
         // Kernel imports are execution-local. Check and inspect still project
         // headers with KernCC, but do not build or load native libraries.
+#if TILLY_WITH_KERNCC
         tilly_kerncc::Session kernels(state,
             run->mode == TILLY_MODE_CHECK || run->mode == TILLY_MODE_INSPECT);
+#endif
         MetaDirectives meta_directives{tilly_executor_directives(executor), {}};
         if (meta_directives.registry) meta_directives.install(meta.names());
         Value result = ccamr::run(state, chunk);
@@ -508,3 +537,38 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
 }
 
 } // extern "C"
+
+namespace tilly {
+tilly_status_t run_embedded(std::string_view source, EmbeddedHost& host, std::string& diagnostic) {
+    diagnostic.clear();
+    if (g_executor || g_embedded) { diagnostic = "recursive Tilly execution is not supported"; return TILLY_REJECT; }
+    if (source.size() > 1024u * 1024u) { diagnostic = "embedded source limit exceeded"; return TILLY_LIMIT; }
+    if (source.find('\0') != source.npos) { diagnostic = "NUL in embedded source"; return TILLY_INVALID_ARGUMENT; }
+    struct Reset { ~Reset() { g_embedded = nullptr; } } reset;
+    g_embedded = &host;
+    try {
+        std::string body(source);
+        auto manifest = extract_manifest(body);
+        if (manifest.empty()) throw std::runtime_error("embedded Tilly requires a Program manifest");
+        auto metadata = validate_manifest(manifest);
+        if (metadata.sandbox_requested) throw std::runtime_error("embedded Tilly cannot supply a declared sandbox");
+        tilly_sdk_config_t config{}; config.struct_size = sizeof(config);
+        config.manifest_json = metadata.json.c_str();
+        config.preludes = TILLY_PRELUDES;
+        std::unique_ptr<tilly_sdk_t, decltype(&tilly_sdk_destroy)> sdk(tilly_sdk_create(&config), tilly_sdk_destroy);
+        if (!sdk) { diagnostic = "cannot create Tilly SDK"; return TILLY_OUT_OF_MEMORY; }
+        tilly_run_options_t options{}; options.struct_size = sizeof(options); options.mode = TILLY_MODE_RUN;
+        auto status = tilly_sdk_run_source(sdk.get(), {body.data(), body.size()}, "<embedded>", &options);
+        if (status != TILLY_OK) {
+            tilly_owned_string_t message{};
+            if (tilly_sdk_render_diagnostics(sdk.get(), &message) == TILLY_OK) {
+                diagnostic.assign(message.data ? message.data : "", message.size);
+                tilly_owned_string_destroy(&message);
+            }
+            if (diagnostic.empty()) diagnostic = tilly_status_name(status);
+        }
+        return status;
+    } catch (const std::bad_alloc&) { diagnostic = "out of memory"; return TILLY_OUT_OF_MEMORY; }
+      catch (const std::exception& e) { diagnostic = e.what(); return TILLY_REJECT; }
+}
+}

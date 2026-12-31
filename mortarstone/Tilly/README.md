@@ -74,6 +74,21 @@ The SDK unit tests run with `ctest --test-dir build` (or
 implementation wave lives in `/dev/shm/tilly-expand` and is produced by
 `tools/blotter.py`.
 
+### Typed embedding and Extens1bl
+
+The build exports a reusable `Tilly::sdk` library target instead of requiring
+an executable or subprocess. The CLI links this same SDK. The C++ header
+`tilly/TillyEmbed.hpp` exposes `tilly::run_embedded`, which validates a full
+Program manifest, creates a fresh SDK, and forwards `Host:Call`,
+`Host:Signature`, and `Host:List` to an embedding host using borrowed CCAMR
+values. The final top-level value is delivered before the VM is destroyed;
+no serialization through CLI output is required. The C SDK ABI is unchanged.
+Use `-DTILLY_BUILD_CLI=OFF` for SDK-only builds; `-DTILLY_WITH_KERNCC=OFF`
+explicitly disables kernel imports for lightweight embedding. Native kernels
+remain enabled by default. See [Extens1bl](../../tourchstone/extens1bl/README.md)
+for the typed registry adapter and examples. Embedded scripts are trusted;
+HTTP listeners and CLI procedure selection are not part of this mode.
+
 ## First-pass language
 
 The public examples are the supported language fixtures. Procedures take one
