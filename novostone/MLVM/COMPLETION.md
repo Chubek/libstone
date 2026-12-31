@@ -24,6 +24,8 @@ requirements.
 | `mlvm_pgo` | Imported edge-count profile → CFG validation → hot-edge block placement | Improves the fixture's weighted adjacency from 100 to 160 and preserves the return value along both branch paths; rejects stale and malformed profiles. |
 | `mlvm_pgo_amd64_run` | Two training shards → merged edge counts → layout → Sandstone AMD64 ELF → host linker and execution | Weighted adjacency improves from 2 to 14, static fallthroughs increase from 1 to 2, and unconditional jumps drop from 2 to 1. Both linked layouts agree with all nine reference results. |
 | `mlvm_install_consumer` | Staged installation → independent C11 CMake client → run installed libraries | Rejects an unknown ILKERN kernel, computes a 16-byte aligned frame, and gets the expected PGO diagnostic for a missing function. |
+| `mlvm_amd64_aggregate_abi` and `mlvm_amd64_call_oracle` | Explicit C-layout signature → register/stack assignment and frame-slot entry/call/return lowering → independent native C callers and callees | Mixed INTEGER/SSE aggregates, whole-value spill, hidden result pointers, variadic AL, aligned i128 and odd-sized memory chunks. No x87/vector ABI or frontend layout claim. |
+| `mlvm_shiba_amd64_abi` (optional Shiba30 SDK) | Checked target C23 type graph → owned MLVM signature → BEKERN classification | Mixed and nested aggregate offsets, hidden result pointer, array parameter adjustment, variadic register counts; rejects unsupported or absent representation. The native oracle also executes a wrapper generated from the same graph with independent C callers/callees. |
 
 Use the [tutorial](TUTORIAL.md) to reproduce these without the test drivers.
 The host-link test covers the AMD64 System V example. The additional

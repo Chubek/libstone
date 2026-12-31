@@ -1,0 +1,7 @@
+{
+  "inputs": ["x"],
+  "goal": ["xor", ["shl", "x", 7], 1311768467463790320],
+  "height": 3,
+  "operations": ["shl", "xor"],
+  "literal_policy": "native"
+}

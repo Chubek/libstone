@@ -57,6 +57,12 @@ packages. Source-only consumers should use the canonical paths. The
 `mlvm_ilkern` and `mlvm_bekern` archive names are unchanged. Link
 `Tourchstone::extens1bl` when linking the compiler archive manually.
 
+The optional Cephyr-facing Shiba30 semantic-to-ABI bridge is available in
+`<MLVM/interop/shiba_amd64_abi.hpp>`. Set
+`-DMLVM_TEST_SHIBA_AMD64_ABI=ON` with the Shiba30 C23 type-graph SDK
+discoverable via `CMAKE_PREFIX_PATH` to test the complete handoff.
+See [the AMD64 ABI profile](backend/AMD64-C-ABI.md).
+
 To register the optional VMWeave tests, set `MLVM_VMWEAVE` to the tool path
 or build MLVM in a project that already defines `vmweave-cli`. Python is used
 for the CLI tests and generated-source checks when available.

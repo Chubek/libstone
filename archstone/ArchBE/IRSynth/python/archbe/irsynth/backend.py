@@ -16,6 +16,7 @@ from archml.api import ArchMLError
 from archml.api import Target
 from ..irgen import isel
 from ..irgen.targetfacts import _fingerprint
+from . import native
 
 SCHEMA = "archbe-selection/1"
 PROFILE = "archbe-pgo/1"
@@ -110,7 +111,9 @@ def fingerprint(db):
     return _fingerprint(db)
 
 
-def target_model(db):
+def target_model(db, *, literal_policy=None):
+    if literal_policy not in (None, native.NATIVE_POLICY):
+        fail("unknown literal policy")
     # Revalidate and detach from the caller before interpreting semantics.
     db = ml.inspect_database(db)
     regs = db["registers"]
@@ -135,6 +138,12 @@ def target_model(db):
     target = Target(db)
     for row in db["instructions"]:
         pattern = isel._semantic_pattern(row)
+        # The native profile further excludes unused intermediate statements,
+        # which may evaluate a trap even if the single write itself is pure.
+        if literal_policy is not None and row.get("semantics") and (
+            row["width"] % 8 or len(row["semantics"]["statements"]) != 1 or
+            any(v for k,v in row["semantics"].get("effects",{}).items() if k not in ("reads","writes"))):
+            continue
         if not pattern or pattern["source"] not in SELECTABLE or pattern["width"] != w:
             continue
         if any(l["constant"] or l["width"] != w for l in pattern["leaves"]):
@@ -164,6 +173,8 @@ def target_model(db):
         instructions.append({"id": row.get("id", row["name"]), "name": row["name"],
             "operation": pattern["source"], "inputs": ins, "output": outs[0],
             "registers": sorted(feasible), "bytes": row["width"]//8})
+    if literal_policy is not None:
+        instructions += native.extra_forms(db,w,pool)
     if not instructions:
         fail("no admitted pure register operations for BESynth; use ordinary ArchBE generation")
     return db, w, pool, sorted(instructions, key=lambda x: x["id"])
@@ -331,9 +342,17 @@ def allocate(db, inventory, leaves, scheduled, result, requested=None):
 
 
 def query_text(width, inputs, constants, inventory, goal, height, rules):
+    if isinstance(inventory,native.NativeInventory):
+        operators=[]
+        for k,row in sorted(inventory.grammar.items()):
+            if k in inventory.shift_counts:
+                operators.extend([k,row["weight"],c] for c in inventory.shift_counts[k])
+            else:
+                operators.append([k,row["weight"]])
+    else:
+        operators=[[k, inventory[k]["weight"]] for k in sorted(inventory)]
     return sexp(["besynth", width, height, ["inputs", *inputs], ["constants", *constants],
-                 ["operators", *[[k, inventory[k]["weight"]] for k in sorted(inventory)]],
-                 ["goal", goal], ["rules", *rules]]) + "\n"
+                 ["operators", *operators], ["goal", goal], ["rules", *rules]]) + "\n"
 
 
 def invoke(engine, command, query, proof_dir):
@@ -413,7 +432,7 @@ def selector_source(goal, inputs, width, live_ins, instructions, result_reg, cod
     for i in range(len(inputs)):
         lines.append(f'  binding[{i}]=saved[{i}];')
     lines += ['  return 1;', '}', 'int archbe_eval(const uint64_t *in,size_t count,uint64_t *out){',
-              f'  uint64_t r[{max([result_reg,*[i["register"] for i in instructions],*[i["register"] for i in live_ins]])+1}]={{0}};',
+              f'  uint64_t r[{max([result_reg,*[i["register"] for i in instructions],*[i["register"] for i in live_ins],*[r for i in instructions for r in i["input_registers"]]])+1}]={{0}};',
               f'  if(!out||count!={len(inputs)}u||({len(inputs)}u&&!in))return 0;',
               f'  const uint64_t mask=UINT64_C({mask});']
     for leaf in live_ins:
@@ -423,7 +442,16 @@ def selector_source(goal, inputs, width, live_ins, instructions, result_reg, cod
     symbols = {"add":"+","sub":"-","mul":"*","and":"&","or":"|","xor":"^"}
     for n in instructions:
         args = [f'r[{v}]' for v in n["input_registers"]]
-        expr = f'~{args[0]}' if n["operation"] == "not" else f'{args[0]} {symbols[n["operation"]]} {args[1]}'
+        if "immediate_word" in n:
+            args.append(f'UINT64_C({n["immediate_word"]})')
+        op=n["operation"]
+        if op=="upper_literal":
+            expr=f'UINT64_C({n["immediate_word"]})'
+        elif op in ("shl","lshr"):
+            symbol="<<" if op=="shl" else ">>"
+            expr=f'({args[1]} >= {width}u ? UINT64_C(0) : {args[0]} {symbol} {args[1]})'
+        else:
+            expr = f'~{args[0]}' if op == "not" else f'{args[0]} {symbols[op]} {args[1]}'
         lines.append(f'  r[{n["register"]}]=({expr})&mask;')
     lines += [f'  *out=r[{result_reg}];return 1;', '}']
     return ("\n".join(lines)+"\n").encode("ascii")
@@ -456,8 +484,8 @@ class IRSynth:
         self.engine = Path(engine).resolve(strict=True)
 
     def _prepare(self, db, inputs, goal, constants, height, rules, profile, registers,
-                 policy=None, overrides=None, extension_info=None, operations=None):
-        db,w,pool,all_instructions = target_model(db)
+                 policy=None, overrides=None, extension_info=None, operations=None, literal_policy=None):
+        db,w,pool,all_instructions = target_model(db,literal_policy=literal_policy)
         if (not isinstance(inputs,list) or len(inputs)>4 or
                 any(not isinstance(n,str) or not NAME.fullmatch(n) or n.startswith("be_") for n in inputs)
                 or len(set(inputs)) != len(inputs)):
@@ -468,6 +496,14 @@ class IRSynth:
             if isinstance(x,list):return set().union(*(free(v) for v in x[1:]))
             return set()
         if free(goal)!=set(inputs):fail("inputs must exactly name the source expression variables")
+        if constants is None and literal_policy is not None:
+            # Native compiler clients need not duplicate the literals already
+            # present in their typed goal. Explicit inventories remain exact.
+            def goal_literals(x):
+                if type(x) is int:return {x}
+                if isinstance(x,list):return set().union(*(goal_literals(v) for v in x[1:]))
+                return set()
+            constants=sorted(goal_literals(goal))
         if not isinstance(constants,list) or len(constants)>4 or any(type(x) is not int for x in constants) or len(set(constants))!=len(constants):
             fail("invalid constant inventory")
         constants = [uint(x,"constant",hi=(1<<w)-1) for x in constants]
@@ -480,21 +516,32 @@ class IRSynth:
             validate_expr(r[1],inputs,w,patterns=True)
             validate_expr(r[2],inputs,w,patterns=True)
         weighted = profile_weights(db,all_instructions,profile,policy,overrides)
-        inventory = choose_inventory(weighted)
-        if operations is not None:
-            if not isinstance(operations,list) or any(not isinstance(op,str) for op in operations) or len(operations)!=len(set(operations)) or set(operations)-inventory.keys():fail("invalid or unsupported operation inventory")
-            inventory={k:inventory[k] for k in sorted(operations)}
+        if literal_policy is not None:
+            inventory = native.inventory(weighted,constants,w,operations)
+        else:
+            inventory = choose_inventory(weighted)
+            if operations is not None:
+                if not isinstance(operations,list) or any(not isinstance(op,str) for op in operations) or len(operations)!=len(set(operations)) or set(operations)-inventory.keys():fail("invalid or unsupported operation inventory")
+                inventory={k:inventory[k] for k in sorted(operations)}
         request = {"schema":SCHEMA,"target_sha256":fingerprint(db),"width":w,
                    "inputs":inputs,"goal":goal,"constants":constants,"height":height,
                    "rules":rules,"profile":profile,"registers":registers,
                    "weights":{r["id"]:r["weight"] for r in weighted},"extension":extension_info,"operations":operations}
+        if literal_policy is not None:
+            request["literal_policy"]=literal_policy
         return db, inventory, request, query_text(w,inputs,constants,inventory,goal,height,rules)
 
     def _derive(self, db, inventory, request, proof_files, query):
         candidate = validate_expr(parse_expr(proof_files["candidate.sexp"]),request["inputs"],request["width"])
-        leaves, nodes, result = build_dag(candidate, inventory)
-        scheduled, cycles = schedule(leaves,nodes,result)
-        live_ins, instructions, reg, code, reconstructed = allocate(db,inventory,leaves,scheduled,result,request["registers"])
+        if isinstance(inventory,native.NativeInventory):
+            leaves,nodes,result=native.plan(db,inventory,candidate)
+            scheduled,cycles=schedule(leaves,nodes,result)
+            _,_,pool,_=target_model(db,literal_policy=native.NATIVE_POLICY)
+            live_ins,instructions,reg,code,reconstructed=native.allocate(db,pool,inventory,leaves,scheduled,result,request["registers"])
+        else:
+            leaves, nodes, result = build_dag(candidate, inventory)
+            scheduled, cycles = schedule(leaves,nodes,result)
+            live_ins, instructions, reg, code, reconstructed = allocate(db,inventory,leaves,scheduled,result,request["registers"])
         if reconstructed != candidate:
             fail("scheduled allocation changed the certified expression")
         selection = {"schema":SCHEMA,"architecture":db["architecture"],"request":request,
@@ -502,6 +549,9 @@ class IRSynth:
                      "result_register":reg,"estimated_cycles":cycles,
                      "objective":"positive additive sampled-cost/size heuristic; no optimality claim",
                      "proof_scope":"pure total ArchSem word expression; virtual fragment live-ins, no function ABI"}
+        if isinstance(inventory,native.NativeInventory):
+            selection["clobbered_registers"]=sorted({n["register"] for n in instructions})
+            selection["proof_scope"]="pure total ArchSem word expression; native literal lowering with exact immediate extension; no function ABI"
         files = {**proof_files,"Query.sexp":query.encode("ascii"),
                  "Selection.json":canonical(selection)+b"\n",
                  "Selector.h":_header().encode("ascii"),
@@ -514,10 +564,10 @@ class IRSynth:
         return BackendBundle(files)
 
     def synthesize(self, db, inputs, goal, *, constants=None, height=2, rules=None,
-                   profile=None, registers=None, extension:Callable|None=None, operations=None):
-        db, inventory, request, query = self._prepare(db,inputs,goal,constants or [],height,rules or [],
+                   profile=None, registers=None, extension:Callable|None=None, operations=None, literal_policy=None):
+        db, inventory, request, query = self._prepare(db,inputs,goal,constants if literal_policy is not None else constants or [],height,rules or [],
                                                       profile,registers,extension,extension_info=
-            ({"language":getattr(extension,"language","native-policy"),"source_sha256":hashlib.sha256(getattr(extension,"source",b"") if isinstance(getattr(extension,"source",b""),bytes) else str(extension.source).encode()).hexdigest()} if extension else None),operations=operations)
+            ({"language":getattr(extension,"language","native-policy"),"source_sha256":hashlib.sha256(getattr(extension,"source",b"") if isinstance(getattr(extension,"source",b""),bytes) else str(extension.source).encode()).hexdigest()} if extension else None),operations=operations,literal_policy=literal_policy)
         with tempfile.TemporaryDirectory(prefix="besynth-") as raw:
             root = Path(raw)
             (root/"Query.sexp").write_text(query,encoding="ascii")
@@ -536,7 +586,8 @@ class IRSynth:
         try:
             info = json.loads(files["Selection.json"])
             r = info["request"]
-            if set(r)!={"schema","target_sha256","width","inputs","goal","constants","height","rules","profile","registers","weights","extension","operations"}:fail("invalid request fields")
+            fields={"schema","target_sha256","width","inputs","goal","constants","height","rules","profile","registers","weights","extension","operations"}
+            if set(r) not in (fields,fields|{"literal_policy"}) or "literal_policy" in r and r["literal_policy"]!=native.NATIVE_POLICY:fail("invalid request fields")
         except (ValueError,TypeError,KeyError) as exc:fail(f"invalid manifest: {exc}")
         if r["extension"] is not None:
             ex=r["extension"]
@@ -545,7 +596,7 @@ class IRSynth:
             fail("requested specification/profile mismatch")
         db, inventory, normalized, query = self._prepare(db,r["inputs"],r["goal"],r["constants"],
             r["height"],r["rules"],r["profile"],r["registers"],
-            overrides=r["weights"] if r["extension"] is not None else None,extension_info=r["extension"],operations=r["operations"])
+            overrides=r["weights"] if r["extension"] is not None else None,extension_info=r["extension"],operations=r["operations"],literal_policy=r.get("literal_policy"))
         if normalized != r:
             fail("noncanonical or different request")
         with tempfile.TemporaryDirectory(prefix="besynth-replay-") as raw:
@@ -594,8 +645,8 @@ class IRSynth:
 
 class ProfileCollector:
     """Merge measurement samples, without pretending to measure target hardware."""
-    def __init__(self, db, hot_count=1):
-        checked,_,_,inventory=target_model(db)
+    def __init__(self, db, hot_count=1, *, literal_policy=None):
+        checked,_,_,inventory=target_model(db,literal_policy=literal_policy)
         self.target_sha256=fingerprint(checked)
         self.allowed={r["id"] for r in inventory}
         self.hot_count=uint(hot_count,"hot count",1,1000000)

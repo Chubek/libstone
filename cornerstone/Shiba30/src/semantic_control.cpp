@@ -222,6 +222,24 @@ class Control : private IntegerModel {
     Switch *selection = nullptr;
     unsigned loops = 0;
 
+    static string_view integerSpelling(Type type) {
+        switch(type) {
+            case Type::boolean:return "bool";
+            case Type::plainChar:return "char";
+            case Type::schar:return "signed char";
+            case Type::uchar:return "unsigned char";
+            case Type::shortInt:return "short";
+            case Type::ushort:return "unsigned short";
+            case Type::sint:return "int";
+            case Type::uint:return "unsigned int";
+            case Type::slong:return "long";
+            case Type::ulong:return "unsigned long";
+            case Type::sllong:return "long long";
+            case Type::ullong:return "unsigned long long";
+            default:return {};
+        }
+    }
+
     const Node &node(sh_id id) const { return tree.nodes[id]; }
 
     const Binding *lookup(string_view name) const {
@@ -318,6 +336,15 @@ class Control : private IntegerModel {
         return specType(childOf(type, "specifiers"), depth);
     }
 
+    Type sizeType() const {
+        switch(facts.representations.size_t_rank) {
+            case SH_C23_SIZE_T_UINT: return Type::uint;
+            case SH_C23_SIZE_T_ULONG: return Type::ulong;
+            case SH_C23_SIZE_T_ULLONG: return Type::ullong;
+            default: return Type::unknown;
+        }
+    }
+
     Value evaluate(sh_id id, unsigned depth = 0) const {
         if (depth >= 128) return {};
         const auto &expr = node(id);
@@ -344,6 +371,18 @@ class Control : private IntegerModel {
                      extended(result) != extended(*value)))
                     return {};
                 return result;
+            }
+        } else if (expr.kind == "unary" && children.size() == 1 &&
+                   one(expr.text, {"sizeof", "alignof", "_Alignof"})) {
+            auto type=sizeType();
+            auto it=facts.c23Layouts.find(children[0]);
+            if(type!=Type::unknown && it!=facts.c23Layouts.end()) {
+                const auto layout=it->second;
+                bool size=expr.text=="sizeof";
+                if(size?layout.has_size:layout.has_alignment) {
+                    auto value=size?layout.size:layout.alignment;
+                    if(value<=maxValue(type))return Integer{type,static_cast<uint64_t>(value)};
+                }
             }
         } else if (expr.kind == "unary" && children.size() == 1 &&
                    one(expr.text, {"+", "-", "~", "!"})) {
@@ -397,6 +436,7 @@ class Control : private IntegerModel {
         else if (expr.kind == "unary" && children.size() == 1) {
             if (expr.text == "&") return Type::pointer;
             if (expr.text == "!") return Type::sint;
+            if (one(expr.text, {"sizeof","alignof","_Alignof"})) return sizeType();
             if (one(expr.text, {"+", "-", "~"})) return promote(typeOf(0));
         } else if (expr.kind == "binary" && children.size() == 2) {
             if (one(expr.text, {"&&", "||", "==", "!=", "<", ">", "<=", ">="}))
@@ -518,7 +558,7 @@ class Control : private IntegerModel {
     void enumeration(const Node &enumeration) {
         Type underlying = Type::sint;
         Value next = Integer{Type::sint, 0};
-        bool fixed = false, allInt = true;
+        bool fixed = false, allInt = true, nextOverflow = false;
         vector<string> names;
         for (auto child : enumeration.children) {
             const auto &part = node(child);
@@ -529,21 +569,29 @@ class Control : private IntegerModel {
                 next = width(underlying) ? Value(Integer{underlying, 0}) : Value{};
             } else if (part.kind == "enumerator") {
                 auto value = next;
+                bool explicitValue=false;
                 for (auto operand : part.children) {
-                    if (node(operand).kind != "attribute")
+                    if (node(operand).kind != "attribute") {
+                        explicitValue=true;
                         value = declaresEnumerator(operand) ? Value{} : evaluate(operand);
+                    }
                     walk(operand);
                 }
+                if(fixed && !explicitValue && nextOverflow)
+                    report(child, "implicit enumerator exceeds its fixed underlying type");
                 if (value && width(underlying)) {
                     auto converted = convert(*value, underlying);
                     if (negative(converted) == negative(*value) &&
                         extended(converted) == extended(*value))
                         value = converted;
-                    else
+                    else {
+                        if(fixed)report(child, "enumerator is not representable in its fixed underlying type");
                         value.reset();
+                    }
                 } else {
                     value.reset();
                 }
+                if(fixed && !value)facts.incomplete=true;
                 if (value) {
                     bool neg = negative(*value);
                     facts.enumeratorValues[child] = {neg ? uint64_t(0) - extended(*value) : value->bits, neg};
@@ -553,7 +601,8 @@ class Control : private IntegerModel {
                                               true, value, false};
                 allInt &= value.has_value();
                 next.reset();
-                if (value && value->bits != maxValue(underlying))
+                nextOverflow=value && value->bits==maxValue(underlying);
+                if (value && !nextOverflow)
                     next = Integer{underlying, (value->bits + 1) & mask(underlying)};
             }
         }
@@ -717,9 +766,12 @@ class Control : private IntegerModel {
             auto spec = childOf(entry, "specifiers");
             if (spec != SH_NONE) walk(spec);
             bool attributed = hasExtensionAttributes(entry);
-            for (auto child : entry.children)
+            for (auto child : entry.children) {
                 if (node(child).kind == "binding")
                     bind(node(child), spec, kind == "typedef", attributed);
+                else if(node(child).kind=="member")
+                    walk(child); // member names do not enter the ordinary namespace
+            }
             return true;
         }
         if (kind == "enum") {
@@ -755,11 +807,19 @@ class Control : private IntegerModel {
                         const auto value = *binding->value;
                         const bool neg = negative(value);
                         facts.namedIntegerValues[id] = {neg ? uint64_t(0) - extended(value) : value.bits, neg};
+                        facts.namedIntegerSpellings[id]=string(integerSpelling(value.type));
                     } else if (!binding->namedConstant && width(binding->type)) {
                         facts.runtimeIdentifiers.insert(id);
                     }
                 }
             }
+            if(entry.kind=="array")
+                for(auto bound:entry.children) {
+                    if(one(node(bound).kind,{"qualifier","attribute","vla"})||
+                       declaresEnumerator(bound)||runtime(bound))continue;
+                    if(auto value=evaluate(bound); value && !negative(*value) && value->bits)
+                        facts.knownArrayBounds[bound]=value->bits;
+                }
             if (entry.kind == "static-assert") {
                 for (auto part : entry.children) {
                     if (node(part).kind == "attribute") continue;

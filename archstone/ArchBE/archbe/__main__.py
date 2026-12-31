@@ -72,10 +72,10 @@ def main(argv=None, *, prog="archbe", allow_irgen=True):
     verify.add_argument("--engine");verify.add_argument("--expected-request",type=Path)
     bank=sub.add_parser("synthesize-bank");bank.add_argument("database",type=Path);bank.add_argument("query",type=Path);bank.add_argument("-o","--output",type=Path,required=True);bank.add_argument("--engine");bank.add_argument("--profile",type=Path)
     bankverify=sub.add_parser("verify-bank");bankverify.add_argument("database",type=Path);bankverify.add_argument("bundle",type=Path);bankverify.add_argument("--engine")
-    catalogue=sub.add_parser("inventory");catalogue.add_argument("database",type=Path)
+    catalogue=sub.add_parser("inventory");catalogue.add_argument("database",type=Path);catalogue.add_argument("--literal-policy",choices=("native",))
     profile=sub.add_parser("profile")
     profile.add_argument("database",type=Path);profile.add_argument("measurements",type=Path)
-    profile.add_argument("--hot-count",type=int,default=1);profile.add_argument("-o","--output",type=Path,required=True)
+    profile.add_argument("--literal-policy",choices=("native",));profile.add_argument("--hot-count",type=int,default=1);profile.add_argument("-o","--output",type=Path,required=True)
     args=parser.parse_args(argv)
     try:
         if args.command == "families":
@@ -96,10 +96,10 @@ def main(argv=None, *, prog="archbe", allow_irgen=True):
             return 0
         db=load_database(args.database)
         if args.command=="inventory":
-            _,w,pool,rows=target_model(db)
+            _,w,pool,rows=target_model(db,literal_policy=args.literal_policy)
             print(json.dumps({"width":w,"scratch_registers":pool,"instructions":rows},indent=2))
         elif args.command=="profile":
-            collector=ProfileCollector(db,args.hot_count)
+            collector=ProfileCollector(db,args.hot_count,literal_policy=args.literal_policy)
             rows=json_file(args.measurements)
             if not isinstance(rows,list):raise ArchMLError("measurements must be a list")
             for row in rows:
@@ -116,7 +116,7 @@ def main(argv=None, *, prog="archbe", allow_irgen=True):
             print("verified")
         else:
             query=json_file(args.query)
-            if not isinstance(query,dict) or set(query)-{"inputs","goal","constants","height","rules","registers","operations"}:
+            if not isinstance(query,dict) or set(query)-{"inputs","goal","constants","height","rules","registers","operations","literal_policy"}:
                 raise ArchMLError("unknown query field")
             ext=None
             if any((args.extension_language,args.extension_library,args.extension_script)):

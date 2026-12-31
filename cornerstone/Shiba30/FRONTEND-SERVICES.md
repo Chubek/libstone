@@ -77,13 +77,23 @@ C type encoding. Low-level semantic type spelling and identity are available
 through `sh_semantic_type_at` and `sh_semantic_declaration`.
 
 The target profile controls ordinary integer/pointer widths and plain char
-signedness, without requiring a target code emitter. Complex ABI-dependent
-record/union packing, bit-field placement, floating point formats, complete
-variadic/function compatibility, cross-unit linkage and arbitrary C23
-constant-expression rules are not comprehensively implemented. Exact
-bit-precise expression folding is bounded at 4096 bits; scoped named integer
-values used by the control checker are limited to its represented value
-domain. Treat unsupported or unmodeled facts conservatively.
+signedness, without requiring a target code emitter. The additive C23 ABI
+model exposes a recursive, revision-local type graph, parameter signatures,
+declaration linkage/storage, scalar representations and natural struct/union
+layouts (including literal-bound arrays, flexible tails and explicit literal
+alignment). It does not infer a record policy from widths alone. Typed
+`sizeof`/`alignof` and target-width integer constant operations use these
+facts; straightforward computed array extents resolve after the existing
+constant/control analyses. See [the C23 ABI handoff](semantic/README.md#c23-compiler-handoff)
+for configuration, supported layout rules and query semantics.
+
+Complex ABI-dependent record/union packing, bit-field placement, arbitrary
+nonliteral alignment and nested aggregate extent resolution, floating-point
+formats/constant arithmetic, complete variadic/function compatibility,
+cross-unit linkage and all C23 constant-expression rules remain open. Exact
+integer folding is bounded at 4096 bits; scoped named integer values used
+by the control checker are limited to its represented value domain. Treat
+unsupported or unmodeled facts conservatively.
 
 ## Diagnostics and messages
 

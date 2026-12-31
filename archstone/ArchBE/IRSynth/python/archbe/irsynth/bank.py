@@ -81,12 +81,12 @@ int archbe_bank_eval(size_t,const uint64_t *,size_t,uint64_t *);
 
 
 def synthesize_bank(sdk:IRSynth,db,queries,*,profile=None,extension=None):
-    """Query list: {name,inputs,goal,constants?,height?,rules?,operations?,registers?}."""
+    """Query list: {name,inputs,goal,constants?,height?,rules?,operations?,registers?,literal_policy?}."""
     if not isinstance(queries,list) or not 1<=len(queries)<=64:fail("invalid bank queries")
     rules=[]
     seen=set()
     for q in queries:
-        if not isinstance(q,dict) or set(q)-{"name","inputs","goal","constants","height","rules","operations","registers"}:
+        if not isinstance(q,dict) or set(q)-{"name","inputs","goal","constants","height","rules","operations","registers","literal_policy"}:
             fail("invalid bank query")
         n=q.get("name")
         if not isinstance(n,str) or not NAME.fullmatch(n) or n in seen:fail("invalid/duplicate rule name")

@@ -59,6 +59,15 @@ inline Node parse(std::string_view source){
         Node n{"",{},true};for(auto* child=x->list;child;child=child->next)n.children.push_back(self(self,child,level+1));return n;
     };return convert(convert,root.get(),0);
 }
+// Rewritten expressions can be bare input variables or word literals. Parse
+// those through the same bounded sfsexp parser, without loosening request syntax.
+inline Node parse_expression(std::string_view source){
+    require(source.size()<=65536,"expression byte limit");
+    if(!source.empty()&&source.front()=='(')return parse(source);
+    auto wrapped=parse("("+std::string(source)+")");
+    require(wrapped.list&&wrapped.children.size()==1&&!wrapped.children[0].list,"invalid atomic expression");
+    return wrapped.children[0];
+}
 inline const std::string& atom(const Node& n){require(!n.list&&!n.atom.empty(),"expected atom");return n.atom;}
 inline const std::vector<Node>& form(const Node& n,std::string_view tag,std::size_t min,std::size_t max){
     require(n.list&&n.children.size()>=min&&n.children.size()<=max&&!n.children[0].list&&n.children[0].atom==tag,"invalid BESynth form");return n.children;
@@ -88,18 +97,31 @@ struct Rule{bool proof;Node lhs,rhs;};
 struct Request{
     unsigned width,height;std::vector<std::string> inputs;std::vector<std::uint64_t> constants;
     std::map<std::string,std::size_t> weights;Node goal;std::vector<Rule> rules;
+    std::map<std::string,std::vector<std::uint64_t>> fixed_counts;
 };
 inline Request request(std::string_view source){
     auto node=parse(source);auto& f=form(node,"besynth",8,8);
     auto w=number(atom(f[1])),h=number(atom(f[2]));require(w>=1&&w<=64&&h>=1&&h<=3,"width/height outside synthesis profile");
-    Request q{static_cast<unsigned>(w),static_cast<unsigned>(h),{},{},{},{},{}};
+    Request q{static_cast<unsigned>(w),static_cast<unsigned>(h),{},{},{},{},{},{}};
     std::set<std::string> seen;
     auto& inputs=form(f[3],"inputs",1,5);
     for(std::size_t i=1;i<inputs.size();++i){auto n=atom(inputs[i]);require(name(n)&&!n.starts_with("be_")&&seen.insert(n).second,"invalid/duplicate input");q.inputs.push_back(n);}
     auto& constants=form(f[4],"constants",1,5);
     for(std::size_t i=1;i<constants.size();++i){auto v=number(atom(constants[i]));require(w==64||v<(std::uint64_t{1}<<w),"constant out of range");require(std::find(q.constants.begin(),q.constants.end(),v)==q.constants.end(),"duplicate constant");q.constants.push_back(v);}
-    auto& operators=form(f[5],"operators",1,11);
-    for(std::size_t i=1;i<operators.size();++i){auto& row=operators[i];require(row.list&&row.children.size()==2,"invalid operator weight");auto n=atom(row.children[0]);operation(n);auto v=number(atom(row.children[1]));require(v>0&&v<=1000000&&q.weights.emplace(n,v).second,"invalid/duplicate cost");}
+    // A three-field shift production fixes the second operand to a declared,
+    // in-range word literal. It never substitutes a variable shift count.
+    // Old two-field operator requests retain their original grammar exactly.
+    auto& operators=form(f[5],"operators",1,19);
+    for(std::size_t i=1;i<operators.size();++i){
+        auto& row=operators[i];require(row.list&&(row.children.size()==2||row.children.size()==3),"invalid operator weight");
+        auto n=atom(row.children[0]);operation(n);auto v=number(atom(row.children[1]));require(v>0&&v<=1000000,"invalid cost");
+        if(row.children.size()==2){require(q.weights.emplace(n,v).second,"duplicate operator");continue;}
+        require(n=="shl"||n=="lshr","only shifts support fixed counts");
+        auto c=number(atom(row.children[2]));require(c<w&&std::find(q.constants.begin(),q.constants.end(),c)!=q.constants.end(),"fixed shift count must be an in-range grammar constant");
+        auto [it,inserted]=q.weights.emplace(n,v);
+        require(inserted||(q.fixed_counts.contains(n)&&it->second==v),"incompatible operator productions");
+        auto& counts=q.fixed_counts[n];require(std::find(counts.begin(),counts.end(),c)==counts.end(),"duplicate fixed count");counts.push_back(c);
+    }
     q.goal=form(f[6],"goal",2,2)[1];
     auto& rules=form(f[7],"rules",1,33);
     for(std::size_t i=1;i<rules.size();++i){auto& r=rules[i];require(r.list&&r.children.size()==3,"invalid rewrite rule");auto k=atom(r.children[0]);require(k=="proof"||k=="pattern","unknown rewrite kind");q.rules.push_back({k=="proof",r.children[1],r.children[2]});}
@@ -115,6 +137,11 @@ inline Context context(const Request& q){
     for(auto n:q.constants)rules.push_back({p::Term::number(p::Integer(std::to_string(n)),t),{}});
     g::Cost cost;cost.default_weight=1;cost.weights[p::Op::Free]=0;cost.weights[p::Op::Number]=1;
     for(auto& [n,w]:q.weights){auto o=operation(n);cost.weights[o.op]=w;std::vector<p::Term> args;std::vector<g::Hole> holes;
+        if(auto it=q.fixed_counts.find(n);it!=q.fixed_counts.end()){
+            auto h=p::Term::free("be_h0",t);
+            for(auto c:it->second){auto literal=p::Term::number(p::Integer(std::to_string(c)),t);rules.push_back({p::Term::apply(o.op,{h,literal}),{{h,"Word"}}});}
+            continue;
+        }
         for(unsigned i=0;i<o.arity;++i){auto h=p::Term::free("be_h"+std::to_string(i),t);args.push_back(h);holes.push_back({h,"Word"});}
         rules.push_back({p::Term::apply(o.op,args),holes});
     }
@@ -206,7 +233,7 @@ inline void verify(const Request& q,const Artifact& a){
     auto e=g::deserialize_evidence(a.evidence);require(e.candidate&&e.proof&&g::serialize_evidence(e)==a.evidence,"noncanonical or absent synthesis evidence");
     require(g::replay(c.plan,c.problem,c.cost,e).status==p::Status::Checked,"Henpeck evidence replay failed");
     require(a.proof==p::serialize(*e.proof)&&a.candidate==text(surface(e.candidate->at(0)))+"\n","candidate or certificate mismatch");
-    auto expr_node=parse(a.rewritten);require(text(expr_node)+"\n"==a.rewritten,"noncanonical rewrite");
+    auto expr_node=parse_expression(a.rewritten);require(text(expr_node)+"\n"==a.rewritten,"noncanonical rewrite");
     auto env=c.env;auto rhs=term(expr_node,c.type,env);auto proof=p::deserialize(a.rewrite_proof);
     require(p::serialize(proof)==a.rewrite_proof&&proof.claim==p::Judgment{{},p::equal(c.goal,rhs)}&&p::Kernel().check(p::Theory{},proof),"rewrite proof mismatch");
     // Replay the original per-rule certificates, not a fresh solver search.

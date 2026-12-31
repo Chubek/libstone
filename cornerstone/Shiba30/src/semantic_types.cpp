@@ -28,6 +28,7 @@ struct Type {
     sh_id arrayBound = SH_NONE;
     vector<Ty> parameters;
     bool variadic = false;
+    sh_id nominalOrigin = SH_NONE;
 
     explicit Type(Form kind, string_view spelling = {}, Ty innerType = nullptr)
         : form(kind), name(spelling), inner(innerType) {}
@@ -38,6 +39,8 @@ struct Member {
     bool bitField;
     sh_id width = SH_NONE;
     string name;
+    sh_id origin = SH_NONE;
+    std::optional<size_t> explicitAlignment{0};
 };
 
 struct Record {
@@ -50,6 +53,8 @@ struct Record {
     vector<sh_id> flexibleMembers;
     vector<sh_id> memberIds;
     vector<Member> orderedMembers;
+    sh_c23_layout layout{};
+    vector<size_t> offsets;
 };
 
 const Type unknown{Form::unknown}, integer{Form::integer}, floating{Form::floating},
@@ -244,6 +249,10 @@ class Types {
         std::map<string, sh_id> members;
     };
     std::map<Ty, EnumDefinition> enums;
+    std::map<sh_id, Ty> enumBases;
+    std::set<sh_id> completeEnums;
+    std::map<sh_id, Ty> nodeTypes;
+    std::map<Ty, sh_c23_type_id> typeIds;
     Ty returnType = &unknown;
     size_t depth = 0;
 
@@ -257,6 +266,8 @@ class Types {
         return integerLimitFor(width, i % 2 != 0);
     }
 size_t promotedIntegerIndex(Ty type) {
+    if(type->form==Form::enumeration)
+        if(auto it=enumBases.find(type->nominalOrigin);it!=enumBases.end())return promotedIntegerIndex(it->second);
     if (type->form == Form::integer) {
         for (size_t i = 0; i < std::size(integerTypes); ++i)
             if (type->name == integerTypes[i].name) return i;
@@ -363,15 +374,18 @@ Ty commonArithmetic(Ty left, Ty right) {
         auto &declarations = linked[key];
         auto index = symbol.linkage == Linkage::internal ? 0u : 1u;
         auto &previous = declarations[index];
-        if (!previous && declarations[1 - index])
+        if (!previous && declarations[1 - index]) {
+            facts.incomplete = true;
             warning(id, "identifier '" + node(id).text + "' has both internal and external linkage");
+        }
         if (previous) {
             if (previous->threadLocal != symbol.threadLocal)
                 report(id, "thread_local must appear in every declaration of the same object");
-            if (incompatible(previous->type, symbol.type))
+            if (incompatible(previous->type, symbol.type)) {
+                facts.incomplete = true;
                 warning(id, "conflicting types across declarations of linked identifier '" +
                                 node(id).text + "'");
-            else if (symbol.type->form == Form::unknown)
+            } else if (symbol.type->form == Form::unknown)
                 symbol.type = previous->type;
             else
                 symbol.type = retainArrayBounds(previous->type, symbol.type);
@@ -380,6 +394,11 @@ Ty commonArithmetic(Ty left, Ty right) {
     }
 
     void recordType(sh_id id, Ty type) {
+        nodeTypes[id] = type;
+        auto layout = layoutOf(type);
+        facts.c23Layouts[id] = layout;
+        if (layout.has_alignment) facts.typeAlignments[id] = layout.alignment;
+        else facts.typeAlignments.erase(id);
         if (type->form == Form::unknown) return;
         SemanticTypeFact fact;
         fact.readOnly = constObject(type);
@@ -397,7 +416,8 @@ Ty commonArithmetic(Ty left, Ty right) {
         facts.types.insert_or_assign(id, std::move(fact));
     }
 
-    void bind(sh_id id, Symbol symbol) {
+    void bind(sh_id id, Symbol symbol, unsigned storageClasses = 0,
+              sh_c23_definition definition = SH_C23_DECL_ONLY) {
         recordType(id, symbol.type);
         if (node(id).text.empty()) return;
         symbol.declarationId = id;
@@ -422,6 +442,10 @@ Ty commonArithmetic(Ty left, Ty right) {
             previous = symbol;
         }
         if (symbol.linkage != Linkage::none) bindLinked(id, key, symbol);
+        recordType(id, symbol.type);
+        facts.c23Declarations[id] = {SH_C23_TYPE_NONE,
+            static_cast<sh_c23_linkage>(symbol.linkage), storageClasses, definition,
+            symbol.kind == SymbolKind::typedefName, symbol.kind == SymbolKind::enumerator};
     }
 
     void checkQualifiers(Ty type, unsigned quals, sh_id id) {
@@ -456,6 +480,7 @@ Ty commonArithmetic(Ty left, Ty right) {
             }
         }
         Type type(form, kind);
+        type.nominalOrigin = id;
         type.tag = std::move(tag);
         if (form == Form::record) type.record = &records.emplace_back();
         Ty result = save(std::move(type));
@@ -483,6 +508,10 @@ Ty commonArithmetic(Ty left, Ty right) {
             if (enumeration && kind == "specifiers") {
                 Ty underlying = specifiers(part).type;
                 underlyingType = underlying;
+                if(type->form==Form::enumeration && underlying->form==Form::integer) {
+                    enumBases[type->nominalOrigin]=underlying;
+                    completeEnums.insert(type->nominalOrigin);
+                }
                 if (underlying->form != Form::unknown &&
                     (underlying->form != Form::integer || underlying->size ||
                      one(underlying->name, {"_BitInt", "unsigned _BitInt"})))
@@ -492,7 +521,8 @@ Ty commonArithmetic(Ty left, Ty right) {
                 if (!enumMembers.emplace(name, part).second)
                     report(part, "duplicate enumerator '" + node(part).text + "'");
                 for (auto operand : node(part).children) visit(operand);
-                Symbol symbol{&unknown, SymbolKind::enumerator, true};
+                Symbol symbol{underlyingType && type->form==Form::enumeration ? type : &unknown,
+                              SymbolKind::enumerator, true};
                 symbol.enumeration = type->form == Form::enumeration ? type : nullptr;
                 bind(part, symbol);
             } else if (!enumeration && kind == "declaration") {
@@ -519,6 +549,7 @@ Ty commonArithmetic(Ty left, Ty right) {
             if (!type->record->complete) {
                 definition.complete = true;
                 *type->record = std::move(definition);
+                layoutRecord(*type->record, spec.kind == "union");
             } else {
                 const auto& prior = *type->record;
                 if (prior.opaqueMembers || definition.opaqueMembers) {
@@ -554,7 +585,12 @@ Ty commonArithmetic(Ty left, Ty right) {
             if ((underlyingType && !previous.underlying && !previous.members.empty()) ||
                 (!underlyingType && previous.underlying && !enumMembers.empty()))
                 report(id, "enum redeclaration disagrees on fixed underlying type");
-            if (underlyingType) previous.underlying = underlyingType;
+            if (underlyingType) {
+                previous.underlying = underlyingType;
+                enumBases[type->nominalOrigin] = underlyingType;
+                completeEnums.insert(type->nominalOrigin);
+            }
+            if (!enumMembers.empty()) completeEnums.insert(type->nominalOrigin);
             if (!enumMembers.empty()) {
                 if (!previous.members.empty()) {
                     if (previous.members.size() != enumMembers.size())
@@ -567,6 +603,7 @@ Ty commonArithmetic(Ty left, Ty right) {
                 } else previous.members = std::move(enumMembers);
             }
         }
+        recordType(id, type);
         return type;
     }
 
@@ -711,6 +748,61 @@ Ty commonArithmetic(Ty left, Ty right) {
         return {};
     }
 
+    std::optional<uint64_t> ordinaryStringSize(const Node &literal) const {
+        if(literal.kind!="string-literal")return {};
+        uint64_t count=1; // one terminator after concatenation
+        for(auto part:literal.children) {
+            string_view text=node(part).text;
+            if(text.size()<2||!text.starts_with("\"")||!text.ends_with("\""))return {};
+            text=text.substr(1,text.size()-2);
+            size_t i=0;
+            while(i<text.size()) {
+                auto c=static_cast<unsigned char>(text[i++]);
+                if(c>=128)return {};
+                if(c=='\\') {
+                    if(i==text.size())return {};
+                    const char escape=text[i++];
+                    if(escape=='x') {
+                        const auto first=i;
+                        while(i<text.size()&&string_view("0123456789abcdefABCDEF").find(text[i])!=string_view::npos)++i;
+                        if(i==first)return {};
+                    }else if(escape>='0'&&escape<='7') {
+                        for(unsigned k=1;k<3&&i<text.size()&&text[i]>='0'&&text[i]<='7';++k)++i;
+                    }else if(string_view("'?\"\\abfnrtv").find(escape)==string_view::npos)return {};
+                }
+                if(count==UINT64_MAX)return {};
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    std::optional<uint64_t> inferredArraySize(Ty element, sh_id initializer) const {
+        const auto &init=node(initializer);
+        bool chars=element->form==Form::integer && one(element->name,{"char","signed char","unsigned char"});
+        if(chars && init.kind=="string-literal")return ordinaryStringSize(init);
+        if(init.kind!="initializer")return {};
+        if(chars && init.children.size()==1 && node(init.children.front()).children.size()==1)
+            if(auto n=ordinaryStringSize(node(node(init.children.front()).children.front())))return n;
+        // A scalar element consumes exactly one array slot. Nested aggregate
+        // brace elision needs a subobject cursor and is not inferred here.
+        if(!scalar(element)||init.children.empty())return {};
+        uint64_t next=0,extent=0;
+        for(auto item:init.children) {
+            const auto &parts=node(item).children;
+            if(parts.size()==2) {
+                const auto &index=node(parts.front());
+                if(index.kind!="index"||index.children.size()!=1)return {};
+                auto value=literalSize(index.children.front());
+                if(!value)return {};
+                next=*value;
+            }else if(parts.size()!=1)return {};
+            if(next==UINT64_MAX)return {};
+            extent=std::max(extent,++next);
+        }
+        return extent;
+    }
+
     Type parameterList(sh_id id, Scope *bodyScope) {
         Type function(Form::function);
         scopes.emplace_back();
@@ -751,7 +843,8 @@ Ty commonArithmetic(Ty left, Ty right) {
             } else if (type->form == Form::function) {
                 type = save(Type(Form::pointer, {}, type));
             }
-            bind(part, {type, SymbolKind::ordinary, true});
+            bind(part, {type, SymbolKind::ordinary, true}, spec.storage,
+                 bodyScope ? SH_C23_DECL_DEFINITION : SH_C23_DECL_ONLY);
             function.parameters.push_back(type);
         }
         if (bodyScope) *bodyScope = std::move(scopes.back());
@@ -792,7 +885,7 @@ Ty commonArithmetic(Ty left, Ty right) {
             if (size->form != Form::unknown && size->form != Form::integer &&
                 size->form != Form::enumeration)
                 report(bound, "array bound must have integer type");
-            array.size = literalSize(bound);
+            if(integerBits(size).first)array.size = literalSize(bound);
         }
         return implementationAttribute(id) ? Type(Form::unknown) : array;
     }
@@ -840,7 +933,8 @@ Ty commonArithmetic(Ty left, Ty right) {
                 }
             } else if (type.form == Form::array) {
                 if (base->form == Form::noValue || base->form == Form::function ||
-                    (base->form == Form::array && !base->bounded))
+                    (base->form == Form::array && !base->bounded) ||
+                    (base->form == Form::record && base->record && !base->record->complete))
                     report(layer->origin, "array element type cannot be incomplete or a function type");
             } else if (type.form == Form::pointer) {
                 checkQualifiers(&type, type.qualifiers, layer->origin);
@@ -953,7 +1047,13 @@ Ty commonArithmetic(Ty left, Ty right) {
     // nested aggregates needs a full subobject cursor; when that is ambiguous,
     // keep visiting expressions and checking explicit designators.
     Value initialize(Ty type, sh_id id) {
-        if (node(id).kind != "initializer") return visit(id);
+        if (node(id).kind != "initializer") {
+            if(type->form==Form::array && type->size &&
+               one(type->inner->name,{"char","signed char","unsigned char"}))
+                if(auto n=ordinaryStringSize(node(id));n&&*n-1>*type->size)
+                    report(id,"character array is too small for its string initializer");
+            return visit(id);
+        }
         Nesting guard(depth);
         const auto &items = node(id).children;
         if (scalar(type) && items.size() > 1) report(id, "excess elements in scalar initializer");
@@ -963,6 +1063,8 @@ Ty commonArithmetic(Ty left, Ty right) {
             items.size() == 1 && node(items.front()).children.size() == 1) {
             auto expr = node(items.front()).children.front();
             if (node(expr).kind == "string-literal") {
+                if(auto n=ordinaryStringSize(node(expr));n&&type->size&&*n-1>*type->size)
+                    report(expr,"character array is too small for its string initializer");
                 visit(expr);
                 return {};
             }
@@ -1046,30 +1148,189 @@ Ty commonArithmetic(Ty left, Ty right) {
         return {};
     }
 
-    std::optional<size_t> naturalAlignment(Ty t) const {
-        if (t->form == Form::array) return naturalAlignment(t->inner);
-        if (t->qualifiers & atomic) return {};
-        if (t->form == Form::integer && one(t->name, {"char", "signed char", "unsigned char"})) return 1;
-        const auto& a = facts.abiAlignments;
-        auto known=[](size_t value)->std::optional<size_t>{
-            if (value) return value;
+    std::pair<unsigned, std::optional<bool>> integerBits(Ty t) const {
+        if (t->form == Form::enumeration) {
+            if (auto it=enumBases.find(t->nominalOrigin); it!=enumBases.end()) return integerBits(it->second);
             return {};
-        };
-        if (t->form == Form::pointer)
-            return known(t->inner->form == Form::function ? a.function_pointer_alignment : a.data_pointer_alignment);
-        if (t->form == Form::integer) {
-            if (t->name == "bool") return known(a.bool_alignment);
-            if (one(t->name, {"short", "unsigned short"})) return known(a.short_alignment);
-            if (one(t->name, {"int", "unsigned int"})) return known(a.int_alignment);
-            if (one(t->name, {"long", "unsigned long"})) return known(a.long_alignment);
-            if (one(t->name, {"long long", "unsigned long long"})) return known(a.long_long_alignment);
         }
-        if (t->form == Form::floating) {
-            if (t->name == "float") return known(a.float_alignment);
-            if (t->name == "double") return known(a.double_alignment);
-            if (t->name == "long double") return known(a.long_double_alignment);
-        }
+        if (t->form != Form::integer) return {};
+        const auto &p=facts.target;
+        auto name=t->name;
+        if(name=="bool")return {1,true};
+        if(name=="char")return {p.char_bits,!p.char_is_signed};
+        if(one(name, {"signed char","unsigned char"}))return {p.char_bits,name.starts_with("unsigned")};
+        if(one(name, {"short","unsigned short"}))return {p.short_bits,name.starts_with("unsigned")};
+        if(one(name, {"int","unsigned int"}))return {p.int_bits,name.starts_with("unsigned")};
+        if(one(name, {"long","unsigned long"}))return {p.long_bits,name.starts_with("unsigned")};
+        if(one(name, {"long long","unsigned long long"}))return {p.long_long_bits,name.starts_with("unsigned")};
+        if(one(name, {"_BitInt","unsigned _BitInt"}) && t->size && *t->size<=4096)
+            return {static_cast<unsigned>(*t->size),name.starts_with("unsigned")};
         return {};
+    }
+    static bool addSize(size_t a, size_t b, size_t &result) {
+        if (a>SIZE_MAX-b) return false;
+        result=a+b;return true;
+    }
+    static bool roundSize(size_t value,size_t alignment,size_t &result) {
+        if(!alignment || (alignment & (alignment-1)))return false;
+        const auto rem=value%alignment;
+        return addSize(value,rem?alignment-rem:0,result);
+    }
+    bool representableSize(size_t value) const {
+        unsigned bits=facts.representations.size_t_rank==SH_C23_SIZE_T_UINT?facts.target.int_bits:
+            facts.representations.size_t_rank==SH_C23_SIZE_T_ULONG?facts.target.long_bits:
+            facts.representations.size_t_rank==SH_C23_SIZE_T_ULLONG?facts.target.long_long_bits:0;
+        return !bits || bits>=sizeof(size_t)*CHAR_BIT || value<=(size_t(1)<<bits)-1;
+    }
+    sh_c23_layout layoutOf(Ty t,unsigned depth=0) const {
+        if(depth>=128 || t->qualifiers & atomic)return {};
+        if(t->form==Form::array) {
+            auto out=layoutOf(t->inner,depth+1);
+            if(!out.has_size||!t->size||!*t->size||*t->size>SIZE_MAX||
+               out.size>SIZE_MAX/static_cast<size_t>(*t->size)) {
+                out.size=0;out.has_size=0;
+            }else {
+                out.size*=static_cast<size_t>(*t->size);
+                if(!representableSize(out.size)){out.size=0;out.has_size=0;}
+            }
+            return out;
+        }
+        if(t->form==Form::record)return t->record?t->record->layout:sh_c23_layout{};
+        if(t->form==Form::enumeration) {
+            if(auto it=enumBases.find(t->nominalOrigin);it!=enumBases.end())return layoutOf(it->second,depth+1);
+            return {};
+        }
+        const auto &a=facts.abiAlignments;
+        const auto &r=facts.representations;
+        size_t size=0, align=0;
+        if(t->form==Form::pointer || t->form==Form::nullptrType) {
+            bool fn=t->form==Form::pointer && t->inner->form==Form::function;
+            size=fn?r.function_pointer_size:facts.target.pointer_bits/facts.target.char_bits;
+            align=fn?a.function_pointer_alignment:a.data_pointer_alignment;
+        }else if(t->form==Form::integer) {
+            if(t->name=="bool"){size=r.bool_size;align=a.bool_alignment;}
+            else if(one(t->name,{"char","signed char","unsigned char"})){size=1;align=1;}
+            else if(one(t->name,{"short","unsigned short"})){size=facts.target.short_bits/facts.target.char_bits;align=a.short_alignment;}
+            else if(one(t->name,{"int","unsigned int"})){size=facts.target.int_bits/facts.target.char_bits;align=a.int_alignment;}
+            else if(one(t->name,{"long","unsigned long"})){size=facts.target.long_bits/facts.target.char_bits;align=a.long_alignment;}
+            else if(one(t->name,{"long long","unsigned long long"})){size=facts.target.long_long_bits/facts.target.char_bits;align=a.long_long_alignment;}
+        }else if(t->form==Form::floating) {
+            if(t->name=="float"){size=r.float_size;align=a.float_alignment;}
+            else if(t->name=="double"){size=r.double_size;align=a.double_alignment;}
+            else if(t->name=="long double"){size=r.long_double_size;align=a.long_double_alignment;}
+        }
+        // An explicitly inconsistent ABI is not evidence for a layout.
+        if((size && align && size%align)||!representableSize(size)) return {};
+        return {size,align,size!=0,align!=0};
+    }
+    void layoutRecord(Record &r,bool isUnion) const {
+        if(facts.representations.record_policy!=SH_C23_RECORD_NATURAL ||
+           r.opaqueMembers || !r.complete || r.orderedMembers.empty())return;
+        size_t size=0, align=1;
+        vector<size_t> offsets;
+        for(const auto &m:r.orderedMembers) {
+            if(m.bitField||!m.explicitAlignment)return;
+            bool flexible=m.type->form==Form::array && !m.type->bounded;
+            auto layout=layoutOf(flexible?m.type->inner:m.type);
+            if(!layout.has_size||!layout.has_alignment)return;
+            const size_t fieldAlign=std::max(layout.alignment,*m.explicitAlignment);
+            const size_t fieldSize=flexible?0:layout.size;
+            align=std::max(align,fieldAlign);
+            if(isUnion){
+                if(flexible)return;
+                offsets.push_back(0);
+                size=std::max(size,fieldSize);
+            }else {
+                size_t offset=0;
+                if(!roundSize(size,fieldAlign,offset)||!addSize(offset,fieldSize,size))return;
+                offsets.push_back(offset);
+            }
+        }
+        if(!roundSize(size,align,size)||!size||!representableSize(size))return;
+        r.layout={size,align,1,1};
+        r.offsets=std::move(offsets);
+    }
+    std::optional<size_t> naturalAlignment(Ty t) const {
+        auto layout=layoutOf(t);
+        if(layout.has_alignment)return layout.alignment;
+        return {};
+    }
+    std::optional<size_t> explicitAlignment(sh_id specs) const {
+        if(specs==SH_NONE)return size_t(0);
+        size_t alignment=0;
+        for(auto part:node(specs).children) {
+            const auto &s=node(part);
+            if(s.kind!="specifier"||!one(s.text,{"alignas","_Alignas"})||s.children.size()!=1)continue;
+            auto request=s.children[0];
+            std::optional<uint64_t> amount;
+            if(node(request).kind=="type") {
+                if(auto it=facts.typeAlignments.find(request);it!=facts.typeAlignments.end())amount=it->second;
+            }else amount=literalSize(request);
+            if(!amount||*amount>SIZE_MAX||(*amount && (*amount & (*amount-1))))return {};
+            alignment=std::max(alignment,static_cast<size_t>(*amount));
+        }
+        return alignment;
+    }
+    sh_c23_type_id publishType(Ty t,unsigned depth=0) {
+        if(!t)return SH_C23_TYPE_NONE;
+        if(depth>=512){facts.incomplete=true;return SH_C23_TYPE_NONE;}
+        if(auto it=typeIds.find(t);it!=typeIds.end())return it->second;
+        if(facts.c23Types.size()>=SH_C23_TYPE_NONE){facts.incomplete=true;return SH_C23_TYPE_NONE;}
+        auto id=static_cast<sh_c23_type_id>(facts.c23Types.size());
+        typeIds.emplace(t,id);
+        facts.c23Types.emplace_back(); // reserve before traversing recursive records
+        C23TypeFact out;
+        auto &info=out.info;
+        out.spelling=string(t->name);out.tag=t->tag;
+        switch(t->form) {
+            case Form::unknown: info.kind=SH_C23_UNKNOWN;break;
+            case Form::noValue: info.kind=SH_C23_VOID;break;
+            case Form::integer: info.kind=SH_C23_INTEGER;break;
+            case Form::floating: info.kind=SH_C23_FLOATING;break;
+            case Form::record: info.kind=t->name=="union"?SH_C23_UNION:SH_C23_STRUCT;break;
+            case Form::enumeration: info.kind=SH_C23_ENUM;break;
+            case Form::nullptrType: info.kind=SH_C23_NULLPTR;break;
+            case Form::pointer: info.kind=SH_C23_POINTER;break;
+            case Form::array: info.kind=SH_C23_ARRAY;break;
+            case Form::function: info.kind=SH_C23_FUNCTION;break;
+        }
+        info.qualifiers=qualifications(t);
+        info.nominal_origin=t->nominalOrigin;
+        info.inner=publishType(t->inner,depth+1);
+        auto [bits,uns]=integerBits(t);
+        info.integer_bits=bits;
+        info.signedness_known=bool(uns);info.is_unsigned=uns.value_or(false);
+        info.complete=t->form!=Form::unknown && t->form!=Form::noValue && t->form!=Form::function &&
+            (t->form!=Form::record || (t->record && t->record->complete)) &&
+            (t->form!=Form::array || t->bounded) &&
+            (t->form!=Form::enumeration || completeEnums.contains(t->nominalOrigin));
+        if(t->form==Form::enumeration)
+            if(auto it=enumBases.find(t->nominalOrigin);it!=enumBases.end())info.inner=publishType(it->second,depth+1);
+        info.variadic=t->variadic;
+        info.has_extent=t->form==Form::array && bool(t->size);
+        info.extent=info.has_extent?t->size.value():0;
+        info.array_bound=t->form==Form::array?t->arrayBound:SH_NONE;
+        info.layout=layoutOf(t);
+        for(auto param:t->parameters)out.parameters.push_back(publishType(param,depth+1));
+        if(t->record) {
+            const auto &r=*t->record;
+            for(size_t i=0;i<r.orderedMembers.size();++i) {
+                const auto &m=r.orderedMembers[i];
+                out.members.push_back({m.name,{nullptr,m.origin,m.width,publishType(m.type,depth+1),
+                    i<r.offsets.size(),i<r.offsets.size()?r.offsets[i]:0}});
+            }
+        }
+        info.parameters=out.parameters.size();info.members=out.members.size();
+        facts.c23Types[id]=std::move(out);
+        return id;
+    }
+    void publishTypes() {
+        for(auto [node,type]:nodeTypes) {
+            auto id=publishType(type);
+            facts.c23NodeTypes[node]=id;
+            if(auto it=facts.c23Declarations.find(node);it!=facts.c23Declarations.end())it->second.type=id;
+        }
+        facts.c23TypesAvailable=true;
     }
 
     void alignment(sh_id binding, sh_id specs, Ty type, bool forbidden) {
@@ -1128,9 +1389,16 @@ Ty commonArithmetic(Ty left, Ty right) {
                     report(binding, "bit-field must have an integer or enumeration type");
                 if (type->form == Form::noValue || type->form == Form::function)
                     report(binding, "member cannot have void or function type");
+                if (type->form == Form::record && type->record && !type->record->complete)
+                    report(binding, "member requires a complete object type");
+                for(auto t=type;t->form==Form::array||t->form==Form::pointer;t=t->inner)
+                    if(t->form==Form::array&&t->arrayBound!=SH_NONE)
+                        facts.memberArrayBounds.push_back(t->arrayBound);
+                recordType(binding, type);
+                auto requestedAlignment = explicitAlignment(specId);
                 if (record) {
                     record->memberIds.push_back(binding);
-                    record->orderedMembers.push_back({type, bitField, width, identifier_key(b.text)});
+                    record->orderedMembers.push_back({type, bitField, width, identifier_key(b.text), binding, requestedAlignment});
                     if (type->form == Form::array && !type->bounded) record->flexibleMembers.push_back(binding);
                 }
                 if (record && !b.text.empty()) {
@@ -1138,7 +1406,7 @@ Ty commonArithmetic(Ty left, Ty right) {
                     if (!record->memberNames.insert(name).second)
                         report(binding, "duplicate member '" + b.text + "' in structure or union");
                     auto [field, inserted] = record->members.try_emplace(
-                        name, Member{type, bitField, width, name});
+                        name, Member{type, bitField, width, name, binding, requestedAlignment});
                     if (!inserted) report(binding, "duplicate member '" + b.text + "' in structure or union");
                     else record->memberOrder.push_back(field->first);
                     record->constMember |= constObject(type);
@@ -1187,6 +1455,9 @@ Ty commonArithmetic(Ty left, Ty right) {
             if (initialized && type->form == Form::array && !type->bounded) {
                 Type complete = *type;
                 complete.bounded = true;
+                if(node(*initializer).kind=="initializer"&&node(*initializer).children.empty())
+                    report(*initializer,"array of unknown size cannot have an empty initializer");
+                complete.size=inferredArraySize(complete.inner,*initializer);
                 type = save(std::move(complete));
             }
             // An opaque typedef or extension can still denote a function.
@@ -1196,7 +1467,18 @@ Ty commonArithmetic(Ty left, Ty right) {
             bind(binding, {type, isAlias ? SymbolKind::typedefName : SymbolKind::ordinary, local,
                            global && initialized,
                            isAlias ? Linkage::none : linkage(binding, type, spec.storage, global),
-                           bool(spec.storage & thread), bool(spec.storage & compileTime)});
+                           bool(spec.storage & thread), bool(spec.storage & compileTime)}, spec.storage,
+                           isAlias || type->form == Form::function ? SH_C23_DECL_ONLY :
+                           initialized || (!global && !(spec.storage & external)) ? SH_C23_DECL_DEFINITION :
+                           (spec.storage & external) ? SH_C23_DECL_ONLY : SH_C23_DECL_TENTATIVE);
+            if (auto meta=facts.c23Declarations.find(binding);meta!=facts.c23Declarations.end() &&
+                !isAlias && type->form!=Form::function) {
+                auto natural=naturalAlignment(type), requested=explicitAlignment(specId);
+                if(natural && requested) {
+                    meta->second.has_object_alignment=1;
+                    meta->second.object_alignment=std::max(*natural,*requested);
+                }
+            }
             if (initialized) {
                 auto part = *initializer;
                 auto value = initialValue ? *initialValue : initialize(type, part);
@@ -1237,7 +1519,8 @@ Ty commonArithmetic(Ty left, Ty right) {
         // does not change ordinary storage-class linkage.
         bind(id, {type, SymbolKind::ordinary, false, true,
                   (spec.storage & internal) ? Linkage::internal
-                                            : linkage(id, type, spec.storage | external, true)});
+                                            : linkage(id, type, spec.storage | external, true)},
+             spec.storage, SH_C23_DECL_DEFINITION);
         if (body == SH_NONE) return;
         Ty previous = returnType;
         returnType = type->form == Form::function ? type->inner : &unknown;
@@ -1478,6 +1761,7 @@ Ty commonArithmetic(Ty left, Ty right) {
         for (auto part = pending.rbegin(); part != pending.rend(); ++part) {
             value = expressionTail(*part, value);
             recordType(*part, value.type);
+            facts.c23Values[*part] = {static_cast<sh_c23_value_category>(value.lvalue), value.bitField};
         }
         return value;
     }
@@ -1573,7 +1857,14 @@ Ty commonArithmetic(Ty left, Ty right) {
             auto type = n.text == "!" ? converted(value.type) : &unknown;
             if (type->form != Form::unknown && !scalar(type))
                 report(id, "logical negation requires a scalar operand");
-            return {n.text == "!" ? &integerTypes[0] : &integer, Null::maybe, Lvalue::no};
+            Ty result = &integer;
+            switch (facts.representations.size_t_rank) {
+                case SH_C23_SIZE_T_UINT: result = &integerTypes[1]; break;
+                case SH_C23_SIZE_T_ULONG: result = &integerTypes[3]; break;
+                case SH_C23_SIZE_T_ULLONG: result = &integerTypes[5]; break;
+                default: break;
+            }
+            return {n.text == "!" ? &integerTypes[0] : result, Null::maybe, Lvalue::no};
         } else if (one(n.text, {"+", "-", "~"})) {
             if (value.type->form == Form::unknown) return {&unknown, Null::maybe, Lvalue::no};
             if (n.text == "~" ? !integerType(value.type) : !arithmetic(value.type))
@@ -1602,6 +1893,7 @@ Ty commonArithmetic(Ty left, Ty right) {
     Value visit(sh_id id) {
         auto value = visitImpl(id);
         recordType(id, value.type);
+        facts.c23Values[id] = {static_cast<sh_c23_value_category>(value.lvalue), value.bitField};
         return value;
     }
     Value visitImpl(sh_id id) {
@@ -1621,7 +1913,7 @@ Ty commonArithmetic(Ty left, Ty right) {
                             ? Null::maybe : Null::no,
                         symbol->type->form == Form::function ? Lvalue::no : Lvalue::yes};
             if (symbol && symbol->kind == SymbolKind::enumerator)
-                return {&integer, Null::maybe, Lvalue::no};
+                return {symbol->type->form==Form::unknown ? &integer : symbol->type, Null::maybe, Lvalue::no};
             std::set<string> seen;
             vector<string> visible;
             for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope)
@@ -1646,6 +1938,7 @@ Ty commonArithmetic(Ty left, Ty right) {
                 if (!node(part).text.starts_with("\"")) element = &unknown;
             Type array(Form::array, {}, element);
             array.bounded = true;
+            if(element==&characterType)array.size=ordinaryStringSize(n);
             return {save(std::move(array)), Null::no, Lvalue::yes};
         } else if (n.kind == "type") {
             auto spec = specifiers(child(id, "specifiers"));
@@ -1705,6 +1998,7 @@ Ty commonArithmetic(Ty left, Ty right) {
     void run() {
         try {
             if (tree.root != SH_NONE) visit(tree.root);
+            publishTypes();
         } catch (const NestingLimit &) {
             // Stop the pass rather than continuing with an incomplete scope.
             facts.incomplete = true;

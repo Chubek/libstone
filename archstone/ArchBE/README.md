@@ -220,10 +220,13 @@ Bank verification reconstructs the dispatcher too.
   identical pure SSA subexpressions. Register allocation validates the
   actual encoded register ranges, excludes zero/reserved/stack/return
   registers and reuses registers after the last read. A fragment cannot
-  silently spill into unmodeled memory. Constants not eliminated by
-  synthesis are explicit live-ins supplied by the caller, not fabricated
-  instructions. The generated evaluator and ArchML's actual decode/execute
-  model are used in differential tests.
+  silently spill into unmodeled memory. In the legacy profile, constants not
+  eliminated by synthesis are explicit caller-supplied live-ins. In the
+  opt-in native literal profile, exact ArchSem immediate forms and verified
+  materialization eliminate literal live-ins; fixed-count shifts and actual
+  clobber metadata are available. See [compiler-client literal lowering](IRSynth/README.md#native-literals-and-constant-count-shifts-compiler-clients).
+  The generated evaluator and ArchML's decode/execute model are checked
+  against independent RISC-V arithmetic and machine-code decoding tests.
 * ProfileCollector.observe records externally measured instruction
   executions and aggregate cycles, and merges observations. The profile
   is bound to the exact ArchDB fingerprint. IRSynth computes an additive
@@ -273,7 +276,9 @@ SPIR-V, SYCL, DXIL, DEX, JVM, CIL, NVPTX and native architectures. Full
 SSA-to-native compilation for all of those targets is **not** implied.
 The new synthesized native fragment profile admits pure modular register
 operations with one output, explicit operands, exact ArchSem effects and
-fixed encodings; it excludes memory, flag writes, traps, variable shifts
+fixed encodings; its opt-in native literal mode also admits exact immediate
+operations, constant materialization and bounded constant-count shifts.
+It excludes memory, flag writes, traps, variable shifts
 with target-dependent masking, register classes with unknown overlap,
 calls, control flow, vector operations and unmodeled hardware effects.
 The verified grammar has bounded height and candidate budgets, and failure

@@ -47,6 +47,97 @@ typedef struct {
 int sh_semantic_set_alignments(sh_context *, const sh_semantic_alignments *);
 int sh_semantic_get_alignments(const sh_context *, sh_semantic_alignments *);
 
+/* Additional representation facts in target C bytes, zero means unknown.
+ * Integer storage widths and data pointer size are still taken from
+ * sh_semantic_target. size_t_rank selects its underlying unsigned integer
+ * type. Setting target widths clears both ABI policies. */
+typedef enum {
+    SH_C23_SIZE_T_UNKNOWN = 0, SH_C23_SIZE_T_UINT, SH_C23_SIZE_T_ULONG,
+    SH_C23_SIZE_T_ULLONG
+} sh_c23_size_t_rank;
+typedef enum {
+    SH_C23_RECORD_UNKNOWN=0,
+    /* Declaration-order natural alignment, max member alignment for records,
+     * tail padding, all union members at offset zero. No packed/bit fields. */
+    SH_C23_RECORD_NATURAL
+} sh_c23_record_policy;
+typedef struct {
+    size_t bool_size, float_size, double_size, long_double_size,
+           function_pointer_size;
+    sh_c23_size_t_rank size_t_rank;
+    sh_c23_record_policy record_policy;
+} sh_c23_representations;
+int sh_c23_set_representations(sh_context *, const sh_c23_representations *);
+int sh_c23_get_representations(const sh_context *, sh_c23_representations *);
+
+/* Lossless constructors for the supported C23 type model. IDs are local to
+ * a semantic revision and need not be interned by structural equivalence.
+ * nominal_origin identifies a record/enum tag independently of qualifiers.
+ * spelling/tag and all query outputs are borrowed until reanalysis. */
+typedef uint32_t sh_c23_type_id;
+#define SH_C23_TYPE_NONE UINT32_MAX
+typedef enum {
+    SH_C23_UNKNOWN = 0, SH_C23_VOID, SH_C23_INTEGER, SH_C23_FLOATING,
+    SH_C23_STRUCT, SH_C23_UNION, SH_C23_ENUM, SH_C23_NULLPTR,
+    SH_C23_POINTER, SH_C23_ARRAY, SH_C23_FUNCTION
+} sh_c23_type_kind;
+enum {
+    SH_C23_CONST = 1, SH_C23_VOLATILE = 2, SH_C23_RESTRICT = 4,
+    SH_C23_ATOMIC = 8
+};
+typedef struct {
+    size_t size, alignment;
+    int has_size, has_alignment;
+} sh_c23_layout;
+typedef struct {
+    sh_c23_type_kind kind;
+    const char *spelling, *tag;
+    unsigned qualifiers;
+    sh_id nominal_origin;
+    sh_c23_type_id inner; /* pointee, element, return, or fixed enum base */
+    unsigned integer_bits; /* zero when unknown; includes sign bit */
+    int is_unsigned, signedness_known, complete, variadic, has_extent;
+    uint64_t extent;
+    sh_id array_bound; /* AST origin for a spelled bound, SH_NONE otherwise */
+    size_t parameters, members;
+    sh_c23_layout layout; /* final type layout, if established */
+} sh_c23_type_info;
+typedef struct {
+    const char *name;
+    sh_id declaration, bit_width;
+    sh_c23_type_id type;
+    int has_offset;
+    size_t offset; /* target C bytes; unavailable for unmodeled records */
+} sh_c23_member_info;
+typedef enum { SH_C23_LVALUE_UNKNOWN=0, SH_C23_NOT_LVALUE, SH_C23_LVALUE } sh_c23_value_category;
+typedef enum { SH_C23_LINK_NONE=0, SH_C23_LINK_INTERNAL, SH_C23_LINK_EXTERNAL } sh_c23_linkage;
+enum {
+    SH_C23_STORAGE_AUTO=1, SH_C23_STORAGE_CONSTEXPR=2, SH_C23_STORAGE_EXTERN=4,
+    SH_C23_STORAGE_REGISTER=8, SH_C23_STORAGE_STATIC=16, SH_C23_STORAGE_THREAD=32,
+    SH_C23_STORAGE_TYPEDEF=64
+};
+typedef enum {
+    SH_C23_DECL_ONLY=0, SH_C23_DECL_TENTATIVE, SH_C23_DECL_DEFINITION
+} sh_c23_definition;
+typedef struct {
+    sh_c23_type_id type;
+    sh_c23_linkage linkage;
+    unsigned storage;
+    sh_c23_definition definition;
+    int is_typedef, is_enumerator;
+    int has_object_alignment;
+    size_t object_alignment; /* includes proved explicit alignas */
+} sh_c23_declaration_info;
+sh_c23_type_id sh_c23_type_for_node(const sh_context *, sh_id);
+size_t sh_c23_type_count(const sh_context *);
+int sh_c23_type_at(const sh_context *, sh_c23_type_id, sh_c23_type_info *);
+sh_c23_type_id sh_c23_type_parameter(const sh_context *, sh_c23_type_id, size_t);
+int sh_c23_type_member(const sh_context *, sh_c23_type_id, size_t, sh_c23_member_info *);
+int sh_c23_layout_at(const sh_context *, sh_id, sh_c23_layout *);
+sh_c23_value_category sh_c23_value_at(const sh_context *, sh_id, int *is_bit_field);
+int sh_c23_declaration_at(const sh_context *, sh_id, sh_c23_declaration_info *);
+
+
 /* Register named model and select it; "c23" is built in and reserved.
  * Registration and selection are context configuration; user pointers are
  * borrowed for as long as registered. A selected model enables analysis. */

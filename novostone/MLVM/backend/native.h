@@ -18,15 +18,16 @@ extern "C" {
    contains bytes and hex. Pass trusted assembly: Sandstone preprocessing
    supports the directives enabled in the separately configured assembler.
 
-   For codegen.calling_convention/assign_args, abi "amd64-sysv" selects
-   scalar i8/i16/i32/i64/ptr/f32/f64 argument classification. Each argument
-   is {name, type}, with unique names. Stack offsets are relative to the
-   caller's RSP immediately before CALL, excluding final alignment padding.
-   Aggregates, variadic calls, and operand moves are not implemented.
+   For codegen.calling_convention, abi "amd64-sysv" selects the integer/SSE
+   scalar and explicit aggregate layout profile. See AMD64-C-ABI.md for
+   request schemas, split register/stack locations, sret, variadic AL and
+   checked frame-slot-based lower_call/lower_return emission. Stack offsets
+   are from the caller's RSP immediately before CALL. The caller must honor
+   stack_allocation, alignment and the documented frame/caller-save contract.
    For codegen.emission/emit_prologue and emit_epilogue, the same ABI selects
    Intel-syntax frame-pointer sequences. frame_size must be a nonnegative
-   multiple of 16 fitting signed imm32; callers must preserve any other
-   callee-saved registers and allocate outgoing arguments themselves. */
+   multiple of 16 fitting signed imm32; the enclosing allocator preserves
+   other callee-saved registers. */
 mlvm_k_value *mlvm_bekern_run(const char *name, const mlvm_k_value *payload,
                               const mlvm_k_value *options);
 

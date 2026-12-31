@@ -246,6 +246,7 @@ install(FILES kernel.h catalog.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM)
 install(FILES coverage.json capabilities.json DESTINATION ${CMAKE_INSTALL_DATADIR}/mlvm)
 install(FILES syntax/mlvm.tria DESTINATION ${CMAKE_INSTALL_DATADIR}/mlvm/syntax)
 install(FILES backend/native.h backend/native_modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/backend)
+install(FILES backend/AMD64-C-ABI.md DESTINATION ${CMAKE_INSTALL_DATADIR}/mlvm/backend)
 install(FILES graphics/graphics.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/graphics)
 install(FILES dialect/sdk.hpp dialect/registry.h dialect/registry.hpp
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/dialect)
@@ -257,7 +258,7 @@ install(DIRECTORY analyzer concurrency extcc ffi generator interop interp
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM
   FILES_MATCHING PATTERN "*.h")
 install(FILES interop/extens1bl.hpp interop/lua_check.hpp interop/ccamr.hpp interop/mull.hpp interop/xtl.hpp
-  interop/ccamr_dialect.hpp interop/xtl_dialect.hpp interop/script_dialect.hpp
+  interop/ccamr_dialect.hpp interop/xtl_dialect.hpp interop/script_dialect.hpp interop/shiba_amd64_abi.hpp
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/interop)
 install(EXPORT MLVMTargets NAMESPACE MLVM::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MLVM)
@@ -285,6 +286,10 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c")
   foreach(source IN LISTS mlvm_tests)
     file(RELATIVE_PATH test_name "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${source}")
+    if(test_name STREQUAL "amd64_call_oracle.c" OR test_name STREQUAL "shiba_amd64_oracle.c")
+      # This independent caller/callee must be linked with generated assembly.
+      continue()
+    endif()
     if(test_name MATCHES "^polyhedral/" AND NOT mlvm_enable_isl)
       message(STATUS "Skipping ${test_name}: ISL support is unavailable or disabled")
       continue()
@@ -354,6 +359,30 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
   add_test(NAME mlvm_bekern COMMAND mlvm_test_bekern)
   mlvm_cpp_test(regalloc_schedule bekern)
   mlvm_cpp_test(amd64_abi bekern)
+  mlvm_cpp_test(amd64_aggregate_abi bekern)
+  mlvm_cpp_test(amd64_call_emit bekern)
+  option(MLVM_TEST_SHIBA_AMD64_ABI "Exercise checked Shiba30 C23 types through the AMD64 ABI adapter" OFF)
+  if(MLVM_TEST_SHIBA_AMD64_ABI)
+    if(NOT TARGET Shiba30::shiba30)
+      find_package(Shiba30 CONFIG REQUIRED)
+    endif()
+    mlvm_cpp_test(shiba_amd64_abi bekern)
+    target_link_libraries(mlvm_test_shiba_amd64_abi PRIVATE Shiba30::shiba30)
+    if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+      add_test(NAME mlvm_shiba_amd64_oracle
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/amd64_call_oracle.py"
+          "$<TARGET_FILE:mlvm_test_shiba_amd64_abi>" "${CMAKE_C_COMPILER}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/shiba_amd64_oracle.c")
+    endif()
+  endif()
+  if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+      AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME mlvm_amd64_call_oracle
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/amd64_call_oracle.py"
+        "$<TARGET_FILE:mlvm_test_amd64_call_emit>" "${CMAKE_C_COMPILER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/amd64_call_oracle.c")
+  endif()
 
   mlvm_cpp_test(ir ir)
   mlvm_cpp_test(interop_ccamr ir)

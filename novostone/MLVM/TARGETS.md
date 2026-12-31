@@ -29,6 +29,14 @@ and runs the result. AArch64 and RV64 verification covers artifact structure
 and encoding, with no MLVM execution claim. Sandstone assembly input follows
 the provider's trusted source contract.
 
+For Cephyr-style native calls, [the AMD64 C ABI profile](backend/AMD64-C-ABI.md)
+classifies explicit scalar/aggregate layouts, hidden result pointers,
+variadic register counts and aligned outgoing stack areas. Its frame-slot
+lowering produces Intel-syntax assembly. The independent C caller/callee
+oracle exercises mixed aggregates, register exhaustion, 16-byte aligned
+arguments, variadic calls and odd byte widths. This is not a full C type
+layout or full psABI implementation.
+
 Use `.opencode/skills/infobank-scrape/scripts/scrape.py --list` to inventory
 local reference collections. For reproducible evidence, record the repository
 revision, source path and line range, along with the source revision or manual

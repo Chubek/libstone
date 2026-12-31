@@ -30,9 +30,11 @@ bool valid_state(sh_semantic_state v) {
 void sh_context::resetSemantics() {
     invalidateIRVerification();
     auto alignmentPolicy = semanticFacts.abiAlignments;
+    auto representations = semanticFacts.representations;
     semanticFacts = {};
     semanticFacts.target = semanticTarget;
     semanticFacts.abiAlignments = alignmentPolicy;
+    semanticFacts.representations = representations;
     semanticState = SH_SEMANTIC_NOT_RUN;
     semanticHardError = semanticPublishing = semanticDesugared = false;
     ++semanticRevision;
@@ -150,9 +152,11 @@ void sh_context::analyzeSelected() {
     }
     validate();
     auto alignmentPolicy = semanticFacts.abiAlignments;
+    auto representations = semanticFacts.representations;
     semanticFacts = {};
     semanticFacts.target = semanticTarget;
     semanticFacts.abiAlignments = alignmentPolicy;
+    semanticFacts.representations = representations;
     for (sh_id i=0; i<trees[SH_AST].nodes.size(); ++i) {
         const auto& n = trees[SH_AST].nodes[i];
         semanticFacts.ranges.emplace(i,std::pair{n.begin,n.end});
@@ -202,6 +206,7 @@ int sh_semantic_set_target(sh_context *c,const sh_semantic_target *t) {
                 t->pointer_bits%t->char_bits==0,"invalid semantic target profile");
         c->semanticTarget=*t;
         c->semanticFacts.abiAlignments={};
+        c->semanticFacts.representations={};
     });
 }
 int sh_semantic_get_target(const sh_context *c,sh_semantic_target *t) {
@@ -219,6 +224,62 @@ int sh_semantic_set_alignments(sh_context *c,const sh_semantic_alignments *a) {
 }
 int sh_semantic_get_alignments(const sh_context *c,sh_semantic_alignments *a) {
     if(!c||!a)return 0; *a=c->semanticFacts.abiAlignments;return 1;
+}
+int sh_c23_set_representations(sh_context *c,const sh_c23_representations *p) {
+    return configureSemantic(c,[&]{
+        require(p && p->size_t_rank>=SH_C23_SIZE_T_UNKNOWN &&
+                p->size_t_rank<=SH_C23_SIZE_T_ULLONG &&
+                p->record_policy>=SH_C23_RECORD_UNKNOWN && p->record_policy<=SH_C23_RECORD_NATURAL,
+                "invalid C23 representation policy");
+        c->semanticFacts.representations=*p;
+    });
+}
+int sh_c23_get_representations(const sh_context *c,sh_c23_representations *p) {
+    if(!c||!p)return 0; *p=c->semanticFacts.representations;return 1;
+}
+sh_c23_type_id sh_c23_type_for_node(const sh_context *c,sh_id id) {
+    if(!available(c)) return SH_C23_TYPE_NONE;
+    auto it=c->semanticFacts.c23NodeTypes.find(id);
+    return it==c->semanticFacts.c23NodeTypes.end()?SH_C23_TYPE_NONE:it->second;
+}
+size_t sh_c23_type_count(const sh_context *c) {
+    return available(c)?c->semanticFacts.c23Types.size():0;
+}
+int sh_c23_type_at(const sh_context *c,sh_c23_type_id id,sh_c23_type_info *out) {
+    if(!available(c)||!out||id>=c->semanticFacts.c23Types.size())return 0;
+    const auto &t=c->semanticFacts.c23Types[id];
+    *out=t.info;out->spelling=t.spelling.c_str();out->tag=t.tag.c_str();return 1;
+}
+sh_c23_type_id sh_c23_type_parameter(const sh_context *c,sh_c23_type_id id,size_t index) {
+    if(!available(c)||id>=c->semanticFacts.c23Types.size())return SH_C23_TYPE_NONE;
+    const auto &t=c->semanticFacts.c23Types[id];
+    return index<t.parameters.size()?t.parameters[index]:SH_C23_TYPE_NONE;
+}
+int sh_c23_type_member(const sh_context *c,sh_c23_type_id id,size_t index,sh_c23_member_info *out) {
+    if(!available(c)||!out||id>=c->semanticFacts.c23Types.size())return 0;
+    const auto &t=c->semanticFacts.c23Types[id];
+    if(index>=t.members.size())return 0;
+    *out=t.members[index].info;out->name=t.members[index].name.c_str();return 1;
+}
+int sh_c23_layout_at(const sh_context *c,sh_id id,sh_c23_layout *out) {
+    if(!available(c)||!out)return 0;
+    const auto it=c->semanticFacts.c23Layouts.find(id);
+    if(it==c->semanticFacts.c23Layouts.end())return 0;
+    *out=it->second;return 1;
+}
+sh_c23_value_category sh_c23_value_at(const sh_context *c,sh_id id,int *bitField) {
+    if(bitField)*bitField=0;
+    if(!available(c))return SH_C23_LVALUE_UNKNOWN;
+    const auto it=c->semanticFacts.c23Values.find(id);
+    if(it==c->semanticFacts.c23Values.end())return SH_C23_LVALUE_UNKNOWN;
+    if(bitField)*bitField=it->second.second;
+    return it->second.first;
+}
+int sh_c23_declaration_at(const sh_context *c,sh_id id,sh_c23_declaration_info *out) {
+    if(!available(c)||!out)return 0;
+    const auto it=c->semanticFacts.c23Declarations.find(id);
+    if(it==c->semanticFacts.c23Declarations.end())return 0;
+    *out=it->second;return 1;
 }
 int sh_semantic_register(sh_context *c,const char *name,sh_semantic_provider fn,void *user) {
     return configureSemantic(c,[&]{

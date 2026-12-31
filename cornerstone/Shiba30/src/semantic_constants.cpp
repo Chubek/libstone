@@ -1,4 +1,5 @@
 #include "semantic.hpp"
+#include "tokens.hpp"
 #include <Weighstone/CCINT/IntegerSemantics.hpp>
 #include <firestone/libtype/TypeLayout.hpp>
 #include <bit>
@@ -6,10 +7,9 @@
 #include <optional>
 
 namespace {
-// Exact _BitInt arithmetic uses the declared width. This portable fallback
-// uses standard C minimum arithmetic widths until the target-specific control
-// evaluator can establish the actual value. sizeof and width constraints use
-// the selected storage-width profile; no ABI alignments are invented.
+// Exact integer operations use the selected C width/rank model and CCINT.
+// Conversion to an out-of-range signed type and signed right shift remain
+// implementation-defined and unknown rather than being silently invented.
 enum class Rank {
     unknown,
     boolean,
@@ -27,12 +27,12 @@ struct Type {
     bool uns = false;
     unsigned width = 0;
 
-    bool exact() const { return rank == Rank::bitInt || rank == Rank::boolean; }
+    bool exact() const { return rank != Rank::unknown && width != 0; }
     friend bool operator==(Type, Type) = default;
 };
 
 constexpr Type boolType{Rank::boolean, true, 1};
-constexpr Type intType{Rank::int_, false, 16};
+
 
 using BigInt = weighstone::ccint::BigInt;
 constexpr unsigned modelBitLimit = 4096;
@@ -57,41 +57,35 @@ bool fits(Type type, Integer value) {
 
 std::optional<Integer> convert(Integer value, Type type) {
     if (type.rank == Rank::boolean) return Integer(value.magnitude != 0);
-    if (type.rank == Rank::plainChar && value.negative) return {};
     if (fits(type, value)) return value;
     if (type.uns && type.exact()) return Integer(value.bits() & mask(type.width));
     return {};
 }
 
-Type promote(Type type) {
-    if (type.rank == Rank::boolean) return intType;
-    if (type.rank == Rank::plainChar) return {};
-    if (type.rank == Rank::character || type.rank == Rank::shortInt)
-        return type.uns ? Type{} : intType;
+Type promote(Type type, unsigned intWidth) {
+    if(type.rank==Rank::boolean || type.rank==Rank::plainChar ||
+       type.rank==Rank::character || type.rank==Rank::shortInt)
+        return {Rank::int_, type.uns && type.width>=intWidth, intWidth};
     return type;
 }
 
-Type commonType(Type left, Type right) {
-    left = promote(left);
-    right = promote(right);
-    if (!left.width || !right.width) return {};
-    if (left == right) return left;
-    if (left.rank == right.rank && left.width == right.width) return {left.rank, true, left.width};
-
-    // Order by rank. A standard type outranks a bit-precise type of equal
-    // width, but the order may depend on the target if the latter is wider
-    // than the standard type's minimum.
-    if (left.exact() != right.exact()) {
-        if (left.exact()) std::swap(left, right);
-        if (left.width < right.width) return {};
-    } else if (left.rank < right.rank || (left.rank == right.rank && left.width < right.width))
-        std::swap(left, right);
-
-    if (left.uns || !right.uns) return left;
-    if (!right.exact()) return {};
-    if (left.width > right.width) return left;
-    if (left.exact()) return {left.rank, true, left.width};
-    return {};
+int compareRank(Type left,Type right) {
+    // Standard integer types have their C rank even when widths are equal.
+    // Bit-precise types order by width, below a standard type of equal width.
+    if(left.rank==Rank::bitInt || right.rank==Rank::bitInt) {
+        if(left.width!=right.width)return left.width<right.width?-1:1;
+        if(left.rank!=right.rank)return left.rank==Rank::bitInt?-1:1;
+        return 0;
+    }
+    return left.rank==right.rank?0:left.rank<right.rank?-1:1;
+}
+Type commonType(Type left, Type right, unsigned intWidth) {
+    left=promote(left,intWidth); right=promote(right,intWidth);
+    if(!left.exact()||!right.exact())return {};
+    if(compareRank(left,right)<0)std::swap(left,right);
+    if(left.uns==right.uns || left.uns)return left;
+    if(left.width>right.width)return left;
+    return {left.rank,true,left.width};
 }
 
 enum class Form { unknown, integer, noninteger, invalid };
@@ -112,7 +106,7 @@ Evaluation invalid(sh_id id, string_view reason) {
     return {Form::invalid, {}, {}, id, reason};
 }
 
-Evaluation number(string text) {
+Evaluation number(string text, const sh_semantic_target &target) {
     std::erase(text, '\'');
     bool hex = text.starts_with("0x") || text.starts_with("0X");
     bool binary = text.starts_with("0b") || text.starts_with("0B");
@@ -144,22 +138,23 @@ Evaluation number(string text) {
         return integer({Rank::bitInt, uns, width}, Integer(magnitude));
     }
 
-    Type first{Rank::int_, uns, 16};
-    if (suffix == "l" || suffix == "L")
-        first = {Rank::longInt, uns, 32};
-    else if (suffix == "ll" || suffix == "LL")
-        first = {Rank::longLong, uns, 64};
-    else if (!suffix.empty())
-        return {};
+    Rank first=Rank::int_;
+    if(suffix=="l" || suffix=="L")first=Rank::longInt;
+    else if(suffix=="ll" || suffix=="LL")first=Rank::longLong;
+    else if(!suffix.empty())return {};
     Integer value(magnitude);
-    if (fits(first, value)) return integer(first, value);
-    // If the first type doesn't necessarily fit, the value may still be
-    // portable even though the choice of literal type is not.
-    if (fits({Rank::longLong, uns || base != 10, 64}, value)) return integer({}, value);
+    for(auto candidate : {Type{Rank::int_,false,target.int_bits},
+                          Type{Rank::longInt,false,target.long_bits},
+                          Type{Rank::longLong,false,target.long_long_bits}}) {
+        if(candidate.rank<first)continue;
+        if(!uns && fits(candidate,value))return integer(candidate,value);
+        candidate.uns=true;
+        if((uns||base!=10) && fits(candidate,value))return integer(candidate,value);
+    }
     return {};
 }
 
-Evaluation character(string_view text) {
+Evaluation character(string_view text, Type intType) {
     Type type = text.starts_with("'")    ? intType
                 : text.starts_with("u8") ? Type{Rank::character, true, 8}
                                          : Type{};
@@ -226,6 +221,39 @@ class Constants {
     const SemanticReport &report;
     SemanticFacts &facts;
     mutable std::map<sh_id, Evaluation> exactConstants;
+    Type intType;
+
+    Type standardType(string_view name) const {
+        const auto &p=facts.target;
+        const bool uns=name.starts_with("unsigned");
+        if(name=="bool")return boolType;
+        if(name=="char")return {Rank::plainChar,!p.char_is_signed,p.char_bits};
+        if(one(name,{"signed char","unsigned char"}))return {Rank::character,uns,p.char_bits};
+        if(one(name,{"short","unsigned short"}))return {Rank::shortInt,uns,p.short_bits};
+        if(one(name,{"int","unsigned int"}))return {Rank::int_,uns,p.int_bits};
+        if(one(name,{"long","unsigned long"}))return {Rank::longInt,uns,p.long_bits};
+        if(one(name,{"long long","unsigned long long"}))return {Rank::longLong,uns,p.long_long_bits};
+        return {};
+    }
+    Type publishedInteger(sh_id id) const {
+        auto it=facts.c23NodeTypes.find(id);
+        if(it==facts.c23NodeTypes.end() || it->second>=facts.c23Types.size())return {};
+        const auto *t=&facts.c23Types[it->second];
+        if(t->info.kind==SH_C23_ENUM && t->info.inner<facts.c23Types.size())
+            t=&facts.c23Types[t->info.inner];
+        if(t->info.kind!=SH_C23_INTEGER || !t->info.integer_bits || !t->info.signedness_known)return {};
+        auto name=string_view(t->spelling);
+        Rank rank=Rank::unknown;
+        if(name=="bool")rank=Rank::boolean;
+        else if(name=="char")rank=Rank::plainChar;
+        else if(one(name,{"signed char","unsigned char"}))rank=Rank::character;
+        else if(one(name,{"short","unsigned short"}))rank=Rank::shortInt;
+        else if(one(name,{"int","unsigned int"}))rank=Rank::int_;
+        else if(one(name,{"long","unsigned long"}))rank=Rank::longInt;
+        else if(one(name,{"long long","unsigned long long"}))rank=Rank::longLong;
+        else if(one(name,{"_BitInt","unsigned _BitInt"}))rank=Rank::bitInt;
+        return {rank,t->info.is_unsigned!=0,t->info.integer_bits};
+    }
 
     Type specifierType(sh_id id, unsigned depth) const {
         unsigned longs = 0, bitWidth = 0;
@@ -262,19 +290,21 @@ class Constants {
         }
         if ((sig && uns) || longs > 2 || (shortInt && longs)) return {};
         if (rank == Rank::unknown) {
-            if (longs == 2) return {Rank::longLong, uns, 64};
-            if (longs == 1) return {Rank::longInt, uns, 32};
-            if (shortInt) return {Rank::shortInt, uns, 16};
-            if (sig || uns || intWord) return {Rank::int_, uns, 16};
+            if (longs == 2) return {Rank::longLong, uns, facts.target.long_long_bits};
+            if (longs == 1) return {Rank::longInt, uns, facts.target.long_bits};
+            if (shortInt) return {Rank::shortInt, uns, facts.target.short_bits};
+            if (sig || uns || intWord) return {Rank::int_, uns, facts.target.int_bits};
         }
         if (shortInt || longs || intWord) return {};
-        if (rank == Rank::character) return {sig || uns ? rank : Rank::plainChar, uns, 8};
+        if (rank == Rank::character) return {sig || uns ? rank : Rank::plainChar,
+                                           uns || (!sig && !facts.target.char_is_signed), facts.target.char_bits};
         if (rank == Rank::boolean && !sig && !uns) return boolType;
         if (rank == Rank::bitInt && bitWidth >= (uns ? 1u : 2u)) return {rank, uns, bitWidth};
         return {};
     }
 
     Type typeName(sh_id id, unsigned depth) const {
+        if(auto published=publishedInteger(id);published.exact())return published;
         const auto &node = tree.nodes[id];
         if (node.kind != "type" || node.children.size() != 1) return {};
         return specifierType(node.children.front(), depth);
@@ -299,16 +329,16 @@ class Constants {
         if (shortCircuit && live) return integer(intType, Integer(op == "||"));
         Type type = intType;
         if (shifting)
-            type = promote(left.type);
+            type = promote(left.type,facts.target.int_bits);
         else if (!logical && !relation)
-            type = commonType(left.type, right.type);
+            type = commonType(left.type, right.type,facts.target.int_bits);
         if (!live || !left.value || !right.value) return integer(type);
         if (logical) return integer(type, Integer(right.value->magnitude != 0));
         if (shifting) return shift(id, op, *left.value, *right.value, type);
         if (relation && !left.value->negative && !right.value->negative)
             return integer(intType, Integer(compare(op, *left.value, *right.value)));
 
-        auto common = relation ? commonType(left.type, right.type) : type;
+        auto common = relation ? commonType(left.type, right.type,facts.target.int_bits) : type;
         if ((op == "/" || op == "%") && !right.value->magnitude)
             return invalid(id, "division by zero in constant expression");
         auto lhs = convert(*left.value, common);
@@ -316,8 +346,8 @@ class Constants {
         if (!lhs || !rhs) return integer(type);
         if (relation) return integer(intType, Integer(compare(op, *lhs, *rhs)));
 
-        // Exact bit-precise types use CCINT's explicit machine semantics. For
-        // standard types the minimum-width portable model remains conservative.
+        // CCINT evaluates both standard and bit-precise integer operations
+        // under the selected explicit machine semantics.
         if (common.exact()) {
             namespace cc = weighstone::ccint;
             std::optional<cc::IntOp> operation;
@@ -359,10 +389,92 @@ class Constants {
         return {};
     }
 
+    struct ArrayResolution {
+        sh_c23_layout layout{};
+        std::optional<uint64_t> extent;
+    };
+    ArrayResolution resolveArray(sh_c23_type_id id,unsigned depth) const {
+        if(id>=facts.c23Types.size()||depth>=256)return {};
+        const auto &info=facts.c23Types[id].info;
+        if(info.kind!=SH_C23_ARRAY)return {info.layout,{}};
+        ArrayResolution out{info.layout,info.has_extent?std::optional<uint64_t>{info.extent}:std::nullopt};
+        if(!out.extent&&info.array_bound!=SH_NONE) {
+            if(auto known=facts.knownArrayBounds.find(info.array_bound);
+               known!=facts.knownArrayBounds.end()) out.extent=known->second;
+            else {
+                auto value=eval(info.array_bound,true,depth+1);
+                if(value.form==Form::integer && value.value && !value.value->negative &&
+                   value.value->magnitude>0 && value.value->magnitude<=UINT64_MAX)
+                    out.extent=value.value->magnitude.convert_to<uint64_t>();
+            }
+        }
+        if(!out.layout.has_size && out.extent && *out.extent<=SIZE_MAX) {
+            auto element=resolveArray(info.inner,depth+1).layout;
+            auto n=static_cast<size_t>(*out.extent);
+            if(element.has_size&&n&&element.size<=SIZE_MAX/n) {
+                size_t size=element.size*n;
+                unsigned bits=facts.representations.size_t_rank==SH_C23_SIZE_T_UINT?facts.target.int_bits:
+                    facts.representations.size_t_rank==SH_C23_SIZE_T_ULONG?facts.target.long_bits:
+                    facts.representations.size_t_rank==SH_C23_SIZE_T_ULLONG?facts.target.long_long_bits:0;
+                if(!bits || BigInt(size)<=mask(bits)) {
+                    out.layout.size=size;out.layout.has_size=1;
+                }
+            }
+        }
+        return out;
+    }
+    void publishArrayLayouts() const {
+        // Resolve all bounds against the same immutable graph and only then
+        // publish. An unevaluated VLA/runtime identifier never becomes a
+        // static extent just because another object shares its spelling.
+        std::map<sh_c23_type_id,ArrayResolution> updates;
+        for(sh_c23_type_id id=0;id<facts.c23Types.size();++id)
+            if(facts.c23Types[id].info.kind==SH_C23_ARRAY)updates.emplace(id,resolveArray(id,0));
+        for(auto &[id,resolved]:updates) {
+            auto &info=facts.c23Types[id].info;
+            info.layout=resolved.layout;
+            if(resolved.extent){info.has_extent=1;info.extent=*resolved.extent;}
+        }
+        for(const auto &[node,id]:facts.c23NodeTypes)
+            if(auto it=updates.find(id);it!=updates.end()) {
+                auto &out=facts.c23Layouts[node];
+                if(!out.has_size && it->second.layout.has_size)out=it->second.layout;
+                if(it->second.extent && *it->second.extent<=SIZE_MAX)
+                    if(auto t=facts.types.find(node);t!=facts.types.end())
+                        t->second.extent=static_cast<size_t>(*it->second.extent);
+            }
+    }
+
     Evaluation unary(sh_id id, const Node &node, bool live, unsigned depth) const {
         string_view op = node.text;
         auto child = node.children.front();
         if (op == "sizeof" || op == "alignof" || op == "_Alignof") {
+            // The binder knows declarators, typedefs, complete records, and
+            // expression types. Once it has run, never guess sizeof from the
+            // syntax's first specifier (e.g. arrays and function pointers).
+            if(facts.c23TypesAvailable) {
+                if(auto it=facts.c23Layouts.find(child);it!=facts.c23Layouts.end()) {
+                    auto layout=it->second;
+                    if(!layout.has_size)
+                        if(auto t=facts.c23NodeTypes.find(child);t!=facts.c23NodeTypes.end() &&
+                           t->second<facts.c23Types.size() && facts.c23Types[t->second].info.kind==SH_C23_ARRAY)
+                            layout=resolveArray(t->second,depth+1).layout;
+                    bool size=op=="sizeof";
+                    if(size?layout.has_size:layout.has_alignment) {
+                        Type result{};
+                        switch(facts.representations.size_t_rank) {
+                            case SH_C23_SIZE_T_UINT: result={Rank::int_,true,facts.target.int_bits};break;
+                            case SH_C23_SIZE_T_ULONG: result={Rank::longInt,true,facts.target.long_bits};break;
+                            case SH_C23_SIZE_T_ULLONG: result={Rank::longLong,true,facts.target.long_long_bits};break;
+                            default: break;
+                        }
+                        auto value=Integer(size?layout.size:layout.alignment);
+                        if(result.width&&!fits(result,value))return integer(result);
+                        return integer(result,value);
+                    }
+                }
+                return integer({});
+            }
             auto type = typeName(child, depth);
             if (op != "sizeof")
                 if (auto found = facts.typeAlignments.find(child); found != facts.typeAlignments.end())
@@ -401,7 +513,7 @@ class Constants {
             if (!live || !operand.value) return integer(intType);
             return integer(intType, Integer(!operand.value->magnitude));
         }
-        auto type = promote(operand.type);
+        auto type = promote(operand.type,facts.target.int_bits);
         if (!live) return integer(type);
         if (op == "+") return integer(type, operand.value);
         if (!operand.value || !type.width) return integer(type);
@@ -427,13 +539,18 @@ class Constants {
                     if (!live) result.value.reset();
                     return result;
                 }
-            if (auto it = facts.namedIntegerValues.find(id); it != facts.namedIntegerValues.end())
-                return integer({}, live ? std::optional<Integer>{Integer(it->second.first, it->second.second)} : std::nullopt);
+            if (auto it = facts.namedIntegerValues.find(id); it != facts.namedIntegerValues.end()) {
+                auto type=publishedInteger(id);
+                if(!type.exact())
+                    if(auto spelling=facts.namedIntegerSpellings.find(id);spelling!=facts.namedIntegerSpellings.end())
+                        type=standardType(spelling->second);
+                return integer(type, live ? std::optional<Integer>{Integer(it->second.first, it->second.second)} : std::nullopt);
+            }
             if (facts.runtimeIdentifiers.contains(id))
                 return live ? invalid(id, "evaluated nonconstant integer object in constant expression") : Evaluation{};
         }
-        if (node.kind == "number") return number(node.text);
-        if (node.kind == "character") return character(node.text);
+        if (node.kind == "number") return number(node.text,facts.target);
+        if (node.kind == "character") return character(node.text,intType);
         if (node.kind == "constant") {
             if (node.text == "true" || node.text == "false")
                 return integer(boolType, Integer(node.text == "true"));
@@ -463,7 +580,7 @@ class Constants {
             if (yes.form == Form::invalid) return yes;
             if (no.form == Form::invalid) return no;
             if (yes.form != Form::integer || no.form != Form::integer) return {};
-            auto type = commonType(yes.type, no.type);
+            auto type = commonType(yes.type, no.type,facts.target.int_bits);
             const auto &selected = takeYes ? yes : no;
             if (!known || !selected.value) return integer(type);
             if (!type.width && !selected.value->negative) return integer(type, selected.value);
@@ -544,11 +661,13 @@ class Constants {
                 if (tree.nodes[spec].kind == "specifier" && tree.nodes[spec].text == "constexpr") constexprObject = true;
         }
         if (!constexprObject || specs == SH_NONE) return;
-        auto type = specifierType(specs, 0);
-        if (!type.exact()) return;
+        auto spellingType=specifierType(specs,0);
         for (auto id : decl.children) {
             const auto &binding = tree.nodes[id];
             if (binding.kind != "binding") continue;
+            auto type=publishedInteger(id);
+            if(!type.exact())type=spellingType;
+            if(!type.exact())continue;
             bool simple = true;
             sh_id initializer = SH_NONE;
             for (auto child : binding.children) {
@@ -669,7 +788,7 @@ class Constants {
     }
 
   public:
-    Constants(const Tree &tree, const SemanticReport &report, SemanticFacts &facts) : tree(tree), report(report), facts(facts) {}
+    Constants(const Tree &tree, const SemanticReport &report, SemanticFacts &facts) : tree(tree), report(report), facts(facts), intType{Rank::int_,false,facts.target.int_bits} {}
 
     void run() const {
         if (tree.root == SH_NONE) return;
@@ -698,6 +817,12 @@ class Constants {
             if (nodeKind(id, "vla") || result.form == Form::invalid || result.form == Form::noninteger)
                 report(id, "object of static storage duration cannot have variable length array type");
             else if (!result.value) facts.incomplete = true;
+        }
+        for(auto id:facts.memberArrayBounds) {
+            auto result=eval(id);
+            if(nodeKind(id,"vla")||result.form==Form::invalid||result.form==Form::noninteger)
+                report(id,"record member cannot have variably modified type");
+            else if(!result.value)facts.incomplete=true;
         }
         for (auto [old, replacement] : facts.repeatedEnumeratorValues) {
             auto a = facts.enumeratorValues.find(old), b = facts.enumeratorValues.find(replacement);
@@ -731,6 +856,7 @@ class Constants {
             if (!unknown && strongest != 0 && check.required && strongest < *check.required)
                 report(check.declaration, "alignment specifier weakens the object's natural alignment");
         }
+        if(facts.c23TypesAvailable)publishArrayLayouts();
     }
   private:
     bool nodeKind(sh_id id, string_view kind) const { return tree.nodes[id].kind == kind; }

@@ -199,7 +199,7 @@ def generate_ir(
     spec = opts.get("irsynth", opts.get("besynth"))
     if spec is not None:
         from archbe.irsynth import IRSynth
-        if not isinstance(spec, dict) or set(spec) - {"engine", "inputs", "goal", "constants", "height", "rules", "profile", "registers", "operations"}:
+        if not isinstance(spec, dict) or set(spec) - {"engine", "inputs", "goal", "constants", "height", "rules", "profile", "registers", "operations", "literal_policy"}:
             raise ArchMLError("invalid BESynth generation options")
         if not {"engine", "inputs", "goal"} <= spec.keys():
             raise ArchMLError("BESynth requires engine, inputs and goal")
