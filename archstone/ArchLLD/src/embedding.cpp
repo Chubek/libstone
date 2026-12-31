@@ -154,7 +154,10 @@ int archlld_prepared_image_tls_block(archlld_context* c,const archlld_prepared_i
 }
 int archlld_prepared_image_plan(archlld_context* c,archlld_space* s,const archlld_prepared_image* i,const char* name,archlld_plan** out){
     if(out)*out=nullptr;
-    return invoke(c,[&]{check(s&&i&&out,"missing namespace publication");*out=new archlld_plan{s->space.plan(name?name:i->name,i->image,i->image.preferred_base)};});
+    return invoke(c,[&]{check(s&&i&&out,"missing namespace publication");
+        if(i->proof_checked)verify_image(*i);
+        *out=new archlld_plan{s->space.plan(name?name:i->name,i->image,i->image.preferred_base)};
+    });
 }
 int archlld_prepared_image_replace_plan(archlld_context* c,archlld_space* s,const archlld_prepared_image* i,const char* name,archlld_plan** out){
     if(out)*out=nullptr;

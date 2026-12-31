@@ -110,7 +110,9 @@ int archlld_prepared_image_verify(archlld_context *,const archlld_prepared_image
 /* Allocate an initialized TLS template copy with zero-filled tail. The
    embedding runtime owns thread allocation, required alignment and ABI setup. */
 int archlld_prepared_image_tls_block(archlld_context *,const archlld_prepared_image *,archlld_result **);
-/* Plan publication to an ArchLLD virtual namespace; no host map is implied. */
+/* Plan publication to an ArchLLD virtual namespace; no host map is implied.
+   Inspection-only images remain unbound and unrelocated when published.
+   If preparation generated proofs, planning replays them before publication. */
 int archlld_prepared_image_plan(archlld_context *,archlld_space *,const archlld_prepared_image *,
                               const char *name,archlld_plan **);
 /* Atomic guest namespace replacement requires an existing module with no

@@ -34,7 +34,11 @@ archlld_close(ctx);
 All views and strings borrow the immutable prepared image; copy them if
 they outlive its handle. Preparation is different from inspection. The
 inspection projection does not bind imports or rebase pointers and cannot
-be sent to a materialization provider. Preparation supports the profiles
+be sent to a materialization provider. For compatibility it can be published
+in a virtual namespace for inspection; that does not make it prepared or bind
+its imports. When proof evidence is present, namespace planning replays it
+before accepting the plan. Structural-only preparation remains an explicit
+opt-in and is not reported as proof-checked. Preparation supports the profiles
 documented in the ELF, PE and Mach-O guides. The resolver is supplied by the
 embedding (guest addresses, not native function pointers). It may not
 reenter the context. A PE TLS index is explicitly supplied through
