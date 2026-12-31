@@ -7,7 +7,7 @@ namespace archlld {
 using namespace archbfo;
 namespace {
 bool debug_name(std::string_view name){return name.starts_with(".debug_")||name.starts_with(".zdebug_")||name==".gdb_index";}
-bool debug_present(const std::vector<DebugObject>& objects){for(auto& input:objects){require(input.object,"missing debug input object");for(auto* s:input.object->select(Role::section))if(debug_name(s->text("name")))return true;}return false;}
+bool debug_present(const std::vector<DebugObject>& objects){bool present=false;for(auto& input:objects){require(input.object,"missing debug input object");for(auto* s:input.object->select(Role::section))if(debug_name(s->text("name")))present=true;}return present;}
 #ifdef ARCHLLD_WITH_YELLOWSTONE
 struct OutputSection {std::string name;Bytes data;U offset=0,address=0,flags=0,alignment=1,size=0;};
 using Ref=std::pair<std::size_t,U>;
@@ -23,6 +23,13 @@ bool debug_available() noexcept {
 }
 DebugReport inspect_debug(std::span<const std::uint8_t> image){
 #ifdef ARCHLLD_WITH_YELLOWSTONE
+    // Relocatable ELF addresses are section-relative, even when no relocation
+    // records remain. They cannot be reported as linked virtual addresses.
+    if(image.size()>=18&&image[0]==0x7f&&image[1]=='E'&&image[2]=='L'&&image[3]=='F'){
+        if((image[5]==1&&image[16]==1&&image[17]==0)||
+           (image[5]==2&&image[16]==0&&image[17]==1))
+            throw Error("DWARF source inspection requires a linked ELF image, not ET_REL");
+    }
     qdwarf::Options options;options.lines=true;
     auto decoded=qdwarf::inspect(image,options);DebugReport result;
     for(auto& section:decoded.unit_sections){require(!section.has_relocation_records,"unapplied DWARF unit relocations");for(auto& u:section.units)result.units.push_back({section.name,u.offset,u.unit_length,u.abbrev_offset,u.version,u.address_size});}

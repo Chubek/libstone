@@ -29,7 +29,10 @@ and no external debug files are fetched. Escaping names when rendering them
 is the caller's responsibility. The provider reports compilation/type unit
 headers and line mappings, not DIE trees, inline call stacks, variables or
 unwind rules. DWARF lookup accepts linked virtual addresses; apply an actual
-runtime load bias separately if needed.
+runtime load bias separately if needed. ELF `ET_REL` files are rejected even
+when no relocation records remain: their addresses are section-relative, not
+linked virtual addresses. This explicit file-type check is ELF-specific;
+callers must still supply linked images for other formats.
 
 ## Native preservation
 
@@ -57,3 +60,26 @@ unit headers and line programs, not arbitrary DIE content. There is no
 separate-debug-file generation, dSYM/PDB synthesis, `.debug_names` index
 reconstruction, or complete debugger integration. GCC/Clang options emitting
 uncompressed conventional DWARF are recommended for this profile.
+
+## Inspection and provenance boundaries
+
+`archlld_inspect` (`src/inspect.cpp`) reports the ArchBFO format, numeric
+metadata, and parsed entities. Its DOT/GBIN graph contains object-to-entity
+edges and index-based relocation-to-section, relocation-to-symbol, and
+index-to-entity edges. PE export records are additionally reported by the PE
+loader. This is a structural graph of the inspected input, not a resolved
+link history, proof that referenced indices are valid, or source provenance.
+Entity keys are derived from the parser's table, row, and recorded name.
+
+The debug C ABI (`src/debug_abi.cpp`) serializes unit headers and source
+ranges, or one range/null for an address query. These are decoded from the
+provided image, not recovered from link history. An empty result means no
+selected mapping, not proof that no separate debug information exists.
+Yellowstone's qdwarf reads the container through qBFD, enforces its own
+selected-DWARF limits, and does not resolve external debug files. Its own
+documentation describes unsupported versions, forms and retained relocations;
+in particular, unit bodies and abbreviation references are not validated.
+The current ArchLLD API does not expose qdwarf's configurable limits, error
+categories, unit kind, operation index, or the absence reason for a path's
+directory. It does not expose source attribution for individual linker
+relocations or derive line information for generated code.

@@ -19,8 +19,9 @@ struct DebugReport {
     std::vector<SourceRange> lines; // half-open ranges, in DWARF sequence order
 };
 bool debug_available() noexcept;
-// Yellowstone qdwarf inspection of a linked uncompressed debug image. Throws
-// on malformed/unsupported data or when the provider is disabled.
+// Yellowstone qdwarf inspection of a linked uncompressed debug image. ELF
+// ET_REL inputs are rejected even if they have no remaining relocations.
+// Throws on malformed/unsupported data or when the provider is disabled.
 DebugReport inspect_debug(std::span<const std::uint8_t> image);
 std::optional<SourceRange> lookup_source(const DebugReport&,std::uint64_t address);
 // Internal/native provider bridge. Objects must be selected inputs (including
