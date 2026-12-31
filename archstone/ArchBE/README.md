@@ -1,0 +1,233 @@
+# ArchBE 0.1: Architecture Backend Engineering
+
+**ArchML describes architectures; ArchBE builds backends from those
+descriptions.** The original implementation of ArchML's IR generator has
+moved here, to archbe/irgen. Its native C backend, C99 representation
+generators, target facts, translators, analysis and optimization stages,
+assembler and linker providers, SMT proof tooling, and TargetIR catalogues
+are not duplicated. The old archml.irgen module paths are compatibility
+forwarders to the canonical ArchBE modules. The existing ArchML CLI and
+C++ embedding API remain usable. All 18 shipped target descriptions are
+still accepted by the ordinary generators.
+
+ArchBE has two complementary modes:
+
+* **IRGen**: the existing deterministic backend-generation machinery:
+  gated, memory-SSA, sea-of-nodes, ANF, CPS, typed/untyped TAC,
+  supercombinators, TargetIR, instruction selection, scheduling,
+  register allocation, rewrite/peephole, cost model, emission and
+  associated standalone tools.
+* **IRSynth/BESynth**: synthesizes low-level, code-generating selector
+  rules and instruction fragments from typed word-semantic goals.
+  Uses the actual Henpeck general HOL synthesis plan, grammar-frontier
+  enumeration, counterexample search, proof tactics and kernel replay.
+  This is not a second proof calculus or a pattern renamed as synthesis.
+
+## Pipeline
+
+    ArchML source -> validated ArchDB -> ArchBE target inventory
+                                    -> legacy IRGen (all existing IRs)
+                                    -> IRSynth semantic goal and PGO policy
+                                        -> BESynth (Henpeck grammar search)
+                                        -> proof-bearing candidate
+                                        -> pure SSA/DAG, common subexpressions
+                                        -> critical-path instruction scheduling
+                                        -> last-use physical register allocation
+                                        -> ArchML exact encode/decode
+                                        -> Selector.c/.h, Fragment.bin/.s
+                                        -> proof + plans + reproducible manifest
+
+BESynth accepts pure total word expressions and a bounded grammar derived
+from the actual ArchSem descriptions. Henpeck proves the candidate against
+the original goal with no assumptions or axioms. The selected instruction
+inventory is derived only from reviewed, single-result, register-only
+ArchSem patterns. Proof replay reconstructs the grammar from the supplied
+architecture, checks the exact candidate and certificate, independently
+reconstructs scheduled/allotted register expressions, checks every selected
+encoding, and compares every delivered file byte-for-byte.
+
+The proof is about the modeled ArchSem word operation; it is not a claim
+of a mechanized correspondence between an ArchML architecture specification
+and a real processor. A fragment has explicit live-in registers and a result
+register, not a function ABI. The original generated backend still provides
+its classical full pipeline and native ABI facilities.
+
+## Build and use
+
+    make check
+    # From Archstone/ArchBE:
+    ../ArchML/tools/archmlc ../ArchML/stdspec/riscv/rv64im.arch -o /tmp/rv64im.archdb
+    tools/archbe inventory /tmp/rv64im.archdb
+    tools/archbe synthesize /tmp/rv64im.archdb examples/double.json -o /tmp/double
+    tools/archbe verify /tmp/rv64im.archdb /tmp/double
+    tools/archbe synthesize-bank /tmp/rv64im.archdb examples/bank.json -o /tmp/bank
+    tools/archbe verify-bank /tmp/rv64im.archdb /tmp/bank
+
+Use the actual ArchML CLI executable or python -m archml if the checkout
+does not provide an archml wrapper. The compile target is
+stdspec/riscv/rv64im.arch. Supply --engine explicitly to select a separately
+built BESynth executable; the installed archbe command finds the adjacent
+engine. Ordinary generation retains the original arguments:
+
+    tools/archbe generate target-ir /tmp/rv64im.archdb -o /tmp/target-ir
+
+CMake: configure ArchBE itself or enable LIBSTONE_BUILD_ARCHBE at the
+Archstone/Libstone level. CMake install provides the executable and Python
+SDK, as well as a relocated C++20 header SDK (ArchBE::BESynth), using the
+exact bundled Henpeck, Firestone, Headstone, EquinoxNG and sfsexp headers
+from the source revision. The sfsexp archive is built from its actual C
+sources; its license is included. No second external parser or theorem
+prover is silently substituted.
+
+The Python SDK is accessible from archbe:
+
+    from archbe import IRSynth, ProfileCollector, ExtensionPolicy
+    from archml import database
+    db = database.load("/tmp/rv64im.archdb")
+    sdk = IRSynth("build/besynth")
+    bundle = sdk.synthesize(db, ["x"], ["mul", "x", 2], constants=[2],
+        rules=[["proof", ["mul", "?x", 2], ["add", "?x", "?x"]]])
+    assert sdk.verify(db, bundle)
+    bundle.write("/tmp/double")
+
+To integrate with ordinary generation, pass
+options={"besynth":{"engine":"/path/to/besynth","inputs":["x"],
+"goal":["mul","x",2],"constants":[2]}} to archbe.irgen.generate_ir.
+Specify target if there is more than one architecture. BESynth appears
+under the BESynth/ prefix; the text-only legacy generator transports
+Fragment.bin as Fragment.bin.hex. IRSynth.from_generated recovers the
+exact binary bundle and IRSynth.verify replays it.
+
+For C++ embedders, include <archbe/BESynth.hpp>. The public namespace provides
+request, context, synthesize, rewrite, verify, read_artifact and write_artifact.
+A source-level request is a bounded s-expression, parsed by sfsexp:
+see examples/request.sexp. The native CLI accepts synthesize or verify,
+the request filename and an artifact directory.
+
+## Rule synthesis and proof
+
+A query specifies inputs (up to four), unsigned constants (up to four),
+a goal expression, a derivation height (1–3), optional admitted operation
+subset and optional rewrite rules. Operations supported in semantic goals
+are add, sub, mul, and, or, xor, not, neg, shl, lshr. Values are modular
+bitvectors, 1–64 bits, with total logical shifts. A particular target may
+admit fewer selectable operations; arithmetic operators are obtained from
+the validated target descriptions. Other semantics fail closed.
+
+The resulting proof bundle contains:
+
+| file | meaning |
+| --- | --- |
+| Query.sexp | exact typed grammar inputs, goal, height, weights and rules |
+| plan.hgp | Henpeck HGP1 serialized grammar plan |
+| evidence.hge | Henpeck general-synthesis evidence |
+| proof.fsp | FSP1 kernel proof of the selected expression against the original goal |
+| rules.proofs | length-framed FSP1 proofs of individually admitted proof rules |
+| rewritten.sexp, rewrite.fsp | EquinoxNG extraction and actual checked equivalence |
+| candidate.sexp | synthesized expression, not a trusted wire claim |
+| Selection.json | target SHA-256, requested specification, PGO weights, typed SSA IDs, scheduled cycles, live-ins, allocated registers, exact decoded operands and code |
+| Fragment.bin, Fragment.s | native straight-line bytes and assembly, with explicit live-in contract |
+| Selector.h, Selector.c | standalone C99 pattern-matcher, encoded fragment, live-in/result register metadata, portable evaluator |
+| Manifest.json | hashes of every emitted artifact |
+
+Verification does not trust a checksum alone. It uses Henpeck's own
+replay routines, checks the exact proof claim, derives the candidate,
+reconstructs the generated code and compares all artifacts. Supply
+expected_request if verification must additionally check the intended
+query and recorded policy. A bank is an ordered collection of independent
+rules; its C99 Bank.c/Bank.h dispatcher selects the first matching pattern
+and returns the native fragment, live-in bindings and result-register
+contract. Each individual rule has a separately replayable proof directory.
+Bank verification reconstructs the dispatcher too.
+
+## Rewriting, scheduling, register allocation and PGO
+
+* Rules have the form ["proof", pattern, replacement] or
+  ["pattern", pattern, replacement]. Patterns use ?variable names.
+  sfsexp parses the portable rule language; EquinoxNG performs bounded
+  matching, e-class merging, rebuild and cost-based extraction.
+  Proof rules require a universal Henpeck equality proof before admission.
+  Pattern-only rules are untrusted proposals. Even if a pattern merges
+  unequal expressions, the extracted expression must acquire a separate
+  universal proof against the original goal, otherwise it is discarded.
+  The original goal remains Henpeck's synthesis target. A checked
+  Equinox extraction breaks equal-cost ties in the grammar frontier.
+  The older IRGen peephole and pattern rewrite pipeline remains intact.
+* New synthesis scheduling is dependency-aware single-issue list
+  scheduling by critical-path height and sampled latency. CSE shares
+  identical pure SSA subexpressions. Register allocation validates the
+  actual encoded register ranges, excludes zero/reserved/stack/return
+  registers and reuses registers after the last read. A fragment cannot
+  silently spill into unmodeled memory. Constants not eliminated by
+  synthesis are explicit live-ins supplied by the caller, not fabricated
+  instructions. The generated evaluator and ArchML's actual decode/execute
+  model are used in differential tests.
+* ProfileCollector.observe records externally measured instruction
+  executions and aggregate cycles, and merges observations. The profile
+  is bound to the exact ArchDB fingerprint. IRSynth computes an additive
+  code-size/sampled-cycle objective, using a unit-latency heuristic
+  explicitly when there is no measurement. A profile changes which legal
+  instruction and expression the synthesis search prefers, and the
+  estimated scheduling cycles. Neither sample maxima nor default costs
+  are hardware timing proofs. No global optimum is asserted.
+
+For example, examples/measurements.json is **synthetic test data**, not
+a hardware benchmark. With that file:
+
+    tools/archbe profile /tmp/rv64im.archdb examples/measurements.json --hot-count 100 -o /tmp/pgo.json
+    tools/archbe synthesize /tmp/rv64im.archdb examples/double.json --profile /tmp/pgo.json -o /tmp/hot
+
+The default unit-cost search picks ADD x,x for 2*x. The deliberately
+different sample model prefers MUL x,2; both candidates carry a checked
+proof for all word inputs. The constant 2 is a declared live-in when
+required.
+
+## Extens1bl extension languages
+
+The Python SDK loads the explicitly supplied real Extens1bl shared
+library using its versioned C ABI. CCAMR, Lazuli and Xtl share the same
+extension query names: archbe.weight, archbe.count, archbe.cycles,
+archbe.operation and archbe.instruction. A policy script returns one
+positive bounded integer cost. For example:
+
+    tools/archbe synthesize /tmp/rv64im.archdb examples/double.json \
+      --extension-language ccamr --extension-library /path/to/libextens1bl.so \
+      --extension-script examples/cost.lua -o /tmp/custom
+
+Lazuli and Xtl examples are supplied too. ExtensionPolicy.propose_rules
+also lets a script query archbe.target, archbe.width and archbe.goal, and
+return a JSON string containing proposed rules. Pass those proposals
+into IRSynth's rules argument; they go through precisely the same proof
+admission and final equivalence replay. Hooks are trusted scripts, not
+an OS sandbox. Their costs are recorded as frozen data (language and
+script digest recorded), so verification never executes the script.
+A cost or rewrite proposal cannot bypass Henpeck. Host applications
+must separately authorize the shared library and scripts.
+
+## Supported scope and limits
+
+Ordinary IRGen covers the existing 18 architecture profiles, including
+SPIR-V, SYCL, DXIL, DEX, JVM, CIL, NVPTX and native architectures. Full
+SSA-to-native compilation for all of those targets is **not** implied.
+The new synthesized native fragment profile admits pure modular register
+operations with one output, explicit operands, exact ArchSem effects and
+fixed encodings; it excludes memory, flag writes, traps, variable shifts
+with target-dependent masking, register classes with unknown overlap,
+calls, control flow, vector operations and unmodeled hardware effects.
+The verified grammar has bounded height and candidate budgets, and failure
+to prove/tile/schedule/allocate a candidate reports failure rather than
+emitting speculative instructions. It is not a general CFG superoptimizer
+or complete synthesizer of register allocators from arbitrary ABI axioms.
+Profile input is externally collected, not an instrumented whole-program
+runtime. Native byte emission is a fragment, not a linker or a callable
+function with a fabricated ABI. Legacy scheduling/RA/peephole support is
+unchanged. Script providers and the extension SDK do not grant capabilities
+to the generated machine program.
+
+Regression scope: the existing 204 IRGen tests were run on both the
+pre-move checkout and ArchBE checkout. The result was identical (153
+passes, 32 skips, 18 failures and one error), including pre-existing
+Oracle socket restrictions and sidecar issues; no new legacy failures.
+The new tests exercise the real engines, native round trips, differential
+execution, PGO, adversarial proof/manifest mutation, C99 selector banks,
+and the actual three Extens1bl languages when configured.

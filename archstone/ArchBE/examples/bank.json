@@ -1,0 +1,5 @@
+[
+  {"name":"double", "inputs":["x"], "goal":["mul","x",2], "constants":[2],
+   "rules":[["proof",["mul","?x",2],["add","?x","?x"]]]},
+  {"name":"xor", "inputs":["x","y"], "goal":["xor","x","y"], "operations":["xor"]}
+]

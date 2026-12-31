@@ -1,0 +1,1266 @@
+"""Gated SSA backend: a compact, standalone C99 IR library."""
+
+from __future__ import annotations
+
+import re
+
+from archml.diagnostics import ArchMLError
+
+
+NAME = "gated"
+ALIASES = ("gated-ssa", "gssa")
+
+
+def _identifier(text: str) -> str:
+    value = re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_").upper()
+    if not value:
+        value = "UNNAMED"
+    if value[0].isdigit():
+        value = "N_" + value
+    return value
+
+
+def _c_string(text: str) -> str:
+    result = ['"']
+    for byte in text.encode("utf-8"):
+        if byte == 0x22:
+            result.append(r"\"")
+        elif byte == 0x5C:
+            result.append(r"\\")
+        elif byte == 0x0A:
+            result.append(r"\n")
+        elif byte == 0x0D:
+            result.append(r"\r")
+        elif byte == 0x09:
+            result.append(r"\t")
+        elif 0x20 <= byte < 0x7F and byte != 0x3F:
+            result.append(chr(byte))
+        else:
+            result.append(f"\\{byte:03o}")
+    result.append('"')
+    return "".join(result)
+
+
+def _inventory(context: dict) -> tuple[list[str], list[tuple[str, str, int]]]:
+    architectures = context.get("architectures")
+    if not isinstance(architectures, list):
+        raise ArchMLError("gated IR context is missing architectures")
+    names: list[str] = []
+    opcodes: list[tuple[str, str, int]] = []
+    used: set[str] = set()
+    for architecture_index, archdb in enumerate(architectures):
+        if not isinstance(archdb, dict) or not isinstance(archdb.get("architecture"), str):
+            raise ArchMLError(f"gated IR architecture {architecture_index} is invalid")
+        architecture = archdb["architecture"]
+        if "\0" in architecture:
+            raise ArchMLError("gated IR architecture names cannot contain NUL")
+        names.append(architecture)
+        instructions = archdb.get("instructions")
+        if not isinstance(instructions, list):
+            raise ArchMLError(f"gated IR architecture {architecture!r} has no instruction list")
+        if any(
+            not isinstance(row, dict) or not isinstance(row.get("name"), str)
+            for row in instructions
+        ):
+            raise ArchMLError(f"gated IR architecture {architecture!r} has invalid instructions")
+        ordered = sorted(
+            instructions, key=lambda row: (row["name"], str(row.get("id", "")))
+        )
+        for instruction_index, instruction in enumerate(ordered):
+            if not isinstance(instruction, dict) or not isinstance(instruction.get("name"), str):
+                raise ArchMLError(
+                    f"gated IR instruction {instruction_index} in {architecture!r} is invalid"
+                )
+            if "\0" in instruction["name"]:
+                raise ArchMLError("gated IR instruction names cannot contain NUL")
+            base = f"ARCHML_IR_OP_{_identifier(architecture)}_{_identifier(instruction['name'])}"
+            enum_name = base
+            suffix = 2
+            while enum_name in used:
+                enum_name = f"{base}_{suffix}"
+                suffix += 1
+            used.add(enum_name)
+            display = f"{architecture}.{instruction['name']}"
+            opcodes.append((enum_name, display, 256 + len(opcodes)))
+    return names, opcodes
+
+
+def emit_ir(context: dict) -> dict[str, str]:
+    """Emit ``IR.h`` and ``IR.c`` for the Gated SSA representation."""
+
+    if not isinstance(context, dict):
+        raise ArchMLError("gated IR context must be an object")
+    architectures, opcodes = _inventory(context)
+    enum_rows = "\n".join(
+        f"    {enum_name} = {value}," for enum_name, _, value in opcodes
+    )
+    if enum_rows:
+        enum_rows += "\n"
+    opcode_cases = "\n".join(
+        f"    case {enum_name}: return {_c_string(display)};"
+        for enum_name, display, _ in opcodes
+    )
+    opcode_macro_cases = "\n".join(
+        f'    case {enum_name}: return "{enum_name}";'
+        for enum_name, _, _ in opcodes
+    )
+    valid_cases = "\n".join(
+        f"    case {enum_name}:" for enum_name, _, _ in opcodes
+    )
+    architecture_rows = "\n".join(f"    {_c_string(name)}," for name in architectures)
+    if not architecture_rows:
+        architecture_rows = "    NULL,"
+
+    replacements = {
+        "@ARCHITECTURE_COUNT@": str(len(architectures)),
+        "@ARCHITECTURE_ROWS@": architecture_rows,
+        "@OPCODE_COUNT@": str(len(opcodes)),
+        "@OPCODE_ENUMS@": enum_rows,
+        "@OPCODE_CASES@": opcode_cases,
+        "@OPCODE_MACRO_CASES@": opcode_macro_cases,
+        "@VALID_OPCODE_CASES@": valid_cases,
+        "@TARGET_LIMIT@": str(256 + len(opcodes)),
+    }
+
+    def render(template: str) -> str:
+        for token, value in replacements.items():
+            template = template.replace(token, value)
+        if re.search(r"@[A-Z_]+@", template):
+            raise AssertionError("unexpanded Gated SSA template token")
+        return template
+
+    return {"IR.c": render(_SOURCE), "IR.h": render(_HEADER)}
+
+
+_HEADER = r"""/* Generated by ArchML: standalone Gated SSA IR, strict C99. */
+#ifndef ARCHML_GENERATED_GATED_IR_H
+#define ARCHML_GENERATED_GATED_IR_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ARCHML_IR_FORMAT_VERSION 1u
+#define ARCHML_IR_MAX_TYPE_WIDTH 4096u
+#define ARCHML_IR_ARCHITECTURE_COUNT @ARCHITECTURE_COUNT@u
+#define ARCHML_IR_TARGET_OPCODE_COUNT @OPCODE_COUNT@u
+
+enum archml_ir_status {
+    ARCHML_IR_OK = 0,
+    ARCHML_IR_INVALID_ARGUMENT,
+    ARCHML_IR_OUT_OF_MEMORY,
+    ARCHML_IR_INVALID_IR,
+    ARCHML_IR_IO_ERROR,
+    ARCHML_IR_PROGRAM_UNAVAILABLE
+};
+
+enum archml_ir_type_kind {
+    ARCHML_IR_TYPE_INVALID = 0,
+    ARCHML_IR_TYPE_BITS,
+    ARCHML_IR_TYPE_UINT,
+    ARCHML_IR_TYPE_SINT,
+    ARCHML_IR_TYPE_EFFECT
+};
+
+struct archml_ir_type {
+    enum archml_ir_type_kind kind;
+    unsigned width;
+};
+
+enum archml_ir_opcode {
+    ARCHML_IR_OP_INVALID = 0,
+    ARCHML_IR_OP_PARAMETER = 1,
+    ARCHML_IR_OP_CONSTANT = 2,
+    ARCHML_IR_OP_PHI = 3,
+    ARCHML_IR_OP_GATE = 4,
+    ARCHML_IR_OP_EFFECT_START = 5,
+    ARCHML_IR_OP_EFFECT = 6,
+    ARCHML_IR_OP_GENERIC = 7,
+    ARCHML_IR_OP_TARGET_BASE = 256,
+@OPCODE_ENUMS@    ARCHML_IR_OP_TARGET_LIMIT = @TARGET_LIMIT@
+};
+
+typedef uint32_t archml_ir_block_id;
+
+struct archml_ir_value {
+    uint32_t id;
+    struct archml_ir_type type;
+};
+
+struct archml_ir_effect {
+    uint32_t id;
+};
+
+struct archml_ir_input {
+    uint32_t value;
+    archml_ir_block_id incoming_block;
+};
+
+struct archml_ir_node {
+    uint32_t id;
+    archml_ir_block_id block;
+    enum archml_ir_opcode opcode;
+    struct archml_ir_type type;
+    uint64_t payload;
+    size_t first_input;
+    size_t input_count;
+};
+
+struct archml_ir_block {
+    archml_ir_block_id id;
+    char *name;
+    int sealed;
+};
+
+struct archml_ir_program {
+    struct archml_ir_block *blocks;
+    size_t block_count;
+    size_t block_capacity;
+    struct archml_ir_node *nodes;
+    size_t node_count;
+    size_t node_capacity;
+    struct archml_ir_input *inputs;
+    size_t input_count;
+    size_t input_capacity;
+    enum archml_ir_status status;
+    char error[192];
+};
+
+struct archml_ir_builder {
+    struct archml_ir_program *program;
+    archml_ir_block_id block;
+};
+
+void archml_ir_program_init(struct archml_ir_program *program);
+void archml_ir_program_reset(struct archml_ir_program *program);
+void archml_ir_program_dispose(struct archml_ir_program *program);
+enum archml_ir_status archml_ir_program_status(const struct archml_ir_program *program);
+const char *archml_ir_program_error(const struct archml_ir_program *program);
+
+struct archml_ir_type archml_ir_bits(unsigned width);
+struct archml_ir_type archml_ir_uint(unsigned width);
+struct archml_ir_type archml_ir_sint(unsigned width);
+struct archml_ir_type archml_ir_effect_type(void);
+int archml_ir_type_equal(struct archml_ir_type left, struct archml_ir_type right);
+
+void archml_ir_builder_init(
+    struct archml_ir_builder *builder, struct archml_ir_program *program
+);
+archml_ir_block_id archml_ir_create_block(
+    struct archml_ir_program *program, const char *name
+);
+enum archml_ir_status archml_ir_position_at_end(
+    struct archml_ir_builder *builder, archml_ir_block_id block
+);
+enum archml_ir_status archml_ir_seal_block(
+    struct archml_ir_program *program, archml_ir_block_id block
+);
+
+struct archml_ir_value archml_ir_build_parameter(
+    struct archml_ir_builder *builder, struct archml_ir_type type, uint32_t index
+);
+struct archml_ir_value archml_ir_build_constant(
+    struct archml_ir_builder *builder, struct archml_ir_type type, uint64_t bits
+);
+struct archml_ir_value archml_ir_build_node(
+    struct archml_ir_builder *builder,
+    enum archml_ir_opcode opcode,
+    struct archml_ir_type type,
+    const struct archml_ir_value *inputs,
+    size_t input_count
+);
+struct archml_ir_value archml_ir_build_phi(
+    struct archml_ir_builder *builder,
+    struct archml_ir_type type,
+    const archml_ir_block_id *incoming_blocks,
+    const struct archml_ir_value *incoming_values,
+    size_t incoming_count
+);
+struct archml_ir_value archml_ir_build_gate(
+    struct archml_ir_builder *builder,
+    struct archml_ir_value condition,
+    struct archml_ir_value when_true,
+    struct archml_ir_value when_false
+);
+struct archml_ir_effect archml_ir_build_effect_start(struct archml_ir_builder *builder);
+struct archml_ir_effect archml_ir_build_effect(
+    struct archml_ir_builder *builder,
+    enum archml_ir_opcode opcode,
+    struct archml_ir_effect dependency,
+    const struct archml_ir_value *inputs,
+    size_t input_count
+);
+struct archml_ir_value archml_ir_effect_value(
+    const struct archml_ir_program *program, struct archml_ir_effect effect
+);
+
+const struct archml_ir_node *archml_ir_node(
+    const struct archml_ir_program *program, uint32_t id
+);
+const struct archml_ir_block *archml_ir_block(
+    const struct archml_ir_program *program, archml_ir_block_id id
+);
+const char *archml_ir_opcode_name(enum archml_ir_opcode opcode);
+size_t archml_ir_architecture_count(void);
+const char *archml_ir_architecture_name(size_t index);
+
+enum archml_ir_status archml_ir_verify(
+    const struct archml_ir_program *program, char *message, size_t message_capacity
+);
+enum archml_ir_status archml_ir_print(
+    FILE *output, const struct archml_ir_program *program
+);
+enum archml_ir_status archml_ir_emit_program_i(
+    FILE *output, const struct archml_ir_program *program
+);
+enum archml_ir_status archml_ir_load_program_i(struct archml_ir_program *program);
+
+/*
+ * Program.i is an X-macro interchange format. archml_ir_emit_program_i emits:
+ *
+ *   ARCHML_IR_PROGRAM_BEGIN(version, "gated")
+ *   ARCHML_IR_BLOCK(id, sealed, "name")
+ *   ARCHML_IR_NODE(id, block, opcode, type_kind, width, payload)
+ *   ARCHML_IR_INPUT(node_id, value_id, incoming_block_or_zero)
+ *   ARCHML_IR_PROGRAM_END()
+ *
+ * Define those five macros and include Program.i to consume it in any C99
+ * program.  The generated loader can consume it directly by compiling IR.c
+ * with -DARCHML_IR_PROGRAM_FILE='"Program.i"'.  Without that definition the
+ * loader returns ARCHML_IR_PROGRAM_UNAVAILABLE.  Macro lines intentionally
+ * have no trailing semicolon.
+ */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
+"""
+
+
+_SOURCE = r"""/* Generated by ArchML: standalone Gated SSA IR, strict C99. */
+#include "IR.h"
+
+#include <inttypes.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const archml_ir_architectures[] = {
+@ARCHITECTURE_ROWS@
+};
+
+static void archml_ir_copy_message(char *output, size_t capacity, const char *message) {
+    size_t length;
+    if (!output || capacity == 0u)
+        return;
+    length = strlen(message);
+    if (length >= capacity)
+        length = capacity - 1u;
+    memcpy(output, message, length);
+    output[length] = '\0';
+}
+
+static enum archml_ir_status archml_ir_fail(
+        struct archml_ir_program *program, enum archml_ir_status status, const char *message) {
+    if (program && program->status == ARCHML_IR_OK) {
+        program->status = status;
+        archml_ir_copy_message(program->error, sizeof program->error, message);
+    }
+    return status;
+}
+
+static int archml_ir_valid_type(struct archml_ir_type type) {
+    if (type.kind == ARCHML_IR_TYPE_EFFECT)
+        return type.width == 0u;
+    return (type.kind == ARCHML_IR_TYPE_BITS || type.kind == ARCHML_IR_TYPE_UINT ||
+            type.kind == ARCHML_IR_TYPE_SINT) &&
+        type.width >= 1u && type.width <= ARCHML_IR_MAX_TYPE_WIDTH;
+}
+
+static int archml_ir_valid_opcode(enum archml_ir_opcode opcode) {
+    switch (opcode) {
+    case ARCHML_IR_OP_PARAMETER:
+    case ARCHML_IR_OP_CONSTANT:
+    case ARCHML_IR_OP_PHI:
+    case ARCHML_IR_OP_GATE:
+    case ARCHML_IR_OP_EFFECT_START:
+    case ARCHML_IR_OP_EFFECT:
+    case ARCHML_IR_OP_GENERIC:
+@VALID_OPCODE_CASES@
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int archml_ir_reserve(
+        void **memory, size_t *capacity, size_t required, size_t element_size) {
+    size_t next;
+    void *replacement;
+    if (required <= *capacity)
+        return 1;
+    if (required > SIZE_MAX / element_size)
+        return 0;
+    next = *capacity ? *capacity : 8u;
+    while (next < required) {
+        if (next > SIZE_MAX / 2u) {
+            next = required;
+            break;
+        }
+        next *= 2u;
+    }
+    if (next > SIZE_MAX / element_size)
+        return 0;
+    replacement = realloc(*memory, next * element_size);
+    if (!replacement)
+        return 0;
+    *memory = replacement;
+    *capacity = next;
+    return 1;
+}
+
+static char *archml_ir_duplicate(const char *text) {
+    size_t length;
+    char *copy;
+    if (!text)
+        text = "";
+    length = strlen(text);
+    if (length == SIZE_MAX)
+        return NULL;
+    copy = (char *)malloc(length + 1u);
+    if (copy)
+        memcpy(copy, text, length + 1u);
+    return copy;
+}
+
+void archml_ir_program_init(struct archml_ir_program *program) {
+    if (program)
+        memset(program, 0, sizeof *program);
+}
+
+void archml_ir_program_dispose(struct archml_ir_program *program) {
+    size_t i;
+    if (!program)
+        return;
+    for (i = 0u; i < program->block_count; ++i)
+        free(program->blocks[i].name);
+    free(program->blocks);
+    free(program->nodes);
+    free(program->inputs);
+    memset(program, 0, sizeof *program);
+}
+
+void archml_ir_program_reset(struct archml_ir_program *program) {
+    archml_ir_program_dispose(program);
+}
+
+enum archml_ir_status archml_ir_program_status(const struct archml_ir_program *program) {
+    return program ? program->status : ARCHML_IR_INVALID_ARGUMENT;
+}
+
+const char *archml_ir_program_error(const struct archml_ir_program *program) {
+    if (!program)
+        return "null IR program";
+    return program->error[0] ? program->error : "";
+}
+
+struct archml_ir_type archml_ir_bits(unsigned width) {
+    struct archml_ir_type result = {ARCHML_IR_TYPE_BITS, width};
+    return result;
+}
+
+struct archml_ir_type archml_ir_uint(unsigned width) {
+    struct archml_ir_type result = {ARCHML_IR_TYPE_UINT, width};
+    return result;
+}
+
+struct archml_ir_type archml_ir_sint(unsigned width) {
+    struct archml_ir_type result = {ARCHML_IR_TYPE_SINT, width};
+    return result;
+}
+
+struct archml_ir_type archml_ir_effect_type(void) {
+    struct archml_ir_type result = {ARCHML_IR_TYPE_EFFECT, 0u};
+    return result;
+}
+
+int archml_ir_type_equal(struct archml_ir_type left, struct archml_ir_type right) {
+    return left.kind == right.kind && left.width == right.width;
+}
+
+const struct archml_ir_node *archml_ir_node(
+        const struct archml_ir_program *program, uint32_t id) {
+    if (!program || id == 0u || (size_t)id > program->node_count)
+        return NULL;
+    return &program->nodes[id - 1u];
+}
+
+const struct archml_ir_block *archml_ir_block(
+        const struct archml_ir_program *program, archml_ir_block_id id) {
+    if (!program || id == 0u || (size_t)id > program->block_count)
+        return NULL;
+    return &program->blocks[id - 1u];
+}
+
+void archml_ir_builder_init(
+        struct archml_ir_builder *builder, struct archml_ir_program *program) {
+    if (!builder)
+        return;
+    builder->program = program;
+    builder->block = 0u;
+}
+
+archml_ir_block_id archml_ir_create_block(
+        struct archml_ir_program *program, const char *name) {
+    struct archml_ir_block *block;
+    char *copy;
+    if (!program || program->status != ARCHML_IR_OK)
+        return 0u;
+    if (program->block_count >= UINT32_MAX) {
+        archml_ir_fail(program, ARCHML_IR_OUT_OF_MEMORY, "too many IR blocks");
+        return 0u;
+    }
+    copy = archml_ir_duplicate(name);
+    if (!copy) {
+        archml_ir_fail(program, ARCHML_IR_OUT_OF_MEMORY, "cannot allocate IR block name");
+        return 0u;
+    }
+    if (!archml_ir_reserve(
+            (void **)&program->blocks, &program->block_capacity,
+            program->block_count + 1u, sizeof *program->blocks)) {
+        free(copy);
+        archml_ir_fail(program, ARCHML_IR_OUT_OF_MEMORY, "cannot allocate IR blocks");
+        return 0u;
+    }
+    block = &program->blocks[program->block_count++];
+    block->id = (archml_ir_block_id)program->block_count;
+    block->name = copy;
+    block->sealed = 0;
+    return block->id;
+}
+
+enum archml_ir_status archml_ir_position_at_end(
+        struct archml_ir_builder *builder, archml_ir_block_id block) {
+    if (!builder || !builder->program)
+        return ARCHML_IR_INVALID_ARGUMENT;
+    if (!archml_ir_block(builder->program, block))
+        return archml_ir_fail(
+            builder->program, ARCHML_IR_INVALID_ARGUMENT, "invalid insertion block");
+    builder->block = block;
+    return builder->program->status;
+}
+
+enum archml_ir_status archml_ir_seal_block(
+        struct archml_ir_program *program, archml_ir_block_id id) {
+    struct archml_ir_block *block;
+    if (!program)
+        return ARCHML_IR_INVALID_ARGUMENT;
+    if (!archml_ir_block(program, id))
+        return archml_ir_fail(program, ARCHML_IR_INVALID_ARGUMENT, "invalid block to seal");
+    block = &program->blocks[id - 1u];
+    block->sealed = 1;
+    return program->status;
+}
+
+static struct archml_ir_value archml_ir_invalid_value(void) {
+    struct archml_ir_value value;
+    value.id = 0u;
+    value.type.kind = ARCHML_IR_TYPE_INVALID;
+    value.type.width = 0u;
+    return value;
+}
+
+static int archml_ir_known_value(
+        const struct archml_ir_program *program, struct archml_ir_value value) {
+    const struct archml_ir_node *node = archml_ir_node(program, value.id);
+    return node && archml_ir_type_equal(node->type, value.type);
+}
+
+static struct archml_ir_value archml_ir_append_node(
+        struct archml_ir_builder *builder, enum archml_ir_opcode opcode,
+        struct archml_ir_type type, uint64_t payload,
+        const struct archml_ir_value *values, const archml_ir_block_id *incoming_blocks,
+        size_t input_count) {
+    struct archml_ir_program *program;
+    struct archml_ir_node *node;
+    struct archml_ir_value result;
+    size_t i;
+    result = archml_ir_invalid_value();
+    if (!builder || !builder->program)
+        return result;
+    program = builder->program;
+    if (program->status != ARCHML_IR_OK)
+        return result;
+    if (!archml_ir_block(program, builder->block)) {
+        archml_ir_fail(program, ARCHML_IR_INVALID_ARGUMENT, "builder has no insertion block");
+        return result;
+    }
+    if (program->blocks[builder->block - 1u].sealed) {
+        archml_ir_fail(program, ARCHML_IR_INVALID_ARGUMENT, "cannot append to a sealed block");
+        return result;
+    }
+    if (!archml_ir_valid_type(type)) {
+        archml_ir_fail(program, ARCHML_IR_INVALID_ARGUMENT, "invalid IR result type");
+        return result;
+    }
+    if (!archml_ir_valid_opcode(opcode)) {
+        archml_ir_fail(program, ARCHML_IR_INVALID_ARGUMENT, "invalid IR opcode");
+        return result;
+    }
+    if (input_count && !values) {
+        archml_ir_fail(program, ARCHML_IR_INVALID_ARGUMENT, "missing IR input array");
+        return result;
+    }
+    for (i = 0u; i < input_count; ++i) {
+        if (!archml_ir_known_value(program, values[i])) {
+            archml_ir_fail(program, ARCHML_IR_INVALID_ARGUMENT, "invalid typed IR input");
+            return result;
+        }
+        if (incoming_blocks && !archml_ir_block(program, incoming_blocks[i])) {
+            archml_ir_fail(program, ARCHML_IR_INVALID_ARGUMENT, "invalid incoming IR block");
+            return result;
+        }
+    }
+    if (program->node_count >= UINT32_MAX ||
+            input_count > SIZE_MAX - program->input_count) {
+        archml_ir_fail(program, ARCHML_IR_OUT_OF_MEMORY, "IR is too large");
+        return result;
+    }
+    if (!archml_ir_reserve(
+            (void **)&program->nodes, &program->node_capacity,
+            program->node_count + 1u, sizeof *program->nodes) ||
+            !archml_ir_reserve(
+                (void **)&program->inputs, &program->input_capacity,
+                program->input_count + input_count, sizeof *program->inputs)) {
+        archml_ir_fail(program, ARCHML_IR_OUT_OF_MEMORY, "cannot allocate IR nodes");
+        return result;
+    }
+    node = &program->nodes[program->node_count];
+    node->id = (uint32_t)(program->node_count + 1u);
+    node->block = builder->block;
+    node->opcode = opcode;
+    node->type = type;
+    node->payload = payload;
+    node->first_input = program->input_count;
+    node->input_count = input_count;
+    for (i = 0u; i < input_count; ++i) {
+        struct archml_ir_input *input = &program->inputs[program->input_count++];
+        input->value = values[i].id;
+        input->incoming_block = incoming_blocks ? incoming_blocks[i] : 0u;
+    }
+    ++program->node_count;
+    result.id = node->id;
+    result.type = type;
+    return result;
+}
+
+struct archml_ir_value archml_ir_build_parameter(
+        struct archml_ir_builder *builder, struct archml_ir_type type, uint32_t index) {
+    if (type.kind == ARCHML_IR_TYPE_EFFECT) {
+        if (builder && builder->program)
+            archml_ir_fail(
+                builder->program, ARCHML_IR_INVALID_ARGUMENT,
+                "an effect token cannot be a parameter");
+        return archml_ir_invalid_value();
+    }
+    return archml_ir_append_node(
+        builder, ARCHML_IR_OP_PARAMETER, type, (uint64_t)index, NULL, NULL, 0u);
+}
+
+struct archml_ir_value archml_ir_build_constant(
+        struct archml_ir_builder *builder, struct archml_ir_type type, uint64_t bits) {
+    if (type.kind == ARCHML_IR_TYPE_EFFECT || type.width > 64u ||
+            (type.width < 64u && (bits >> type.width) != 0u)) {
+        if (builder && builder->program)
+            archml_ir_fail(
+                builder->program, ARCHML_IR_INVALID_ARGUMENT,
+                "constant bits do not fit the requested type");
+        return archml_ir_invalid_value();
+    }
+    return archml_ir_append_node(
+        builder, ARCHML_IR_OP_CONSTANT, type, bits, NULL, NULL, 0u);
+}
+
+struct archml_ir_value archml_ir_build_node(
+        struct archml_ir_builder *builder, enum archml_ir_opcode opcode,
+        struct archml_ir_type type, const struct archml_ir_value *inputs,
+        size_t input_count) {
+    if (opcode == ARCHML_IR_OP_INVALID || opcode == ARCHML_IR_OP_PARAMETER ||
+            opcode == ARCHML_IR_OP_CONSTANT || opcode == ARCHML_IR_OP_PHI ||
+            opcode == ARCHML_IR_OP_GATE || opcode == ARCHML_IR_OP_EFFECT_START ||
+            opcode == ARCHML_IR_OP_EFFECT || type.kind == ARCHML_IR_TYPE_EFFECT) {
+        if (builder && builder->program)
+            archml_ir_fail(
+                builder->program, ARCHML_IR_INVALID_ARGUMENT,
+                "use a specialized builder for this IR node");
+        return archml_ir_invalid_value();
+    }
+    return archml_ir_append_node(builder, opcode, type, 0u, inputs, NULL, input_count);
+}
+
+struct archml_ir_value archml_ir_build_phi(
+        struct archml_ir_builder *builder, struct archml_ir_type type,
+        const archml_ir_block_id *incoming_blocks,
+        const struct archml_ir_value *incoming_values, size_t incoming_count) {
+    size_t i;
+    if (incoming_count == 0u || !incoming_blocks || !incoming_values) {
+        if (builder && builder->program)
+            archml_ir_fail(
+                builder->program, ARCHML_IR_INVALID_ARGUMENT,
+                "phi requires incoming blocks and values");
+        return archml_ir_invalid_value();
+    }
+    for (i = 0u; i < incoming_count; ++i) {
+        if (!archml_ir_type_equal(type, incoming_values[i].type)) {
+            if (builder && builder->program)
+                archml_ir_fail(
+                    builder->program, ARCHML_IR_INVALID_ARGUMENT,
+                    "phi incoming value has the wrong type");
+            return archml_ir_invalid_value();
+        }
+    }
+    return archml_ir_append_node(
+        builder, ARCHML_IR_OP_PHI, type, 0u, incoming_values,
+        incoming_blocks, incoming_count);
+}
+
+struct archml_ir_value archml_ir_build_gate(
+        struct archml_ir_builder *builder, struct archml_ir_value condition,
+        struct archml_ir_value when_true, struct archml_ir_value when_false) {
+    struct archml_ir_value inputs[3];
+    if ((condition.type.kind != ARCHML_IR_TYPE_BITS &&
+            condition.type.kind != ARCHML_IR_TYPE_UINT) ||
+            condition.type.width != 1u ||
+            !archml_ir_type_equal(when_true.type, when_false.type)) {
+        if (builder && builder->program)
+            archml_ir_fail(
+                builder->program, ARCHML_IR_INVALID_ARGUMENT,
+                "gate requires an i1 condition and equal arm types");
+        return archml_ir_invalid_value();
+    }
+    inputs[0] = condition;
+    inputs[1] = when_true;
+    inputs[2] = when_false;
+    return archml_ir_append_node(
+        builder, ARCHML_IR_OP_GATE, when_true.type, 0u, inputs, NULL, 3u);
+}
+
+struct archml_ir_effect archml_ir_build_effect_start(struct archml_ir_builder *builder) {
+    struct archml_ir_value value = archml_ir_append_node(
+        builder, ARCHML_IR_OP_EFFECT_START, archml_ir_effect_type(),
+        0u, NULL, NULL, 0u);
+    struct archml_ir_effect effect = {value.id};
+    return effect;
+}
+
+struct archml_ir_value archml_ir_effect_value(
+        const struct archml_ir_program *program, struct archml_ir_effect effect) {
+    struct archml_ir_value value = archml_ir_invalid_value();
+    const struct archml_ir_node *node = archml_ir_node(program, effect.id);
+    if (node && node->type.kind == ARCHML_IR_TYPE_EFFECT) {
+        value.id = effect.id;
+        value.type = node->type;
+    }
+    return value;
+}
+
+struct archml_ir_effect archml_ir_build_effect(
+        struct archml_ir_builder *builder, enum archml_ir_opcode opcode,
+        struct archml_ir_effect dependency, const struct archml_ir_value *inputs,
+        size_t input_count) {
+    struct archml_ir_effect result = {0u};
+    struct archml_ir_value *all_inputs;
+    struct archml_ir_value value;
+    size_t i;
+    if (!builder || !builder->program)
+        return result;
+    if (opcode == ARCHML_IR_OP_INVALID || opcode == ARCHML_IR_OP_PARAMETER ||
+            opcode == ARCHML_IR_OP_CONSTANT || opcode == ARCHML_IR_OP_PHI ||
+            opcode == ARCHML_IR_OP_GATE || opcode == ARCHML_IR_OP_EFFECT_START) {
+        archml_ir_fail(
+            builder->program, ARCHML_IR_INVALID_ARGUMENT, "invalid effect opcode");
+        return result;
+    }
+    if (input_count && !inputs) {
+        archml_ir_fail(
+            builder->program, ARCHML_IR_INVALID_ARGUMENT, "missing effect inputs");
+        return result;
+    }
+    if (input_count == SIZE_MAX ||
+            (input_count + 1u) > SIZE_MAX / sizeof *all_inputs) {
+        archml_ir_fail(builder->program, ARCHML_IR_OUT_OF_MEMORY, "effect is too large");
+        return result;
+    }
+    all_inputs = (struct archml_ir_value *)malloc(
+        (input_count + 1u) * sizeof *all_inputs);
+    if (!all_inputs) {
+        archml_ir_fail(
+            builder->program, ARCHML_IR_OUT_OF_MEMORY, "cannot allocate effect inputs");
+        return result;
+    }
+    all_inputs[0] = archml_ir_effect_value(builder->program, dependency);
+    if (all_inputs[0].id == 0u) {
+        free(all_inputs);
+        archml_ir_fail(
+            builder->program, ARCHML_IR_INVALID_ARGUMENT, "invalid effect dependency");
+        return result;
+    }
+    for (i = 0u; i < input_count; ++i)
+        all_inputs[i + 1u] = inputs[i];
+    value = archml_ir_append_node(
+        builder, opcode, archml_ir_effect_type(), 0u,
+        all_inputs, NULL, input_count + 1u);
+    free(all_inputs);
+    result.id = value.id;
+    return result;
+}
+
+const char *archml_ir_opcode_name(enum archml_ir_opcode opcode) {
+    switch (opcode) {
+    case ARCHML_IR_OP_PARAMETER: return "parameter";
+    case ARCHML_IR_OP_CONSTANT: return "constant";
+    case ARCHML_IR_OP_PHI: return "phi";
+    case ARCHML_IR_OP_GATE: return "gate";
+    case ARCHML_IR_OP_EFFECT_START: return "effect.start";
+    case ARCHML_IR_OP_EFFECT: return "effect";
+    case ARCHML_IR_OP_GENERIC: return "generic";
+@OPCODE_CASES@
+    default: return "invalid";
+    }
+}
+
+size_t archml_ir_architecture_count(void) {
+    return (size_t)ARCHML_IR_ARCHITECTURE_COUNT;
+}
+
+const char *archml_ir_architecture_name(size_t index) {
+    size_t count = archml_ir_architecture_count();
+    if (index >= count)
+        return NULL;
+    return archml_ir_architectures[index];
+}
+
+static enum archml_ir_status archml_ir_bad(
+        char *message, size_t capacity, const char *text) {
+    archml_ir_copy_message(message, capacity, text);
+    return ARCHML_IR_INVALID_IR;
+}
+
+enum archml_ir_status archml_ir_verify(
+        const struct archml_ir_program *program, char *message, size_t capacity) {
+    size_t i, j, next_input = 0u;
+    if (!program)
+        return archml_ir_bad(message, capacity, "null IR program");
+    if (program->status != ARCHML_IR_OK)
+        return archml_ir_bad(
+            message, capacity, program->error[0] ? program->error : "IR builder failed");
+    if ((program->block_count && !program->blocks) ||
+            (program->node_count && !program->nodes) ||
+            (program->input_count && !program->inputs) ||
+            program->block_count > program->block_capacity ||
+            program->node_count > program->node_capacity ||
+            program->input_count > program->input_capacity ||
+            program->block_count > UINT32_MAX ||
+            program->node_count > UINT32_MAX)
+        return archml_ir_bad(message, capacity, "invalid IR table storage");
+    for (i = 0u; i < program->block_count; ++i) {
+        const struct archml_ir_block *block = &program->blocks[i];
+        if (block->id != i + 1u || !block->name)
+            return archml_ir_bad(message, capacity, "invalid block table");
+    }
+    for (i = 0u; i < program->node_count; ++i) {
+        const struct archml_ir_node *node = &program->nodes[i];
+        if (node->id != i + 1u || !archml_ir_block(program, node->block))
+            return archml_ir_bad(message, capacity, "invalid node identity or block");
+        if (!archml_ir_valid_opcode(node->opcode) || !archml_ir_valid_type(node->type))
+            return archml_ir_bad(message, capacity, "invalid node opcode or type");
+        if (node->first_input != next_input ||
+                node->first_input > program->input_count ||
+                node->input_count > program->input_count - node->first_input)
+            return archml_ir_bad(message, capacity, "invalid node input range");
+        next_input += node->input_count;
+        if ((node->opcode == ARCHML_IR_OP_PARAMETER ||
+                node->opcode == ARCHML_IR_OP_CONSTANT ||
+                node->opcode == ARCHML_IR_OP_EFFECT_START) && node->input_count != 0u)
+            return archml_ir_bad(message, capacity, "leaf node has inputs");
+        if (node->opcode == ARCHML_IR_OP_CONSTANT &&
+                (node->type.kind == ARCHML_IR_TYPE_EFFECT || node->type.width > 64u ||
+                (node->type.width < 64u && (node->payload >> node->type.width) != 0u)))
+            return archml_ir_bad(message, capacity, "invalid constant payload");
+        if (node->opcode == ARCHML_IR_OP_EFFECT_START &&
+                node->type.kind != ARCHML_IR_TYPE_EFFECT)
+            return archml_ir_bad(message, capacity, "effect start has a value type");
+        if (node->opcode == ARCHML_IR_OP_GATE && node->input_count != 3u)
+            return archml_ir_bad(message, capacity, "gate does not have three inputs");
+        if (node->opcode == ARCHML_IR_OP_PHI && node->input_count == 0u)
+            return archml_ir_bad(message, capacity, "phi has no incoming values");
+        for (j = 0u; j < node->input_count; ++j) {
+            const struct archml_ir_input *input =
+                &program->inputs[node->first_input + j];
+            const struct archml_ir_node *value = archml_ir_node(program, input->value);
+            if (!value)
+                return archml_ir_bad(message, capacity, "input refers to an invalid value");
+            if (node->opcode == ARCHML_IR_OP_PHI) {
+                size_t k;
+                if (!archml_ir_block(program, input->incoming_block) ||
+                        !archml_ir_type_equal(value->type, node->type))
+                    return archml_ir_bad(
+                        message, capacity, "invalid phi incoming edge or type");
+                for (k = 0u; k < j; ++k)
+                    if (program->inputs[node->first_input + k].incoming_block ==
+                            input->incoming_block)
+                        return archml_ir_bad(
+                            message, capacity, "duplicate phi incoming block");
+            } else {
+                if (input->incoming_block != 0u)
+                    return archml_ir_bad(
+                        message, capacity, "non-phi input has an incoming block");
+                if (input->value >= node->id)
+                    return archml_ir_bad(
+                        message, capacity, "ordinary input is not defined before use");
+            }
+        }
+        if (node->opcode == ARCHML_IR_OP_GATE) {
+            const struct archml_ir_node *condition =
+                archml_ir_node(program, program->inputs[node->first_input].value);
+            const struct archml_ir_node *when_true =
+                archml_ir_node(program, program->inputs[node->first_input + 1u].value);
+            const struct archml_ir_node *when_false =
+                archml_ir_node(program, program->inputs[node->first_input + 2u].value);
+            if ((condition->type.kind != ARCHML_IR_TYPE_BITS &&
+                    condition->type.kind != ARCHML_IR_TYPE_UINT) ||
+                    condition->type.width != 1u ||
+                    !archml_ir_type_equal(when_true->type, node->type) ||
+                    !archml_ir_type_equal(when_false->type, node->type))
+                return archml_ir_bad(message, capacity, "gate input types do not match");
+        }
+        if (node->type.kind == ARCHML_IR_TYPE_EFFECT &&
+                node->opcode != ARCHML_IR_OP_EFFECT_START &&
+                node->opcode != ARCHML_IR_OP_PHI &&
+                node->opcode != ARCHML_IR_OP_GATE) {
+            const struct archml_ir_node *dependency;
+            if (node->input_count == 0u)
+                return archml_ir_bad(message, capacity, "effect has no dependency token");
+            dependency = archml_ir_node(
+                program, program->inputs[node->first_input].value);
+            if (dependency->type.kind != ARCHML_IR_TYPE_EFFECT)
+                return archml_ir_bad(message, capacity, "effect dependency is not a token");
+        }
+        if (node->opcode == ARCHML_IR_OP_PHI) {
+            for (j = 0u; j < i; ++j)
+                if (program->nodes[j].block == node->block &&
+                        program->nodes[j].opcode != ARCHML_IR_OP_PHI)
+                    return archml_ir_bad(
+                        message, capacity, "phi appears after a non-phi in its block");
+        }
+    }
+    if (next_input != program->input_count)
+        return archml_ir_bad(message, capacity, "unowned entries in the input table");
+    if (message && capacity)
+        message[0] = '\0';
+    return ARCHML_IR_OK;
+}
+
+static const char *archml_ir_type_name(enum archml_ir_type_kind kind) {
+    switch (kind) {
+    case ARCHML_IR_TYPE_BITS: return "bits";
+    case ARCHML_IR_TYPE_UINT: return "uint";
+    case ARCHML_IR_TYPE_SINT: return "sint";
+    case ARCHML_IR_TYPE_EFFECT: return "effect";
+    default: return "invalid";
+    }
+}
+
+static int archml_ir_print_quoted(FILE *output, const char *text) {
+    const unsigned char *cursor = (const unsigned char *)text;
+    if (fputc('"', output) == EOF)
+        return 0;
+    while (*cursor) {
+        unsigned byte = *cursor++;
+        if (byte == '"' || byte == '\\') {
+            if (fputc('\\', output) == EOF || fputc((int)byte, output) == EOF)
+                return 0;
+        } else if (byte == '\n' || byte == '\r' || byte == '\t') {
+            int escaped = byte == '\n' ? 'n' : (byte == '\r' ? 'r' : 't');
+            if (fputc('\\', output) == EOF || fputc(escaped, output) == EOF)
+                return 0;
+        } else if (byte >= 0x20u && byte < 0x7fu && byte != (unsigned)'?') {
+            if (fputc((int)byte, output) == EOF)
+                return 0;
+        } else if (fprintf(output, "\\%03o", byte) < 0) {
+            return 0;
+        }
+    }
+    return fputc('"', output) != EOF;
+}
+
+enum archml_ir_status archml_ir_print(
+        FILE *output, const struct archml_ir_program *program) {
+    size_t block_index, node_index, input_index;
+    char message[192];
+    if (!output || !program)
+        return ARCHML_IR_INVALID_ARGUMENT;
+    if (archml_ir_verify(program, message, sizeof message) != ARCHML_IR_OK)
+        return ARCHML_IR_INVALID_IR;
+    for (block_index = 0u; block_index < program->block_count; ++block_index) {
+        const struct archml_ir_block *block = &program->blocks[block_index];
+        if (fprintf(output, "block %%%" PRIu32 " ", block->id) < 0 ||
+                !archml_ir_print_quoted(output, block->name) ||
+                fprintf(output, "%s:\n", block->sealed ? " sealed" : "") < 0)
+            return ARCHML_IR_IO_ERROR;
+        for (node_index = 0u; node_index < program->node_count; ++node_index) {
+            const struct archml_ir_node *node = &program->nodes[node_index];
+            if (node->block != block->id)
+                continue;
+            if (node->type.kind == ARCHML_IR_TYPE_EFFECT) {
+                if (fprintf(output, "  !%" PRIu32 " = %s", node->id,
+                        archml_ir_opcode_name(node->opcode)) < 0)
+                    return ARCHML_IR_IO_ERROR;
+            } else if (fprintf(output, "  %%%" PRIu32 ":%s%u = %s",
+                    node->id, archml_ir_type_name(node->type.kind), node->type.width,
+                    archml_ir_opcode_name(node->opcode)) < 0) {
+                return ARCHML_IR_IO_ERROR;
+            }
+            if (node->opcode == ARCHML_IR_OP_CONSTANT ||
+                    node->opcode == ARCHML_IR_OP_PARAMETER)
+                if (fprintf(output, " %" PRIu64, node->payload) < 0)
+                    return ARCHML_IR_IO_ERROR;
+            for (input_index = 0u; input_index < node->input_count; ++input_index) {
+                const struct archml_ir_input *input =
+                    &program->inputs[node->first_input + input_index];
+                if (fprintf(output, "%s%%%u", input_index ? ", " : " ",
+                        (unsigned)input->value) < 0)
+                    return ARCHML_IR_IO_ERROR;
+                if (input->incoming_block &&
+                        fprintf(output, "@%%%u", (unsigned)input->incoming_block) < 0)
+                    return ARCHML_IR_IO_ERROR;
+            }
+            if (fputc('\n', output) == EOF)
+                return ARCHML_IR_IO_ERROR;
+        }
+    }
+    return ferror(output) ? ARCHML_IR_IO_ERROR : ARCHML_IR_OK;
+}
+
+static const char *archml_ir_opcode_macro(enum archml_ir_opcode opcode) {
+    switch (opcode) {
+    case ARCHML_IR_OP_PARAMETER: return "ARCHML_IR_OP_PARAMETER";
+    case ARCHML_IR_OP_CONSTANT: return "ARCHML_IR_OP_CONSTANT";
+    case ARCHML_IR_OP_PHI: return "ARCHML_IR_OP_PHI";
+    case ARCHML_IR_OP_GATE: return "ARCHML_IR_OP_GATE";
+    case ARCHML_IR_OP_EFFECT_START: return "ARCHML_IR_OP_EFFECT_START";
+    case ARCHML_IR_OP_EFFECT: return "ARCHML_IR_OP_EFFECT";
+    case ARCHML_IR_OP_GENERIC: return "ARCHML_IR_OP_GENERIC";
+@OPCODE_MACRO_CASES@
+    default: return NULL;
+    }
+}
+
+static const char *archml_ir_type_macro(enum archml_ir_type_kind kind) {
+    switch (kind) {
+    case ARCHML_IR_TYPE_BITS: return "ARCHML_IR_TYPE_BITS";
+    case ARCHML_IR_TYPE_UINT: return "ARCHML_IR_TYPE_UINT";
+    case ARCHML_IR_TYPE_SINT: return "ARCHML_IR_TYPE_SINT";
+    case ARCHML_IR_TYPE_EFFECT: return "ARCHML_IR_TYPE_EFFECT";
+    default: return NULL;
+    }
+}
+
+enum archml_ir_status archml_ir_emit_program_i(
+        FILE *output, const struct archml_ir_program *program) {
+    size_t i, j;
+    char message[192];
+    if (!output || !program)
+        return ARCHML_IR_INVALID_ARGUMENT;
+    if (archml_ir_verify(program, message, sizeof message) != ARCHML_IR_OK)
+        return ARCHML_IR_INVALID_IR;
+    if (fputs("ARCHML_IR_PROGRAM_BEGIN(1, \"gated\")\n", output) == EOF)
+        return ARCHML_IR_IO_ERROR;
+    for (i = 0u; i < program->block_count; ++i) {
+        const struct archml_ir_block *block = &program->blocks[i];
+        if (fprintf(output, "ARCHML_IR_BLOCK(%" PRIu32 ", %d, ",
+                block->id, block->sealed ? 1 : 0) < 0 ||
+                !archml_ir_print_quoted(output, block->name) ||
+                fputs(")\n", output) == EOF)
+            return ARCHML_IR_IO_ERROR;
+    }
+    for (i = 0u; i < program->node_count; ++i) {
+        const struct archml_ir_node *node = &program->nodes[i];
+        const char *opcode = archml_ir_opcode_macro(node->opcode);
+        const char *type = archml_ir_type_macro(node->type.kind);
+        if (!opcode || !type ||
+                fprintf(output,
+                    "ARCHML_IR_NODE(%" PRIu32 ", %" PRIu32 ", %s, %s, %u, "
+                    "UINT64_C(0x%" PRIx64 "))\n",
+                    node->id, node->block, opcode, type, node->type.width,
+                    node->payload) < 0)
+            return ARCHML_IR_IO_ERROR;
+        for (j = 0u; j < node->input_count; ++j) {
+            const struct archml_ir_input *input =
+                &program->inputs[node->first_input + j];
+            if (fprintf(output,
+                    "ARCHML_IR_INPUT(%" PRIu32 ", %" PRIu32 ", %" PRIu32 ")\n",
+                    node->id, input->value, input->incoming_block) < 0)
+                return ARCHML_IR_IO_ERROR;
+        }
+    }
+    if (fputs("ARCHML_IR_PROGRAM_END()\n", output) == EOF || ferror(output))
+        return ARCHML_IR_IO_ERROR;
+    return ARCHML_IR_OK;
+}
+
+#ifdef ARCHML_IR_PROGRAM_FILE
+static enum archml_ir_status archml_ir_import_block(
+        struct archml_ir_program *program, uint32_t id, int sealed, const char *name) {
+    archml_ir_block_id actual = archml_ir_create_block(program, name);
+    if (!actual)
+        return program->status;
+    if (actual != id)
+        return archml_ir_fail(
+            program, ARCHML_IR_INVALID_IR, "Program.i block IDs are not sequential");
+    program->blocks[actual - 1u].sealed = sealed ? 1 : 0;
+    return ARCHML_IR_OK;
+}
+
+static enum archml_ir_status archml_ir_import_node(
+        struct archml_ir_program *program, uint32_t id, uint32_t block,
+        enum archml_ir_opcode opcode, enum archml_ir_type_kind kind,
+        unsigned width, uint64_t payload) {
+    struct archml_ir_node *node;
+    struct archml_ir_type type;
+    type.kind = kind;
+    type.width = width;
+    if (program->status != ARCHML_IR_OK)
+        return program->status;
+    if (id != program->node_count + 1u || !archml_ir_block(program, block) ||
+            !archml_ir_valid_opcode(opcode) || !archml_ir_valid_type(type))
+        return archml_ir_fail(
+            program, ARCHML_IR_INVALID_IR, "invalid Program.i node");
+    if (!archml_ir_reserve(
+            (void **)&program->nodes, &program->node_capacity,
+            program->node_count + 1u, sizeof *program->nodes))
+        return archml_ir_fail(
+            program, ARCHML_IR_OUT_OF_MEMORY, "cannot allocate Program.i nodes");
+    node = &program->nodes[program->node_count++];
+    node->id = id;
+    node->block = block;
+    node->opcode = opcode;
+    node->type = type;
+    node->payload = payload;
+    node->first_input = program->input_count;
+    node->input_count = 0u;
+    return ARCHML_IR_OK;
+}
+
+static enum archml_ir_status archml_ir_import_input(
+        struct archml_ir_program *program, uint32_t node_id,
+        uint32_t value, uint32_t incoming_block) {
+    struct archml_ir_node *node;
+    struct archml_ir_input *input;
+    if (program->status != ARCHML_IR_OK)
+        return program->status;
+    node = program->node_count ? &program->nodes[program->node_count - 1u] : NULL;
+    if (!node || node->id != node_id ||
+            node->first_input + node->input_count != program->input_count)
+        return archml_ir_fail(
+            program, ARCHML_IR_INVALID_IR,
+            "Program.i inputs must immediately follow their node");
+    if (!archml_ir_reserve(
+            (void **)&program->inputs, &program->input_capacity,
+            program->input_count + 1u, sizeof *program->inputs))
+        return archml_ir_fail(
+            program, ARCHML_IR_OUT_OF_MEMORY, "cannot allocate Program.i inputs");
+    input = &program->inputs[program->input_count++];
+    input->value = value;
+    input->incoming_block = incoming_block;
+    ++node->input_count;
+    return ARCHML_IR_OK;
+}
+#endif
+
+enum archml_ir_status archml_ir_load_program_i(struct archml_ir_program *program) {
+    enum archml_ir_status status = ARCHML_IR_OK;
+    char message[192];
+    int began = 0, ended = 0;
+    if (!program)
+        return ARCHML_IR_INVALID_ARGUMENT;
+    archml_ir_program_reset(program);
+#ifdef ARCHML_IR_PROGRAM_FILE
+#define ARCHML_IR_PROGRAM_BEGIN(VERSION, FORM) \
+    do { \
+        if (began || ended) \
+            status = archml_ir_fail( \
+                program, ARCHML_IR_INVALID_IR, "duplicate Program.i begin"); \
+        else if ((VERSION) != (int)ARCHML_IR_FORMAT_VERSION || \
+                strcmp((FORM), "gated") != 0) \
+            status = archml_ir_fail( \
+                program, ARCHML_IR_INVALID_IR, "unsupported Program.i format"); \
+        else \
+            began = 1; \
+    } while (0);
+#define ARCHML_IR_BLOCK(ID, SEALED, NAME) \
+    do { \
+        if (status == ARCHML_IR_OK && (!began || ended)) \
+            status = archml_ir_fail( \
+                program, ARCHML_IR_INVALID_IR, "block outside Program.i body"); \
+        else if (status == ARCHML_IR_OK) \
+            status = archml_ir_import_block(program, (ID), (SEALED), (NAME)); \
+    } while (0);
+#define ARCHML_IR_NODE(ID, BLOCK, OPCODE, KIND, WIDTH, PAYLOAD) \
+    do { \
+        if (status == ARCHML_IR_OK && (!began || ended)) \
+            status = archml_ir_fail( \
+                program, ARCHML_IR_INVALID_IR, "node outside Program.i body"); \
+        else if (status == ARCHML_IR_OK) \
+            status = archml_ir_import_node( \
+                program, (ID), (BLOCK), (OPCODE), (KIND), (WIDTH), (PAYLOAD)); \
+    } while (0);
+#define ARCHML_IR_INPUT(NODE, VALUE, INCOMING_BLOCK) \
+    do { \
+        if (status == ARCHML_IR_OK && (!began || ended)) \
+            status = archml_ir_fail( \
+                program, ARCHML_IR_INVALID_IR, "input outside Program.i body"); \
+        else if (status == ARCHML_IR_OK) \
+            status = archml_ir_import_input( \
+                program, (NODE), (VALUE), (INCOMING_BLOCK)); \
+    } while (0);
+#define ARCHML_IR_PROGRAM_END() \
+    do { \
+        if (status == ARCHML_IR_OK && (!began || ended)) \
+            status = archml_ir_fail( \
+                program, ARCHML_IR_INVALID_IR, "invalid Program.i end"); \
+        else if (status == ARCHML_IR_OK) \
+            ended = 1; \
+    } while (0);
+#include ARCHML_IR_PROGRAM_FILE
+#undef ARCHML_IR_PROGRAM_END
+#undef ARCHML_IR_INPUT
+#undef ARCHML_IR_NODE
+#undef ARCHML_IR_BLOCK
+#undef ARCHML_IR_PROGRAM_BEGIN
+    if (status == ARCHML_IR_OK && (!began || !ended))
+        status = archml_ir_fail(
+            program, ARCHML_IR_INVALID_IR, "incomplete Program.i");
+    if (status != ARCHML_IR_OK)
+        return status;
+    status = archml_ir_verify(program, message, sizeof message);
+    if (status != ARCHML_IR_OK)
+        return archml_ir_fail(program, status, message);
+    return ARCHML_IR_OK;
+#else
+    (void)status;
+    (void)message;
+    (void)began;
+    (void)ended;
+    return archml_ir_fail(
+        program, ARCHML_IR_PROGRAM_UNAVAILABLE,
+        "compile IR.c with ARCHML_IR_PROGRAM_FILE to consume Program.i");
+#endif
+}
+"""

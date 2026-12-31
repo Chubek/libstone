@@ -1,0 +1,7 @@
+{
+  "inputs": ["x"],
+  "goal": ["mul", "x", 2],
+  "constants": [2],
+  "height": 2,
+  "rules": [["proof", ["mul", "?x", 2], ["add", "?x", "?x"]]]
+}

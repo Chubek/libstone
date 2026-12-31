@@ -76,7 +76,7 @@ class TranslateToolTests(unittest.TestCase):
         self.assertEqual(list(self.root.glob(".archml-translate-*")), [])
 
     def test_auto_discovery_and_verbatim_vendoring(self):
-        self.assertIn("archml.irgen.translate_tool", {stage.__name__ for stage in pipeline_stages()})
+        self.assertIn("archbe.irgen.translate_tool", {stage.__name__ for stage in pipeline_stages()})
         code = self.anf["Translate.py"]
         self.assertEqual(code, emit({"ir": "anf"})["Translate.py"])
         self.assertIn("Copyright (c) 2026 Chubak Bidpaa", code)

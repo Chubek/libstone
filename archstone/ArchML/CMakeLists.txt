@@ -56,3 +56,8 @@ install(FILES stdspec/dex/payloads.py DESTINATION "${ArchML_PYTHON_DIR}/stdspec/
 install(FILES ../../cornerstone/ASDL/scripts/asdl.pl DESTINATION "${ArchML_DATA_DIR}/cornerstone/ASDL/scripts")
 install(FILES ../../cornerstone/Aurocks/scripts/aurocks.pl DESTINATION "${ArchML_DATA_DIR}/cornerstone/Aurocks/scripts")
 install(FILES ../../LICENSE DESTINATION "${ArchML_DATA_DIR}")
+# ArchBE owns the former irgen implementation; retain the ArchML package's
+# installed import path and canonical standalone generator resources.
+install(DIRECTORY ../ArchBE/archbe DESTINATION "${ArchML_PYTHON_DIR}"
+    FILES_MATCHING PATTERN "*.py" PATTERN "*.pl" PATTERN "*.c" PATTERN "*.h" PATTERN "*.c.in"
+    PATTERN "__pycache__" EXCLUDE)

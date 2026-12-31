@@ -1,3 +1,7 @@
+> The backend generators now live in [ArchBE](../../ArchBE/README.md). The
+> historical `archml.irgen` imports and CLI continue to work; new callers
+> can use `archbe.irgen`. BESynth and IRSynth are opt-in.
+
 # IR generation
 
 `archml irgen` turns one or more validated ArchDBs into a deterministic
@@ -118,7 +122,7 @@ compile_standard_architectures(root=None) -> list[dict]
 `generate` aliases `generate_ir`, and `write_directory` aliases
 `write_generated_directory`.
 
-Every representation module below `archml.irgen` has this interface:
+Every representation module below `archbe.irgen` has this interface:
 
 ```python
 NAME = "canonical-name"

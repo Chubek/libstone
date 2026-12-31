@@ -1,0 +1,4 @@
+[
+  {"instruction":"RISCV64IM.ADD", "count":100, "cycles":5000},
+  {"instruction":"RISCV64IM.MUL", "count":100, "cycles":100}
+]
