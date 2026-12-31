@@ -94,7 +94,7 @@ build/lazuli-native --native -e 'def twice(x); x*2; end; twice(21)'
 build/lazuli-native --emit-native answer.o -e '6*7'
 ```
 
-Or supply explicit existing MLVM archives via `MLVM_LIBS`. On x86-64 POSIX
+Or supply explicit MLVM and Extens1bl library paths via `MLVM_LIBS`. On x86-64 POSIX
 the actual result can execute in W^X mapped pages, or the emitted ELF
 relocatable can be linked with a C caller of `lazuli_entry`. No silent VM
 fallback is called native. Use `--emit-mlvm` for inspectable checked IR.

@@ -16,8 +16,13 @@
 #include <vector>
 
 #ifdef LAZULI_WITH_MLVM
+#if __has_include(<MLVM/ir/compiler.h>)
+#include <MLVM/backend/native.h>
+#include <MLVM/ir/compiler.h>
+#else
 #include <MLVM/bekern/bekern.h>
 #include <MLVM/ilkern/ilkern.h>
+#endif
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
 #endif

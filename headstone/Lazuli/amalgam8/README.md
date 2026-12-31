@@ -56,7 +56,7 @@ build/lazuli --repl --plain --directive ruby echo echo.rb
 ```
 
 Native MLVM compilation is an opt-in linked tool capability, not a requirement
-of the header-only Ruby VM. Build only the real ILKERN and BEKERN archives:
+of the header-only Ruby VM. Build the MLVM libraries and their Extens1bl dependency:
 
 ```sh
 make mlvm                    # CMake configured with ISL/Sandstone disabled
@@ -66,8 +66,7 @@ build/lazuli-native --native -e '6 * 7'
 build/lazuli-native --emit-native result.o -e '6 * 7'
 ```
 
-Existing static archives can be supplied explicitly via
-`make native MLVM_LIBS='/absolute/libmlvm_ilkern.a /absolute/libmlvm_bekern.a'`.
+To link a separate build or installation, see [`MLVM_LIBS` in the native build guide](../docs/native.md#build-and-use).
 The native backend admits only its proven closed scalar subset. Dynamic Ruby
 programs use the VM; unsupported native compilation is reported, not silently
 delegated to an interpreter under a native label.

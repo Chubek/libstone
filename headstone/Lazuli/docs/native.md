@@ -8,12 +8,11 @@ an interpreter, or a call to a host compiler.
 
 ## Build and use
 
-From `headstone/Lazuli`, build the repository MLVM ILKERN and BEKERN libraries
-with `make mlvm`, then run `make native`. Alternatively supply the two existing
-static archives explicitly:
+From `headstone/Lazuli`, build MLVM and its Extens1bl dependency with `make mlvm`,
+then run `make native`. Alternatively supply the libraries explicitly:
 
 ```sh
-make native MLVM_LIBS='/absolute/path/libmlvm_ilkern.a /absolute/path/libmlvm_bekern.a'
+make native MLVM_LIBS='/abs/lib/libmlvm_ilkern.a /abs/lib/libmlvm_bekern.a /abs/lib/libextens1bl.so'
 ```
 
 The native compiler requires MLVM's headers on the include path (repository

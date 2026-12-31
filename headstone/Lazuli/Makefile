@@ -11,10 +11,13 @@ RUBY_CPPFLAGS = -Iinclude -I$(ROOT)/firestone/libbignum
 REPL_CPPFLAGS = $(RUBY_CPPFLAGS) -I$(ROOT)/cornerstone/Amalgam8/REPLGen/include -I$(ROOT)/leadstone/TTyPack/include -I$(ROOT)/leadstone/ZethaDB/include
 CPP20 = -std=c++20
 REPL_LIBS = -pthread -ldl
-# Optional genuine MLVM backend, see amalgam8/README.md. Supply archive paths
-# when the libraries have been built outside this Makefile.
+# Optional MLVM backend, see amalgam8/README.md. Supply library paths when
+# using a separate build or installation.
 MLVM_BUILD = $(BUILD)/mlvm
-MLVM_LIBS = $(MLVM_BUILD)/libmlvm_ilkern.a $(MLVM_BUILD)/libmlvm_bekern.a
+MLVM_LIBS = $(MLVM_BUILD)/libmlvm_ilkern.a $(MLVM_BUILD)/libmlvm_bekern.a \
+	$(MLVM_BUILD)/extens1bl/libextens1bl.so
+MLVM_RUNTIME_DIRS = $(sort $(dir $(filter %.so %.dylib,$(MLVM_LIBS))))
+MLVM_LINK_FLAGS = $(foreach dir,$(MLVM_RUNTIME_DIRS),-Wl,-rpath,$(abspath $(dir)))
 MLVM_CPPFLAGS = -DLAZULI_WITH_MLVM -I$(ROOT)/novostone
 CMAKE = cmake
 
@@ -77,14 +80,16 @@ $(DIST): $(AM8) $(HEADERS) $(SDK_HEADER) $(ROOT)/firestone/libbignum/BigInt.hpp
 	$(AM8) amalgamate $(SDK_HEADER) $@ include $(ROOT)/firestone/libbignum
 
 $(BUILD)/lazuli-native: $(CLI_CPP) $(HEADERS) $(REPL_HEADERS) $(MLVM_LIBS)
-	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) $(MLVM_CPPFLAGS) $(CLI_CPP) $(MLVM_LIBS) $(REPL_LIBS) -o $@
+	$(CXX) $(CPP20) $(CXXFLAGS) $(REPL_CPPFLAGS) $(MLVM_CPPFLAGS) $(CLI_CPP) $(MLVM_LIBS) $(MLVM_LINK_FLAGS) $(REPL_LIBS) -o $@
 
 native: $(BUILD)/lazuli-native
 
-# A separate opt-in build of the actual ILKERN/BEKERN archives. This is not
-# needed for Lazuli's VM, REPL or standalone header.
+# The opt-in MLVM build includes its scripting runtime in a known directory.
+# Lazuli's VM, REPL, and standalone header do not use these libraries.
 mlvm:
-	$(CMAKE) -S $(ROOT)/novostone/MLVM -B $(MLVM_BUILD) -DBUILD_TESTING=OFF -DMLVM_WITH_ISL=OFF -DMLVM_WITH_SANDSTONE=OFF -DMLVM_BUILD_CLI=OFF
+	$(CMAKE) -S $(ROOT)/novostone/MLVM -B $(MLVM_BUILD) -DBUILD_TESTING=OFF \
+		-DMLVM_WITH_ISL=OFF -DMLVM_WITH_SANDSTONE=OFF -DMLVM_BUILD_CLI=OFF \
+		-DCMAKE_DISABLE_FIND_PACKAGE_Extens1bl=TRUE
 	$(CMAKE) --build $(MLVM_BUILD) --target mlvm_ilkern mlvm_bekern
 
 $(BUILD)/tests/%: tests/%.cpp $(HEADERS)
@@ -140,7 +145,7 @@ check-standalone: $(DIST)
 
 $(BUILD)/tests/native: tests/native.cpp $(HEADERS) $(MLVM_LIBS)
 	mkdir -p $(BUILD)/tests
-	$(CXX) $(CPP20) $(CXXFLAGS) $(RUBY_CPPFLAGS) $(MLVM_CPPFLAGS) tests/native.cpp $(MLVM_LIBS) -o $@
+	$(CXX) $(CPP20) $(CXXFLAGS) $(RUBY_CPPFLAGS) $(MLVM_CPPFLAGS) tests/native.cpp $(MLVM_LIBS) $(MLVM_LINK_FLAGS) -o $@
 
 check-native: $(BUILD)/lazuli-native $(BUILD)/tests/native
 	sh tests/native_object.sh $(BUILD)/tests/native
