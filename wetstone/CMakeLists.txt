@@ -63,7 +63,7 @@ if(NOT DEFINED LIBSTONE_BUILD_TESTS)
 endif()
 option(WETSTONE_BUILD_TESTS "Build Wetstone tests" "${LIBSTONE_BUILD_TESTS}")
 if(WETSTONE_BUILD_TESTS)
-    foreach(test IN ITEMS core cfg domains interprocedural symbolic pointer soundness typed
+    foreach(test IN ITEMS core cfg domains interprocedural symbolic pointer soundness typed c11
                           alias_foundations alias_algorithms)
         add_executable(wetstone-${test}-test tests/test_${test}.cpp)
         if(test MATCHES "^alias_")

@@ -102,33 +102,94 @@ safety reachability result, not a proof of termination or an enumeration of
 all traces. Set `memoize_states=false` to enumerate traces within budgets.
 Symbolic extent itself is not bounded.
 
-## Concurrency
+## C11 concurrency
 
-`concurrency/MemoryModel.hpp` enumerates reads-from and modification orders
-for fixed-event litmus programs with literal atomic stores and exchanges.
-It computes sequenced-before, C11-style release sequences, synchronizes-with
-and transitive happens-before; rejects cycles and enforces write/write,
-write/read, read/write and read/read coherence. Exchanges read their immediate
-modification-order predecessor. Literal compare-exchange enumerates success
-as an RMW and failure as a read, validates the observed expected value,
-supports weak spurious failures, and records the result of each CAS with its
-declared success/failure order. Acquire, release, acquire/release and SC
-fences can synchronize through relaxed operations and release sequences.
+`concurrency/MemoryModel.hpp` and `concurrency/Values.hpp` implement bounded
+execution enumeration over finite C11-style event graphs. The relation rules
+target [N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf)
+5.1.2.4 and 7.17.3–4, with the
+[DR 406](https://www.open-std.org/jtc1/sc22/wg14/www/docs/summary.htm#dr_406)
+coherence correction rather than the redundant visible-sequence restriction.
 
-SC and weak events may now coexist. The SC order contains only SC atomic
-operations and SC fences, with happens-before and coherence-order
-constraints (MO, RF and FR) lifted through happens-before to the SC fences.
-Each accepted execution includes a deterministic total SC-order witness.
-Plain accesses detect races and race-free executions expose the last
-happens-before-visible plain value.
+- All six C11 memory orders, including consume. The checker distinguishes
+  synchronizes-with, carries-dependency, dependency-ordered-before and
+  inter-thread happens-before. In particular a consume operation does not
+  automatically order unrelated subsequent accesses.
+- Atomic loads, stores, exchange, fetch-add/sub/and/or/xor, strong and weak
+  compare-exchange (with separate validated failure ordering and observed
+  expected operand), thread fences and signal fences. Atomic flags can be
+  represented by exchange and store on a one-bit atomic location.
+- Per-location modification order and all four atomic coherence constraints;
+  RMWs must observe the immediate modification-order predecessor. C11 release
+  sequences include same-thread writes and qualifying RMWs by other threads.
+- An explicit witness for the single sequentially consistent order, respecting
+  happens-before, modification order, the mixed-order load rule (7.17.3p6)
+  and all three SC fence clauses (p9–11). This is not a substitution of the
+  later C++ SC coherence rule. Consume thread fences have acquire fence
+  semantics; signal fences introduce no inter-thread synchronization.
+- Data-dependent writes and expected operands, guarded events, finite
+  data-dependent addresses, per-location scalar widths (1–64 bits), explicit
+  aliases of the same memory location, short-circuit evaluation and
+  `kill_dependency`. Causal cycles in the justification of values, addresses
+  and event activation are rejected; independent relaxed operations are not
+  forced into an artificial global interleaving.
+- Successful nonrecursive mutex lock/unlock and trylock, including spurious
+  trylock failures, thread creation and joining. Explicit certified
+  library-synchronizes-with edges admit other library synchronization events.
+- Explicit partial sequenced-before, race and unsequenced-conflict
+  witnesses; plain loads in defined executions must see their visible write.
+  Undefined executions are diagnostic witnesses, not defined C outcomes.
 
-The checker models this explicitly defined axiomatic fragment, not all ISO
-C11/C++ revisions: mixed SC/weak orders use the stated SC coherence/fence
-constraints, not a claim of full language conformance. Consume, updates of
-source-language expected-value lvalues, data-dependent writes, dynamic control, overlapping object storage
-and compiler-to-hardware lowering remain outside the profile. A racy
-execution is a witness, not a well-defined C execution. Work/event limits
-return incomplete rather than declaring exhaustive results.
+### SDK example
+
+```cpp
+#include "concurrency/MemoryModel.hpp"
+using namespace wetstone::concurrency::model;
+Program p;
+p.initial = {{"ready", 0}, {"data", 0}};
+p.events = {
+    {0, "data", Kind::PlainWrite, Order::None, 42},
+    {0, "ready", Kind::AtomicWrite, Order::Release, 1},
+    {1, "ready", Kind::AtomicRead, Order::Acquire},
+    {1, "data", Kind::PlainRead}
+};
+p.events[3].guard = ValueExpr::read(2); // read data only if ready != 0
+auto result = enumerate(p);
+for (const auto& w : result.executions) {
+    // w.active_events, w.observations, w.written_values,
+    // w.reads_from, w.modification_order, w.sequential_order,
+    // w.synchronizes_with, w.dependency_ordered_before, w.races, ...
+    if (w.undefined_behavior()) continue;
+}
+```
+
+By default event vector order within each thread defines sequenced-before.
+Supply `Program::sequenced_before` for explicitly partial evaluation order
+and `carries_dependency` for frontend-proven dependencies not expressed by
+value terms. A frontend must represent indeterminately sequenced alternatives
+as distinct input graphs (not as unsequenced actions). Aliases must name
+canonical memory locations present in `initial`. For a successful
+`ThreadCreate` or `ThreadJoin`, set the event's `peer_thread`; for other
+library edges the caller must establish that synchronization actually occurs.
+CAS failure observations supply the value for a frontend's writeback to the
+source-level expected lvalue.
+
+The API is a finite model checker, not a C source interpreter or a proof of
+ISO conformance. The caller must lower source evaluation, object lifetimes,
+pointer provenance, signed-overflow and other language UB, bit-field/overlap
+layout, and indeterminate sequencing correctly. Bitvector expression
+arithmetic is modular and does not infer C's type promotions. The constructive
+causality policy is an explicit no-thin-air profile; C11 does not give a
+complete executable specification of all thin-air cases. Actual asynchronous
+signal delivery, condition-variable waiting, timed/recursive mutex runtime,
+thread-local object lifetime and hardware/compiler lowering require external
+models. Event and work budgets return `complete=false`; the default event
+limit is 64 and the hard limit is 256. An incomplete result must not be used
+to establish impossibility.
+
+Run `make check-c11` for dedicated litmus regressions, including a differential
+comparison of all-SC observations against a separate sequential interleaving
+interpreter on 64 small programs.
 
 ## Henpeck proof export and replay
 
@@ -217,6 +278,7 @@ From `wetstone/`:
 make
 make check
 make check-advanced  # GMP and POSIX dlopen/pthreads
+make check-c11       # C11 finite execution and differential litmus checks
 make check-henpeck   # Firestone, Henpeck, SMTLIB2 and GMP
 make check-adapters  # Shiba30, Dynamo, KernIR, SequentIR and vendored JSON
 make check-core      # all ten baseline suites without CMake
@@ -240,5 +302,6 @@ invalidation, shared dependency DAGs, parallel function analysis, Henpeck
 certificate tampering and proof of safe unbounded symbolic extents, native
 compiler analysis hooks, million-plus cell sparse storage, symbolic aliases,
 procedure calls and recursion, exact loop-state subsumption, mixed
-memory-order/fence/CAS litmus tests, and CLI
+memory-order/fence/CAS/consume litmus tests, dynamic event graphs, mutex and
+thread lifecycle synchronization, and CLI
 smoke tests.

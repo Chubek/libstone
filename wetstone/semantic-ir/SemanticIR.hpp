@@ -4,7 +4,7 @@
 namespace wetstone::semantic {
 enum class Kind { Integer, Floating, Pointer, Array, Vector, Structure, Union, Void };
 enum class Overflow { Mathematical, Wrap, Trap, Undefined };
-enum class Ordering { None, Relaxed, Acquire, Release, AcqRel, SeqCst };
+enum class Ordering { None, Relaxed, Acquire, Release, AcqRel, SeqCst, Consume };
 struct Type {
     Kind kind=Kind::Void; unsigned bits=0; bool signed_integer=false;
     unsigned address_space=0; std::size_t count=0;

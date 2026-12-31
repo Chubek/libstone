@@ -44,7 +44,7 @@ inline Function read_typed(std::string_view wire,std::size_t budget=1000000,std:
     require(bool(in>>count));spend(count);
     for(std::size_t i=0;i<count;++i){
         Site site;Metadata m;unsigned overflow,atomic;
-        require(bool(in>>site.block>>site.index>>std::quoted(m.file)>>m.line>>m.column>>overflow>>atomic)&&overflow<=static_cast<unsigned>(Overflow::Undefined)&&atomic<=static_cast<unsigned>(Ordering::SeqCst));
+        require(bool(in>>site.block>>site.index>>std::quoted(m.file)>>m.line>>m.column>>overflow>>atomic)&&overflow<=static_cast<unsigned>(Overflow::Undefined)&&atomic<=static_cast<unsigned>(Ordering::Consume));
         m.overflow=static_cast<Overflow>(overflow);m.atomic=static_cast<Ordering>(atomic);
         auto opt=[&](){bool has;unsigned v;require(bool(in>>has>>v));return has?std::optional<unsigned>(v):std::nullopt;};
         m.memory_in=opt();m.memory_out=opt();m.exceptional_target=opt();std::size_t n;

@@ -17,7 +17,7 @@ Diagnostics and inferred facts are not certificates.
 | invariant-synthesis | Houdini-style candidate elimination through solver entailment | Caller supplies initialization, transition and candidates; no automated candidate generator |
 | termination | Size-change graph composition, finite closure and idempotent descent criterion | Requires sound, complete input size-change graphs over well-founded measures |
 | resource-analysis | Maximum acyclic path cost, customizable per-instruction cost, overflow/cycle rejection | No automatic loop bounds, WCET, stack/heap recurrence inference |
-| concurrency | Lock-order warnings and axiomatic fixed-event weak/SC atomics, acquire/release/SC fences, SC order, literal compare-exchange and data race witnesses | No data-dependent control or full ISO C memory model |
+| concurrency | Lock-order warnings, all C11 memory orders, C11 SC load/fence rules, consume dependencies, guarded and data-dependent atomic events, aliases, RMW/CAS, mutex/thread lifecycle, race and unsequenced witnesses | Finite event graphs, constructive no-thin-air policy, frontend-resolved language/object semantics; budget exhaustion is incomplete |
 | contracts | Solver entailment and byte-region write frame checks | Caller-supplied logical model; no source-level contract parser |
 | temporal | Finite protocol automata on CFG, CTL EX/AX/EU/AU/EF/AF/EG/AG | Protocol analysis abstracts CFG feasibility; no LTL/Buchi monitor generator |
 | models | Expanded coarse C/POSIX external-call model registry | No argument-specific verified library semantics |

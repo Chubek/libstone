@@ -37,6 +37,13 @@ check-core:
 	set -e; for t in $(CORE_TESTS); do $(CXX) $(CPPFLAGS) $(CXXFLAGS) -UNDEBUG tests/test_$$t.cpp -o .wetstone-test/$$t; ./.wetstone-test/$$t; done
 	set -e; for t in $(ALIAS_TESTS); do $(CXX) $(CPPFLAGS) $(CXXFLAGS) -UNDEBUG tests/test_$$t.cpp $(ALIAS_SRC) -o .wetstone-test/$$t; ./.wetstone-test/$$t; done
 
-check-all: check check-core check-advanced check-henpeck check-adapters
+check-all: check check-core check-advanced check-henpeck check-adapters check-c11
 
 .PHONY: all clean check check-core check-all check-advanced check-henpeck check-adapters
+
+check-c11:
+	mkdir -p .wetstone-test
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -UNDEBUG tests/test_c11.cpp -o .wetstone-test/c11
+	./.wetstone-test/c11
+
+.PHONY: check-c11
