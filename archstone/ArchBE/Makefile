@@ -39,8 +39,8 @@ $(BUILD)/sexp_vis.o: $(SEXP)/sexp_vis.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(SEXP)/sexp_vis.c -o $@
 $(BUILD)/libarchbe_sexp.a: $(SEXP_OBJS)
 	$(AR) rcs $@ $(SEXP_OBJS)
-$(BUILD)/besynth: src/besynth.cpp include/archbe/BESynth.hpp $(BUILD)/libarchbe_sexp.a
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 src/besynth.cpp $(BUILD)/libarchbe_sexp.a -o $@
+$(BUILD)/besynth: IRSynth/src/besynth.cpp IRSynth/include/archbe/IRSynth.hpp include/archbe/IRSynth.hpp $(BUILD)/libarchbe_sexp.a
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 IRSynth/src/besynth.cpp $(BUILD)/libarchbe_sexp.a -o $@
 check: all
 	PYTHONPATH=. python3 -B -m unittest discover -s tests
 clean:

@@ -362,11 +362,15 @@ def generate_ir(
                         f"pipeline stage {stage.__name__!r} conflicts on output {name!r}"
                     )
                 generated[name] = text
-    # BESynth is opt-in. Unlike ordinary generation it executes an explicitly
-    # configured proof engine. Keep the existing textual artifact contract.
-    spec = context["options"].get("besynth")
+    # IRSynth is opt-in. BESynth remains the compatible spelling and prefix.
+    # Both use the same proof engine and the existing textual artifact contract.
+    opts = context["options"]
+    if "irsynth" in opts and "besynth" in opts:
+        raise ArchMLError("choose either irsynth or besynth, not both")
+    prefix = "IRSynth" if "irsynth" in opts else "BESynth"
+    spec = opts.get("irsynth", opts.get("besynth"))
     if spec is not None:
-        from archbe.backend import IRSynth
+        from archbe.irsynth import IRSynth
         if not isinstance(spec, dict) or set(spec) - {"engine", "inputs", "goal", "constants", "height", "rules", "profile", "registers", "operations"}:
             raise ArchMLError("invalid BESynth generation options")
         if not {"engine", "inputs", "goal"} <= spec.keys():
@@ -380,11 +384,11 @@ def generate_ir(
         bundle = sdk.synthesize(selected[0], **kwargs)
         sdk.verify(selected[0], bundle)
         for name, content in bundle.files.items():
-            dest = "BESynth/" + (name + ".hex" if name == "Fragment.bin" else name)
+            dest = prefix + "/" + (name + ".hex" if name == "Fragment.bin" else name)
             if dest in generated:
                 raise ArchMLError("BESynth output collision")
             generated[dest] = content.hex() + "\n" if name == "Fragment.bin" else content.decode("utf-8")
-        generated = _outputs(generated, "ArchBE BESynth")
+        generated = _outputs(generated, "ArchBE " + prefix)
     return dict(sorted(generated.items()))
 
 

@@ -1,4 +1,4 @@
-#include <archbe/BESynth.hpp>
+#include <archbe/IRSynth.hpp>
 #include <iostream>
 int main(int argc,char** argv){
     try{

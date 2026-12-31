@@ -29,9 +29,7 @@ target_include_directories(archbe_sdk INTERFACE
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/archbe/vendor/firestone>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/archbe/vendor/headstone>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/archbe/vendor/equinox>")
-add_executable(besynth src/besynth.cpp)
-target_link_libraries(besynth PRIVATE ArchBE::BESynth)
-set_target_properties(besynth PROPERTIES CXX_EXTENSIONS OFF)
+add_subdirectory(IRSynth)
 option(ARCHBE_BUILD_TESTS "Build ArchBE proof/replay tests" "${BUILD_TESTING}")
 set(ARCHBE_EXTENS1BL_LIBRARY "" CACHE FILEPATH "Optional already-built Extens1bl shared library for scripting tests")
 if(ARCHBE_BUILD_TESTS)
@@ -43,11 +41,12 @@ if(ARCHBE_BUILD_TESTS)
 endif()
 # Public, self-contained source-compatible SDK: install the exact headers
 # against which the engine was built under a private dependency namespace.
-install(TARGETS archbe_sdk archbe_sexp besynth EXPORT ArchBETargets
+install(TARGETS archbe_sdk archbe_irsynth_sdk archbe_sexp besynth EXPORT ArchBETargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(EXPORT ArchBETargets NAMESPACE ArchBE:: DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ArchBE")
 install(FILES ArchBEConfig.cmake DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ArchBE")
-install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES include/archbe/BESynth.hpp IRSynth/include/archbe/IRSynth.hpp
+  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/archbe")
 foreach(dir IN ITEMS Core Frontend Inductives Extraction Logics Solvers SDK Plugins Extensions Algorithms)
   install(DIRECTORY "${ROOT}/cornerstone/Henpeck/${dir}"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/archbe/vendor/henpeck" FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN tests EXCLUDE)
@@ -64,11 +63,12 @@ install(FILES "${ROOT}/third_party/sfsexp/LICENSE_LGPL" "${ROOT}/third_party/sfs
 # embedding library being built.
 set(DATA "${CMAKE_INSTALL_DATADIR}/archml")
 set(PYROOT "${DATA}/cornerstone/ArchML")
-install(DIRECTORY archbe "${ROOT}/archstone/ArchML/archml" DESTINATION "${PYROOT}"
+install(DIRECTORY archbe IRSynth/python/archbe "${ROOT}/archstone/ArchML/archml" DESTINATION "${PYROOT}"
   FILES_MATCHING PATTERN "*.py" PATTERN "*.pl" PATTERN "*.c" PATTERN "*.h" PATTERN "*.c.in" PATTERN "__pycache__" EXCLUDE)
 install(DIRECTORY "${ROOT}/archstone/ArchML/stdspec" DESTINATION "${PYROOT}" FILES_MATCHING PATTERN "*.arch" PATTERN "*.py")
 install(FILES "${ROOT}/cornerstone/ASDL/scripts/asdl.pl" DESTINATION "${DATA}/cornerstone/ASDL/scripts")
 install(FILES "${ROOT}/cornerstone/Aurocks/scripts/aurocks.pl" DESTINATION "${DATA}/cornerstone/Aurocks/scripts")
 install(FILES "${ROOT}/LICENSE" DESTINATION "${DATA}")
 configure_file(tools/archbe.in "${CMAKE_CURRENT_BINARY_DIR}/archbe" @ONLY)
-install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/archbe" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+configure_file(tools/irsynth.in "${CMAKE_CURRENT_BINARY_DIR}/irsynth" @ONLY)
+install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/archbe" "${CMAKE_CURRENT_BINARY_DIR}/irsynth" DESTINATION "${CMAKE_INSTALL_BINDIR}")

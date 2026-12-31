@@ -17,11 +17,20 @@ ArchBE has two complementary modes:
   supercombinators, TargetIR, instruction selection, scheduling,
   register allocation, rewrite/peephole, cost model, emission and
   associated standalone tools.
-* **IRSynth/BESynth**: synthesizes low-level, code-generating selector
+* **[IRSynth](IRSynth)/BESynth**: synthesizes low-level, code-generating selector
   rules and instruction fragments from typed word-semantic goals.
   Uses the actual Henpeck general HOL synthesis plan, grammar-frontier
   enumeration, counterexample search, proof tactics and kernel replay.
   This is not a second proof calculus or a pattern renamed as synthesis.
+
+## Source layout
+
+- `IRSynth/`: native proof-producing synthesis engine and public SDK.
+- `IRSynth/python/archbe/irsynth/`: canonical Python synthesis, allocation, scheduling,
+  selector-bank, profile and extension APIs.
+- `archbe/irgen/`: deterministic generator and traditional backend stages.
+- `tools/irsynth`: dedicated high-level synthesis CLI; `tools/archbe` also
+  accepts all synthesis commands.
 
 ## Pipeline
 
@@ -73,15 +82,16 @@ engine. Ordinary generation retains the original arguments:
 
 CMake: configure ArchBE itself or enable LIBSTONE_BUILD_ARCHBE at the
 Archstone/Libstone level. CMake install provides the executable and Python
-SDK, as well as a relocated C++20 header SDK (ArchBE::BESynth), using the
+SDK, as well as a relocated C++20 header SDK (ArchBE::IRSynth;
+ArchBE::BESynth remains compatible), using the
 exact bundled Henpeck, Firestone, Headstone, EquinoxNG and sfsexp headers
 from the source revision. The sfsexp archive is built from its actual C
 sources; its license is included. No second external parser or theorem
 prover is silently substituted.
 
-The Python SDK is accessible from archbe:
+The Python SDK is accessible from archbe.irsynth (or the legacy archbe):
 
-    from archbe import IRSynth, ProfileCollector, ExtensionPolicy
+    from archbe.irsynth import IRSynth, ProfileCollector, ExtensionPolicy
     from archml import database
     db = database.load("/tmp/rv64im.archdb")
     sdk = IRSynth("build/besynth")
@@ -91,14 +101,15 @@ The Python SDK is accessible from archbe:
     bundle.write("/tmp/double")
 
 To integrate with ordinary generation, pass
-options={"besynth":{"engine":"/path/to/besynth","inputs":["x"],
+options={"irsynth":{"engine":"/path/to/besynth","inputs":["x"],
 "goal":["mul","x",2],"constants":[2]}} to archbe.irgen.generate_ir.
-Specify target if there is more than one architecture. BESynth appears
-under the BESynth/ prefix; the text-only legacy generator transports
+Specify target if there is more than one architecture. IRSynth appears
+under the IRSynth/ prefix (legacy option besynth uses BESynth/); the text-only legacy generator transports
 Fragment.bin as Fragment.bin.hex. IRSynth.from_generated recovers the
 exact binary bundle and IRSynth.verify replays it.
 
-For C++ embedders, include <archbe/BESynth.hpp>. The public namespace provides
+For C++ embedders, include <archbe/IRSynth.hpp> (the original
+<archbe/BESynth.hpp> remains available). The public namespace provides
 request, context, synthesize, rewrite, verify, read_artifact and write_artifact.
 A source-level request is a bounded s-expression, parsed by sfsexp:
 see examples/request.sexp. The native CLI accepts synthesize or verify,

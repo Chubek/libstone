@@ -6,9 +6,8 @@ import shutil
 import sys
 
 from . import __doc__ as description
-from .backend import IRSynth, ProfileCollector, canonical, target_model
-from .extensions import ExtensionPolicy
-from .bank import SelectorBank, synthesize_bank, verify_bank
+from .irsynth import IRSynth, ProfileCollector, ExtensionPolicy, SelectorBank, synthesize_bank, verify_bank
+from .irsynth.backend import canonical, target_model
 from archml import database
 from archml.diagnostics import ArchMLError
 
@@ -33,14 +32,14 @@ def engine_path(explicit):
     raise ArchMLError("build ArchBE with make, or pass --engine")
 
 
-def main(argv=None):
+def main(argv=None, *, prog="archbe", allow_irgen=True):
     argv=list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in ("generate","irgen"):
+    if allow_irgen and argv and argv[0] in ("generate","irgen"):
         # Retain exactly the original ArchML CLI grammar and options.
         from archml.cli import main as legacy
         return legacy(["irgen",*argv[1:]])
-    parser=argparse.ArgumentParser(prog="archbe",description=description,
-                                  epilog="archbe generate ... uses the existing ArchML irgen command syntax.")
+    parser=argparse.ArgumentParser(prog=prog, description=description,
+        epilog="archbe generate ... uses the existing ArchML irgen command syntax." if allow_irgen else None)
     sub=parser.add_subparsers(dest="command",required=True)
     synth=sub.add_parser("synthesize")
     synth.add_argument("database",type=Path)
@@ -99,7 +98,7 @@ def main(argv=None):
             print(args.output)
         return 0
     except (ArchMLError, KeyError, TypeError, ValueError, OSError) as exc:
-        print(f"archbe: {exc}",file=sys.stderr)
+        print(f"{prog}: {exc}",file=sys.stderr)
         return 1
 
 

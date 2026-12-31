@@ -176,11 +176,46 @@ int main(void){
         bad=dict(bank.files);bad["Bank.c"]+=b"x"
         with self.assertRaises(ArchMLError):verify_bank(self.sdk,self.db,SelectorBank(bad))
 
+    def test_public_irsynth_module(self):
+        import archbe.backend as old_backend
+        import archbe.irsynth.backend as new_backend
+        import archbe.bank as old_bank
+        import archbe.irsynth.bank as new_bank
+        import archbe.extensions as old_ext
+        import archbe.irsynth.extensions as new_ext
+        from archbe.irsynth import IRSynth as public
+        self.assertIs(old_backend,new_backend)
+        self.assertIs(old_bank,new_bank)
+        self.assertIs(old_ext,new_ext)
+        self.assertIs(public, IRSynth)
+        # Both module and dedicated command work on the complete native engine.
+        for command in ([str(ROOT/"tools/irsynth")], ["python3","-m","archbe.irsynth"]):
+            with tempfile.TemporaryDirectory() as raw:
+                root=Path(raw)
+                db=root/"target.archdb"
+                db.write_text(json.dumps(self.db))
+                result=root/"bundle"
+                env={**os.environ,"PYTHONPATH":str(ROOT)}
+                subprocess.run([*command,"synthesize",str(db),str(ROOT/"examples/double.json"),
+                                "--engine",str(ENGINE),"-o",str(result)],env=env,check=True)
+                subprocess.run([*command,"verify",str(db),str(result),"--engine",str(ENGINE)],env=env,check=True)
+                self.assertTrue(self.sdk.verify(self.db,self.sdk.load(result)))
+
     def test_text_pipeline(self):
-        result=generate_ir("target-ir",[self.db],options={"besynth":{"engine":str(ENGINE),
-                    "inputs":["x"],"goal":["mul","x",2],"constants":[2],"rules":[RULE]}})
+        spec={"engine":str(ENGINE),"inputs":["x"],"goal":["mul","x",2],
+              "constants":[2],"rules":[RULE]}
+        result=generate_ir("target-ir",[self.db],options={"besynth":spec})
+        explicit=generate_ir("target-ir",[self.db],options={"irsynth":spec})
         self.assertIn("BESynth/Fragment.bin.hex",result)
-        self.assertTrue(self.sdk.verify(self.db,self.sdk.from_generated(result)))
+        self.assertIn("IRSynth/Fragment.bin.hex",explicit)
+        legacy=self.sdk.from_generated(result)
+        canonical=self.sdk.from_generated(explicit)
+        self.assertEqual(legacy.files,canonical.files)
+        self.assertTrue(self.sdk.verify(self.db,canonical))
+        with self.assertRaises(ArchMLError):
+            self.sdk.from_generated({**result,**explicit})
+        with self.assertRaises(ArchMLError):
+            generate_ir("target-ir",[self.db],options={"irsynth":spec,"besynth":spec})
 
     def test_invalid_queries(self):
         for goal in (["add","x","z"],["bad","x"],["mul","x"],1<<64):
