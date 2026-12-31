@@ -10,10 +10,11 @@ option(LIBSTONE_BUILD_ARCHSTONE "Default to building the ArchML architecture too
 option(LIBSTONE_BUILD_ARCHML "Build the ArchML embedding library" "${LIBSTONE_BUILD_ARCHSTONE}")
 option(LIBSTONE_BUILD_ARCHBE "Build ArchBE backend synthesis and SDK" OFF)
 option(LIBSTONE_BUILD_ARCHBFO "Build the descriptor-driven binary object library" OFF)
+option(LIBSTONE_BUILD_ARCHLLD "Build ArchLLD persistent linker and loader" OFF)
 option(LIBSTONE_BUILD_ARCHBOX "Build ArchBox" OFF)
 option(LIBSTONE_BUILD_ARCHVIRT "Build ArchVirt" OFF)
 
-foreach(component IN ITEMS ArchML ArchBE ArchBFO ArchBox ArchVirt)
+foreach(component IN ITEMS ArchML ArchBE ArchBFO ArchLLD ArchBox ArchVirt)
   string(TOUPPER "${component}" key)
   if(LIBSTONE_BUILD_${key})
     add_subdirectory(${component})

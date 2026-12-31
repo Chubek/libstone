@@ -1,0 +1,9 @@
+(rules
+ (rule (+ ?v 0) ?v)
+ (rule (+ 0 ?v) ?v)
+ (rule (- ?v ?v) 0)
+ (rule (+ ?v (neg ?v)) 0)
+ (rule (* ?v 1) ?v)
+ (rule (* 1 ?v) ?v)
+ (rule (- ?v 0) ?v)
+ (rule (neg (neg ?v)) ?v))
