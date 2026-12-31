@@ -29,7 +29,7 @@ check-adapters:
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -UNDEBUG -I.. -I../firestone -I../cornerstone/Shiba30/include -I../cornerstone/Shiba30/sdk/include -I../cornerstone/Dynamo/host/include -I../cornerstone/Amalgam8/KernIR/include -I../novostone/SequentIR/include -I$(JSON_INCLUDE) tests/test_adapters.cpp ../cornerstone/Amalgam8/KernIR/src/model.cpp -o .wetstone-test/adapters
 	./.wetstone-test/adapters
 
-CORE_TESTS = core cfg domains interprocedural symbolic pointer soundness typed
+CORE_TESTS = core cfg domains interprocedural symbolic pointer soundness typed semantic_ir
 ALIAS_TESTS = alias_foundations alias_algorithms
 ALIAS_SRC = alias-analysis/TypeDAG.cpp alias-analysis/MemoryLocation.cpp alias-analysis/CallSite.cpp alias-analysis/MustMay.cpp alias-analysis/DependenceTypes.cpp alias-analysis/LoopDependenceAnalysis.cpp alias-analysis/DirectAnalysis.cpp alias-analysis/RegionBasedAnalysis.cpp
 check-core:
@@ -47,3 +47,10 @@ check-c11:
 	./.wetstone-test/c11
 
 .PHONY: check-c11
+
+check-semantic-ir:
+	mkdir -p .wetstone-test
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -UNDEBUG tests/test_semantic_ir.cpp -o .wetstone-test/semantic_ir
+	./.wetstone-test/semantic_ir
+
+.PHONY: check-semantic-ir

@@ -88,3 +88,5 @@ The follow-up [advanced profiles](docs/ADVANCED.md) add exact rational
 polyhedral dataflow, recursive IFDS/IDE summaries, symbolic heaps, a finite
 axiomatic atomic memory model, checked Henpeck interchange, native plugins,
 persistent incremental products and compiler-specific SDK adapters.
+
+The strict, module-level semantic IR SDK (target layouts, typed verification, exceptional SSA, partitioned memory, concrete integer execution and WIR3) is documented in [docs/SEMANTIC-IR.md](docs/SEMANTIC-IR.md).

@@ -120,6 +120,7 @@
 #include "symbolic-exec/HeapExec.hpp"
 #include "concurrency/MemoryModel.hpp"
 #include "semantic-ir/TypedWire.hpp"
+#include "semantic-ir/Semantic.hpp"
 #include "sdk/Parallel.hpp"
 #if __has_include(<gmpxx.h>)
 #include "abstract-interp/Polyhedron.hpp"

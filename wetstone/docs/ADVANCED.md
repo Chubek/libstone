@@ -218,6 +218,13 @@ nested types, source metadata, effect annotations and exceptional targets.
 analyses flag exceptional/atomic lifetime reasoning as unsupported and CFG
 facts include exceptional edges.
 
+The opt-in strict semantic IR SDK adds explicit target layout, typed modules,
+instruction-point dominance and liveness, partitioned exceptional MemorySSA,
+transitive effects, checked integer execution and rewriting, and WIR3 module
+serialization. See [SEMANTIC-IR.md](SEMANTIC-IR.md) for executable semantics,
+contracts, examples and limitations. WIR3 is not silently projected into
+legacy single-function analysis.
+
 On POSIX, `sdk/plugin.h` defines a versioned C ABI with length-delimited
 WIR2 input, a budget callback, text fact publication and dependency lookup.
 `sdk/DynamicPlugin.hpp` uses dlopen and holds the library alive while its

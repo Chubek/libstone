@@ -1,0 +1,15 @@
+#pragma once
+// Complete strict semantic IR SDK. Legacy headers remain individually usable.
+#include "Types.hpp"
+#include "DataLayout.hpp"
+#include "ControlFlow.hpp"
+#include "UseDef.hpp"
+#include "Module.hpp"
+#include "Verifier.hpp"
+#include "Builder.hpp"
+#include "Effects.hpp"
+#include "MemoryGraph.hpp"
+#include "IntegerSemantics.hpp"
+#include "Interpreter.hpp"
+#include "ModuleWire.hpp"
+#include "Rewrite.hpp"

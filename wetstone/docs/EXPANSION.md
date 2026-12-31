@@ -8,7 +8,7 @@ Diagnostics and inferred facts are not certificates.
 
 | Module | Executable capability | Boundary |
 |---|---|---|
-| semantic-ir | Typed SSA metadata, validation, WIR1/WIR2 text codecs, single-partition Memory SSA | Extended types are metadata; no general typed operational semantics |
+| semantic-ir | Legacy WIR1/WIR2 plus strict typed modules, target layouts, exceptional SSA, liveness/effects, partitioned memory SSA, concrete 1–64-bit integer execution, transactional rewrites and WIR3 | Strict module profile is opt-in; memory/pointer, floating and atomic execution are not supplied by the integer interpreter |
 | sdk | Dependency-ordered passes, shared typed facts, budgets, C ABI, native plugins, parallel function scheduling, persistent incremental products | Native plugins are trusted code; cache products are not proofs |
 | abstract-interp | Linear template bounds and exact rational polyhedra, projection, hull, affine assignment, widening and CFG fixpoint | Fourier-Motzkin can be expensive; nonlinear, shape, string and floating-point domains are separate work |
 | heap-analysis | CFG fixpoint for allocation-site aliases and possible repeated releases | Weak updates, no pointer contents, field precision, separation logic, or ownership proof |
@@ -39,6 +39,7 @@ an unknown outcome. `wetstone summarize input.wir` prints structural counts.
 
 WIR1 is a versioned legacy SSA codec. WIR2 preserves types and metadata; use
 `semantic::typed_wire` to serialize and `semantic::read_any` to read either format.
+For the stronger module profile and WIR3, see [SEMANTIC-IR.md](SEMANTIC-IR.md).
 Inputs are validated structurally and for SSA dominance. Consumers must not
 silently erase atomic, exceptional or fixed-width semantics. See [ADVANCED.md](ADVANCED.md)
 for the additional profiles, APIs, build dependencies and tests.

@@ -25,7 +25,7 @@ inline std::string typed_wire(const Function& f){
         out<<'\n';
     }return out.str();
 }
-inline Function read_typed(std::string_view wire,std::size_t budget=1000000,std::size_t max_bytes=16*1024*1024){
+inline Function read_typed_budgeted(std::string_view wire,std::size_t& budget,std::size_t max_bytes=16*1024*1024){
     auto require=[](bool ok){if(!ok)throw std::invalid_argument("malformed WIR2");};
     require(wire.size()<=max_bytes);
     std::istringstream in{std::string(wire)};
@@ -53,6 +53,9 @@ inline Function read_typed(std::string_view wire,std::size_t budget=1000000,std:
         require(f.metadata.emplace(site,std::move(m)).second);
     }
     in>>std::ws;require(in.eof());f.validate();return f;
+}
+inline Function read_typed(std::string_view wire,std::size_t budget=1000000,std::size_t max_bytes=16*1024*1024){
+    return read_typed_budgeted(wire,budget,max_bytes);
 }
 inline Function read_any(std::istream& in,std::size_t budget=1000000,std::size_t max_bytes=16*1024*1024){
     std::string bytes;char chunk[4096];
