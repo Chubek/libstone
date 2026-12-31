@@ -60,6 +60,11 @@ revision it originally observed.
 * `snapshot(revision)` resolves an immutable historical snapshot.
 * `compare(a,b)` returns sorted added, deleted, or altered input and output
   names, checking output dependency metadata as well as output artifact IDs.
+* `put_many` and `get_many` preserve order and duplicates while replaying only
+  once under the same lock. `put_many` checks all artifact sizes before writing,
+  but each new artifact is a separate durable event: an I/O or capacity error
+  can leave a prefix stored. Retrying is safe because puts deduplicate by
+  content. These methods do not publish a snapshot or make a batch transaction.
 
 All operations reopen/replay the actual ZethaLOG journal under an OS advisory
 exclusive lock (POSIX flock, Windows LockFileEx). Independent cooperating
@@ -84,6 +89,10 @@ artifacts can lift the record-size ceiling. There is no remote multi-host
 locking, authentication or cryptographic journal signature. The lock and
 digest checks assume a trusted local filesystem. Windows compilation was
 not exercised by the POSIX test suite.
+
+The payload format remains `ALLD1`; batching changes neither records nor
+sequence semantics, so existing journals remain readable. An unknown payload
+version is rejected rather than interpreted as an empty store.
 
 ## Native incremental linking
 

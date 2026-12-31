@@ -75,7 +75,7 @@ struct Writer {
 };
 struct Reader {
     std::string_view b;
-    explicit Reader(std::string_view input):b(input){if(!b.starts_with("ALLD1"))fail("invalid record version");b.remove_prefix(5);}
+    explicit Reader(std::string_view input):b(input){if(!b.starts_with("ALLD1"))fail("unsupported or invalid record version; use a compatible ArchLLD version or restore a backup");b.remove_prefix(5);}
     std::uint64_t number(){if(b.size()<8)fail("truncated record");std::uint64_t n=0;for(unsigned i=0;i<8;i++)n|=std::uint64_t(static_cast<unsigned char>(b[i]))<<(8*i);b.remove_prefix(8);return n;}
     std::string string(){auto n=number();if(n>max_field||n>b.size())fail("invalid field length");std::string s(b.substr(0,n));b.remove_prefix(n);return s;}
     std::size_t count(){auto n=number();if(n>max_records||n>b.size()/8)fail("invalid count");return static_cast<std::size_t>(n);}
@@ -170,6 +170,7 @@ struct State {
         if(w.b.size()>max_field||w.b.size()>max_total-total||journal.next_sequence()>max_records)fail("journal size limit");
         auto result=journal.append(w.b);
         if(auto error=std::get_if<log::Error>(&result))fail(error->message);
+        total+=w.b.size();
         return std::get<std::uint64_t>(result);
     }
     Snapshot save(Snapshot s) {
@@ -188,19 +189,35 @@ SessionStore::SessionStore(std::filesystem::path directory):directory_(std::move
     State checked(directory_);
 }
 std::string SessionStore::put(std::string_view bytes) const {
-    if(bytes.size()>max_field-256)fail("artifact too large");
-    State state(directory_);auto id=hash(bytes);
-    if(auto it=state.artifacts.find(id);it!=state.artifacts.end()){
-        if(it->second!=bytes)fail("SHA256 collision");
-        return id;
+    return put_many({bytes}).front();
+}
+std::vector<std::string> SessionStore::put_many(const std::vector<std::string_view>& values) const {
+    for(auto value:values)if(value.size()>max_field-256)fail("artifact too large");
+    State state(directory_);std::vector<std::string> ids;ids.reserve(values.size());
+    for(auto value:values){
+        auto id=hash(value);
+        if(auto it=state.artifacts.find(id);it!=state.artifacts.end()){
+            if(it->second!=value)fail("SHA256 collision");
+        }else{
+            Writer w;w.string("artifact");w.string(id);w.string(value);state.append(w);
+            state.artifacts.emplace(id,value);
+        }
+        ids.push_back(std::move(id));
     }
-    Writer w;w.string("artifact");w.string(id);w.string(bytes);state.append(w);return id;
+    return ids;
 }
 std::string SessionStore::get(std::string_view digest) const {
-    if(!digest_valid(digest))fail("invalid artifact ID");
-    State state(directory_);auto it=state.artifacts.find(std::string(digest));
-    if(it==state.artifacts.end())fail("unknown artifact");
-    return it->second;
+    return get_many({digest}).front();
+}
+std::vector<std::string> SessionStore::get_many(const std::vector<std::string_view>& digests) const {
+    for(auto digest:digests)if(!digest_valid(digest))fail("invalid artifact ID");
+    State state(directory_);std::vector<std::string> values;values.reserve(digests.size());
+    for(auto digest:digests){
+        auto it=state.artifacts.find(std::string(digest));
+        if(it==state.artifacts.end())fail("unknown artifact");
+        values.push_back(it->second);
+    }
+    return values;
 }
 Snapshot SessionStore::head(std::string_view name) const {State state(directory_);return state.head(name);}
 Snapshot SessionStore::snapshot(std::uint64_t rev) const {State state(directory_);return state.revision(rev);}

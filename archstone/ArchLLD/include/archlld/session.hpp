@@ -37,6 +37,10 @@ public:
     explicit SessionStore(std::filesystem::path directory);
     std::string put(std::string_view bytes) const;
     std::string get(std::string_view digest) const;
+    // Batch operations replay once; put_many appends one durable record per
+    // new artifact and is not an all-or-nothing transaction.
+    std::vector<std::string> put_many(const std::vector<std::string_view>& bytes) const;
+    std::vector<std::string> get_many(const std::vector<std::string_view>& digests) const;
     Snapshot head(std::string_view name) const; // absent: revision == 0
     Snapshot snapshot(std::uint64_t revision) const;
     std::vector<Snapshot> history(std::string_view name) const;

@@ -18,6 +18,18 @@ int main(){
     auto h=a.put("abc");check(h=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     check(b.put("abc")==h);check(b.get(h)=="abc");check(a.put("")=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     auto h2=a.put("def"), h3=a.put("ghi"), h4=a.put(std::string("A\0B",3));check(b.get(h4)==std::string("A\0B",3));
+    auto batch=a.put_many({"batch-a","batch-b","batch-a",std::string_view("x\0y",3)});
+    check(batch.size()==4&&batch[0]==batch[2]&&batch[0]!=batch[1]);
+    check(b.get_many({batch[3],batch[0],batch[1],batch[0]})==
+          std::vector<std::string>{std::string("x\0y",3),"batch-a","batch-b","batch-a"});
+    check(a.put_many({}).empty()&&a.get_many({}).empty());
+    rejects([&]{a.get_many({h,std::string(64,'0')});});
+    rejects([&]{a.get_many({h,"not-an-id"});});
+    std::string too_large(16*1024*1024,'x');
+    auto journal_size=[&]{std::uintmax_t n=0;for(auto& e:std::filesystem::directory_iterator(tmp.path/"journal"))if(e.is_regular_file())n+=e.file_size();return n;};
+    auto size_before=journal_size();
+    rejects([&]{a.put_many({"not-written",too_large});});
+    check(journal_size()==size_before);
     Snapshot s=a.head("main");check(s.revision==0);
     s.inputs["main.o"]=h;s.inputs["lib.o"]=h2;
     s.outputs["link.map"]={h3,{{"main.o",h},{"lib.o",h2}}};
