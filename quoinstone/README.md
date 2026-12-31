@@ -397,6 +397,29 @@ candidate graph, subject to the existing candidate pruning.
 without rewriting TeX source, mathematics or code.
 See [implementation status](document/HARDENING.md) for scope and verification.
 
+### Replayable line evidence
+
+Build the proof-enabled tools in a fresh build directory (or with CMake
+`-DQUOINSTONE_PRESS_CERTIFICATES=ON`):
+
+```sh
+make -C quoinstone BUILD=build-certified PRESS_CERTIFICATES=1
+quoinstone/build-certified/quointex --layout certified \
+  --layout-evidence example.qpf -o example.pdf example.tex
+quoinstone/build-certified/quoinverify example.qpf
+```
+
+The verifier reconstructs each aggregate packing using the recorded exact
+micro-big-point model and replays the Henpeck certificates against it.
+It rejects malformed, incomplete-record, oversized and invalid proof data.
+It does **not** authenticate the document or show that the supplied record
+stream covers every line, glyph, or page. The PDF and QPF files are written
+with individual atomic renames, not a two-file transaction.
+
+`make test-differential` compares token expansion to an independent pdfTeX
+INITEX instance (no installed TeX format required). `make test-press-evidence`
+checks certificate generation, replay, and the standalone verifier.
+
 ## Reliability and current boundaries
 
 In the semantic pipeline, inputs, token expansion, syntax nesting, rewrite steps, line candidates,

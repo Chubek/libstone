@@ -59,7 +59,9 @@ private:
     struct Macro { Tokens prefix, replacement; std::vector<Tokens> delimiters; bool protect=false; std::optional<Tokens> optional_first; bool operator==(const Macro&) const = default; };
     struct Primitive { std::string name; bool operator==(const Primitive&) const = default; };
     // monostate explicitly shadows a primitive or outer definition.
-    using Meaning = std::variant<std::monostate, Primitive, Macro, Token>;
+    enum class RegisterKind : unsigned { count, dimen, skip, toks };
+    struct Register { RegisterKind kind; unsigned index; bool operator==(const Register&) const = default; };
+    using Meaning = std::variant<std::monostate, Primitive, Macro, Token, Register>;
     struct Frame {
         std::map<std::string, Meaning> meanings;
         std::map<std::string, Cat> cats;
@@ -87,7 +89,8 @@ private:
     std::size_t input_bytes_ = 0;
     std::vector<Frame> frames_{1};
     std::vector<bool> brace_groups_;
-    std::vector<bool> conditions_;
+    enum class Branch { then_branch, else_branch, case_branch };
+    std::vector<Branch> conditions_;
     unsigned captured_depth_=0;
     Tokens execute(const Script&,const Input&,bool plain,bool dumping);
     TokenLimits limits_;
@@ -103,6 +106,11 @@ private:
     std::string_view primitive(const Token&) const;
     bool is_conditional(const Token&) const;
     bool condition(const Token&);
+    bool conditional_token(const Token&, std::size_t floor);
+    Token expanded_operand();
+    std::string scan_csname(bool eager, std::size_t depth);
+    std::string_view register_name(const Token&) const;
+    unsigned register_index(const Token&);
     void assign(const std::string&, Meaning, bool);
     Tokens group(Token);
     Tokens argument();
@@ -118,7 +126,7 @@ private:
     Tokens one(Token, bool eager=false, std::size_t depth=0);
     void define(const Token&, bool, bool, bool);
     void newcommand(const Token&, bool, bool);
-    void skip_branch(bool);
+    void skip_branch(bool until_else, long long case_index=-1);
     bool is_control(const Token&, std::string_view) const;
     long long number(std::size_t depth=0);
     long long integer_expression(std::size_t depth, unsigned precedence = 1);

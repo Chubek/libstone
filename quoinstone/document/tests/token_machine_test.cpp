@@ -85,12 +85,44 @@ int main() {
         check(text(R"(\let\a=A\a)")=="A","character meaning");
         check(text(R"(\newcommand{\a}[2][default]{#1:#2}\a{B};\a[X]{Y})")=="default:B;X:Y","optional defaults");
         check(text(R"(\toks0={A}{\toks0={B}\the\toks0}\the\toks0)")=="BA","scoped token registers");
+        check(text(R"(\countdef\x=7 \let\y\x \countdef\x=8 \y=11 \x=22 \the\y;\the\x)")=="11;22","register alias identity");
+        check(text(R"(\countdef\x=7 \x=12 {\countdef\x=8 \x=99 }\the\x)")=="12","scoped register alias");
+        check(text(R"(\countdef\x=7 {\global\countdef\x=8 \global\x=29 }\the\x)")=="29","global register alias");
+        check(text(R"(\countdef\x=7 \countdef\y=7 \ifx\x\y yes\else no\fi)")=="yes","equal register meanings");
+        check(text(R"(\dimendef\x=7 \x=2pt\relax\advance\x by 3pt\relax\the\x)")=="5pt","dimension alias arithmetic");
+        check(text(R"(\skipdef\x=7 \x=2pt plus 1fil\relax\the\x)")=="2pt plus 1fil","glue alias");
+        check(text(R"(\toksdef\x=7 \toksdef\y=8 \x={A}\y=\x \x={B}\the\y)")=="A","token alias copies list");
+        check(text(R"(\ifcase2 A\or B\or C\else D\fi)")=="C","case selection");
+        check(text(R"(\ifcase-1 A\or B\else C\fi)")=="C","negative case fallback");
+        check(text(R"(\ifcase7 A\or B\fi X)")=="X","missing case fallback");
+        check(text(R"(\ifcase1 \ifcase0 A\or B\fi\or yes\or no\else no\fi)")=="yes","nested case skipping");
+        check(text(R"(\edef\x{\ifcase1 A\or B\else C\fi}\x)")=="B","case eager expansion");
+        check(text(R"(\unless\ifodd-3 no\else yes\fi)")=="yes","negated odd conditional");
+        check(text(R"(\def\a{X}\if\a Xyes\else no\fi)")=="yes","character comparison");
+        check(text(R"(\ifcat AByes\else no\fi;\ifcat A1bad\else ok\fi)")=="yes;ok","category comparison");
+        check(text(R"(\def\one{1}\ifcsname foo\one\endcsname no\else yes\fi\expandafter\def\csname foo\number1\endcsname{OK}\ifcsname foo\one\endcsname\csname foo1\endcsname\fi)")=="yesOK","expanded name query");
+        check(text(R"(\def\a{\ifx\next Xyes\else no\fi}\futurelet\next\a X)")=="yesX","futurelet");
+        check(text(R"(\number-12;\romannumeral1994;\romannumeral-3;)")=="-12;mcmxciv;;","numeric printing");
+        rejects(R"(\iftrue A\or B\fi)");
+        rejects(R"(\unless\ifcase1 A\fi)");
+        rejects(R"(\edef\x{\ifcase1 A\or B})");
+        rejects(R"(\countdef\x=65536)");
+        rejects(R"(\romannumeral9223372036854775807)");
+        {
+            TokenMachine m(R"(\countdef\x=7 \x=123 \let\y\x \toksdef\z=8 \z={hello})");
+            m.run();format_io::Writer w;w.raw(format_io::magic);m.dump(w);
+            TokenMachine n(R"(\advance\y by 1 \the\x;\the\z)");
+            format_io::Reader r(w.bytes);n.load(r);check(r.done(),"v4 format consumed");
+            std::string actual;for(auto& t:n.run())actual+=t.text;
+            check(actual=="124;hello","v4 typed alias persistence");
+        }
         {
             TokenMachine m(R"(\let\a\the\let\b\undefined\count1=17 \toks1={xyz}\newcommand{\test}[1][ok]{#1})");
             m.run();
             format_io::Writer w;w.raw(format_io::magic);m.dump(w);
             TokenMachine n(R"(\a\count1;\ifdefined\b bad\else\the\toks1\fi;\test)");
-            format_io::Reader r(w.bytes);n.load(r);check(r.done(),"format consumed");
+            w.bytes.replace(0,format_io::magic.size(),"Quoinstone-fmt-3\n");
+            format_io::Reader r(w.bytes);n.load(r);check(r.done(),"v3 format consumed");
             std::string actual;for(auto& t:n.run())if(t.cat!=Cat::begin&&t.cat!=Cat::end)actual+=t.text;
             check(actual=="17;xyz;ok","format meaning and token list persistence");
         }

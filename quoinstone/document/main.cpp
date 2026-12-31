@@ -16,7 +16,7 @@ using namespace quoinstone::document;
 namespace fs=std::filesystem;
 int run_cli(int argc,char** argv,Compiler compiler){
     try{
-        Options opts;std::string output;std::vector<std::string> files;bool trusted=false, trusted_txl=false, trusted_ruby=false, trusted_qmr=false, verbose=false, positional=false;
+        Options opts;std::string output,evidence_path;std::vector<std::string> files;bool trusted=false, trusted_txl=false, trusted_ruby=false, trusted_qmr=false, verbose=false, positional=false;
         std::vector<std::string> qmr_vars;
         for(int i=1;i<argc;++i){
             std::string a=argv[i];auto value=[&]{if(++i>=argc)throw std::invalid_argument("missing value for "+a);return std::string(argv[i]);};
@@ -40,6 +40,7 @@ int run_cli(int argc,char** argv,Compiler compiler){
               "  --page-width PT --page-height PT --margin PT --font-size PT\n"
               "  --ragged                disable interword justification\n"
               "  --layout MODE           native, press, certified\n"
+              "  --layout-evidence PATH  write proof stream for certified paged output\n"
               "  --verify-smt            verify bounded fitness-aware line graph\n"
                "  --trusted-ccamr         enable CCAMR document scripts\n"
                "  --trusted-txl           enable Txl document scripts\n"
@@ -77,6 +78,7 @@ int run_cli(int argc,char** argv,Compiler compiler){
             else if(a=="--max-pages")opts.max_pages=std::stoul(value());
             else if(a=="--ragged")opts.justify=false;
             else if(a=="--verify-smt")opts.verify_smt=true;
+            else if(a=="--layout-evidence")evidence_path=value();
             else if(a=="--layout"){auto mode=value();if(mode=="native")opts.layout_mode=LayoutMode::native;else if(mode=="press")opts.layout_mode=LayoutMode::press;else if(mode=="certified")opts.layout_mode=LayoutMode::certified;else throw std::invalid_argument("unknown layout mode "+mode);}
             else if(a=="--trusted-ccamr")trusted=true;
             else if(a=="--trusted-txl")trusted_txl=true;
@@ -97,6 +99,9 @@ int run_cli(int argc,char** argv,Compiler compiler){
         }
         if(files.empty())throw std::invalid_argument("no input; use - for stdin");
         if(files.size()>1&&!output.empty())throw std::invalid_argument("one output path cannot be used with multiple inputs");
+        if(!evidence_path.empty()&&(files.size()!=1||evidence_path=="-"||opts.layout_mode!=LayoutMode::certified||
+            (opts.format!=Format::pdf&&opts.format!=Format::postscript&&opts.format!=Format::dvi)))
+            throw std::invalid_argument("--layout-evidence requires one input, a file path and certified paged output");
         if(!qmr_vars.empty()&&!trusted_qmr)throw std::invalid_argument("--qmr-var requires --trusted-qmr");
         if(trusted_qmr){
 #ifdef QUOINSTONE_ENABLE_QMR
@@ -129,15 +134,32 @@ int run_cli(int argc,char** argv,Compiler compiler){
                 job_options.format_script=file;
             } else if(file=="-"){char buf[8192];while(std::cin.read(buf,sizeof buf)||std::cin.gcount()){text.append(buf,size_t(std::cin.gcount()));if(text.size()>8*1024*1024)throw std::runtime_error("input size exceeds limit");}if(!std::cin.eof())throw std::runtime_error("stdin read failed");}
             else{std::ifstream in(file,std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("cannot read "+file);auto n=in.tellg();if(n<0||n>8*1024*1024)throw std::runtime_error("input size exceeds limit");text.resize(size_t(n));in.seekg(0);if(!in.read(text.data(),n))throw std::runtime_error("cannot read "+file);}
+            auto destination=output;if(destination.empty()){if(file=="-")destination="-";else {fs::path p(file);p.replace_extension(format_name(opts.format));destination=p.string();}}
+            auto same_path=[](const fs::path& a,const fs::path& b){
+                return fs::weakly_canonical(a)==fs::weakly_canonical(b)||
+                    (fs::exists(a)&&fs::exists(b)&&fs::equivalent(a,b));
+            };
+            std::string evidence;
+            if(!evidence_path.empty()){
+                if((file!="-"&&same_path(file,evidence_path))||(destination!="-"&&same_path(destination,evidence_path)))
+                    throw std::runtime_error("layout evidence path must be distinct from input and output");
+                job_options.layout_evidence_sink=[&](std::string_view record){
+                    constexpr std::size_t limit=32*1024*1024;
+                    if(record.size()>limit-evidence.size())throw std::runtime_error("layout evidence size limit");
+                    evidence.append(record);
+                };
+            }
             auto result=compiler.compile(text,job_options,file);if(!result)throw std::runtime_error(result.error);
+            if(!evidence_path.empty()&&evidence.empty())throw std::runtime_error("no packing certificates produced");
             if(result.bytes.empty()&&(opts.format==Format::pdf||opts.format==Format::postscript||opts.format==Format::dvi)){
                 if(verbose)std::cerr<<file<<": no pages of output\n";
                 continue;
             }
-            auto destination=output;if(destination.empty()){if(file=="-")destination="-";else {fs::path p(file);p.replace_extension(format_name(opts.format));destination=p.string();}}
-            if(file!="-"&&destination!="-"&&fs::exists(destination)&&fs::equivalent(file,destination))throw std::runtime_error("refusing to overwrite source");
+            if(file!="-"&&destination!="-"&&same_path(file,destination))throw std::runtime_error("refusing to overwrite source");
             if(destination=="-"){std::cout.write(result.bytes.data(),result.bytes.size());if(!std::cout)throw std::runtime_error("stdout write failed");}
             else write_atomic(destination,result.bytes);
+            // Both writes are individually atomic, not a two-file transaction.
+            if(!evidence_path.empty())write_atomic(evidence_path,evidence);
             if(verbose)std::cerr<<file<<": "<<result.bytes.size()<<" bytes, "<<result.pages<<" paged-output pages\n";
         }return 0;
     }catch(const std::exception& e){std::cerr<<"quoinstone: "<<e.what()<<'\n';return 1;}

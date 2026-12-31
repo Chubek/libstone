@@ -12,6 +12,13 @@ ICU_CPPFLAGS =
 ICU_LIBS =
 LDLIBS += $(ICU_LIBS)
 BUILD = build
+PRESS_CERTIFICATES ?= 0
+PRESS_PROOF_CPPFLAGS = -DQUOINSTONE_PRESS_CERTIFICATES=1 -I../cornerstone/Henpeck -I../headstone/SMTLIB2/include
+ifeq ($(PRESS_CERTIFICATES),1)
+PRESS_CPPFLAGS = $(PRESS_PROOF_CPPFLAGS)
+PRESS_TOOL = $(BUILD)/quoinverify
+PRESS_TEST = $(BUILD)/press-evidence-test
+endif
 EXTENS1BL = -DQUOINSTONE_ENABLE_EXTENS1BL=1 -I../tourchstone/extens1bl/include
 EXTENS1BL_LIBRARY = $(BUILD)/extens1bl/libextens1bl.so
 EXTENS1BL_LINK = -L$(BUILD)/extens1bl -lextens1bl -Wl,-rpath,'$$ORIGIN/extens1bl'
@@ -24,7 +31,7 @@ FT_SOURCES = base/ftbase base/ftinit base/ftsystem base/ftdebug type1/type1 psau
 FT_OBJECTS = $(addprefix $(BUILD)/ft/,$(addsuffix .o,$(FT_SOURCES)))
 OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/svg.o $(BUILD)/math.o $(BUILD)/math_font.o $(BUILD)/math_typeset.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
 
-all: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/domtex $(BUILD)/domlatex $(BUILD)/quoinps
+all: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/domtex $(BUILD)/domlatex $(BUILD)/quoinps $(PRESS_TOOL)
 
 $(BUILD)/compiler.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/tex_c.o $(BUILD)/latex-format.o $(BUILD)/cli.o: include/quoinstone/graphics.hpp
 
@@ -114,7 +121,7 @@ $(BUILD)/typography.o: document/typography.cpp document/typography.hpp
 
 $(BUILD)/layout.o: document/layout.cpp document/press_layout.hpp document/math_font_provider.hpp fonts/math_typeset.h fonts/math_font.h document/typography.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp layout/smt_line_break.h ../headstone/SMTLIB2/include/smtlib2/lia_solver.hpp
 	mkdir -p $(BUILD)
-	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) -c document/layout.cpp -o $@
+	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(PRESS_CPPFLAGS) $(CXXFLAGS) -c document/layout.cpp -o $@
 
 $(BUILD)/render.o: document/render.cpp document/typography.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp
 	mkdir -p $(BUILD)
@@ -238,9 +245,29 @@ $(BUILD)/orient-test: document/tests/orient_test.cpp include/quoinstone/orient.h
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) document/tests/orient_test.cpp -o $@
 
-test: $(BUILD)/orient-test $(BUILD)/press-layout-test $(BUILD)/token-machine-test $(BUILD)/token-string-test $(BUILD)/layout-width-test $(BUILD)/layout-fallback-test $(BUILD)/extens1bl-test test-math $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test $(BUILD)/svg-test
+$(BUILD)/token-probe: document/tests/token_probe.cpp $(BUILD)/token_machine.o
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+test-differential: $(BUILD)/token-probe
+	@command -v pdftex >/dev/null || { echo "pdftex is required for differential testing"; exit 1; }
+	python3 document/tests/token_differential.py $(BUILD)/token-probe pdftex
+
+$(BUILD)/quoinverify: document/press_verify_main.cpp document/press_evidence.hpp document/press_layout.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(PRESS_PROOF_CPPFLAGS) $(CXXFLAGS) document/press_verify_main.cpp -o $@
+
+$(BUILD)/press-evidence-test: document/tests/press_evidence_test.cpp document/press_evidence.hpp document/press_layout.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(PRESS_PROOF_CPPFLAGS) $(CXXFLAGS) document/tests/press_evidence_test.cpp -o $@
+
+test-press-evidence: $(BUILD)/press-evidence-test $(BUILD)/quoinverify
+	$(BUILD)/press-evidence-test
+	$(BUILD)/press-evidence-test --emit | $(BUILD)/quoinverify -
+
+test: $(PRESS_TEST) $(BUILD)/orient-test $(BUILD)/press-layout-test $(BUILD)/token-machine-test $(BUILD)/token-string-test $(BUILD)/layout-width-test $(BUILD)/layout-fallback-test $(BUILD)/extens1bl-test test-math $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test $(BUILD)/svg-test
 	$(BUILD)/orient-test
 	$(BUILD)/press-layout-test
+	$(if $(PRESS_TEST),$(PRESS_TEST),:)
 	$(BUILD)/token-machine-test
 	$(BUILD)/token-string-test
 	$(BUILD)/layout-width-test "$(CURDIR)/texlib/semantic-fonts/LiberationSans-Regular.ttf"
