@@ -138,6 +138,80 @@ helper:
             bool rejected=false;try{(void)link(registry,inputs,opts);}catch(const std::exception&){rejected=true;}
             require(rejected,"expected link rejection");
         };
+        // Explicit fixture works whether or not the assembler appends its own
+        // used-note. Narrow sh_size to the explicitly defined first note.
+        auto note=assemble("used-note",R"(
+.text
+.globl _start
+_start: ret
+.section .note.gnu.property,"a",@note
+.p2align 3
+.long 4,32,5
+.asciz "GNU"
+.long 0xc0010002,4,1,0
+.long 0xc0010001,4,1,0
+)");
+        auto parsed=registry.open(note.bytes,"elf64le");
+        const archbfo::Entity* property=nullptr;
+        for(auto* s:parsed.select(archbfo::Role::section))
+            if(s->text("name")==".note.gnu.property")property=s;
+        require(property,"missing GNU property fixture");
+        auto off=property->get("offset"), index=property->get("index");
+        auto shoff=archbfo::read(note.bytes,40,8,archbfo::Endian::little);
+        archbfo::put(note.bytes,shoff+index*64+32,8,48,archbfo::Endian::little);
+        auto valid_note=link(registry,{note});
+        require(std::any_of(valid_note.sections.begin(),valid_note.sections.end(),
+                            [](auto& s){return s.name==".note.gnu.property"&&s.size==48;}),
+                "informational note not retained");
+        std::map<std::string,Bytes,std::less<>> note_cache;
+        LinkCache callbacks;
+        callbacks.load=[&](std::string_view key)->std::optional<Bytes>{
+            auto it=note_cache.find(key);
+            return it==note_cache.end()?std::nullopt:std::optional<Bytes>(it->second);
+        };
+        callbacks.save=[&](std::string_view key,const Bytes& value){note_cache[std::string(key)]=value;};
+        (void)incremental_link(registry,{note},{},callbacks);
+        auto cached_note=incremental_link(registry,{note},{},callbacks);
+        require(cached_note.image==valid_note.image&&cached_note.cache.parsed_hits==1,
+                "cached informational note link mismatch");
+        auto mutate=[&](U relative,unsigned width,U value) {
+            auto input=note;
+            archbfo::put(input.bytes,off+relative,width,value,archbfo::Endian::little);
+            bad({input});
+        };
+        mutate(0,4,3);                    // bad owner size
+        mutate(12,4,0);                   // wrong owner
+        mutate(4,4,16);                   // descriptor length mismatch
+        mutate(16,4,0xc0000002);          // FEATURE_1_AND (IBT/SHSTK)
+        mutate(16,4,0xc0008002);          // ISA_1_NEEDED
+        mutate(20,4,8);                   // wrong property length
+        mutate(28,4,1);                   // nonzero padding
+        mutate(32,4,0xc0010002);          // duplicate property
+        auto wrong_type=note;
+        archbfo::put(wrong_type.bytes,shoff+index*64+4,4,1,archbfo::Endian::little);
+        bad({wrong_type});
+        auto wrong_flags=note;
+        archbfo::put(wrong_flags.bytes,shoff+index*64+8,8,3,archbfo::Endian::little);
+        bad({wrong_flags});
+        auto relocated_note=assemble("relocated-note",R"(
+.text
+.globl _start
+_start: ret
+.section .note.gnu.property,"a",@note
+.p2align 3
+.long 4,32,5
+.asciz "GNU"
+.long 0xc0010002,4,1,0
+.long 0xc0010001,4,1,0
+.reloc 16,R_X86_64_64,_start
+)");
+        auto relparsed=registry.open(relocated_note.bytes,"elf64le");
+        for(auto* s:relparsed.select(archbfo::Role::section))
+            if(s->text("name")==".note.gnu.property") {
+                auto head=archbfo::read(relocated_note.bytes,40,8,archbfo::Endian::little);
+                archbfo::put(relocated_note.bytes,head+s->get("index")*64+32,8,48,archbfo::Endian::little);
+            }
+        bad({relocated_note});
         bad({start});bad({start,helper,helper});
         auto abs32=assemble("abs32",R"(
 .text

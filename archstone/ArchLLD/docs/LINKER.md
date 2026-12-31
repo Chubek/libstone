@@ -30,6 +30,14 @@ edges. An exception means no image was returned or published.
   mapping. Entry must be inside an executable section. GNU_STACK is
   non-executable. W+X input, TLS, compressed allocated sections, COMDAT,
   unsupported section types and alignments above 4096 fail closed.
+- The only accepted allocated ELF notes are exactly encoded, read-only
+  `.note.gnu.property` notes containing GNU x86 `FEATURE_2_USED` and/or
+  `ISA_1_USED` informational 32-bit properties. These bytes are retained in
+  the read-only load mapping, but are **not merged or advertised via PT_NOTE
+  or PT_GNU_PROPERTY**. They do not impose loader requirements. Notes with
+  required ISA, IBT/SHSTK, unknown properties, duplicate properties, malformed
+  encoding or relocations into the note are rejected; ArchLLD does not claim
+  GNU property enforcement or general note support.
 - Layout is deterministic in input order and section-index order within each
   permission group. Explicit section_order prioritizes named sections within
   each permission group, maintaining stable order among ties. section_alignment

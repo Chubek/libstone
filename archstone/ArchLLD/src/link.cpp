@@ -76,6 +76,28 @@ const Entity& find_symbol(const Parsed& p,SymKey key) {
     require(it!=p.symbols.end(),"invalid symbol-table index");
     return *it->second;
 }
+// GNU as 2.47 emits informational x86 *_USED properties by default. These
+// do not impose loader requirements, unlike *_NEEDED and FEATURE_1_AND.
+// Accept only their exact, well-formed encoding; never silently discard
+// unknown or security-relevant properties.
+void validate_used_note(const Object& object,const Entity& section) {
+    require(section.text("name")==".note.gnu.property"&&section.get("flags")==2&&
+            section.get("alignment")==8&&section.get("link")==0&&section.get("info")==0&&
+            section.get("entsize")==0,"unsupported allocated note section");
+    auto data=object.contents(section);
+    require(data.size()>=16&&read(data,0,4,Endian::little)==4&&
+            read(data,8,4,Endian::little)==5&&read(data,12,4,Endian::little)==0x00554e47,
+            "malformed GNU property note");
+    U size=read(data,4,4,Endian::little);
+    require(size==data.size()-16&&size!=0&&size%16==0,"malformed GNU property descriptor");
+    std::set<U> seen;
+    for(U pos=16;pos<data.size();pos+=16) {
+        U type=read(data,pos,4,Endian::little);
+        require((type==0xc0010001||type==0xc0010002)&&seen.insert(type).second&&
+                read(data,pos+4,4,Endian::little)==4&&read(data,pos+12,4,Endian::little)==0,
+                "unsupported or malformed GNU property");
+    }
+}
 Parsed parse(const Registry& r,const Input& input,const Limits& limits,const LinkCache* cache,IncrementalStats& stats,bool top) {
     Parsed p{input.name,open_cached(r,input.bytes,"elf64le",limits,cache,stats,top),{},{},{}};
     require(p.object.metadata.at("machine")==62&&p.object.metadata.at("type")==1,
@@ -88,9 +110,12 @@ Parsed parse(const Registry& r,const Input& input,const Limits& limits,const Lin
         if(flags&2) {
             require(!(flags&(0x400|0x800|0x200)),"TLS, compressed and COMDAT alloc sections unsupported");
             require((flags&5)!=5,"writable executable input rejected");
-            require(s->get("type")==1||s->get("type")==8||
+            require(s->text("name")!=".note.gnu.property"||s->get("type")==7,
+                    "invalid GNU property section type");
+            if(s->get("type")==7)validate_used_note(p.object,*s);
+            require(s->get("type")==1||s->get("type")==7||s->get("type")==8||
                     s->get("type")==14||s->get("type")==15||s->get("type")==16,
-                    "unsupported allocated section type");
+                    "unsupported allocated section type "+std::to_string(s->get("type"))+" in "+input.name+":"+std::string(s->text("name")));
         }
         if(s->text("name")==".note.GNU-stack")
             require(!(flags&4),"executable stack requested");
@@ -112,6 +137,11 @@ Parsed parse(const Registry& r,const Input& input,const Limits& limits,const Lin
             require(bind!=0 && power2_or_zero(s->get("value")),"invalid common symbol");
             require(!s->text("name").empty(),"unnamed common symbol");
         }
+    }
+    for(auto* rel:p.object.select(Role::relocation))if(rel->get("type")) {
+        auto& target=find_section(p,rel->get("section"));
+        require(target.get("type")!=7||!(target.get("flags")&2),
+                "relocations against GNU property notes unsupported");
     }
     return p;
 }
