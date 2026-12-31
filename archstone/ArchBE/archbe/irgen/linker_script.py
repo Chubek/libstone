@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from shlex import quote
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 NAME = "linker-script"

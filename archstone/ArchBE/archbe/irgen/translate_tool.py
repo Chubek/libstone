@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 STAGE_ORDER = 5

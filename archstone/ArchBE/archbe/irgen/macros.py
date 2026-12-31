@@ -38,7 +38,7 @@ import hashlib
 import json
 import re
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 ABI_VERSION_MAJOR = 1

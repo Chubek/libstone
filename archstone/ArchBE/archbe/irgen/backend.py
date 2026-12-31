@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 STAGE_ORDER = 1600
 

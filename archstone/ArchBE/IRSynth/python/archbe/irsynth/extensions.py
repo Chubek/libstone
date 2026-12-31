@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from threading import RLock
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 class _String(C.Structure):

@@ -9,7 +9,7 @@ import struct
 import subprocess
 import tempfile
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 _ELF64_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 _ELF64_PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")

@@ -6,8 +6,8 @@ import json
 import re
 import shlex
 
-from archml.diagnostics import ArchMLError
-from archml.runtime import Target
+from archml.api import ArchMLError
+from archml.api import Target
 
 
 _FORMATS = {

@@ -11,9 +11,9 @@ import subprocess
 import tempfile
 from typing import Callable
 
-from archml import database
-from archml.diagnostics import ArchMLError
-from archml.runtime import Target
+from archml import api as ml
+from archml.api import ArchMLError
+from archml.api import Target
 from ..irgen import isel
 from ..irgen.targetfacts import _fingerprint
 
@@ -112,7 +112,7 @@ def fingerprint(db):
 
 def target_model(db):
     # Revalidate and detach from the caller before interpreting semantics.
-    db = database.loads(database.dumps(db))
+    db = ml.inspect_database(db)
     regs = db["registers"]
     if not isinstance(regs,dict) or not {"width","count"} <= regs.keys():
         fail("target lacks a scalar physical register file; use ordinary ArchBE generation")

@@ -15,8 +15,8 @@ from pathlib import Path
 import json
 import re
 
-from archml.database import _validate, load
-from archml.diagnostics import ArchMLError
+from archml.api import validate_database as _validate, load_database as load
+from archml.api import ArchMLError
 
 
 NAME = "isel"

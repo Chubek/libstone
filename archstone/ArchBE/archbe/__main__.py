@@ -8,8 +8,9 @@ import sys
 from . import __doc__ as description
 from .irsynth import IRSynth, ProfileCollector, ExtensionPolicy, SelectorBank, synthesize_bank, verify_bank
 from .irsynth.backend import canonical, target_model
-from archml import database
-from archml.diagnostics import ArchMLError
+from archml.api import load_database, ArchMLError
+from .core import Engine
+from .cli import _generation_option
 
 
 def json_file(path):
@@ -36,11 +37,27 @@ def main(argv=None, *, prog="archbe", allow_irgen=True):
     argv=list(sys.argv[1:] if argv is None else argv)
     if allow_irgen and argv and argv[0] in ("generate","irgen"):
         # Retain exactly the original ArchML CLI grammar and options.
-        from archml.cli import main as legacy
-        return legacy(["irgen",*argv[1:]])
+        from .cli import main as backend_cli
+        return backend_cli(["irgen",*argv[1:]])
+    if allow_irgen and argv and argv[0] in ("ir-lift","ir-emit","native-object","native-link"):
+        from .cli import main as backend_cli
+        return backend_cli(argv)
+    families = {g.name.casefold(): g.name for g in Engine().generators()} if allow_irgen else {}
+    if argv and argv[0].casefold() in families and argv[0].casefold() != "irgen":
+        argv = ["gen", families[argv[0].casefold()], *argv[1:]]
     parser=argparse.ArgumentParser(prog=prog, description=description,
         epilog="archbe generate ... uses the existing ArchML irgen command syntax." if allow_irgen else None)
     sub=parser.add_subparsers(dest="command",required=True)
+    if allow_irgen:
+        sub.add_parser("families", help="list ArchBE generator families")
+        gen=sub.add_parser("gen", help="generate artifacts from .arch sources or ArchDBs")
+        gen.add_argument("family", choices=tuple(families.values()))
+        gen.add_argument("sources", nargs="*")
+        gen.add_argument("--ir", default="typed-tac")
+        gen.add_argument("--stdspec", action="store_true", help="load all bundled architectures")
+        gen.add_argument("--option", action="append", type=_generation_option, default=[])
+        gen.add_argument("-o", "--output", required=True, type=Path)
+        gen.add_argument("--force", action="store_true")
     synth=sub.add_parser("synthesize")
     synth.add_argument("database",type=Path)
     synth.add_argument("query",type=Path)
@@ -61,7 +78,23 @@ def main(argv=None, *, prog="archbe", allow_irgen=True):
     profile.add_argument("--hot-count",type=int,default=1);profile.add_argument("-o","--output",type=Path,required=True)
     args=parser.parse_args(argv)
     try:
-        db=database.load(args.database)
+        if args.command == "families":
+            for family in Engine().generators():
+                print(f"{family.name}: {family.description}")
+            return 0
+        if args.command == "gen":
+            engine = Engine()
+            options = dict(args.option)
+            if len(options) != len(args.option):
+                raise ArchMLError("duplicate generation option")
+            if args.stdspec and args.sources:
+                raise ArchMLError("choose explicit sources or --stdspec")
+            kwargs = {"representation": args.ir, "options": options}
+            session = engine.standard_session(**kwargs) if args.stdspec else engine.session(args.sources, **kwargs)
+            engine.write(args.family, session, args.output, force=args.force)
+            print(args.output)
+            return 0
+        db=load_database(args.database)
         if args.command=="inventory":
             _,w,pool,rows=target_model(db)
             print(json.dumps({"width":w,"scratch_registers":pool,"instructions":rows},indent=2))

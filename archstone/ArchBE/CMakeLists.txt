@@ -70,5 +70,6 @@ install(FILES "${ROOT}/cornerstone/ASDL/scripts/asdl.pl" DESTINATION "${DATA}/co
 install(FILES "${ROOT}/cornerstone/Aurocks/scripts/aurocks.pl" DESTINATION "${DATA}/cornerstone/Aurocks/scripts")
 install(FILES "${ROOT}/LICENSE" DESTINATION "${DATA}")
 configure_file(tools/archbe.in "${CMAKE_CURRENT_BINARY_DIR}/archbe" @ONLY)
+configure_file(tools/archbe-llsynth.in "${CMAKE_CURRENT_BINARY_DIR}/archbe-llsynth" @ONLY)
 configure_file(tools/irsynth.in "${CMAKE_CURRENT_BINARY_DIR}/irsynth" @ONLY)
-install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/archbe" "${CMAKE_CURRENT_BINARY_DIR}/irsynth" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/archbe" "${CMAKE_CURRENT_BINARY_DIR}/irsynth" "${CMAKE_CURRENT_BINARY_DIR}/archbe-llsynth" DESTINATION "${CMAKE_INSTALL_BINDIR}")

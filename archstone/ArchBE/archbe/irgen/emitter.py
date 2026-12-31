@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 import re
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 from .macros import c_identifier
 
 
@@ -79,14 +79,14 @@ def _database(context) -> dict:
     if value is None and isinstance(context, Mapping) and "instructions" in context:
         value = context
     if isinstance(value, (str, Path)):
-        from archml.database import load
+        from archml.api import load_database as load
 
         value = load(value)
     if not isinstance(value, dict):
         raise ArchMLError("the emitter generator requires a compiled ArchDB")
     # Validation is intentionally delegated to the public Target constructor;
     # it catches both schema errors and encoding relationships.
-    from archml.runtime import Target
+    from archml.api import Target
 
     Target(value)
     return value
@@ -207,7 +207,7 @@ def _is_stack_target(db: Mapping) -> bool:
 
 
 def _metadata(db: dict) -> dict[str, str]:
-    from archml.database import _operand_register_range
+    from archml.api import operand_register_range as _operand_register_range
 
     instructions = sorted(db["instructions"], key=lambda row: row["name"])
     registers = db.get("registers")

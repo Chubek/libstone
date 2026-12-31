@@ -19,4 +19,6 @@ if (_synth_source / "irsynth" / "__init__.py").is_file():
 
 from .irsynth import (BESynth, IRSynth, BackendBundle, ProfileCollector,
                       ExtensionPolicy, SelectorBank, synthesize_bank, verify_bank)
-from .irsynth import __all__
+from .irsynth import __all__ as _synth_exports
+from .core import ArchBE, Engine, Generator, Session, SDK_VERSION
+__all__ = [*_synth_exports, "ArchBE", "Engine", "Generator", "Session", "SDK_VERSION"]

@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 from . import isel, rewrite
 from .tool_templates import proof_cli
 

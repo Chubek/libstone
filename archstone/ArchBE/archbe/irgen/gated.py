@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 NAME = "gated"

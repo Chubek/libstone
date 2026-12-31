@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 from urllib.parse import quote
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 NAME = "rewrite"

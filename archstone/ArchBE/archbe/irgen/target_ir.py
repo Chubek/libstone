@@ -2,9 +2,9 @@
 import hashlib
 import json
 import re
-from archml import database, ir_model
-from archml.diagnostics import ArchMLError
-from archml.runtime import Target
+from archml import api as archml_api
+from archml.api import ArchMLError
+from archml.api import Target
 
 NAME="target-ir"
 ALIASES=("architecture-ir","instruction-ir","tir")
@@ -30,7 +30,7 @@ def _fingerprint(db):
 
 def _value(arg,value):
     kind=arg["kind"]
-    if kind in ir_model.NUMERIC:
+    if kind in archml_api.NUMERIC_OPERAND_KINDS:
         if type(value) is not int or not arg["bounds"][0]<=value<=arg["bounds"][1]:
             error(f"operand {arg['name']} outside {kind} bounds")
     else:
@@ -38,7 +38,7 @@ def _value(arg,value):
         try:size=len(value.encode("utf-8"))
         except UnicodeError:error(f"invalid Unicode operand {arg['name']}")
         if size>65535:error(f"text operand {arg['name']} exceeds limit")
-    if kind not in ir_model.NUMERIC and kind!="string":
+    if kind not in archml_api.NUMERIC_OPERAND_KINDS and kind!="string":
         regex=REGISTER if kind=="register_name" else SYMBOL
         if not regex.fullmatch(value):error(f"invalid symbolic operand {arg['name']}")
     return value
@@ -52,8 +52,8 @@ class TargetIR:
     Neither an SSA verifier nor a full VM/module verifier is implied.
     """
     def __init__(self,db):
-        self.db=database.loads(database.dumps(db))
-        self.model,rows=ir_model.descriptors(self.db)
+        self.db=archml_api.parse_database(archml_api.dump_database(db))
+        self.model,rows=archml_api.instruction_descriptors(self.db)
         self.operations={op["name"]:op for op in rows}
         self.architecture=self.db["architecture"]
         self.fingerprint=_fingerprint(self.db)

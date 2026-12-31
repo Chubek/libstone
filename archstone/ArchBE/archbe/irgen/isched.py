@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 import re
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 NAME = "isched"

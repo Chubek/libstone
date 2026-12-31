@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
-"""Run the ArchML IR generator directly from a repository checkout."""
-
+"""Compatibility launcher for ArchBE's IR generator."""
 from pathlib import Path
 import sys
-
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from archml.cli import main
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(["irgen", *sys.argv[1:]]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ArchBE"))
+from archbe.cli import main
+raise SystemExit(main(["irgen", *sys.argv[1:]]))

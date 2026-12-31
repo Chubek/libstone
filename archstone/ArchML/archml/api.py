@@ -3,10 +3,11 @@
 ArchDBs are ordinary dictionaries with the documented ArchDB schema. Use
 ``Target`` for instruction and program assembly, codecs, and execution;
 ``MachineState`` includes registers, scalars, stacks, and memory. IR generation
-has a separate API in :mod:`archml.irgen.api`.
+is owned by ArchBE (see :mod:`archbe.sdk`); the former :mod:`archml.irgen.api` remains a compatibility facade.
 """
 
 import json
+from pathlib import Path
 
 from .c99 import generate_codec
 from .c99_emulator import generate_emulator, generate_emulator_header
@@ -18,6 +19,11 @@ from .database import save as save_database
 from .diagnostics import ArchMLError, Location
 from .frontend import parse
 from .runtime import MachineState, Target
+from .database import (_operand_register_range as operand_register_range,
+                       _object as json_object, _invalid_constant as reject_json_constant)
+from .semantics import compile_semantics
+from .ir_model import descriptors as instruction_descriptors, NUMERIC as _NUMERIC
+NUMERIC_OPERAND_KINDS = frozenset(_NUMERIC)
 
 
 def parse_source(source: str, filename: str = "<source>") -> dict:
@@ -40,15 +46,39 @@ def inspect_database(db: dict) -> dict:
     return json.loads(dump_database(db))
 
 
+def standard_spec_entry_points(root=None):
+    """Discover complete architecture specs, excluding imported modules."""
+    directory = Path(root) if root is not None else Path(__file__).resolve().parents[1] / "stdspec"
+    if not directory.is_dir():
+        raise ArchMLError(f"standard specification directory not found: {directory}")
+    entries = []
+    for path in sorted(directory.rglob("*.arch")):
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise ArchMLError(f"cannot read standard specification {path}: {exc}") from exc
+        if parse_source(source, str(path))["kind"] == "architecture":
+            entries.append(path)
+    if not entries:
+        raise ArchMLError(f"no standard specification entry points found in {directory}")
+    return tuple(entries)
+
+
 _EXPORTS = {
     item.__name__: item
     for item in (
         ArchMLError, Location, MachineState, Target, compile_file, parse_source,
         validate_source, validate_database, inspect_database,
         generate_codec, generate_emulator, generate_emulator_header,
+        standard_spec_entry_points, compile_semantics,
     )
 }
 _EXPORTS.update(
+    operand_register_range=operand_register_range,
+    json_object=json_object,
+    reject_json_constant=reject_json_constant,
+    instruction_descriptors=instruction_descriptors,
+    NUMERIC_OPERAND_KINDS=NUMERIC_OPERAND_KINDS,
     dump_database=dump_database,
     load_database=load_database,
     parse_database=parse_database,

@@ -12,10 +12,8 @@ import json
 from pathlib import Path
 import re
 
-from archml import database
-from archml.compiler import compile_file
-from archml.diagnostics import ArchMLError
-from .core import generate_ir, get_representation, write_generated_directory
+from archml.api import ArchMLError
+from ..core import Engine
 
 MAX_INPUT = 4 * 1024 * 1024
 MAX_TOKENS = 20000
@@ -50,21 +48,14 @@ def generate_artifacts(representation, sources=(), *, stages=False, features=Non
     imports; no architecture is required for a target-independent IR.
     """
     sources = tuple(sources)
-    deps = {}
-    dbs = []
     for name in sources:
-        path = Path(name).resolve(strict=True)
-        if path.suffix == ".arch":
-            dbs.append(compile_file(path, features=features, dependencies=deps))
-        else:
-            if features is not None:
-                fail("feature overrides require an ArchML source")
-            raw = _read(path)
-            deps[str(path)] = _digest(raw)
-            dbs.append(database.loads(raw.decode("utf-8"), source=str(path)))
-    if features is not None and not sources:
-        fail("feature overrides need an architecture")
-    files = generate_ir(representation, dbs, run_stages=stages)
+        if Path(name).suffix != ".arch":
+            _read(name)  # bound database input before parsing
+    engine = Engine()
+    session = engine.session(sources, representation=representation, features=features,
+                             options={"pipeline": stages})
+    deps = session.dependencies
+    files = engine.generate("IRGen", session)
     # Generator source changes must invalidate LLSynth's dependency manifest.
     import archml
     import archbe
@@ -73,8 +64,8 @@ def generate_artifacts(representation, sources=(), *, stages=False, features=Non
         for path in sorted(root.rglob("*")):
             if path.is_file() and "__pycache__" not in path.parts and path.suffix in {".py", ".c", ".h", ".sh", ".json"}:
                 deps[str(path)] = _digest(_read(path))
-    return {"representation": get_representation(representation).NAME,
-            "architectures": [d["architecture"] for d in dbs],
+    return {"representation": session.representation,
+            "architectures": [d["architecture"] for d in session.architectures],
             "files": files, "dependencies": dict(sorted(deps.items()))}
 
 

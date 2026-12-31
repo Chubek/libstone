@@ -7,7 +7,7 @@ path must be trusted. See the generated artifacts' documentation for their
 standalone C APIs.
 """
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 from . import core, macros
 from .core import (
     EXPECTED_REPRESENTATIONS,

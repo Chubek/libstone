@@ -14,7 +14,7 @@ sub expand {
         or main::fail('expected .archirgen REPRESENTATION [from "PROFILE.arch"] [pipeline]', $file, $line);
     my ($representation,$source,$pipeline)=($1,$2,$3);
     my $root=File::Spec->rel2abs(File::Spec->catdir(dirname(__FILE__),qw(.. .. ..)));
-    my $bridge=File::Spec->catfile($root,qw(archstone ArchML tools archml-llsynth));
+    my $bridge=File::Spec->catfile($root,qw(archstone ArchBE tools archbe-llsynth));
     $read->($bridge);
     my @command=($ENV{LLSYNTH_PYTHON}//'python3',$bridge,'generate',$representation);
     push @command,File::Spec->rel2abs($source,dirname(File::Spec->rel2abs($file))) if defined $source;

@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
 DRIVER = ROOT / "cornerstone/LLSynth/scripts/llsynth.pl"
-BRIDGE = ROOT / "archstone/ArchML/tools/archml-llsynth"
+BRIDGE = ROOT / "archstone/ArchBE/tools/archbe-llsynth"
 PROFILE = ROOT / "archstone/ArchML/stdspec/riscv/rv64im.arch"
 
 

@@ -9,7 +9,7 @@ without relying on an opcode naming convention.
 import re
 from collections.abc import Mapping
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 NAME = "sea-of-nodes"

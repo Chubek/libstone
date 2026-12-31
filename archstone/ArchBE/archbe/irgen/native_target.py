@@ -23,9 +23,9 @@ from dataclasses import dataclass
 import hashlib
 from typing import NoReturn
 
-from archml import database
-from archml.diagnostics import ArchMLError, Location
-from archml.semantics import compile_semantics
+from archml import api as archml_api
+from archml.api import ArchMLError, Location
+from archml.api import compile_semantics
 
 
 _RV64_PROVIDER = "riscv64-elf-lp64"
@@ -326,7 +326,7 @@ def _resolve_rv64(db: dict, fingerprint: str) -> dict:
         }
 
     isa_db = {key: value for key, value in db.items() if key != "abi_facts"}
-    isa_fingerprint = hashlib.sha256(database.dumps(isa_db).encode("ascii")).hexdigest()
+    isa_fingerprint = hashlib.sha256(archml_api.dump_database(isa_db).encode("ascii")).hexdigest()
     if isa_fingerprint not in (profile.isa_sha256, _IR_MODEL_PINS[name]):
         _reject(f"database fingerprint (excluding ABI facts) differs from the reviewed "
                 f"{profile.stdspec}")
@@ -418,7 +418,7 @@ _NATIVE_QUALIFIERS = {
 
 def resolve_native_target(db: dict) -> dict:
     """Return fresh facts from a reviewed qualifier, or raise ArchMLError."""
-    serialized = database.dumps(db)
+    serialized = archml_api.dump_database(db)
     qualifier = _NATIVE_QUALIFIERS.get(db["architecture"])
     if qualifier is None:
         raise ArchMLError(f"no reviewed native lowering provider: architecture is {db['architecture']!r}")

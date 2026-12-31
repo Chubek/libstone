@@ -16,8 +16,8 @@ import hashlib
 import json
 import re
 
-from archml import database
-from archml.diagnostics import ArchMLError
+from archml import api as archml_api
+from archml.api import ArchMLError
 
 
 STAGE_ORDER = 100
@@ -151,7 +151,7 @@ def _context_databases(context: object) -> list[dict]:
             )
         # Use the public database boundary, rather than depending on a caller
         # having gone through irgen.core.build_context.
-        result.append(database.loads(database.dumps(value)))
+        result.append(archml_api.parse_database(archml_api.dump_database(value)))
     return result
 
 

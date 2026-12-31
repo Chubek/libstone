@@ -39,7 +39,7 @@ perl cornerstone/LLSynth/scripts/llsynth.pl --mode=interpret -T python3 \
     -o frontend.py bundle/frontend.llsynth
 printf '%s\n' 'Eq(Add(Lit(12),Lit(34)),Lit(46))' |
     python3 frontend.py --interpret |
-    archstone/ArchML/tools/archml-llsynth lower-cclog \
+    archstone/ArchBE/tools/archbe-llsynth lower-cclog \
       --model bundle/lowering.json -o generated
 cc -std=c99 generated/IR.c generated/BuildProgram.c -o emit
 ./emit > Program.i
@@ -55,6 +55,6 @@ proof of HOL-to-machine correspondence, a native-code compiler, or a full
 unbounded-integer runtime.
 
 Python embedders can dispatch `generate_llsynth_artifacts`,
-`lower_cclog`, and `read_cclog_tokens` via `archml.irgen.api`.
+`lower_cclog`, and `read_cclog_tokens` via `archbe.irgen.api`.
 Run the integration tests with
 `python3 cornerstone/LLSynth/tests/stdlib/test_archirgen.py` from the checkout.

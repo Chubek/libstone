@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 import hashlib
 import re
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 
 
 NAME = "costmodel"

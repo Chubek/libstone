@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from archml.diagnostics import ArchMLError
+from archml.api import ArchMLError
 from .emitter import _is_stack_target
 from .macros import macro_abi_header
 from .sea_of_nodes import _hash as _sea_opcode

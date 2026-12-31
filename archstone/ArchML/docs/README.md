@@ -1,3 +1,7 @@
+> Backend and IR generation are owned by [ArchBE](../../ArchBE/README.md).
+> Existing ArchML IRGen names are compatibility entry points; use the ArchBE
+> SDK and tools for new backend development.
+
 # ArchML
 
 ArchML compiles `.arch` architecture descriptions into an Architecture Semantic

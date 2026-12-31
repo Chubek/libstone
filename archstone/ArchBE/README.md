@@ -10,13 +10,64 @@ forwarders to the canonical ArchBE modules. The existing ArchML CLI and
 C++ embedding API remain usable. All 18 shipped target descriptions are
 still accepted by the ordinary generators.
 
-ArchBE has two complementary modes:
+## Core engine and public SDK
 
-* **IRGen**: the existing deterministic backend-generation machinery:
-  gated, memory-SSA, sea-of-nodes, ANF, CPS, typed/untyped TAC,
-  supercombinators, TargetIR, instruction selection, scheduling,
-  register allocation, rewrite/peephole, cost model, emission and
-  associated standalone tools.
+The canonical engine lives in `archbe/core.py`, artifact validation and
+atomic publication in `archbe/artifacts.py`, and the public Python SDK in
+`archbe/sdk.py`. The engine gets architecture sources, validated databases,
+instruction descriptors, codecs and state semantics through `archml.api`.
+An immutable session holds an architecture snapshot, options, transitive
+source digests and a deterministic fingerprint. Generator extensions
+register against the same session and safely publish validated text artifacts.
+
+| Family | Implementation and responsibility |
+| --- | --- |
+| IRGen | Existing representation registry; standalone C99 IR, optionally the complete legacy pipeline. |
+| BEGen | Full pipeline and supported native backend, with ABI/target selection and existing IRSynth hook. |
+| ISELGen | Standalone C99 e-graph instruction selector, target patterns and facts. |
+| ISCHEDGen | Standalone C99 SAT/modulo scheduler and target facts. |
+| RTLGen | Register-transfer catalogue from typed ArchSem, with optional executable C99 transactional state transitions. |
+
+All five are registered in `archbe/generators/`. Independent ISELGen and
+ISCHEDGen use the same implementations as the IRGen pipeline.
+RTLGen reports absent semantics and unavailable C99 lowering explicitly;
+its output is architectural RTL, not clocked Verilog/VHDL.
+Native BEGen supports the existing reviewed target/ABI providers, not all
+ArchML architectures. Select `profile="legacy"` for non-native generation.
+
+From the ArchBE directory:
+
+```sh
+tools/archbe families
+tools/archbe gen IRGen ../ArchML/stdspec/riscv/rv64im.arch --ir typed-tac -o /tmp/ir
+tools/archbe begen ../ArchML/stdspec/riscv/rv64im.arch -o /tmp/backend
+tools/archbe iselgen ../ArchML/stdspec/riscv/rv64im.arch -o /tmp/isel
+tools/archbe ischedgen ../ArchML/stdspec/riscv/rv64im.arch -o /tmp/isched
+tools/archbe rtlgen ../ArchML/stdspec/riscv/rv64im.arch -o /tmp/rtl
+```
+
+```python
+from archbe.sdk import Engine, Generator
+
+engine = Engine()
+session = engine.session(["../ArchML/stdspec/riscv/rv64im.arch"],
+                         options={"oracle": False})
+files = engine.generate("ISELGen", session)
+engine.register(Generator("MyGen", "Example extension",
+                          lambda s: {"target.txt": s.architectures[0]["architecture"]}))
+engine.write("MyGen", session, "/tmp/custom-target")
+```
+
+The canonical legacy IRGen CLI implementation, target-IR lift/emit and native
+object/link commands live in `archbe/cli.py`. `archbe-llsynth` and the
+LLSynth standard library also use the ArchBE SDK. Old ArchML command and
+module names are forwarding compatibility entry points. Install ArchBE for
+backend generation; ArchML's standalone CMake install no longer installs
+ArchBE by default (`ARCHML_INSTALL_ARCHBE_COMPAT=ON` opts into the old
+combined Python installation).
+
+### Proof-based synthesis
+
 * **[IRSynth](IRSynth)/BESynth**: synthesizes low-level, code-generating selector
   rules and instruction fragments from typed word-semantic goals.
   Uses the actual Henpeck general HOL synthesis plan, grammar-frontier
@@ -246,7 +297,7 @@ and the actual three Extens1bl languages when configured.
 ### LLSynth and Henpeck CCLog
 
 LLSynth's `std.ArchIRGen` library exposes the canonical IRGen artifacts
-through ArchML's compatibility API. CCLog emits a sorted LLSynth frontend
+through the ArchBE engine and ArchML public API. CCLog emits a sorted LLSynth frontend
 and a typed lowering manifest for the closed-expression typed TAC adapter.
 See [integration guide](../../cornerstone/LLSynth/docs/archirgen.md) for
 the generator block, CLI, embedding API and assurance boundaries.
