@@ -66,3 +66,15 @@ must match the host. Pointers, callbacks, records, varargs and unknown
 calling conventions are not reflectively called. The native descriptor
 and portable NeoIDL projection are distinct; the latter can generate
 WIT or Protobuf declarations through NeoTMG's `krnidl-portable` pass.
+
+### Dynamic integer calls
+
+For hosts whose function signatures are not known at C++ compile time,
+`<dynidl/integer.hpp>` provides `integer_signature` and `IntegerFunction`.
+This optional adapter links libffi and accepts only checked, defined,
+non-variadic default-C signatures with up to eight arguments of standard
+integer or boolean types and an integer, boolean, or void result. It rejects
+out-of-range parameters/results rather than truncating, and keeps the loaded
+library alive. Pointers, aggregates, floats, and unknown type spellings need
+explicit adapters. Load only trusted, stable native libraries through
+`Library::load`, as with the typed API.

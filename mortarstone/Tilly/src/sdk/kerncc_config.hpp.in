@@ -1,0 +1,5 @@
+#pragma once
+#define TILLY_KERNCC_DEFAULT_CATALOG R"tilly(@TILLY_KERNCC_CATALOG@)tilly"
+#define TILLY_KERNCC_DEFAULT_INCLUDES R"tilly(@tilly_kernel_includes@)tilly"
+#define TILLY_KERNIR_DEFAULT_CC R"tilly(@CMAKE_C_COMPILER@)tilly"
+#define TILLY_KERNIR_DEFAULT_NEOTMG R"tilly(@TILLY_KERNIR_NEOTMG@)tilly"

@@ -25,21 +25,36 @@ add_custom_command(OUTPUT marble_schema.cpp
     tilly_marble_schema "${CMAKE_CURRENT_SOURCE_DIR}/schemas/Marble.schema.json@v1" marble_schema.cpp
   DEPENDS src/embed.pl schemas/Marble.schema.json@v1 VERBATIM)
 add_executable(tilly
-  src/marble.cpp src/marble_sha.c "${stone}/third_party/tomlc99/toml.c" marble_schema.cpp
+  src/marble.cpp "${stone}/third_party/tomlc99/toml.c" marble_schema.cpp
   src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/meta.cpp
   src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
   src/sdk/directive.cpp src/sdk/frontend.cpp src/sdk/loader.cpp
-  src/sdk/intrin.cpp src/sdk/ffi.cpp src/sdk/kernels.cpp
+  src/sdk/intrin.cpp src/sdk/ffi.cpp src/sdk/kerncc_import.cpp
   src/sdk/executor.cpp src/sdk/host.cpp src/sdk/sdk.cpp
   TillyAST.c TillyParser.c engine_source.cpp)
 set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRING "Comma-separated Tilly preludes")
 target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
-if(NOT TARGET Cephyr::Runtime)
-  add_subdirectory("${stone}/mortarstone/Cephyr/runtime" cephyr-runtime)
-endif()
-target_link_libraries(tilly PRIVATE Cephyr::Runtime ${CMAKE_DL_LIBS} "${TILLY_YAML_LIBRARY}" Threads::Threads)
-target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}" "${stone}/third_party/tomlc99" "${stone}/millstone/kernels")
+# KernCC is built separately using its documented Makefile. DynLOAD and
+# libffi provide checked native integer calls; Cephyr is no longer involved.
+find_library(TILLY_KERNCC_LIBRARY NAMES kerncc HINTS "${stone}/millstone/kerncc/build" REQUIRED)
+find_library(TILLY_DYNLOAD_LIBRARY NAMES tdynload HINTS "${stone}/tourchstone/dynload/build" REQUIRED)
+find_path(TILLY_FFI_INCLUDE_DIR ffi.h REQUIRED)
+find_library(TILLY_FFI_LIBRARY NAMES ffi REQUIRED)
+find_path(TILLY_JSON_INCLUDE_DIR nlohmann/json.hpp HINTS
+  "${stone}/third_party/openaipp/third_party/nlohmann-json/single_include" REQUIRED)
+set(TILLY_KERNCC_CATALOG "${stone}/millstone" CACHE PATH "Default Millstone catalog directory")
+set(TILLY_KERNIR_NEOTMG "${stone}/cornerstone/NeoTMG/bin/neotmg" CACHE FILEPATH "NeoTMG IDLGen executable")
+string(JOIN ":" tilly_kernel_includes ${CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES})
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/sdk/kerncc_config.hpp.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/kerncc_config.hpp" @ONLY)
+target_include_directories(tilly PRIVATE
+  "${stone}/millstone/kerncc/include" "${stone}/cornerstone/Amalgam8/KernIR/include"
+  "${stone}/tourchstone/dynidl/include" "${stone}/tourchstone/dynload"
+  "${TILLY_JSON_INCLUDE_DIR}" "${TILLY_FFI_INCLUDE_DIR}")
+target_link_libraries(tilly PRIVATE "${TILLY_KERNCC_LIBRARY}" "${TILLY_DYNLOAD_LIBRARY}"
+  "${TILLY_FFI_LIBRARY}" ${CMAKE_DL_LIBS} "${TILLY_YAML_LIBRARY}" Threads::Threads)
+target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}" "${stone}/third_party/tomlc99")
 set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/io/path std/text/string std/imperative/proc
   std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/types/core std/system/env std/system/dynamic
   std/web/http std/web/html std/web/json)
@@ -55,22 +70,21 @@ target_sources(tilly PRIVATE bundle.cpp)
 
 if(BUILD_TESTING)
   add_test(NAME tilly_marble COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/marble.sh" "$<TARGET_FILE:tilly>")
-  set(TILLY_TEST_CEPHYR "" CACHE FILEPATH
-      "Cephyr executable for the opt-in tilly_kernels test (Linux x86-64); the cephyr target is used when it exists")
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-    if(TARGET cephyr)
-      add_test(NAME tilly_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernels.sh"
-        "$<TARGET_FILE:tilly>" "$<TARGET_FILE:cephyr>")
-    elseif(TILLY_TEST_CEPHYR)
-      add_test(NAME tilly_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernels.sh"
-        "$<TARGET_FILE:tilly>" "${TILLY_TEST_CEPHYR}")
-    endif()
-    if(TEST tilly_kernels)
-      # The test builds several small native bridges with the host compiler
-      # and one deliberately slow compiler invocation. Use the configured C
-      # compiler rather than relying on the test process's PATH.
-      set_tests_properties(tilly_kernels PROPERTIES TIMEOUT 300
-        ENVIRONMENT "CC=${CMAKE_C_COMPILER};AR=${CMAKE_AR}")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME tilly_kerncc COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kerncc.sh"
+      "$<TARGET_FILE:tilly>" "${stone}/millstone")
+    set_tests_properties(tilly_kerncc PROPERTIES TIMEOUT 300)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+      add_executable(tilly_kerncc_integer "${stone}/tourchstone/dynidl/tests/integer.cpp")
+      target_compile_features(tilly_kerncc_integer PRIVATE cxx_std_20)
+      target_include_directories(tilly_kerncc_integer PRIVATE
+        "${stone}/cornerstone/Amalgam8/KernIR/include" "${stone}/tourchstone/dynidl/include"
+        "${stone}/tourchstone/dynload" "${TILLY_JSON_INCLUDE_DIR}" "${TILLY_FFI_INCLUDE_DIR}")
+      target_link_libraries(tilly_kerncc_integer PRIVATE "${TILLY_KERNCC_LIBRARY}"
+        "${TILLY_DYNLOAD_LIBRARY}" "${TILLY_FFI_LIBRARY}")
+      add_test(NAME tilly_kerncc_integer COMMAND sh "${stone}/tourchstone/dynidl/tests/integer_fixture.sh"
+        "$<TARGET_FILE:tilly_kerncc_integer>" "${TILLY_KERNIR_NEOTMG}" "${CMAKE_C_COMPILER}")
     endif()
   endif()
   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")

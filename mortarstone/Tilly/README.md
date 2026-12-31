@@ -7,21 +7,25 @@ subset used in `examples/MD2HTML.tly`.
 
 ## Build and try it
 
-From this directory, with Perl, Make, LibYAML development headers and library
-(`libyaml-dev` on Debian/Ubuntu), a C11 compiler and a C++20 compiler:
+Build [KernCC](../../millstone/kerncc/README.md) and its Shiba30 and DynLOAD
+prerequisites first. Tilly needs CMake, Perl, LibYAML and libffi development
+headers/libraries, a C11 compiler, and a C++20 compiler. The native KernIR
+backend targets Linux ELF.
 
 ```sh
-make -j4
-make test
+cmake -S . -B build \
+  -DTILLY_DYNLOAD_LIBRARY=/absolute/path/to/libtdynload.so
+cmake --build build -j4
+ctest --test-dir build --output-on-failure
 printf '# Hello\n' > heading.md
-build/tilly check examples/Heading.tly
 build/tilly run examples/Heading.tly heading heading.md
 # <h1>Hello</h1>
-build/tilly run examples/MD2HTML.tly parseMarkdown heading.md
 ```
 
-A standalone CMake build is also configured here. From the repository root,
-select Tilly with `-DLIBSTONE_BUILD_TILLY=ON`; set
+Set `TILLY_KERNCC_LIBRARY` to the built `libkerncc.so` if outside the default
+`millstone/kerncc/build` or installed search path. The linked libraries must
+be from compatible revisions; use their documented runtime library paths.
+From the repository root, select Tilly with `-DLIBSTONE_BUILD_TILLY=ON` and
 `-DLIBSTONE_BUILD_COMPONENTS=OFF` for a Tilly-only build.
 
 ## Marble project and package manager
@@ -65,7 +69,7 @@ registry, environments, intrinsics and executor; embedders can
 also use each subsystem alone. See `include/tilly/SDK.md` for the ownership
 rules, a minimal embedding example, and a directive handler.
 
-The SDK unit tests are standalone and run with `make test` (or
+The SDK unit tests run with `ctest --test-dir build` (or
 `tests/sdk/run.sh build/tilly .`). The coordination record for the eight-worker
 implementation wave lives in `/dev/shm/tilly-expand` and is produced by
 `tools/blotter.py`.
@@ -188,7 +192,7 @@ Tilly binds its own HTTP/1.1 TCP socket. The example serves an HTML page,
 its CSS, a health route, and a JSON endpoint through the same listener.
 
 ```sh
-make -j4
+cmake --build build -j4
 build/tilly check examples/Website.tly
 build/tilly run examples/Website.tly
 ```
@@ -240,7 +244,7 @@ checked program and start each request with the original Tilly state.
 Changes to in-memory state are local to the request. The implementation
 supports request bodies up to 1 MiB and static files up to 16 MiB. The
 listener uses plain HTTP, with TLS available through a reverse proxy.
-`make test` runs the web integration tests with Python 3.
+`ctest --test-dir build -R tilly_web` runs the web integration tests with Python 3.
 
 ## Calls, environments and symbols
 
@@ -425,244 +429,64 @@ them as a filesystem confinement check.
 Run `build/tilly run examples/TextAndPaths.tly label guides/intro.md` for the
 examples and a procedure that uppercases the basename of its input.
 
-## Runtime imports from C headers
+## Runtime imports through KernCC
 
-The [Cephyr runtime SDK](../../mortarstone/Cephyr/RUNTIME.md) provides
-built-in containers under `kernels.millstone.*`. The default shared build needs no
-kernel path, compiler or trust flag for these imports. The optional runtime
-profile build requires a compatible C compiler and TILLY_ALLOW_NATIVE_KERNELS=1. Tilly represents handles as integer
-tokens. Pass them back to the same adapter within the same execution.
-See [Millstone.tly](examples/Millstone.tly) for a FIFO queue.
+`G:ImportKernel` names a record in Millstone's `MANIFEST.yaml`, rather than a
+header pathname or bespoke namespace descriptor. KernCC resolves the
+transitive dependencies, implementation macros and source through its
+catalog SDK and captures Shiba30's checked typed KernIR. Tilly no longer
+links Cephyr's runtime, searches `.tilly` descriptors or generates its own
+adapter C translation units.
 
-### External C headers
-
-On Linux x86-64, a Tilly CLI program can import selected functions from C
-headers through a generated bridge. Tilly projects the declarations with
-Cephyr; `run` then checks them with the host C compiler, builds a private
-shared object, and calls it through fixed wrappers.
-
-Imported functions and companion libraries execute as **native code inside the
-Tilly process**. They run with Tilly's permissions, environment and open file
-descriptors; the bridge is not a sandbox. Set
-`TILLY_ALLOW_NATIVE_KERNELS=1` only when both the Tilly program and every
-directory on `TILLY_KERNEL_PATH` are trusted. Without that variable each external
-`G:ImportKernel` fails.
-
-```text
-G:ImportKernel(KBits){kernels.mulib.popcount};
-KBits:mulib_popcount_u64{255};  -- prints 8
-G:ImportKernel(KLocal){kernels.example.math};
-KLocal:increment{41};           -- prints 42
+```tilly
+G:ImportKernel(Bits){kernels.millstone.popcount};
+Bits:mulib_popcount_u64{255};
 ```
-
-The checked-in example roots are described in
-[`examples/kernels/README.md`](examples/kernels/README.md). From the libstone
-root:
 
 ```sh
-export TILLY_KERNEL_PATH="$PWD/millstone/kernels:$PWD/mortarstone/tilly/examples/kernels"
-TILLY_ALLOW_NATIVE_KERNELS=1 TILLY_CEPHYR=/path/to/cephyr \
-  mortarstone/tilly/build/tilly run mortarstone/tilly/examples/RuntimeKernels.tly
+TILLY_ALLOW_NATIVE_KERNELS=1 build/tilly check examples/Millstone.tly
+TILLY_ALLOW_NATIVE_KERNELS=1 build/tilly run examples/Millstone.tly
 ```
 
-### Roots and search order
+For `check` and `inspect`, Tilly projects the checked KernIR interface without
+executing a host C compiler, IDLGen, or a native library. On the first call in
+`run`, KernIR emits a private ELF shared object with a NeoTMG-generated
+KrnIDL section and checked prototypes. DynLOAD/DynIDL validate the artifact,
+host ABI and function signatures; libffi performs exact-width integer calls.
+Aliases for the same catalog record share an execution-local module and any
+native state. Native libraries and private output files are released at session
+end; nothing is cached across executions.
 
-`TILLY_KERNEL_PATH` is a colon-separated list of header roots. Each root holds
-a Lua/CCAMR manifest named `.tilly`. Tilly reads and validates every manifest
-on the first kernel import, resolves symlinks, and searches the roots from left
-to right. A root is a candidate only when its `namespace` matches the component
-after `kernels.` and the implied header exists; the first root with a usable
-file wins. A later root may therefore supply a header that an earlier root of
-the same namespace does not have.
+| Setting | Meaning |
+| --- | --- |
+| `TILLY_ALLOW_NATIVE_KERNELS=1` | Required for every kernel import, including check/inspect. Trusted sources only. |
+| `TILLY_KERNCC_CATALOG` | Directory containing `MANIFEST.yaml` and `kernels/`; defaults to the checkout's Millstone directory configured at build time. |
+| `TILLY_KERNCC_INCLUDE_PATH` | Colon-separated include directories, replacing the default host compiler include directories. |
+| `TILLY_KERNIR_CC` | Native C compiler executable; defaults to the CMake C compiler. |
+| `TILLY_KERNIR_NEOTMG` | NeoTMG executable for KrnIDL generation; defaults to the checkout's executable configured at build time. |
+| `TILLY_KERNIR_LIBRARIES` | Optional colon-separated link library names (e.g. `m`), passed to KernIR as `-l` arguments. |
 
-Empty entries, entries that are not directories, directories without a
-manifest, and invalid manifests are errors. Relative entries are resolved
-against the process working directory. Listing the same directory twice is
-harmless. A program that never calls `G:ImportKernel` never reads
-`TILLY_KERNEL_PATH`, so neither the variable nor the trust flag is required for
-programs that do not import kernels.
+Only fixed-prototype, defined functions with checked default C calling
+convention are exposed. The integer adapter supports zero to eight arguments,
+standard signed/unsigned integer types up to 64 bits, booleans (0/1), and
+void results. Values must fit both the declared ABI and Tilly's signed 64-bit
+integer representation. Pointer, array, aggregate, floating-point, variadic,
+unknown or non-default-ABI exports are omitted; an import with no remaining
+callables fails. The former synthetic container handle namespace (including
+`Queue:New`/`Push`/`Pop`) is not a KernCC resource ABI. Those calls need a
+separate explicit resource adapter and must not be reinterpreted as integers.
 
-The import name maps to a path. With `namespace = "vendor"`,
-`prefix = "pack-"`, `suffix = ".inc"`, and `underscores_to_hyphens = true`,
-`kernels.vendor.demo.ops_set` becomes `demo/pack-ops-set.inc`. Dots select
-directories; the affixes and the underscore mapping apply to the final
-component only. A per-kernel `header` override replaces the derived path. A
-missing explicit header fails the import instead of searching later roots.
+Use the exact catalog record name, including hyphens when present. To expose
+custom trusted headers, create a KernCC-compatible catalog (see the KernCC
+README) and select it with `TILLY_KERNCC_CATALOG`. The legacy `kernels.mulib.*`,
+`.tilly`, `TILLY_KERNEL_PATH`, `TILLY_CEPHYR`, `TILLY_KERNEL_CC`, and
+`TILLY_KERNEL_TIMEOUT` configuration is no longer used. KernIR currently
+waits for its trusted compiler and IDLGen subprocesses without a per-tool
+timeout. This is native execution, not a sandbox or proof of C memory safety.
 
-### Directory manifest
-
-A manifest runs in a fresh, budget-limited CCAMR state with no Tilly callbacks
-or host capabilities. At minimum it returns
-`{ version = 1, namespace = "example" }`. The checked-in
-`millstone/kernels/.tilly` configures the `mulib` namespace, strips `mulib-`
-and `.h` from public import names, and enables `MULIB_IMPL_*` implementation
-macros. A larger example:
-
-```lua
-return {
-  version = 1,
-  namespace = "widgets",
-  prefix = "widget-",
-  suffix = ".h",
-  underscores_to_hyphens = true,
-  implementation_prefix = "WIDGET_IMPL_",
-  library_root = "library",
-  include_dirs = { "include" },
-  defines = { "WIDGET_ABI=2" },
-  export_prefix = "widget_",
-  inline = "wrap",
-  overrides = {
-    fast_hash = { link = { "m" }, inline = "extern" },
-    ["formats.image"] = {
-      header = "include/widget-image.h",
-      companions = { "image.c" },
-      link_declarations = true,
-    },
-  },
-}
-```
-
-| Field | Scope | Meaning |
-| --- | --- | --- |
-| `version` | directory | Must be `1`. |
-| `namespace` | directory | One identifier, matched after `kernels.`. Required. |
-| `prefix`, `suffix` | directory | Filename affixes for the final component. `prefix` is empty by default; `suffix` defaults to `.h` and must start with `.`. |
-| `underscores_to_hyphens` | directory | Map `_` to `-` in the final component before applying the affixes. |
-| `implementation_prefix` | directory | Enables a derived macro such as `WIDGET_IMPL_FAST_HASH`. |
-| `library_root` | directory | Base directory for companions, relative to the manifest directory; `..` is allowed. |
-| `include_dirs` | directory, override | Additional compiler include directories, relative to the header root. |
-| `defines` | directory, override | `NAME` or `NAME=token` definitions for the generated Cephyr and adapter translation units. |
-| `export_prefix` | directory, override | Required C symbol prefix; empty by default. Matching symbols keep their names. |
-| `inline` | directory, override | `"wrap"` (default), `"skip"`, or `"extern"`. |
-| `link` | directory, override | System libraries, emitted as `-lNAME`. |
-| `header` | override | Explicit header path, relative to the root. |
-| `companions` | override | `.c`, `.o`, `.a`, or `.so` files under `library_root`. |
-| `link_declarations` | override | Allow declarations to bind to definitions from companions or `link` libraries. |
-| `implementation` | override | `false` suppresses the derived implementation macro. |
-| `export_from` | override | Extra header paths whose declarations may be exported. |
-| `overrides` | directory | Per-kernel settings keyed by the dotted name after the namespace. |
-
-Unknown directory fields, unknown override fields, invalid override names, and
-invalid values are errors. Manifest-loading diagnostics name the manifest path
-and, for a value, the offending field, which matters when several roots are
-configured.
-
-An override starts from the directory defaults. `defines`, `include_dirs`, and
-`link` append to those defaults; `inline` and `export_prefix` replace them.
-`header`, `companions`, `link_declarations`, `implementation`, and
-`export_from` are only accepted inside an override. `export_from` is useful for
-umbrella headers: symbols that appear only in included headers are otherwise
-not exported, even though the compiler sees them.
-
-`implementation_prefix` adds a macro derived from the actual file stem: the
-configured prefix is removed, letters are uppercased, and hyphens become
-underscores. The definition is written at the top of both generated inputs,
-the Cephyr projection and the host adapter, together with the manifest
-`defines`; the last definition of a name wins. Companion sources are separate
-translation units and do not receive those definitions on the command line, so
-a companion that needs the configuration must include a header that provides
-it.
-
-`inline = "wrap"` accepts ordinary definitions and `static inline` functions
-and ignores external inline-only definitions. `"skip"` also ignores anything
-declared `inline`. `"extern"` additionally materializes C11 external-inline
-definitions in the adapter; use it only when no companion supplies those
-definitions.
-
-`library_root` is resolved relative to the manifest directory, not relative to
-the selected header, and may use `..`; the checked-in millstone manifest uses
-`../library`. It is not itself confined to the header root. Header paths,
-`export_from` entries, and `include_dirs` are confined to the header root, and
-companions are confined to `library_root`. Symlinks are resolved before the
-check, so a link that stays inside the permitted root is accepted while one
-that points outside it is rejected.
-
-Companions may be C sources, objects, static archives, or shared objects. They
-require `library_root`, and each extension must be one of `.c`, `.o`, `.a`, or
-`.so`. A `.so` companion also adds an rpath to its directory. `link` adds
-system libraries to the bridge link.
-
-For example, `widgets/include/widget-image.h` might contain
-
-```c
-int widget_image_width(int index);
-```
-
-and `widgets/library/image.c` might contain
-
-```c
-int widget_image_width(int index) { return index < 0 ? 0 : index * 2; }
-```
-
-The `formats.image` override above selects that header explicitly, names
-`image.c` as a companion, and enables declarations from the header, so
-`kernels.widgets.formats.image` resolves even though the file does not follow
-the derived `widget-formats-image.h` convention.
-
-### ABI and selection
-
-The bridge calls fixed prototypes with up to eight arguments and an integer or
-`void` result. Supported scalar types are `_Bool`, `char`, `signed char`,
-`unsigned char`, `short`, `int`, `long`, `long long`, and their unsigned forms.
-Plain `char` takes its signedness from the target ABI. A named C `enum` is
-accepted as its underlying integer representation, but the generated
-signature keeps the enum type so the host compiler can verify it. Anonymous
-enums are skipped. Argument values must fit the declared parameter, and Tilly
-range-checks every call instead of silently truncating. Pointer,
-floating-point, aggregate, function-pointer, and variadic interfaces are not
-supported, and neither are integers wider than 64 bits or unsigned 64-bit
-results above `INT64_MAX`. Cephyr entries that cannot be
-expressed in this ABI are skipped rather than rejected; a header with no
-remaining functions is an error for that import. An import exports at most 256
-functions, and one execution may import at most 64 aliases.
-
-### check, inspect, and run
-
-Cephyr is always involved: it runs a Cephyr runtime compiler extension and projects
-the C interface. `TILLY_CEPHYR` defaults to `cephyr` on `PATH`. Like
-`TILLY_KERNEL_CC`, it names an executable, not a shell command line; use a
-small wrapper script when extra flags are required. All three modes still
-require `TILLY_ALLOW_NATIVE_KERNELS=1`, because even `check` and `inspect`
-execute the Cephyr projection and read the trusted manifests.
-
-- `check` resolves kernels and validates names, arity, and manifest policy, but
-  does not run the host C compiler and does not load native code.
-- `inspect` also projects and prints the program without compiling or loading a
-  bridge.
-- `run` compiles a private shared object from the generated adapter and the
-  configured companions, loads it with `dlopen`, and calls through the
-  wrappers.
-
-`TILLY_KERNEL_CC` defaults to `cc` and is used only by `run`. Because `check`
-and `inspect` never link, they cannot prove that declared functions have
-definitions or that companions satisfy the linker; those failures appear when
-the program runs, so a companion that does not define the declared symbols can
-pass `check`.
-
-Each compiler invocation is subject to a timeout. `TILLY_KERNEL_TIMEOUT` is a
-positive integer number of seconds, default `120`, maximum `3600`. Invalid
-values are errors, and an expired timeout fails the import. Compiler standard
-error is captured and included in the Tilly diagnostic, and tools are started
-without a shell.
-
-### Scope and caching
-
-Kernel imports are memoized for one Tilly execution: importing the same logical
-name again reuses the projection and module, and an alias may be imported only
-once. Identically declared functions reached through several export paths are
-deduplicated; genuinely conflicting signatures are rejected. Generated
-adapters live in a temporary directory that is removed when the run ends;
-nothing is installed or cached between runs.
-
-The header must parse in Cephyr and compile against the host headers. Tilly
-exports only what the manifest policy and ABI allow; other functions are
-ignored rather than diagnosed individually. Imports do not sandbox native
-code, do not provide memory safety, and do not verify that an implementation
-matches its declaration.
-
-For the end-to-end CTest in a standalone Tilly build, configure with
-`-DTILLY_TEST_CEPHYR=/path/to/cephyr`. Or run
-`make test-kernels CEPHYR=/path/to/cephyr` from this directory.
+`ctest --test-dir build -R tilly_kerncc --output-on-failure` exercises catalog
+resolution, shared aliases, checked integer calls, import-only checks,
+trust gating, and rejection of unsupported signatures.
 
 ### Optional ArchVirt launcher
 

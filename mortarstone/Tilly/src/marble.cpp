@@ -1,6 +1,6 @@
 #include "marble.hpp"
 #include "manifest_data.hpp"
-#include "mulib-sha.h"
+#include <kernir/model.hpp>
 #include "toml.h"
 
 #include <array>
@@ -180,16 +180,7 @@ Json manifest_data(const fs::path &path) {
 }
 
 std::string sha256(std::string_view bytes) {
-    unsigned char digest[32];
-    if (!mulib_sha256(bytes.data(), bytes.size(), digest)) fail("SHA-256 failed");
-    static constexpr char hex[] = "0123456789abcdef";
-    std::string result;
-    result.reserve(64);
-    for (const unsigned char byte : digest) {
-        result.push_back(hex[byte >> 4]);
-        result.push_back(hex[byte & 15]);
-    }
-    return result;
+    return am8::kernir::sha256(bytes);
 }
 
 fs::path relative_path(const std::string &text, bool parents) {

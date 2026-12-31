@@ -94,7 +94,9 @@ template<class T> inline bool scalar(const Json& type) {
     else if constexpr(std::is_same_v<T,bool>)return s=="_Bool"||s=="bool";
     else return false;
 }
+class IntegerFunction;
 class Library {
+    friend class IntegerFunction;
     Handle handle_;Interface interface_;
     Library(Handle h,Interface i):handle_(std::move(h)),interface_(std::move(i)){}
 public:

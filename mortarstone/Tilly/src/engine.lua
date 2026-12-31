@@ -331,11 +331,12 @@ for _, form in ipairs(forms) do
   if form.head == "G:ImportKernel" then
     assert(kind == "Program", "G:ImportKernel requires a Program file")
     local name = identifier(trim(form.args))
-    local path = qualified(trim(form.raw))
-    assert(path:match("^kernels%.") ~= nil, "kernel import path must start with kernels.")
-    assert(#form.kids == 0 and not aliases[name] and name ~= "Meta",
+    local path = trim(form.raw)
+    assert(path:match("^kernels%.millstone%.[%w_+%.%-]+$") ~= nil,
+           "KernCC import path must start with kernels.millstone.")
+    assert(#form.kids == 0 and not aliases[name] and name ~= "Meta" and name ~= "G",
            "invalid or duplicate kernel import " .. name)
-    local fspec = tilly_kernel_import(name, path)
+    local fspec = tilly_kerncc_import(name, path)
     local exports, arity = kernel_exports(name, fspec)
     local module = {
       forms = exports,
@@ -369,7 +370,7 @@ for _, form in ipairs(forms) do
               values[i] = value
             end
           end
-          return tilly_kernel_call(name, f.op, table.unpack(values, 1, arity[f.op]))
+          return tilly_kerncc_call(name, f.op, table.unpack(values, 1, arity[f.op]))
         end
       end,
     }
