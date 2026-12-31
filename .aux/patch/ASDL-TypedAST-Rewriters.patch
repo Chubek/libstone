@@ -1,0 +1,3287 @@
+From bd11373be2742be9af05268c0becf845dbde42d4 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Thu, 31 Dec 2026 18:55:58 +0200
+Subject: [PATCH] ASDL: add typed AST SDK and native multi-engine rewrite
+ pipeline
+
+---
+ cornerstone/ASDL/README.md                    |   9 +
+ cornerstone/ASDL/REWRITERS.md                 | 200 +++++++++++
+ cornerstone/ASDL/cmake/ASDLConfig.cmake.in    |   7 +-
+ cornerstone/ASDL/cmake/Native.cmake           |   9 +-
+ cornerstone/ASDL/cmake/Rewriters.cmake        |  91 +++++
+ cornerstone/ASDL/datalog-provider.md          | 128 +++++++
+ cornerstone/ASDL/egraph-provider.md           |  53 +++
+ .../examples/TypedAST/rewrites/Expr.model     |   8 +
+ .../TypedAST/rewrites/identity.datalog        |   8 +
+ .../examples/TypedAST/rewrites/identity.lua   |   4 +
+ .../examples/TypedAST/rewrites/identity.rb    |   4 +
+ .../examples/TypedAST/rewrites/identity.rules |   5 +
+ .../examples/TypedAST/rewrites/identity.tcl   |   4 +
+ .../ASDL/examples/TypedAST/rewrites/input.ast |   3 +
+ cornerstone/ASDL/include/asdl/rewrite.hpp     |  30 ++
+ cornerstone/ASDL/include/asdl/typed_ast.hpp   |  43 +++
+ cornerstone/ASDL/script-provider.md           |  69 ++++
+ cornerstone/ASDL/src/lua.cpp                  |   8 +
+ cornerstone/ASDL/src/rewrite_cli.cpp          |  32 ++
+ cornerstone/ASDL/src/rewrite_datalog.cpp      | 325 ++++++++++++++++++
+ cornerstone/ASDL/src/rewrite_egraph.cpp       | 192 +++++++++++
+ cornerstone/ASDL/src/rewrite_lua.cpp          |  54 +++
+ cornerstone/ASDL/src/rewrite_script.cpp       | 244 +++++++++++++
+ cornerstone/ASDL/src/rewrite_term.cpp         | 174 ++++++++++
+ cornerstone/ASDL/src/runtime_cli.cpp          |  44 ++-
+ cornerstone/ASDL/src/typed_ast.cpp            | 200 +++++++++++
+ cornerstone/ASDL/stdlib/std/typed_ast.lua     | 299 +++++++++++++++-
+ cornerstone/ASDL/tests/asdl.t                 |   2 +-
+ cornerstone/ASDL/tests/install_package.py     |  29 ++
+ cornerstone/ASDL/tests/rewrite_cli.cmake      |  18 +
+ cornerstone/ASDL/tests/rewrite_datalog.cpp    | 131 +++++++
+ cornerstone/ASDL/tests/rewrite_egraph.cpp     | 110 ++++++
+ cornerstone/ASDL/tests/rewrite_script.cpp     | 142 ++++++++
+ cornerstone/ASDL/tests/rewrite_term.cpp       |  20 ++
+ cornerstone/ASDL/tests/rewrite_typed.cpp      |  58 ++++
+ cornerstone/ASDL/tests/typed_rewriters.lua    |  56 +++
+ 36 files changed, 2800 insertions(+), 13 deletions(-)
+ create mode 100644 cornerstone/ASDL/REWRITERS.md
+ create mode 100644 cornerstone/ASDL/cmake/Rewriters.cmake
+ create mode 100644 cornerstone/ASDL/datalog-provider.md
+ create mode 100644 cornerstone/ASDL/egraph-provider.md
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/rewrites/Expr.model
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/rewrites/identity.datalog
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/rewrites/identity.lua
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/rewrites/identity.rb
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/rewrites/identity.rules
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/rewrites/identity.tcl
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/rewrites/input.ast
+ create mode 100644 cornerstone/ASDL/include/asdl/rewrite.hpp
+ create mode 100644 cornerstone/ASDL/include/asdl/typed_ast.hpp
+ create mode 100644 cornerstone/ASDL/script-provider.md
+ create mode 100644 cornerstone/ASDL/src/rewrite_cli.cpp
+ create mode 100644 cornerstone/ASDL/src/rewrite_datalog.cpp
+ create mode 100644 cornerstone/ASDL/src/rewrite_egraph.cpp
+ create mode 100644 cornerstone/ASDL/src/rewrite_lua.cpp
+ create mode 100644 cornerstone/ASDL/src/rewrite_script.cpp
+ create mode 100644 cornerstone/ASDL/src/rewrite_term.cpp
+ create mode 100644 cornerstone/ASDL/src/typed_ast.cpp
+ create mode 100644 cornerstone/ASDL/tests/rewrite_cli.cmake
+ create mode 100644 cornerstone/ASDL/tests/rewrite_datalog.cpp
+ create mode 100644 cornerstone/ASDL/tests/rewrite_egraph.cpp
+ create mode 100644 cornerstone/ASDL/tests/rewrite_script.cpp
+ create mode 100644 cornerstone/ASDL/tests/rewrite_term.cpp
+ create mode 100644 cornerstone/ASDL/tests/rewrite_typed.cpp
+ create mode 100644 cornerstone/ASDL/tests/typed_rewriters.lua
+
+diff --git a/cornerstone/ASDL/README.md b/cornerstone/ASDL/README.md
+index 23eee3a5..26218967 100644
+--- a/cornerstone/ASDL/README.md
++++ b/cornerstone/ASDL/README.md
+@@ -152,3 +152,12 @@ capacity and pending messages, and `cleanup` removes the name. `send` accepts
+ a payload on standard input; `receive` prints the validated `ASDL-MQ/1` header
+ and the payload bytes. Timeouts return status 3, invalid requests return 2,
+ and other errors return 1. See the [wire protocol and shutdown procedure](tools/MQ-PROTOCOL.md).
++
++## Typed AST and custom rewrites
++
++ASDL now includes a native typed AST SDK and the `asdl-rewrite` command.
++It supports sfsexp pattern/actions, EquinoxNG equality saturation, Novostone
++Datalog, and Extens1bl scripts written in CCAMR, Lazuli or Xtl, with checked
++semantic types and effects. The Lua compatibility SDK also exposes all four
++providers. See [REWRITERS.md](REWRITERS.md) for the model syntax, examples,
++build configuration and trust boundaries.
+diff --git a/cornerstone/ASDL/REWRITERS.md b/cornerstone/ASDL/REWRITERS.md
+new file mode 100644
+index 00000000..8b00d4c5
+--- /dev/null
++++ b/cornerstone/ASDL/REWRITERS.md
+@@ -0,0 +1,200 @@
++# Typed AST and custom rewrite SDK
++
++ASDL supports a native C++20 typed-tree pipeline and an upgraded
++`std.typed_ast` compatibility library. All custom native rewrite providers
++use one lossless, bounded S-expression term representation. They are
++implemented by the actual libraries in Libstone, not external executables
++or substitutes.
++
++| Provider | Engine | Policy |
++|---|---|---|
++| `pattern` | `third_party/sfsexp` + AST matcher | ordered bottom-up pattern/template actions, repeated variables, fixed point |
++| `egraph` | `third_party/equinox-ng` | bounded equality saturation and minimum-size extraction |
++| `datalog` | `novostone/Datalog` | typed facts, recursive rules, stratified negation, SMT guards, deterministic subtree replacement |
++| `script` | `tourchstone/extens1bl` | CCAMR, Lazuli, Xtl; isolated sessions, single transactional submission |
++
++See [EquinoxNG](egraph-provider.md), [Datalog](datalog-provider.md), and
++[Extens1bl](script-provider.md) for rule syntax and provider limits.
++
++## Native entry point
++
++Standalone ASDL builds the providers by default. Existing parent builds using
++ASDL only as a schema/compiler dependency remain lean; enable
++`-DASDL_WITH_REWRITERS=ON` explicitly when embedding. Set it OFF for the
++legacy frontend-only build. A full checkout (or all transitive dependency
++paths) is required. The installed Extens1bl package may be selected via
++`CMAKE_PREFIX_PATH`; otherwise CMake builds the in-tree library. Backends can
++be enabled/disabled via the usual Extens1bl options.
++
++```sh
++cmake -S cornerstone/ASDL -B build/asdl -DASDL_BUILD_TESTS=ON
++cmake --build build/asdl
++ctest --test-dir build/asdl --output-on-failure
++cd cornerstone/ASDL/examples/TypedAST
++asdl-rewrite Expr.asdl rewrites/Expr.model rewrites/input.ast
++asdl-rewrite Expr.asdl rewrites/Expr.model rewrites/input.ast pattern rewrites/identity.rules
++asdl-rewrite Expr.asdl rewrites/Expr.model rewrites/input.ast egraph rewrites/identity.rules
++asdl-rewrite Expr.asdl rewrites/Expr.model rewrites/input.ast datalog rewrites/identity.datalog
++asdl-rewrite Expr.asdl rewrites/Expr.model rewrites/input.ast script ccamr rewrites/identity.lua
++asdl-rewrite Expr.asdl rewrites/Expr.model rewrites/input.ast script lazuli rewrites/identity.rb
++asdl-rewrite Expr.asdl rewrites/Expr.model rewrites/input.ast script xtl rewrites/identity.tcl
++```
++
++All six rewrites produce `(node expr Number integer (field value (int 42)))`.
++The same script path is available through the existing driver:
++
++```sh
++asdl-run --language lazuli --model rewrites/Expr.model --input rewrites/input.ast Expr.asdl rewrites/identity.rb
++```
++
++The native tool is independent of the old Lua driver: scripts run in the
++chosen Extens1bl interpreter, not vendor Lua. `asdl-rewrite --available LANG`
++returns 0 if available, 77 if disabled. Old Lua logistics, schema hooks,
++refinements and stdlib drivers remain operational for compatibility;
++they have not been ported to the three languages.
++
++## Typed model
++
++The native SDK is installed as `<asdl/typed_ast.hpp>` in `ASDL::runtime`.
++The model is deliberately language-specific. It never interprets a constructor
++name such as Add as an arithmetic operation on its own.
++
++```lisp
++(model
++ (type integer 0)
++ (type boolean 0)
++ (type pair 2)
++ (signature expr Number integer (effects))
++ (signature expr Flag boolean (effects))
++ (signature expr Add integer (one left integer) (one right integer) (effects))
++ (signature expr Pair (pair ?a ?b) (one first ?a) (one second ?b) (effects)))
++```
++
++A type constructor's declared arity is checked. Type variables unify across
++fields; a result may instantiate a composite type using bound variables.
++`one` refers to a mandatory AST child, `optional` to an optional child,
++`each` to all elements of an ASDL sequence. Unbound result variables fail
++(e.g. a polymorphic empty list without an explicit element type). Every
++reachable node must have a signature and conform to its constructor schema,
++including scalar representations, field order, cardinalities and attributes.
++Executable refinements are not implicitly evaluated in the native profile:
++reachable fields requiring them are rejected. Descriptive refinements remain
++metadata, consistent with ASDL grammar.
++
++Effects are inferred as the union of each signature's declared effects and
++all child effects. `(effects)` explicitly declares no local effect; if
++omitted, the local effect is `unknown`. Effects are names, not an ordered
++effect calculus. Equality saturation requires a wholly explicitly pure
++tree. Rewrites must preserve the structural and semantic root type and
++root effect set. These are checks on the declared model, **not** a proof of
++semantic equivalence, evaluation order, termination, binding hygiene, effects
++multiplicity or arithmetic/overflow semantics. The language author chooses
++sound rules, and must mark trapping or otherwise non-duplicable constructs
++impure. Scope-dependent typing and dependent types require a richer model.
++
++Source ASTs can use `_` in the semantic annotation slot to request
++inference. Explicit annotations are always checked; provider-produced
++annotations must be explicit and correct. The native wire AST does not encode
++source locations or node identities. The Lua API retains/reconstructs ASDL
++source provenance where possible.
++
++```cpp
++#include <asdl/typed_ast.hpp>
++auto s=asdl::parse_file("Expr.asdl");
++asdl::TypedModel model(std::move(s), model_source);
++auto checked=model.check(asdl::rewrite::parse(input_source));
++auto rewritten=model.apply(checked.tree,"egraph",rule_source);
++```
++
++Generic term-level providers are also public through
++`<asdl/rewrite.hpp>` and can be used without the typed layer. Do not treat
++raw terms as checked ASTs. Model application rechecks both the input and
++proposal, returns a fresh snapshot and throws on invalid results. No tree
++is partially committed. C++ results are value snapshots, not unforgeable
++certificates; call `check` or `apply` before using edited snapshots.
++
++## Canonical AST wire format
++
++```lisp
++(node expr Add integer
++ (field left (node expr Number integer (field value (int 42))))
++ (field right (node expr Number integer (field value (int 0)))))
++```
++
++Each node has structural type, tag (`@product` for products), semantic type
++spelling (e.g. `pair<integer,boolean>`) and every schema field in declaration
++order, including attributes. Values: `(nil)`, `(seq ...)`, `(int -42)`,
++`(bool true)`, `(string x6869)` (arbitrary bytes as lowercase hex after x),
++`(real x3ff0000000000000)` (big-endian finite binary64), or a nested node.
++Integers use canonical signed decimal, unsigned fields reject negatives.
++Empty string is `(string x)`. This wire format rejects quoted, escaped,
++commented and non-ASCII atoms; use hexadecimal for arbitrary scalar bytes.
++The parser uses sfsexp after a bounded lexical preflight, rejecting additional
++roots, truncated syntax and unsupported syntax.
++
++## Pattern/action rules
++
++```lisp
++(rules
++ (rule (node expr Add integer
++   (field left ?x)
++   (field right (node expr Number integer (field value (int 0)))))
++  ?x))
++```
++
++A variable starts with `?` and has a nonempty name. Other atoms and full list
++heads match literally. Multiple uses of a pattern variable must match the
++same subtree; every action variable must be bound. Actions are tree
++templates, not executable source. Ordered first-match bottom-up passes repeat
++to a structural fixed point; exhaustion throws. Equality saturation accepts
++the same rule syntax; it treats directed matches as equality equations, then
++extracts a low-cost equivalent. E-graph rules must have fixed atom list heads.
++Datalog accepts its own compact S-expression rule syntax, described in
++[datalog-provider.md](datalog-provider.md). Unlike pattern templates it
++substitutes existing subtree references rather than creating new terms.
++
++`Limits{nodes,depth,steps,rounds}` governs term size, depth, provider work
++and iteration. Provider-specific details are in the linked documents.
++Script callbacks have bounded transport, but Extens1bl does not supply
++portable VM instruction or deadline quotas; scripts are trusted code or
++must run in an externally bounded process. This API is not a sandbox.
++
++## Lua compatibility SDK
++
++Existing callback rules still work, with conservative `unknown` effects.
++New declarative rules may use nested type patterns, generic variables, and
++`{each=pattern}` / `{optional=pattern}` constraints for child sequences and
++optionals:
++
++```lua
++local T=asdl.lib.require("std.typed_ast")
++local model=T.Model{
++ types={integer=0,boolean=0,pair=2},
++ rules={expr={
++   Number={result="integer",effects={}},
++   Flag={result="boolean",effects={}},
++   Add={result="integer",inputs={left="integer",right="integer"},effects={}},
++   Pair={result={"pair","?a","?b"},inputs={first="?a",second="?b"},effects={}}
++ }}
++}
++local before=model:check(root)
++local after,origins=T.Apply(before,"egraph",rules)
++local script_result=T.Script(after,"lazuli",ruby_source)
++local result,map=T.Pipeline(before,{
++ {provider="pattern",source=rules},
++ {provider="datalog",source=program},
++ {provider="script",language="xtl",source=tcl_source}
++})
++```
++
++`checked:effects([node])`, `checked:pure([node])`, `checked:model()` and
++`T.Encode(checked)` expose the new facts. Callback rules can explicitly
++declare effects using `{synthesize=function(node,ctx) ... end,effects={}}`.
++`T.Transform` and `T.Rewrite` retain their existing APIs and now also check
++the root effect set. New provider outputs are checked against the existing
++model again before becoming checked handles. Exact unambiguous original
++subtrees are reused, rebuilt nodes carry conservative positional source
++provenance, and the rewrite pipeline composes generated-to-input maps. The
++decoder rejects forged types, fields, cardinalities, malformed scalar values
++and changed root effects/types. No implicit execution of arbitrary schema
++refinement hooks is performed by this layer.
+diff --git a/cornerstone/ASDL/cmake/ASDLConfig.cmake.in b/cornerstone/ASDL/cmake/ASDLConfig.cmake.in
+index 8570a39d..0ea131b1 100644
+--- a/cornerstone/ASDL/cmake/ASDLConfig.cmake.in
++++ b/cornerstone/ASDL/cmake/ASDLConfig.cmake.in
+@@ -1,5 +1,10 @@
+ @PACKAGE_INIT@
+ 
+-include("${CMAKE_CURRENT_LIST_DIR}/ASDLTargets.cmake")
+ set_and_check(ASDL_STDLIB_DIR "@PACKAGE_ASDL_STDLIB_INSTALL_DIR@")
++set(ASDL_REWRITERS_AVAILABLE @ASDL_WITH_REWRITERS@)
++if(ASDL_REWRITERS_AVAILABLE)
++  include(CMakeFindDependencyMacro)
++  find_dependency(Extens1bl CONFIG HINTS "${PACKAGE_PREFIX_DIR}")
++endif()
++include("${CMAKE_CURRENT_LIST_DIR}/ASDLTargets.cmake")
+ check_required_components(ASDL)
+diff --git a/cornerstone/ASDL/cmake/Native.cmake b/cornerstone/ASDL/cmake/Native.cmake
+index b0fee90d..46e8241e 100644
+--- a/cornerstone/ASDL/cmake/Native.cmake
++++ b/cornerstone/ASDL/cmake/Native.cmake
+@@ -36,6 +36,8 @@ if(BUILD_SHARED_LIBS)
+   target_compile_definitions(asdl_runtime PUBLIC ASDL_SHARED PRIVATE ASDL_BUILDING_LIBRARY)
+ endif()
+ 
++include("${CMAKE_CURRENT_LIST_DIR}/Rewriters.cmake")
++
+ if(ASDL_BUILD_TOOLS)
+   add_executable(asdlc src/cli.cpp)
+   target_link_libraries(asdlc PRIVATE ASDL::runtime)
+@@ -54,6 +56,9 @@ if(ASDL_BUILD_TOOLS)
+ 
+   add_executable(asdl-run src/runtime_cli.cpp)
+   target_link_libraries(asdl-run PRIVATE ASDL::runtime)
++  if(ASDL_WITH_REWRITERS)
++    target_compile_definitions(asdl-run PRIVATE ASDL_WITH_REWRITERS)
++  endif()
+   target_include_directories(asdl-run PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+     "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
+   target_include_directories(asdl-run SYSTEM PRIVATE "${ASDL_THIRD_PARTY_DIR}/lua")
+@@ -68,9 +73,9 @@ if(ASDL_BUILD_TOOLS)
+   add_dependencies(asdl-run asdl_run_stdlib)
+ 
+   file(RELATIVE_PATH asdl_bin_to_lib "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+-  if(BUILD_SHARED_LIBS AND APPLE)
++  if((BUILD_SHARED_LIBS OR ASDL_WITH_REWRITERS) AND APPLE)
+     set_target_properties(asdlc asdl-run PROPERTIES INSTALL_RPATH "@loader_path/${asdl_bin_to_lib}")
+-  elseif(BUILD_SHARED_LIBS AND UNIX)
++  elseif((BUILD_SHARED_LIBS OR ASDL_WITH_REWRITERS) AND UNIX)
+     set_target_properties(asdlc asdl-run PROPERTIES INSTALL_RPATH "$ORIGIN/${asdl_bin_to_lib}")
+   endif()
+   install(TARGETS asdlc asdl-run EXPORT ASDLTargets RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+diff --git a/cornerstone/ASDL/cmake/Rewriters.cmake b/cornerstone/ASDL/cmake/Rewriters.cmake
+new file mode 100644
+index 00000000..cc9d82ba
+--- /dev/null
++++ b/cornerstone/ASDL/cmake/Rewriters.cmake
+@@ -0,0 +1,91 @@
++# The native custom rewrite SDK shares ASDL's installed runtime target.
++# Existing embedders which only consume the schema/compiler keep their lean
++# dependency graph. Standalone ASDL enables the new feature by default.
++set(_asdl_rewrite_default OFF)
++if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
++  set(_asdl_rewrite_default ON)
++endif()
++option(ASDL_WITH_REWRITERS "Build native AST rewrite providers" ${_asdl_rewrite_default})
++if(NOT ASDL_WITH_REWRITERS)
++  return()
++endif()
++get_filename_component(_asdl_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
++if(NOT TARGET Tourchstone::extens1bl)
++  find_package(Extens1bl CONFIG QUIET)
++endif()
++if(NOT TARGET Tourchstone::extens1bl)
++  function(asdl_add_extens1bl)
++    set(BUILD_TESTING OFF)
++    set(EXTENS1BL_BUILD_TESTS OFF)
++    add_subdirectory("${_asdl_root}/tourchstone/extens1bl" "${CMAKE_CURRENT_BINARY_DIR}/extens1bl")
++  endfunction()
++  asdl_add_extens1bl()
++endif()
++set(_sexp "${_asdl_root}/third_party/sfsexp/src")
++target_sources(asdl_runtime PRIVATE src/rewrite_term.cpp src/rewrite_egraph.cpp
++  src/rewrite_datalog.cpp src/rewrite_script.cpp src/rewrite_lua.cpp src/typed_ast.cpp
++  "${_asdl_root}/novostone/Datalog/Datalog.cpp"
++  "${_sexp}/cstring.c" "${_sexp}/event_temp.c" "${_sexp}/faststack.c"
++  "${_sexp}/io.c" "${_sexp}/parser.c" "${_sexp}/sexp.c"
++  "${_sexp}/sexp_memory.c" "${_sexp}/sexp_ops.c" "${_sexp}/sexp_vis.c")
++target_include_directories(asdl_runtime SYSTEM PRIVATE "${_sexp}"
++  "${_asdl_root}/third_party/equinox-ng" "${_asdl_root}/headstone/SMTLIB2/include")
++target_include_directories(asdl_runtime PRIVATE "${_asdl_root}")
++target_link_libraries(asdl_runtime PRIVATE Tourchstone::extens1bl)
++target_compile_definitions(asdl_runtime PRIVATE ASDL_WITH_REWRITERS)
++if(APPLE)
++  set_target_properties(asdl_runtime PROPERTIES INSTALL_RPATH "@loader_path")
++elseif(UNIX)
++  set_target_properties(asdl_runtime PROPERTIES INSTALL_RPATH "$ORIGIN")
++endif()
++install(FILES REWRITERS.md egraph-provider.md datalog-provider.md script-provider.md
++  DESTINATION "${CMAKE_INSTALL_DOCDIR}")
++install(DIRECTORY examples/TypedAST/rewrites DESTINATION "${CMAKE_INSTALL_DOCDIR}/examples/TypedAST")
++install(FILES examples/TypedAST/Expr.asdl DESTINATION "${CMAKE_INSTALL_DOCDIR}/examples/TypedAST")
++if(ASDL_BUILD_TOOLS)
++  add_executable(asdl-rewrite src/rewrite_cli.cpp)
++  target_link_libraries(asdl-rewrite PRIVATE ASDL::runtime)
++  file(RELATIVE_PATH _asdl_bin_lib "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
++  if(APPLE)
++    set_target_properties(asdl-rewrite PROPERTIES INSTALL_RPATH "@loader_path/${_asdl_bin_lib}")
++  elseif(UNIX)
++    set_target_properties(asdl-rewrite PROPERTIES INSTALL_RPATH "$ORIGIN/${_asdl_bin_lib}")
++  endif()
++  install(TARGETS asdl-rewrite RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++endif()
++if(ASDL_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
++  foreach(provider term egraph datalog script typed)
++    add_executable(asdl_rewrite_${provider}_test tests/rewrite_${provider}.cpp)
++    target_link_libraries(asdl_rewrite_${provider}_test PRIVATE ASDL::runtime)
++    add_test(NAME asdl.rewrite-${provider} COMMAND asdl_rewrite_${provider}_test)
++  endforeach()
++  target_link_libraries(asdl_rewrite_script_test PRIVATE Tourchstone::extens1bl)
++  set_tests_properties(asdl.rewrite-script PROPERTIES SKIP_RETURN_CODE 77)
++  if(ASDL_BUILD_TOOLS)
++    set(_fixture "${CMAKE_CURRENT_SOURCE_DIR}/examples/TypedAST")
++    foreach(provider pattern egraph datalog)
++      set(_rules identity.rules)
++      if(provider STREQUAL "datalog")
++        set(_rules identity.datalog)
++      endif()
++      add_test(NAME asdl.rewrite-cli-${provider}
++        COMMAND asdl-rewrite "${_fixture}/Expr.asdl" "${_fixture}/rewrites/Expr.model"
++          "${_fixture}/rewrites/input.ast" ${provider} "${_fixture}/rewrites/${_rules}")
++      set_tests_properties(asdl.rewrite-cli-${provider} PROPERTIES PASS_REGULAR_EXPRESSION "^[(]node expr Number integer [(]field value [(]int 42[)][)][)]")
++    endforeach()
++    foreach(pair "ccamr;lua" "lazuli;rb" "xtl;tcl")
++      list(GET pair 0 lang)
++      list(GET pair 1 suffix)
++      add_test(NAME asdl.rewrite-cli-${lang}
++        COMMAND "${CMAKE_COMMAND}" "-DTOOL=$<TARGET_FILE:asdl-rewrite>" "-DRUNNER=$<TARGET_FILE:asdl-run>" "-DLANG=${lang}"
++          "-DSCHEMA=${_fixture}/Expr.asdl" "-DMODEL=${_fixture}/rewrites/Expr.model"
++          "-DINPUT=${_fixture}/rewrites/input.ast" "-DSCRIPT=${_fixture}/rewrites/identity.${suffix}"
++          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/rewrite_cli.cmake")
++      set_tests_properties(asdl.rewrite-cli-${lang} PROPERTIES SKIP_REGULAR_EXPRESSION "INTERPRETER_UNAVAILABLE")
++    endforeach()
++    add_test(NAME asdl.typed-rewriters COMMAND asdl-run
++      --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/stdlib"
++      "${CMAKE_CURRENT_SOURCE_DIR}/examples/TypedAST/Expr.asdl"
++      "${CMAKE_CURRENT_SOURCE_DIR}/tests/typed_rewriters.lua")
++  endif()
++endif()
+diff --git a/cornerstone/ASDL/datalog-provider.md b/cornerstone/ASDL/datalog-provider.md
+new file mode 100644
+index 00000000..adadf250
+--- /dev/null
++++ b/cornerstone/ASDL/datalog-provider.md
+@@ -0,0 +1,128 @@
++# Relational AST rewrites
++
++ASDL's Datalog rewrite provider evaluates real typed, function-free relations
++through `novostone::datalog::Program` and its semi-naive evaluator. The provider
++uses sfsexp to parse the same strict ASCII S-expression notation as the other
++native ASDL providers; it does not embed the independent Novostone textual parser.
++No executable statements, file loading, or interpreter scripts are involved.
++
++## Program format
++
++```lisp
++(datalog
++    (input protected symbol)
++    (fact (protected SpecialAdd))
++    (decl reducible integer)
++    (rule (reducible ?n)
++        (ast ?n expr ?tag integer)
++        (not (protected ?tag)))
++    (rule (replace ?a ?left)
++        (ast ?a expr Add integer)
++        (reducible ?a)
++        (field ?a left ?left)
++        (field ?a right ?right)
++        (ast ?right expr Number integer)
++        (field ?right value ?v)
++        (integer ?v 0)))
++```
++
++The example names explicit trusted language rules: `Add(left, Number(0))`
++is replaced by its existing left subtree. Whether this identity is sound for
++the language's evaluation rules is the rule author's responsibility. Relational
++typing and AST validation alone do not prove semantic equivalence.
++
++* `(decl relation integer|symbol ...)` declares a derived relation.
++* `(input relation integer|symbol ...)` declares an additional base relation.
++* `(fact (relation constant ...))` adds a fact to an explicitly declared
++  input relation. The reserved AST input relations cannot be modified.
++* `(rule (relation TERM ...) BODY ...)` adds a rule. Body literals
++  are positive atoms, `(not (relation TERM ...))` for stratified negation,
++  `(@smt FORMULA TERM ...)` or `(@exists FORMULA LOWER UPPER TERM ...)`.
++  The latter two use Novostone's bounded SMT-LIB2 linear integer guard
++  mechanism, with positional variables x0, x1, ... (and w for @exists).
++  They test already-bound integer variables; they cannot introduce new values.
++* Terms are `?name` variables, `_` wildcards, signed decimal 64-bit integers,
++  and all other atoms as symbols. Use `(symbol 123)` for a numeric-looking
++  symbol, `(symbol ?x)` for a variable-looking symbol, `(symbol _)` for a
++  wildcard-looking symbol, or `(integer -123)` for an explicit integer.
++  Spaces and binary symbol bytes must be encoded using the AST wire format.
++
++The engine validates declarations, rule arity, integer/symbol types, variable
++bindings and stratification. The reserved derived relation `replace(integer,
++integer)` is the output. An empty program performs no rewrite.
++
++## Snapshot relations
++
++Every occurrence of an S-expression term, including list heads and scalar atoms,
++has a stable integer identifier for this invocation. IDs are zero-based preorder;
++the root is always ID 0. Child indices are zero-based. The input snapshot and
++its identifiers are not changed during evaluation.
++
++| Relation | Columns | Meaning |
++| --- | --- | --- |
++| `root` | id | root term |
++| `node` | id, kind | every term; kind is `list` or `atom` |
++| `atom` | id, value | atom spelling, as a symbol |
++| `child` | parent, index, child | immediate S-expression containment |
++| `head` | list, value | first child atom spelling, if any |
++| `size` | id, arity | number of children (0 for atoms) |
++| `ast` | id, type, tag, semantic | canonical typed node record |
++| `field` | owner, name, value | canonical field value term ID |
++| `integer` | id, value | canonical `(int DECIMAL)` record, parsed as signed 64-bit |
++| `replace` | old, new | proposed term substitution |
++
++`ast`, `field` and `integer` project the canonical typed-AST encoding:
++`(node TYPE TAG SEMTYPE (field NAME VALUE) ...)` and `(int DECIMAL)`.
++Earlier/lower-level APIs may also use generic S-expressions, for which the
++ordinary term facts are still available.
++
++For example, the following performs recursive reachability useful in complex
++pattern conditions:
++
++```lisp
++(datalog
++    (decl descendant integer integer)
++    (rule (descendant ?p ?c) (child ?p _ ?c))
++    (rule (descendant ?p ?c)
++        (child ?p _ ?intermediate)
++        (descendant ?intermediate ?c))
++    (rule (replace ?r ?t)
++        (root ?r)
++        (descendant ?r ?t)
++        (head ?t target)))
++```
++
++For direct generic input `(wrap (mid (target a)))`, the result is `(target a)`.
++If multiple targets are found, the provider rejects the ambiguous proposals
++instead of silently choosing a replacement.
++
++## Application and budgets
++
++Datalog is evaluated once per provider invocation, on the immutable original
++snapshot, to a least fixed point. Each `replace(old,new)` row names an existing
++snapshot term. No new term ID or arbitrary constructor tree can be synthesized
++by Datalog alone. Other ASDL providers support construction. No insertion or
++deletion is implied except by substitution of existing terms.
++
++All proposals are resolved together. For a replaced node, the referenced
++snapshot subtree is substituted and nested proposals on that subtree are also
++applied. Identity replacements are no-ops; conflicting destinations, invalid
++identifiers and cycles in the resulting reference graph are errors, even when
++unreachable after another proposal. Application is deterministic and
++transactional: the source term is never mutated. ASDL's typed rewriter rechecks
++the proposed AST before publishing it.
++
++The common limits bound source parsing, input/output term size and depth.
++The provider additionally caps Datalog source to 1 MiB, declarations and
++rules to 10,000 statements (or fewer with a lower step limit), facts to eight
++times the node budget, work and output traversal to the configured step budget,
++and fixed-point rounds to the configured round budget. A byte cap bounds
++expanded output. The fixed-point round count is checked before application;
++the Datalog work limit independently bounds the evaluation itself. Budget
++exhaustion rejects the result, not a partially applied rewrite.
++
++Recursive relational queries, typed joins, stratified negation, SMT guards and
++subtree-reference rewrites are supported. Constructing brand-new trees from
++relations, unrestricted negation, proof of semantic equivalence and treating a
++program as an arbitrary native Novostone source file are outside this adapter's
++contract.
+diff --git a/cornerstone/ASDL/egraph-provider.md b/cornerstone/ASDL/egraph-provider.md
+new file mode 100644
+index 00000000..22040477
+--- /dev/null
++++ b/cornerstone/ASDL/egraph-provider.md
+@@ -0,0 +1,53 @@
++# ASDL equality saturation provider
++
++The C++20 function `asdl::rewrite::egraph(root, rules, limits)` in
++`<asdl/rewrite.hpp>` uses the vendored EquinoxNG `EGraph` directly. It interns
++nodes, uses `EClassId` substitutions for e-matching (including repeated
++variables), merges equivalent instances, rebuilds congruence and extracts a
++finite lowest-AST-size representative with EquinoxNG's bounded extractor.
++
++For example, the following ordered rule bank reduces `(Add x 0)` to `x`:
++
++```text
++(Add ?x ?y) => (Add ?y ?x)
++(Add 0 ?x)  => ?x
++```
++
++Rules are directional searches followed by equality merges. The graph retains
++the original and alternative forms, so an enabling transformation need not
++reduce syntax size. A variable is any nonempty name prefixed by `?`; the
++replacement may refer only to bound variables. Concrete input atoms are not
++variables. Lists must be empty or have a fixed atom in their head position;
++list-head variables and nested-list heads are not supported. Atoms and
++nullary lists are distinct, and concrete string payloads are interpreted as
++opaque bytes, not numbers.
++
++Match discovery uses a snapshot of the class set before applying each rule.
++New matches from later rules are discovered during subsequent rounds; the
++provider stops when a round adds no nodes or merges. Extraction minimizes the
++count of term nodes, including list heads. Equal-cost ties use deterministic
++EquinoxNG insertion order rather than a lexical ordering. If the round limit
++is reached, the result is the best finite representative found under those
++rounds; it is not a claim of full saturation or global optimality over all
++instantiations of the rules.
++
++`limits.nodes` bounds the input term, the total rule-bank term count (a
++separate budget), unique e-nodes, and extracted term size. `limits.depth`
++bounds terms before encoding and after extraction, with a maximum of 256 to
++bound recursive traversal. `limits.steps` counts work checkpoints in the
++matcher, congruence rebuild, extraction, insertion and provider loops; this
++is not a wall-clock or memory quota. Exhausting node, depth or work limits
++throws and discards the graph. A zero round limit or empty rule bank returns
++the input after validating rule/term shapes. All rules are validated before
++saturation begins, including unused rules. There is no implicit default
++rewrite bank.
++
++This generic term API does not infer a programming language's equality
++relation, type system, evaluation order, numerical overflow, capture, or
++side effects. E-graph equations must be justified by the caller for the
++selected typed/effect context. The ASDL typed AST rewrite layer must check
++proposed output against its authoritative structural/semantic model; even
++successful type preservation is not a proof of behavioral equivalence. In
++particular, arithmetic identities that erase or duplicate a subtree cannot
++be enabled for effectful or trapping subtrees merely because their result
++types match.
+diff --git a/cornerstone/ASDL/examples/TypedAST/rewrites/Expr.model b/cornerstone/ASDL/examples/TypedAST/rewrites/Expr.model
+new file mode 100644
+index 00000000..0edba4c3
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/rewrites/Expr.model
+@@ -0,0 +1,8 @@
++(model
++ (type integer 0)
++ (type boolean 0)
++ (type pair 2)
++ (signature expr Number integer (effects))
++ (signature expr Flag boolean (effects))
++ (signature expr Add integer (one left integer) (one right integer) (effects))
++ (signature expr Pair (pair ?a ?b) (one first ?a) (one second ?b) (effects)))
+diff --git a/cornerstone/ASDL/examples/TypedAST/rewrites/identity.datalog b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.datalog
+new file mode 100644
+index 00000000..35ebcbc2
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.datalog
+@@ -0,0 +1,8 @@
++(datalog
++ (rule (replace ?a ?left)
++  (ast ?a expr Add integer)
++  (field ?a left ?left)
++  (field ?a right ?right)
++  (ast ?right expr Number integer)
++  (field ?right value ?v)
++  (integer ?v 0)))
+diff --git a/cornerstone/ASDL/examples/TypedAST/rewrites/identity.lua b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.lua
+new file mode 100644
+index 00000000..22038620
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.lua
+@@ -0,0 +1,4 @@
++local root=extens1bl('asdl.input')
++local fields=extens1bl('asdl.children',root)
++local left=extens1bl('asdl.children',fields[5])
++return extens1bl('asdl.submit',left[3])
+diff --git a/cornerstone/ASDL/examples/TypedAST/rewrites/identity.rb b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.rb
+new file mode 100644
+index 00000000..79970ca9
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.rb
+@@ -0,0 +1,4 @@
++root=extens1bl('asdl.input')
++fields=extens1bl('asdl.children',root)
++left=extens1bl('asdl.children',fields[4])
++extens1bl('asdl.submit',left[2])
+diff --git a/cornerstone/ASDL/examples/TypedAST/rewrites/identity.rules b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.rules
+new file mode 100644
+index 00000000..a844dbf2
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.rules
+@@ -0,0 +1,5 @@
++(rules
++ (rule (node expr Add integer
++   (field left ?x)
++   (field right (node expr Number integer (field value (int 0)))))
++  ?x))
+diff --git a/cornerstone/ASDL/examples/TypedAST/rewrites/identity.tcl b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.tcl
+new file mode 100644
+index 00000000..18a02478
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/rewrites/identity.tcl
+@@ -0,0 +1,4 @@
++set root [extens1bl asdl.input]
++set fields [extens1bl asdl.children $root]
++set left [extens1bl asdl.children [lindex $fields 4]]
++extens1bl asdl.submit [lindex $left 2]
+diff --git a/cornerstone/ASDL/examples/TypedAST/rewrites/input.ast b/cornerstone/ASDL/examples/TypedAST/rewrites/input.ast
+new file mode 100644
+index 00000000..a41c699b
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/rewrites/input.ast
+@@ -0,0 +1,3 @@
++(node expr Add _
++ (field left (node expr Number _ (field value (int 42))))
++ (field right (node expr Number _ (field value (int 0)))))
+diff --git a/cornerstone/ASDL/include/asdl/rewrite.hpp b/cornerstone/ASDL/include/asdl/rewrite.hpp
+new file mode 100644
+index 00000000..dde75b42
+--- /dev/null
++++ b/cornerstone/ASDL/include/asdl/rewrite.hpp
+@@ -0,0 +1,30 @@
++#ifndef ASDL_REWRITE_HPP
++#define ASDL_REWRITE_HPP
++#include <cstddef>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace asdl::rewrite {
++// Generic term representation. A list has an empty atom; a leaf has no children.
++struct Term {
++    std::string atom;
++    std::vector<Term> children;
++    bool list = false;
++    bool operator==(const Term&) const = default;
++};
++struct Rule { Term pattern, replacement; };
++struct Limits {
++    std::size_t nodes=100000, depth=128, steps=10000, rounds=16;
++};
++// Strict ASCII S-expressions (unquoted atoms). Exactly one term.
++Term parse(std::string_view text, Limits limits={});
++std::string print(const Term& term, Limits limits={});
++std::vector<Rule> rules(std::string_view text, Limits limits={});
++Term pattern(const Term& root, const std::vector<Rule>& rules, Limits limits={});
++Term egraph(const Term& root, const std::vector<Rule>& rules, Limits limits={});
++Term datalog(const Term& root, std::string_view program, Limits limits={});
++bool script_available(std::string_view language);
++Term script(const Term& root, std::string_view language, std::string_view source, Limits limits={});
++}
++#endif
+diff --git a/cornerstone/ASDL/include/asdl/typed_ast.hpp b/cornerstone/ASDL/include/asdl/typed_ast.hpp
+new file mode 100644
+index 00000000..e028f1ee
+--- /dev/null
++++ b/cornerstone/ASDL/include/asdl/typed_ast.hpp
+@@ -0,0 +1,43 @@
++#ifndef ASDL_TYPED_AST_HPP
++#define ASDL_TYPED_AST_HPP
++#include <asdl/rewrite.hpp>
++#include <asdl/schema.hpp>
++#include <set>
++
++namespace asdl {
++// Results are owned snapshots, never references into a mutable model.
++// apply() rechecks the supplied snapshot, including explicit annotations.
++// Semantic types are nominal constructors with structural generic arguments.
++struct TypedAST {
++    rewrite::Term tree;
++    std::string type;
++    std::set<std::string> effects;
++    std::size_t nodes=0;
++    bool pure() const noexcept { return effects.empty(); }
++};
++class TypedModel {
++public:
++    // The model is a strict (model (type ...) (signature ...) ...) expression.
++    // Embedded executable ASDL refinements require the legacy hook engine and
++    // are intentionally rejected by this native profile.
++    TypedModel(Schema schema, std::string_view model, rewrite::Limits limits={});
++    // Infer annotations only when they are '_'; verify every explicit one.
++    TypedAST check(const rewrite::Term& root, rewrite::Limits limits={}) const;
++    // Revalidates the input and proposal. No mutation or partial commit.
++    TypedAST apply(const rewrite::Term& root,std::string_view provider,
++                   std::string_view source,std::string_view language={},
++                   rewrite::Limits limits={}) const;
++private:
++    struct Input { std::string mode; rewrite::Term type; };
++    struct Signature {
++        rewrite::Term result;
++        std::map<std::string,Input> fields;
++        std::set<std::string> effects{"unknown"};
++    };
++    Schema schema_;
++    std::map<std::string,std::size_t> types_;
++    std::map<std::pair<std::string,std::string>,Signature> signatures_;
++    TypedAST check_impl(const rewrite::Term&,rewrite::Limits,bool infer) const;
++};
++}
++#endif
+diff --git a/cornerstone/ASDL/script-provider.md b/cornerstone/ASDL/script-provider.md
+new file mode 100644
+index 00000000..cdc5f895
+--- /dev/null
++++ b/cornerstone/ASDL/script-provider.md
+@@ -0,0 +1,69 @@
++# Extens1bl rewrite provider
++
++`asdl::rewrite::script(root, language, source, limits)` creates an isolated native
++Extens1bl registry and interpreter for one invocation. Languages are CCAMR
++(`ccamr` or `lua`), Lazuli (`lazuli` or `ruby`) and Xtl (`xtl` or `tcl`);
++names are ASCII case insensitive. An unavailable interpreter fails explicitly,
++and the Lua alias means **CCAMR**, never the vendored Lua driver.
++
++Scripts operate on canonical S-expression terms. A value is a string
++containing exactly one term. Via Extens1bl's ordinary bridge, scripts can use:
++
++| Function | Signature | Meaning |
++|---|---|---|
++| `asdl.input` | `() -> string` | The immutable original serialized root |
++| `asdl.is_list` | `(string) -> bool` | Is the term a list? |
++| `asdl.atom` | `(string) -> string` | Atom text; rejects lists |
++| `asdl.make_atom` | `(string) -> string` | Make an atom with common parser restrictions |
++| `asdl.children` | `(string) -> list<string>` | Immediate list children, canonically rendered; rejects atoms |
++| `asdl.list` | `(list<string>) -> string` | Construct a list from individual terms |
++| `asdl.submit` | `(string) -> bool` | Propose the only replacement root |
++
++Each script must call `asdl.submit` exactly once (including identity passes).
++The top-level result must be a scalar; it is not the AST result. Input is
++never mutated. A proposal is not returned until the interpreter completes
++successfully; duplicate submissions and native callback failures abort the
++whole operation, even if a script catches a native error. The caller must
++reconstruct/validate the ASDL tree and recheck all semantic types before
++committing it. This is not a proof of behavioral equivalence.
++
++For an identity pass:
++
++```lua
++return extens1bl('asdl.submit', extens1bl('asdl.input'))
++```
++
++```ruby
++extens1bl('asdl.submit', extens1bl('asdl.input'))
++```
++
++```tcl
++extens1bl asdl.submit [extens1bl asdl.input]
++```
++
++For a generic list term `(Add (Num 2) (Num 3))`, a structural CCAMR pass can
++obtain the first child and duplicate the second:
++
++```lua
++local fields = extens1bl('asdl.children', extens1bl('asdl.input'))
++return extens1bl('asdl.submit', extens1bl('asdl.list',
++    {fields[1], fields[2], fields[2]}))
++```
++
++The example illustrates the generic wire API; actual ASDL AST encodings may
++carry additional field, type and provenance metadata that must be preserved.
++
++## Resource and trust boundary
++
++The term parser checks common depth/node limits on input, constructed terms
++and submitted results. `Limits.steps` bounds native callback count; each
++transport string/script source is at most 1 MiB, total counted native transport
++per invocation is at most 16 MiB, and a single transported child list is limited
++to 4,095 entries. These are additional to Extens1bl's own marshalling limits.
++Extens1bl does **not** presently expose a portable VM instruction/deadline or
++allocator quota covering all three interpreters. Native callback limits do not
++stop a script that loops entirely inside a VM. Scripts must consequently be
++trusted or run inside an externally bounded process; this provider is not a
++sandbox. It does not expose host AST pointers or register arbitrary host
++callbacks. Existing vendor-Lua logistics/refinement drivers are a separate
++compatibility facility, not a fallback for this provider.
+diff --git a/cornerstone/ASDL/src/lua.cpp b/cornerstone/ASDL/src/lua.cpp
+index 545d6274..4a5260ca 100644
+--- a/cornerstone/ASDL/src/lua.cpp
++++ b/cornerstone/ASDL/src/lua.cpp
+@@ -14,6 +14,10 @@
+ #include <utility>
+ 
+ namespace asdl {
++#ifdef ASDL_WITH_REWRITERS
++void install_rewrite(lua_State*);
++#endif
++
+ namespace {
+ 
+ constexpr char node_mt[] = "asdl.node";
+@@ -1099,6 +1103,10 @@ struct LuaSession::Impl {
+         luaL_newlib(l, api);
+         luaL_newlib(l, diagnostic);
+         lua_setfield(l, -2, "diagnostic");
++
++#ifdef ASDL_WITH_REWRITERS
++        install_rewrite(l);
++#endif
+         lua_setglobal(l, "asdl");
+         lua_newtable(l);
+         lua_Integer index = 0;
+diff --git a/cornerstone/ASDL/src/rewrite_cli.cpp b/cornerstone/ASDL/src/rewrite_cli.cpp
+new file mode 100644
+index 00000000..1ccafd9d
+--- /dev/null
++++ b/cornerstone/ASDL/src/rewrite_cli.cpp
+@@ -0,0 +1,32 @@
++#include <asdl/typed_ast.hpp>
++#include <fstream>
++#include <iostream>
++#include <array>
++#include <stdexcept>
++static std::string read(const char* path){
++    std::ifstream in(path,std::ios::binary);
++    if(!in)throw std::runtime_error(std::string("cannot read ")+path);
++    std::string s;std::array<char,4096> buf{};
++    while(in.read(buf.data(),buf.size())||in.gcount()){
++        s.append(buf.data(),static_cast<std::size_t>(in.gcount()));
++        if(s.size()>8*1024*1024)throw std::runtime_error("input byte limit exceeded");
++    }
++    if(!in.eof())throw std::runtime_error("input read failed");
++    return s;
++}
++int main(int argc,char** argv)try{
++    if(argc==3&&std::string_view(argv[1])=="--available")return asdl::rewrite::script_available(argv[2])?0:77;
++    if(argc==2&&std::string_view(argv[1])=="--help"){
++        std::cout<<"asdl-rewrite SCHEMA MODEL AST [pattern|egraph|datalog RULES | script LANGUAGE SCRIPT]\n";return 0;
++    }
++    if(argc!=4&&argc!=6&&argc!=7)throw std::invalid_argument("usage: asdl-rewrite SCHEMA MODEL AST [PROVIDER SOURCE | script LANGUAGE SOURCE]");
++    auto schema=asdl::parse_file(argv[1]);asdl::resolve_options(schema);
++    asdl::TypedModel model(std::move(schema),read(argv[2]));
++    auto input=asdl::rewrite::parse(read(argv[3]));
++    asdl::TypedAST checked;
++    if(argc==4)checked=model.check(input);
++    else if(argc==7&&std::string_view(argv[4])=="script")checked=model.apply(input,"script",read(argv[6]),argv[5]);
++    else if(argc==6&&std::string_view(argv[4])!="script")checked=model.apply(input,argv[4],read(argv[5]));
++    else throw std::invalid_argument("invalid provider arguments");
++    std::cout<<asdl::rewrite::print(checked.tree)<<'\n';return 0;
++}catch(const std::exception& e){std::cerr<<"asdl-rewrite: "<<e.what()<<'\n';return 1;}
+diff --git a/cornerstone/ASDL/src/rewrite_datalog.cpp b/cornerstone/ASDL/src/rewrite_datalog.cpp
+new file mode 100644
+index 00000000..c4e78dae
+--- /dev/null
++++ b/cornerstone/ASDL/src/rewrite_datalog.cpp
+@@ -0,0 +1,325 @@
++#include <asdl/rewrite.hpp>
++#include "novostone/Datalog/Datalog.hpp"
++
++#include <algorithm>
++#include <charconv>
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <stdexcept>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace asdl::rewrite {
++namespace {
++namespace dl = novostone::datalog;
++using Id = std::int64_t;
++
++[[noreturn]] void reject(const std::string& message) {
++    throw std::invalid_argument("ASDL Datalog: " + message);
++}
++
++const std::string& atom(const Term& term) {
++    if (term.list || !term.children.empty()) reject("expected atom");
++    return term.atom;
++}
++
++bool is_form(const Term& term, std::string_view name) {
++    return term.list && !term.children.empty() &&
++           !term.children.front().list && term.children.front().atom == name;
++}
++
++void expect_list(const Term& term, std::size_t min_size) {
++    if (!term.list || term.children.size() < min_size)
++        reject("expected list with at least " + std::to_string(min_size) + " elements");
++}
++
++// Keep variable/constant distinctions unambiguous even if sfsexp exposes
++// quoted and unquoted symbols through the same atom representation.
++dl::Term dl_term(const Term& term) {
++    if (is_form(term, "symbol") && term.children.size() == 2)
++        return dl::Term::constant(atom(term.children[1]));
++    if (is_form(term, "integer") && term.children.size() == 2) {
++        const auto& text = atom(term.children[1]);
++        Id n{};
++        auto result = std::from_chars(text.data(), text.data() + text.size(), n);
++        if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
++            reject("invalid signed 64-bit integer: " + text);
++        return dl::Term::constant(n);
++    }
++    const auto& text = atom(term);
++    if (text == "_") return dl::Term::any();
++    if (!text.empty() && text[0] == '?') {
++        if (text.size() == 1) reject("empty variable name");
++        return dl::Term::var(text.substr(1));
++    }
++    std::size_t digits = (!text.empty() && text[0] == '-') ? 1 : 0;
++    if (digits < text.size() &&
++        std::all_of(text.begin() + static_cast<std::ptrdiff_t>(digits), text.end(),
++                    [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) {
++        Id n{};
++        auto result = std::from_chars(text.data(), text.data() + text.size(), n);
++        if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
++            reject("integer outside signed 64-bit range: " + text);
++        return dl::Term::constant(n);
++    }
++    return dl::Term::constant(text);
++}
++
++dl::Atom dl_atom(const Term& term, bool allow_negation) {
++    expect_list(term, 1);
++    if (is_form(term, "not")) {
++        if (!allow_negation || term.children.size() != 2) reject("invalid negation");
++        auto result = dl_atom(term.children[1], false);
++        result.negated = true;
++        return result;
++    }
++    if (term.children.size() > 257) reject("atom arity exceeds 256");
++    dl::Atom result{atom(term.children.front()), {}, false};
++    for (std::size_t i = 1; i < term.children.size(); ++i)
++        result.terms.push_back(dl_term(term.children[i]));
++    return result;
++}
++
++struct Environment {
++    dl::Program program;
++    dl::Facts facts;
++    std::vector<const Term*> terms;
++    std::vector<std::vector<Id>> children;
++    std::size_t fact_count = 0;
++    std::size_t fact_limit;
++    Limits limits;
++
++    explicit Environment(Limits requested)
++        : fact_limit(requested.nodes * 8), limits(requested) {
++        using T = dl::Type;
++        program.declare("node", {T::Integer, T::Symbol});
++        program.declare("atom", {T::Integer, T::Symbol});
++        program.declare("child", {T::Integer, T::Integer, T::Integer});
++        program.declare("head", {T::Integer, T::Symbol});
++        program.declare("size", {T::Integer, T::Integer});
++        program.declare("root", {T::Integer});
++        program.declare("ast", {T::Integer, T::Symbol, T::Symbol, T::Symbol});
++        program.declare("field", {T::Integer, T::Symbol, T::Integer});
++        program.declare("integer", {T::Integer, T::Integer});
++        program.declare("replace", {T::Integer, T::Integer}, true);
++    }
++
++    void add_fact(std::string name, dl::Tuple values) {
++        program.validate_fact(name, values);
++        auto& table = facts[std::move(name)];
++        if (table.count(values)) return;
++        if (fact_count >= fact_limit)
++            throw dl::BudgetExceeded("ASDL Datalog fact budget exceeded");
++        table.insert(std::move(values));
++        ++fact_count;
++    }
++
++    Id export_term(const Term& term, std::size_t depth) {
++        if (terms.size() >= limits.nodes || depth > limits.depth)
++            throw dl::BudgetExceeded("ASDL Datalog input tree budget exceeded");
++        if ((!term.list && !term.children.empty()) || (term.list && !term.atom.empty()))
++            reject("malformed input term");
++        const auto id = static_cast<Id>(terms.size());
++        terms.push_back(&term);
++        children.emplace_back();
++        add_fact("node", {id, std::string(term.list ? "list" : "atom")});
++        add_fact("size", {id, static_cast<Id>(term.children.size())});
++        if (!term.list) {
++            add_fact("atom", {id, term.atom});
++        } else {
++            if (!term.children.empty() && !term.children.front().list)
++                add_fact("head", {id, term.children.front().atom});
++            for (std::size_t i = 0; i < term.children.size(); ++i) {
++                const auto child = export_term(term.children[i], depth + 1);
++                children[static_cast<std::size_t>(id)].push_back(child);
++                add_fact("child", {id, static_cast<Id>(i), child});
++            }
++        }
++        // Optional relational views of the canonical typed-AST encoding.
++        // Unrecognized generic terms still have the ordinary term facts.
++        if (is_form(term, "node") && term.children.size() >= 4 &&
++            !term.children[1].list && !term.children[2].list && !term.children[3].list) {
++            const bool canonical = std::all_of(term.children.begin() + 4, term.children.end(),
++                [](const Term& field) {
++                    return is_form(field, "field") && field.children.size() == 3 &&
++                           !field.children[1].list;
++                });
++            if (canonical) {
++                add_fact("ast", {id, term.children[1].atom,
++                                 term.children[2].atom, term.children[3].atom});
++                for (std::size_t i = 4; i < term.children.size(); ++i) {
++                    const auto field_id = children[static_cast<std::size_t>(id)][i];
++                    const auto value_id = children[static_cast<std::size_t>(field_id)][2];
++                    add_fact("field", {id, term.children[i].children[1].atom, value_id});
++                }
++            }
++        }
++        if (is_form(term, "int") && term.children.size() == 2 && !term.children[1].list) {
++            const auto& text = term.children[1].atom;
++            Id n{};
++            auto result = std::from_chars(text.data(), text.data() + text.size(), n);
++            if (result.ec == std::errc{} && result.ptr == text.data() + text.size())
++                add_fact("integer", {id, n});
++        }
++        return id;
++    }
++
++    void load(const Term& source) {
++        if (!is_form(source, "datalog")) reject("expected (datalog ...) program");
++        if (source.children.size() - 1 > std::min<std::size_t>(limits.steps, 10000))
++            throw dl::BudgetExceeded("ASDL Datalog statement budget exceeded");
++        std::map<std::string, bool> declarations;
++        // Declarations may follow their uses, just as in Novostone's text parser.
++        for (std::size_t i = 1; i < source.children.size(); ++i) {
++            const auto& statement = source.children[i];
++            if (!is_form(statement, "decl") && !is_form(statement, "input")) continue;
++            expect_list(statement, 2);
++            if (statement.children.size() > 258) reject("relation arity exceeds 256");
++            std::string name = atom(statement.children[1]);
++            std::vector<dl::Type> columns;
++            for (std::size_t j = 2; j < statement.children.size(); ++j) {
++                const auto& ty = atom(statement.children[j]);
++                if (ty == "integer") columns.push_back(dl::Type::Integer);
++                else if (ty == "symbol") columns.push_back(dl::Type::Symbol);
++                else reject("unknown Datalog type: " + ty);
++            }
++            bool derived = is_form(statement, "decl");
++            program.declare(name, std::move(columns), derived);
++            declarations.emplace(std::move(name), derived);
++        }
++        for (std::size_t i = 1; i < source.children.size(); ++i) {
++            const auto& statement = source.children[i];
++            if (is_form(statement, "decl") || is_form(statement, "input")) continue;
++            if (is_form(statement, "fact")) {
++                if (statement.children.size() != 2) reject("fact expects one atom");
++                auto value = dl_atom(statement.children[1], false);
++                auto found = declarations.find(value.relation);
++                if (found == declarations.end() || found->second)
++                    reject("fact must target explicitly declared input relation: " + value.relation);
++                dl::Tuple row;
++                for (auto& t : value.terms) {
++                    if (t.kind != dl::Term::Kind::Constant) reject("fact requires constants");
++                    row.push_back(std::move(t.value));
++                }
++                add_fact(std::move(value.relation), std::move(row));
++            } else if (is_form(statement, "rule")) {
++                expect_list(statement, 2);
++                if (statement.children.size() > 258) reject("rule body exceeds 256 atoms");
++                dl::Rule rule{dl_atom(statement.children[1], false), {}, {}};
++                for (std::size_t j = 2; j < statement.children.size(); ++j) {
++                    const auto& body = statement.children[j];
++                    if (is_form(body, "@smt") || is_form(body, "@exists")) {
++                        expect_list(body, 3);
++                        dl::SmtGuard guard{print(body.children[1], limits), {},
++                                           is_form(body, "@exists")};
++                        for (std::size_t k = 2; k < body.children.size(); ++k)
++                            guard.arguments.push_back(dl_term(body.children[k]));
++                        rule.guards.push_back(std::move(guard));
++                    } else {
++                        rule.body.push_back(dl_atom(body, true));
++                    }
++                }
++                program.validate_rule(rule);
++                program.add(std::move(rule));
++            } else {
++                reject("expected decl, input, fact, or rule");
++            }
++        }
++        program.validate();
++    }
++
++    Term apply(const dl::Relation& rows) const {
++        auto check_id = [&](Id id) {
++            if (id < 0 || static_cast<std::uint64_t>(id) >= terms.size())
++                reject("rewrite refers to unknown term id");
++        };
++        std::map<Id, Id> replacements;
++        for (const auto& row : rows) {
++            const auto old_id = std::get<Id>(row[0]);
++            const auto new_id = std::get<Id>(row[1]);
++            check_id(old_id);
++            check_id(new_id);
++            // Identity is a proposal too: reject ambiguous rows even if one
++            // destination happens to be the original term.
++            auto [prev, inserted] = replacements.emplace(old_id, new_id);
++            if (!inserted && prev->second != new_id)
++                reject("conflicting replacements for term " + std::to_string(old_id));
++        }
++
++        // Every proposed substitution must be finite, including one hidden by
++        // an ancestor replacement. Check the entire term-reference graph.
++        std::vector<unsigned char> mark(terms.size());
++        std::size_t traversal_work = 0;
++        std::function<void(Id, std::size_t)> visit = [&](Id id, std::size_t depth) {
++            if (depth > limits.depth || traversal_work >= limits.steps)
++                throw dl::BudgetExceeded("ASDL Datalog replacement graph budget exceeded");
++            ++traversal_work;
++            auto& state = mark[static_cast<std::size_t>(id)];
++            if (state == 1) reject("cyclic replacement graph");
++            if (state == 2) return;
++            state = 1;
++            auto replacement = replacements.find(id);
++            if (replacement != replacements.end() && replacement->second != id)
++                visit(replacement->second, depth + 1);
++            else
++                for (auto child : children[static_cast<std::size_t>(id)])
++                    visit(child, depth + 1);
++            state = 2;
++        };
++        for (std::size_t i = 0; i < terms.size(); ++i)
++            if (mark[i] == 0) visit(static_cast<Id>(i), 1);
++
++        std::size_t output_nodes = 0, output_bytes = 0;
++        std::function<Term(Id, std::size_t, std::size_t)> build =
++            [&](Id id, std::size_t depth, std::size_t hops) -> Term {
++            if (depth > limits.depth || hops > limits.depth ||
++                traversal_work >= limits.steps)
++                throw dl::BudgetExceeded("ASDL Datalog output work/depth budget exceeded");
++            ++traversal_work;
++            if (auto replacement = replacements.find(id);
++                replacement != replacements.end() && replacement->second != id)
++                return build(replacement->second, depth, hops + 1);
++            if (output_nodes >= limits.nodes)
++                throw dl::BudgetExceeded("ASDL Datalog output node budget exceeded");
++            ++output_nodes;
++            const auto index = static_cast<std::size_t>(id);
++            const auto term_bytes = terms[index]->atom.size() + children[index].size() + 2;
++            if (term_bytes > 8 * 1024 * 1024 - output_bytes)
++                throw dl::BudgetExceeded("ASDL Datalog output byte budget exceeded");
++            output_bytes += term_bytes;
++            Term term{terms[index]->atom, {}, terms[index]->list};
++            for (auto child : children[index])
++                term.children.push_back(build(child, depth + 1, hops + 1));
++            return term;
++        };
++        return build(0, 1, 1);
++    }
++};
++} // namespace
++
++Term datalog(const Term& root, std::string_view source, Limits limits) {
++    if (limits.nodes == 0 || limits.nodes > 1000000 ||
++        limits.depth == 0 || limits.depth > 256 || limits.steps == 0 ||
++        limits.steps > 10000000 || limits.rounds == 0 || limits.rounds > 1000)
++        reject("invalid node, depth, or step budget");
++    if (source.size() > 1024 * 1024)
++        throw dl::BudgetExceeded("ASDL Datalog source byte budget exceeded");
++    (void)print(root, limits);
++    Environment env(limits);
++    env.load(parse(source, limits));
++    env.add_fact("root", {env.export_term(root, 1)});
++    const auto results = env.program.evaluate(
++        env.facts, "replace", {env.fact_limit, limits.steps});
++    if (results.statistics.rounds > limits.rounds)
++        throw dl::BudgetExceeded("ASDL Datalog fixed-point round budget exceeded");
++    auto remaining = limits.steps - results.work;
++    if (results.rows.size() > remaining)
++        throw dl::BudgetExceeded("ASDL Datalog replacement row budget exceeded");
++    remaining -= results.rows.size();
++    env.limits.steps = remaining;
++    return env.apply(results.rows);
++}
++
++} // namespace asdl::rewrite
+diff --git a/cornerstone/ASDL/src/rewrite_egraph.cpp b/cornerstone/ASDL/src/rewrite_egraph.cpp
+new file mode 100644
+index 00000000..6bc59c4c
+--- /dev/null
++++ b/cornerstone/ASDL/src/rewrite_egraph.cpp
+@@ -0,0 +1,192 @@
++#include <asdl/rewrite.hpp>
++
++// ASDL's rewrite term API is the only public dependency. EquinoxNG's optional
++// DSLUtils integration is unrelated to this provider and is deliberately off.
++#ifndef EQUINOXNG_DISABLE_DSLUTILS
++#define EQUINOXNG_DISABLE_DSLUTILS
++#endif
++#include <EquinoxNG.hpp>
++
++#include <limits>
++#include <set>
++#include <stdexcept>
++
++namespace asdl::rewrite {
++namespace {
++namespace eq = equinoxng;
++constexpr auto head_prefix = "head:";
++constexpr auto empty_head = "empty-list";
++
++// Distinguish literal atoms from headed lists even when their spellings are
++// identical, and distinguish () from (""). All symbols/literals are strings;
++// no lossy interpretation of integers or floating-point representations.
++enum class Mode { concrete, lhs, rhs };
++using Variables = std::set<std::string>;
++
++void charge(std::size_t& left) {
++    if (!left) throw std::runtime_error("ASDL e-graph term node budget exceeded");
++    --left;
++}
++void check_depth(std::size_t depth, const Limits& limits) {
++    if (depth > limits.depth) throw std::runtime_error("ASDL e-graph term depth budget exceeded");
++}
++void check_atom(const Term& term) {
++    if (term.list || !term.children.empty())
++        throw std::invalid_argument("ASDL e-graph requires fixed atom list heads");
++}
++bool variable(const std::string& atom) {
++    return !atom.empty() && atom.front() == '?';
++}
++
++eq::Term encode(const Term& term, Mode mode, Variables& variables,
++                const Limits& limits, std::size_t& left, std::size_t depth = 1) {
++    check_depth(depth, limits);
++    charge(left);
++    if (!term.list) {
++        check_atom(term);
++        if (mode != Mode::concrete && variable(term.atom)) {
++            if (term.atom.size() == 1) throw std::invalid_argument("empty ASDL e-graph variable");
++            if (mode == Mode::lhs) variables.insert(term.atom);
++            else if (!variables.contains(term.atom))
++                throw std::invalid_argument("unbound ASDL e-graph replacement variable: " + term.atom);
++            return eq::Term::var(term.atom);
++        }
++        return eq::Term::lit(eq::Literal(term.atom));
++    }
++    if (!term.atom.empty()) throw std::invalid_argument("ASDL e-graph list has atom payload");
++    if (term.children.empty()) return eq::Term::op(empty_head);
++    const auto& head = term.children.front();
++    check_depth(depth + 1, limits);
++    charge(left);
++    check_atom(head);
++    if (mode != Mode::concrete && variable(head.atom))
++        throw std::invalid_argument("ASDL e-graph pattern head cannot be a variable");
++    std::vector<eq::Term> children;
++    if (term.children.size() - 1 > left)
++        throw std::runtime_error("ASDL e-graph term node budget exceeded");
++    children.reserve(term.children.size() - 1);
++    for (std::size_t i = 1; i < term.children.size(); ++i)
++        children.push_back(encode(term.children[i], mode, variables, limits, left, depth + 1));
++    return eq::Term::op(std::string(head_prefix) + head.atom, std::move(children));
++}
++
++// Cost is exactly the number of ASDL Term objects after decoding (including
++// list heads). The positive cost of a compound term avoids cyclic extraction.
++struct Cost {
++    using cost_type = std::size_t;
++    cost_type literal_cost(const eq::Literal&) const noexcept { return 1; }
++    cost_type symbol_cost(const eq::Symbol& symbol, std::size_t) const noexcept {
++        return symbol.name == empty_head ? 1 : 2;
++    }
++};
++
++Term decode(const eq::Term& term, const Limits& limits, std::size_t& left, std::size_t depth = 1) {
++    check_depth(depth, limits);
++    charge(left);
++    if (term.is_lit()) return {std::get<std::string>(term.as_lit().value), {}, false};
++    if (!term.is_node()) throw std::logic_error("unexpected variable in ASDL e-graph extraction");
++    const auto& node = term.as_node();
++    if (node.op.name == empty_head && node.children.empty()) return {{}, {}, true};
++    if (!node.op.name.starts_with(head_prefix))
++        throw std::logic_error("unknown ASDL e-graph operator");
++    Term result{{}, {}, true};
++    result.children.reserve(node.children.size() + 1);
++    check_depth(depth + 1, limits);
++    charge(left);
++    result.children.push_back({node.op.name.substr(std::char_traits<char>::length(head_prefix)), {}, false});
++    for (const auto& child : node.children)
++        result.children.push_back(decode(child, limits, left, depth + 1));
++    return result;
++}
++
++// Instantiate an EquinoxNG rule using actual e-classes rather than expanding
++// concrete substitutions. A node observer bounds every unique enode insertion.
++eq::EClassId instantiate(eq::EGraph& graph, const eq::Term& rhs, const eq::Subst& bindings) {
++    if (rhs.is_var()) return graph.find(bindings.at(rhs.as_var().name));
++    if (rhs.is_lit()) return graph.add_node(eq::ENode(rhs.as_lit()));
++    const auto& node = rhs.as_node();
++    std::vector<eq::EClassId> children;
++    children.reserve(node.children.size());
++    for (const auto& child : node.children) children.push_back(instantiate(graph, child, bindings));
++    return graph.add_node(eq::ENode(node.op, std::move(children)));
++}
++} // namespace
++
++Term egraph(const Term& root, const std::vector<Rule>& rules, Limits limits) {
++    if (!limits.nodes || limits.nodes >= std::numeric_limits<std::uint32_t>::max() ||
++        !limits.depth || limits.depth > 256)
++        throw std::invalid_argument("invalid ASDL e-graph node/depth limits");
++    std::size_t left = limits.nodes;
++    Variables variables;
++    auto initial = encode(root, Mode::concrete, variables, limits, left);
++    // Validate the entire rule bank before touching the e-graph. The rule bank
++    // and input term have independent node budgets, both using limits.nodes.
++    left = limits.nodes;
++    std::vector<eq::RewriteRule> bank;
++    for (const auto& rule : rules) {
++        variables.clear();
++        auto lhs = encode(rule.pattern, Mode::lhs, variables, limits, left);
++        auto rhs = encode(rule.replacement, Mode::rhs, variables, limits, left);
++        bank.emplace_back("asdl_" + std::to_string(bank.size()), std::move(lhs), std::move(rhs));
++    }
++    if (bank.empty() || !limits.rounds) return root;
++
++    eq::EGraph graph;
++    std::size_t work = limits.steps;
++    auto checkpoint = [&]() {
++        if (!work) return true;
++        --work;
++        return false;
++    };
++    graph.set_interrupt(checkpoint);
++    graph.set_observers([&](eq::ENodeId, eq::EClassId, const eq::ENode&) {
++        if (graph.num_enodes() > limits.nodes) throw eq::NodeLimitExceeded{};
++    }, [&](eq::EClassId, eq::EClassId, eq::EClassId,
++           std::optional<eq::ENodeId>, std::optional<eq::ENodeId>) {
++        if (checkpoint()) throw eq::OperationInterrupted{};
++    });
++    try {
++        const auto start = graph.add(initial);
++        for (std::size_t round = 0; round < limits.rounds; ++round) {
++            const auto prior_nodes = graph.num_enodes();
++            const auto prior_unions = graph.stats().unions_performed;
++            for (const auto& rule : bank) {
++                // Match over a fixed snapshot of classes; RHS nodes discovered
++                // this round are not recursively rematched within this rule.
++                // Rebuild after each rule to ensure congruence matching sees
++                // all merges from previous rules. Stable numeric order gives
++                // deterministic tie-breaking in EquinoxNG's extractor.
++                const auto count = graph.num_classes();
++                std::vector<std::pair<eq::EClassId, eq::Subst>> pending;
++                for (std::uint32_t i = 0; i < count; ++i) {
++                    if (checkpoint()) throw eq::OperationInterrupted{};
++                    const eq::EClassId id{i};
++                    if (graph.find(id) != id) continue;
++                    auto matches = graph.match(rule.lhs, id);
++                    for (auto& match : matches) {
++                        if (checkpoint()) throw eq::OperationInterrupted{};
++                        pending.emplace_back(id, std::move(match));
++                    }
++                }
++                for (const auto& [id, match] : pending) {
++                    if (checkpoint()) throw eq::OperationInterrupted{};
++                    const auto rhs = instantiate(graph, rule.rhs, match);
++                    graph.merge(id, rhs);
++                }
++                graph.rebuild();
++            }
++            if (graph.num_enodes() == prior_nodes && graph.stats().unions_performed == prior_unions) break;
++        }
++        // Bounded integral costs guard expansion of shared subexpressions.
++        const auto best = graph.extract(start, Cost{}, limits.nodes);
++        if (best.cost == std::numeric_limits<std::size_t>::max())
++            throw std::runtime_error("no finite ASDL e-graph extraction under node budget");
++        left = limits.nodes;
++        return decode(best.term, limits, left);
++    } catch (const eq::OperationInterrupted&) {
++        throw std::runtime_error("ASDL e-graph work budget exceeded");
++    } catch (const eq::NodeLimitExceeded&) {
++        throw std::runtime_error("ASDL e-graph enode budget exceeded");
++    }
++}
++} // namespace asdl::rewrite
+diff --git a/cornerstone/ASDL/src/rewrite_lua.cpp b/cornerstone/ASDL/src/rewrite_lua.cpp
+new file mode 100644
+index 00000000..2391b3df
+--- /dev/null
++++ b/cornerstone/ASDL/src/rewrite_lua.cpp
+@@ -0,0 +1,54 @@
++#include <asdl/rewrite.hpp>
++#include "lua_vendor.hpp"
++#include <stdexcept>
++#include <string_view>
++
++namespace asdl {
++namespace {
++std::string_view text_arg(lua_State* l,int i) {
++    if(lua_type(l,i)!=LUA_TSTRING) throw std::invalid_argument("rewrite string argument required");
++    std::size_t n=0;const char* s=lua_tolstring(l,i,&n);return {s,n};
++}
++rewrite::Limits get_limits(lua_State* l,int index) {
++    rewrite::Limits result;
++    if(lua_isnoneornil(l,index)) return result;
++    if(lua_type(l,index)!=LUA_TTABLE) throw std::invalid_argument("rewrite limits must be a table");
++    auto get=[&](const char* key,std::size_t& value){
++        lua_pushstring(l,key);lua_rawget(l,index);
++        if(!lua_isnil(l,-1)) {
++            if(!lua_isinteger(l,-1) || lua_tointeger(l,-1)<=0)
++                throw std::invalid_argument("rewrite limit must be a positive integer");
++            value=static_cast<std::size_t>(lua_tointeger(l,-1));
++        }
++        lua_pop(l,1);
++    };
++    get("nodes",result.nodes);get("depth",result.depth);get("steps",result.steps);get("rounds",result.rounds);
++    return result;
++}
++int available(lua_State* l) {
++    try {lua_pushboolean(l,rewrite::script_available(text_arg(l,1)));return 1;}
++    catch(const std::exception& e){lua_pushstring(l,e.what());}
++    return lua_error(l);
++}
++int run_provider(lua_State* l) {
++    try {
++        auto provider=text_arg(l,1), input=text_arg(l,2), source=text_arg(l,3);
++        auto limits=get_limits(l,5);
++        auto t=rewrite::parse(input,limits);
++        if(provider=="pattern") t=rewrite::pattern(t,rewrite::rules(source,limits),limits);
++        else if(provider=="egraph") t=rewrite::egraph(t,rewrite::rules(source,limits),limits);
++        else if(provider=="datalog") t=rewrite::datalog(t,source,limits);
++        else if(provider=="script") t=rewrite::script(t,text_arg(l,4),source,limits);
++        else throw std::invalid_argument("unknown AST rewrite provider");
++        auto output=rewrite::print(t,limits);
++        lua_pushlstring(l,output.data(),output.size());
++        return 1;
++    } catch (const std::exception& e) {lua_pushstring(l,e.what());}
++    return lua_error(l);
++}
++}
++void install_rewrite(lua_State* l) {
++    lua_pushcfunction(l,run_provider);lua_setfield(l,-2,"rewrite_term");
++    lua_pushcfunction(l,available);lua_setfield(l,-2,"rewrite_script_available");
++}
++}
+diff --git a/cornerstone/ASDL/src/rewrite_script.cpp b/cornerstone/ASDL/src/rewrite_script.cpp
+new file mode 100644
+index 00000000..7520e983
+--- /dev/null
++++ b/cornerstone/ASDL/src/rewrite_script.cpp
+@@ -0,0 +1,244 @@
++#include <asdl/rewrite.hpp>
++#include <extens1bl.h>
++
++#include <memory>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace asdl::rewrite {
++namespace {
++constexpr std::size_t max_wire_bytes = 1024 * 1024; // Extens1bl scalar transport.
++constexpr std::size_t max_session_bytes = 16 * max_wire_bytes;
++constexpr std::size_t max_list_items = 4095; // Extens1bl counts the list itself.
++
++ex1_language select_language(std::string_view name) {
++    if (name.empty() || name.size() > 32)
++        throw std::invalid_argument("invalid AST rewrite script language");
++    std::string lower(name);
++    for (auto& ch : lower)
++        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
++    if (lower == "ccamr" || lower == "lua") return EX1_CCAMR;
++    if (lower == "lazuli" || lower == "ruby") return EX1_LAZULI;
++    if (lower == "xtl" || lower == "tcl") return EX1_XTL;
++    throw std::invalid_argument("unknown AST rewrite script language: " + lower);
++}
++
++struct Context {
++    Limits limits;
++    std::string input;
++    std::optional<Term> proposal;
++    std::size_t calls = 0;
++    std::size_t bytes = 0;
++    bool failed = false;
++
++    void step() {
++        if (failed) throw std::runtime_error("previous AST script callback failed");
++        if (calls >= limits.steps)
++            throw std::runtime_error("AST script callback step limit exceeded");
++        ++calls;
++    }
++    void charge(std::size_t n) {
++        if (n > max_wire_bytes || n > max_session_bytes - bytes)
++            throw std::runtime_error("AST script transport byte limit exceeded");
++        bytes += n;
++    }
++    std::string_view read(const ex1_value& v) {
++        if (v.type != EX1_STRING || (!v.as.string.data && v.as.string.size))
++            throw std::invalid_argument("expected AST wire string");
++        charge(v.as.string.size);
++        return {v.as.string.data ? v.as.string.data : "", v.as.string.size};
++    }
++    std::string wire(const Term& term) {
++        auto result = print(term, limits);
++        charge(result.size());
++        return result;
++    }
++    Term decode(const ex1_value& v) {
++        return parse(read(v), limits);
++    }
++};
++
++template <typename F>
++void callback(ex1_call* call, void* user, F&& f) noexcept {
++    auto& context = *static_cast<Context*>(user);
++    try {
++        context.step();
++        if (f(context) != EX1_OK) context.failed = true;
++    } catch (const std::exception& e) {
++        context.failed = true;
++        ex1_fail(call, e.what());
++    } catch (...) {
++        context.failed = true;
++        ex1_fail(call, "unknown AST script callback error");
++    }
++}
++ex1_value string_value(std::string_view text) {
++    ex1_value value{};
++    value.type = EX1_STRING;
++    value.as.string = {text.data(), text.size()};
++    return value;
++}
++ex1_value bool_value(bool b) {
++    ex1_value value{};
++    value.type = EX1_BOOL;
++    value.as.boolean = b ? 1 : 0;
++    return value;
++}
++
++void input(ex1_call* call, void* user, const ex1_value*, std::size_t n) {
++    callback(call, user, [&](Context& c) {
++        if (n != 0) throw std::invalid_argument("asdl.input takes no arguments");
++        c.charge(c.input.size());
++        auto result = string_value(c.input);
++        return ex1_return(call, &result);
++    });
++}
++
++void submit(ex1_call* call, void* user, const ex1_value* args, std::size_t n) {
++    callback(call, user, [&](Context& c) {
++        if (n != 1) throw std::invalid_argument("asdl.submit needs one AST term");
++        if (c.proposal) throw std::invalid_argument("AST script may submit only once");
++        auto term = c.decode(args[0]);
++        // Canonical rendering also enforces aggregate/output limits.
++        (void)c.wire(term);
++        c.proposal = std::move(term);
++        const auto result = bool_value(true);
++        return ex1_return(call, &result);
++    });
++}
++
++void is_list(ex1_call* call, void* user, const ex1_value* args, std::size_t n) {
++    callback(call, user, [&](Context& c) {
++        if (n != 1) throw std::invalid_argument("asdl.is_list needs one AST term");
++        const auto result = bool_value(c.decode(args[0]).list);
++        return ex1_return(call, &result);
++    });
++}
++
++void atom(ex1_call* call, void* user, const ex1_value* args, std::size_t n) {
++    callback(call, user, [&](Context& c) {
++        if (n != 1) throw std::invalid_argument("asdl.atom needs one AST term");
++        auto term = c.decode(args[0]);
++        if (term.list) throw std::invalid_argument("expected an atom, not a list");
++        c.charge(term.atom.size());
++        const auto result = string_value(term.atom);
++        return ex1_return(call, &result);
++    });
++}
++
++void make_atom(ex1_call* call, void* user, const ex1_value* args, std::size_t n) {
++    callback(call, user, [&](Context& c) {
++        if (n != 1) throw std::invalid_argument("asdl.make_atom needs one string");
++        Term term;
++        term.atom = c.read(args[0]);
++        auto wire = c.wire(term);
++        // Reject values the common parser cannot faithfully round-trip.
++        if (parse(wire, c.limits) != term)
++            throw std::invalid_argument("unrepresentable AST atom");
++        const auto result = string_value(wire);
++        return ex1_return(call, &result);
++    });
++}
++
++void children(ex1_call* call, void* user, const ex1_tree* args, std::size_t n) {
++    callback(call, user, [&](Context& c) {
++        if (n != 1) throw std::invalid_argument("asdl.children needs one AST term");
++        auto term = c.decode(args[0].value);
++        if (!term.list) throw std::invalid_argument("expected list for asdl.children");
++        if (term.children.size() > max_list_items)
++            throw std::runtime_error("AST script child list exceeds Extens1bl transport limit");
++        std::vector<std::string> storage;
++        storage.reserve(term.children.size());
++        for (const auto& child : term.children) storage.push_back(c.wire(child));
++        std::vector<ex1_tree> entries(storage.size());
++        for (std::size_t i = 0; i < storage.size(); ++i)
++            entries[i].value = string_value(storage[i]);
++        ex1_tree result{};
++        result.value.type = EX1_LIST;
++        result.count = entries.size();
++        result.items = entries.data();
++        return ex1_return_tree(call, &result);
++    });
++}
++
++void list(ex1_call* call, void* user, const ex1_tree* args, std::size_t n) {
++    callback(call, user, [&](Context& c) {
++        if (n != 1 || args[0].value.type != EX1_LIST ||
++            args[0].count > max_list_items)
++            throw std::invalid_argument("asdl.list needs one bounded list of AST terms");
++        Term term;
++        term.list = true;
++        term.children.reserve(args[0].count);
++        for (std::size_t i = 0; i < args[0].count; ++i)
++            term.children.push_back(c.decode(args[0].items[i].value));
++        auto wire = c.wire(term);
++        const auto result = string_value(wire);
++        return ex1_return(call, &result);
++    });
++}
++
++void check(ex1_status status, std::string_view operation, const char* detail = nullptr) {
++    if (status != EX1_OK) {
++        std::string error = "AST script ";
++        error += operation;
++        error += ": ";
++        error += ex1_status_name(status);
++        if (detail && *detail) {
++            error += ": ";
++            error += detail;
++        }
++        throw std::runtime_error(error);
++    }
++}
++} // namespace
++
++bool script_available(std::string_view language) { return ex1_available(select_language(language)) != 0; }
++
++Term script(const Term& root, std::string_view language, std::string_view source, Limits limits) {
++    const auto selected = select_language(language);
++    if (!ex1_available(selected))
++        throw std::runtime_error("AST rewrite interpreter unavailable: " + std::string(language));
++    if (source.empty() || source.size() > max_wire_bytes ||
++        source.find('\0') != std::string_view::npos)
++        throw std::invalid_argument("invalid AST rewrite script source");
++    Context context{limits, print(root, limits), {}, 0, 0, false};
++    context.charge(context.input.size());
++    std::unique_ptr<ex1_registry, decltype(&ex1_registry_free)> registry{
++        ex1_registry_new(), &ex1_registry_free};
++    if (!registry) throw std::bad_alloc();
++    static constexpr ex1_type text = EX1_STRING;
++    const ex1_function functions[] = {
++        {"asdl.input", nullptr, 0, EX1_STRING, input, &context},
++        {"asdl.submit", &text, 1, EX1_BOOL, submit, &context},
++        {"asdl.is_list", &text, 1, EX1_BOOL, is_list, &context},
++        {"asdl.atom", &text, 1, EX1_STRING, atom, &context},
++        {"asdl.make_atom", &text, 1, EX1_STRING, make_atom, &context}
++    };
++    for (const auto& f : functions) {
++        const auto status = ex1_register(registry.get(), &f);
++        check(status, "native registration", ex1_registry_error(registry.get()));
++    }
++    const ex1_tree_function trees[] = {
++        {"asdl.children", "(string)->list<string>", children, &context},
++        {"asdl.list", "(list<string>)->string", list, &context}
++    };
++    for (const auto& f : trees) {
++        const auto status = ex1_register_tree(registry.get(), &f);
++        check(status, "native tree registration", ex1_registry_error(registry.get()));
++    }
++    ex1_session* handle = nullptr;
++    check(ex1_open(registry.get(), selected, &handle), "session open");
++    std::unique_ptr<ex1_session, decltype(&ex1_close)> session{handle, &ex1_close};
++    ex1_value result{};
++    const auto status = ex1_eval(session.get(), source.data(), source.size(), &result);
++    check(status, "evaluation", ex1_error(session.get()));
++    if (context.failed)
++        throw std::runtime_error("AST script had a failed native callback");
++    if (!context.proposal)
++        throw std::runtime_error("AST rewrite script must submit exactly one replacement");
++    return std::move(*context.proposal);
++}
++} // namespace asdl::rewrite
+diff --git a/cornerstone/ASDL/src/rewrite_term.cpp b/cornerstone/ASDL/src/rewrite_term.cpp
+new file mode 100644
+index 00000000..16d5ade1
+--- /dev/null
++++ b/cornerstone/ASDL/src/rewrite_term.cpp
+@@ -0,0 +1,174 @@
++#include <asdl/rewrite.hpp>
++extern "C" {
++#include "sexp.h"
++}
++#include <algorithm>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <stdexcept>
++
++namespace asdl::rewrite {
++namespace {
++constexpr std::size_t max_bytes=8*1024*1024;
++void require(bool ok, const char* message) {
++    if (!ok) throw std::invalid_argument(message);
++}
++bool whitespace(unsigned char c) { return c==' ' || c=='\n' || c=='\r' || c=='\t'; }
++bool atom_char(unsigned char c) {
++    return c>=33 && c<=126 && c!='(' && c!=')' && c!='"' && c!='\'' && c!=';' && c!='\\';
++}
++void validate_limits(Limits l) {
++    require(l.nodes && l.nodes<=1000000 && l.depth && l.depth<=256 &&
++            l.steps && l.steps<=10000000 && l.rounds && l.rounds<=1000, "invalid rewrite limits");
++}
++// Preflight bounds and one complete root before entering the vendored parser.
++void preflight(std::string_view s, Limits l) {
++    require(s.size()<=max_bytes,"S-expression byte limit exceeded");
++    std::size_t depth=0, nodes=0, roots=0;
++    for (std::size_t i=0;i<s.size();) {
++        auto c=static_cast<unsigned char>(s[i]);
++        if (whitespace(c)) {++i;continue;}
++        if (c==')') {require(depth>0,"unexpected closing parenthesis");--depth;++i;continue;}
++        if(depth==0) require(++roots==1,"expected one S-expression");
++        require(++nodes<=l.nodes,"S-expression node limit exceeded");
++        if(c=='(') {require(++depth<=l.depth,"S-expression depth limit exceeded");++i;}
++        else {
++            require(depth<l.depth,"S-expression depth limit exceeded");
++            require(atom_char(c),"unsupported S-expression character");
++            while(i<s.size() && atom_char(static_cast<unsigned char>(s[i]))) ++i;
++        }
++    }
++    require(depth==0 && roots==1,"incomplete or empty S-expression");
++}
++std::mutex parser_mutex;
++Term convert(const sexp_t* s) {
++    if (s->ty==SEXP_VALUE) {
++        require(s->aty==SEXP_BASIC && s->val,"unsupported S-expression atom");
++        return {s->val,{},false};
++    }
++    require(s->ty==SEXP_LIST,"invalid S-expression");
++    Term r{"",{},true};
++    for(auto* c=s->list;c;c=c->next) r.children.push_back(convert(c));
++    return r;
++}
++void render(const Term& t, std::string& out, Limits l, std::size_t depth, std::size_t& count) {
++    require(depth<=l.depth && ++count<=l.nodes,"term complexity limit exceeded");
++    if(t.list) {
++        require(t.atom.empty(),"list cannot have atom");
++        out+='(';
++        for(std::size_t i=0;i<t.children.size();++i) {
++            if(i) out+=' ';
++            render(t.children[i],out,l,depth+1,count);
++        }
++        out+=')';
++    } else {
++        require(t.children.empty() && !t.atom.empty() &&
++            std::all_of(t.atom.begin(),t.atom.end(),[](unsigned char c){return atom_char(c);}),"invalid term atom");
++        require(t.atom.size()<=max_bytes-out.size(),"term byte limit exceeded");
++        out+=t.atom;
++    }
++    require(out.size()<=max_bytes,"term byte limit exceeded");
++}
++bool variable(const Term& t) {return !t.list && t.atom.size()>1 && t.atom[0]=='?';}
++using Binding=std::map<std::string,const Term*>;
++void charge(std::size_t& work, Limits l) {
++    if(++work>l.steps) throw std::runtime_error("pattern rewrite work limit exceeded");
++}
++bool match(const Term& p,const Term& t,Binding& env,std::size_t& work,Limits l) {
++    charge(work,l);
++    if(variable(p)) {
++        auto [i,added]=env.emplace(p.atom,&t);
++        return added || *i->second==t;
++    }
++    if(p.list!=t.list || p.atom!=t.atom || p.children.size()!=t.children.size()) return false;
++    for(std::size_t i=0;i<p.children.size();++i)
++        if(!match(p.children[i],t.children[i],env,work,l)) return false;
++    return true;
++}
++void collect(const Term& t,std::set<std::string>& vars,std::size_t& total,Limits l) {
++    require(++total<=l.nodes,"pattern rule bank node limit exceeded");
++    if(variable(t)) vars.insert(t.atom);
++    for(const auto& child:t.children) collect(child,vars,total,l);
++}
++Term clone_bounded(const Term& t,std::size_t& work,Limits l,std::size_t depth,std::size_t& count,std::size_t& bytes) {
++    charge(work,l);
++    require(depth<=l.depth && ++count<=l.nodes,"pattern expansion complexity limit");
++    require(t.atom.size()+2<=max_bytes-bytes,"pattern expansion byte limit");
++    bytes+=t.atom.size()+2;
++    Term r{t.atom,{},t.list};
++    for(const auto& c:t.children) r.children.push_back(clone_bounded(c,work,l,depth+1,count,bytes));
++    return r;
++}
++Term substitute(const Term& t,const Binding& env,std::size_t& work,Limits l,std::size_t depth,std::size_t& count,std::size_t& bytes) {
++    charge(work,l);
++    if(variable(t)) return clone_bounded(*env.at(t.atom),work,l,depth,count,bytes);
++    require(depth<=l.depth && ++count<=l.nodes,"pattern expansion complexity limit");
++    require(t.atom.size()+2<=max_bytes-bytes,"pattern expansion byte limit");
++    bytes+=t.atom.size()+2;
++    Term r{t.atom,{},t.list};
++    for(const auto& c:t.children) r.children.push_back(substitute(c,env,work,l,depth+1,count,bytes));
++    return r;
++}
++Term pass(const Term& t,const std::vector<Rule>& rs,std::size_t& work,Limits l) {
++    charge(work,l);
++    Term r{t.atom,{},t.list};
++    for(const auto& c:t.children) r.children.push_back(pass(c,rs,work,l));
++    (void)print(r,l);
++    for(const auto& rule:rs) {
++        Binding env;
++        if(match(rule.pattern,r,env,work,l)) {
++            std::size_t count=0,bytes=0;
++            return substitute(rule.replacement,env,work,l,1,count,bytes);
++        }
++    }
++    return r;
++}
++}
++Term parse(std::string_view text,Limits limits) {
++    validate_limits(limits);preflight(text,limits);
++    // Appended delimiter also terminates a root atom.
++    std::string input(text);input+=' ';
++    std::lock_guard lock(parser_mutex);
++    reset_sexp_errno();
++    struct Cleanup { ~Cleanup(){sexp_cleanup();} } cleanup;
++    std::unique_ptr<sexp_t,decltype(&destroy_sexp)> root(parse_sexp(input.data(),input.size()),destroy_sexp);
++    require(root!=nullptr && root->next==nullptr,"sfsexp rejected expression");
++    return convert(root.get());
++}
++std::string print(const Term& term,Limits limits) {
++    validate_limits(limits);
++    std::string out;std::size_t count=0;render(term,out,limits,1,count);return out;
++}
++std::vector<Rule> rules(std::string_view text,Limits limits) {
++    auto root=parse(text,limits);
++    require(root.list && !root.children.empty() && root.children[0]==Term{"rules",{},false},"expected (rules ...)");
++    std::vector<Rule> out;
++    for(std::size_t i=1;i<root.children.size();++i) {
++        const auto& t=root.children[i];
++        require(t.list && t.children.size()==3 && t.children[0]==Term{"rule",{},false},"expected (rule PATTERN ACTION)");
++        out.push_back({t.children[1],t.children[2]});
++    }
++    return out;
++}
++Term pattern(const Term& root,const std::vector<Rule>& rs,Limits limits) {
++    (void)print(root,limits);
++    std::size_t total=0;
++    for(const auto& r:rs) {
++        (void)print(r.pattern,limits);(void)print(r.replacement,limits);
++        std::set<std::string> a,b;collect(r.pattern,a,total,limits);collect(r.replacement,b,total,limits);
++        require(std::includes(a.begin(),a.end(),b.begin(),b.end()),"unbound action variable");
++    }
++    std::size_t work=0;
++    Term current=root;
++    // One deterministic bottom-up pass per round; stop at structural fixpoint.
++    for(std::size_t round=0;round<limits.rounds;++round) {
++        auto next=pass(current,rs,work,limits);
++        (void)print(next,limits);
++        if(next==current) return current;
++        current=std::move(next);
++    }
++    throw std::runtime_error("pattern rewrite round limit exceeded");
++}
++}
+diff --git a/cornerstone/ASDL/src/runtime_cli.cpp b/cornerstone/ASDL/src/runtime_cli.cpp
+index 8eab0211..01a1255b 100644
+--- a/cornerstone/ASDL/src/runtime_cli.cpp
++++ b/cornerstone/ASDL/src/runtime_cli.cpp
+@@ -1,6 +1,9 @@
+ #include <asdl/execution.hpp>
+ #include <asdl/lua.hpp>
+ #include <asdl/schema.hpp>
++#ifdef ASDL_WITH_REWRITERS
++#include <asdl/typed_ast.hpp>
++#endif
+ 
+ #include "asdl_loader.h"
+ #include "asdl_runtime_paths.hpp"
+@@ -24,6 +27,7 @@ namespace fs = std::filesystem;
+ constexpr auto usage =
+     "Usage: asdl-run [-I DIR] [--stdlib DIR] SCHEMA SCRIPT [ARGS...]\n"
+     "       asdl-run [-I DIR] [--stdlib DIR] --check SCHEMA [SCRIPT]\n"
++    "       asdl-run --language LANG --model MODEL --input AST SCHEMA SCRIPT\n"
+     "       asdl-run --help\n"
+     "Use '-' for a driver script read from stdin. Options precede SCHEMA.\n";
+ 
+@@ -38,6 +42,8 @@ struct Command {
+     std::vector<fs::path> imports;
+     fs::path schema;
+     fs::path script;
++    std::string language;
++    fs::path model, input;
+     std::vector<std::string> arguments;
+ };
+ 
+@@ -46,7 +52,7 @@ Command parse_command(int argc, char** argv) {
+     int i = 1;
+     const auto option_value = [&](std::string_view opt) -> fs::path {
+         if (++i == argc || std::string_view(argv[i]).empty())
+-            throw UsageError(std::string(opt) + " requires a directory");
++            throw UsageError(std::string(opt) + " requires a value");
+         return argv[i];
+     };
+     for (; i < argc; ++i) {
+@@ -60,6 +66,9 @@ Command parse_command(int argc, char** argv) {
+             break;
+         }
+         if (word == "--check") result.check = true;
++        else if (word == "--language") result.language = option_value(word).string();
++        else if (word == "--model") result.model = option_value(word);
++        else if (word == "--input") result.input = option_value(word);
+         else if (word == "--stdlib") result.stdlib = option_value(word);
+         else if (word == "-I" || word == "--import-root") result.imports.push_back(option_value(word));
+         else if (word.compare(0, 2, "-I") == 0) result.imports.emplace_back(word.substr(2));
+@@ -73,6 +82,14 @@ Command parse_command(int argc, char** argv) {
+         throw UsageError(result.check ? "missing SCHEMA" : "expected SCHEMA and SCRIPT");
+     if (result.check && i != argc) throw UsageError("--check does not take script arguments");
+     for (; i < argc; ++i) result.arguments.emplace_back(argv[i]);
++    if (!result.language.empty()) {
++        if (result.check || result.model.empty() || result.input.empty() || !result.arguments.empty())
++            throw UsageError("Extens1bl script mode needs --model, --input and no --check or trailing arguments");
++#ifndef ASDL_WITH_REWRITERS
++        throw UsageError("native rewrite providers were not built");
++#endif
++    } else if (!result.model.empty() || !result.input.empty())
++        throw UsageError("--model and --input require --language");
+     return result;
+ }
+ 
+@@ -107,6 +124,28 @@ std::string read_script(std::istream& stream, std::string_view path) {
+     return result;
+ }
+ 
++#ifdef ASDL_WITH_REWRITERS
++std::string read_rewrite_file(const fs::path& path) {
++    std::ifstream file(path,std::ios::binary);
++    if(!file) throw std::runtime_error("cannot read file: "+path.string());
++    std::string result;
++    std::array<char,4096> buf{};
++    while(file.read(buf.data(),buf.size())||file.gcount()){
++        result.append(buf.data(),static_cast<std::size_t>(file.gcount()));
++        if(result.size()>8*1024*1024) throw std::runtime_error("rewrite input byte limit");
++    }
++    if(!file.eof()) throw std::runtime_error("cannot read file: "+path.string());
++    return result;
++}
++int run_extens1bl(const Command& cmd,asdl::Schema schema) {
++    asdl::TypedModel model(std::move(schema),read_rewrite_file(cmd.model));
++    auto input=asdl::rewrite::parse(read_rewrite_file(cmd.input));
++    if(cmd.script=="-") throw UsageError("Extens1bl mode requires a script file");
++    auto after=model.apply(input,"script",read_rewrite_file(cmd.script),cmd.language);
++    std::cout<<asdl::rewrite::print(after.tree)<<'\n';
++    return 0;
++}
++#endif
+ int attach_loader(lua_State* state) {
+     const auto* stdlib = static_cast<const std::string*>(lua_touserdata(state, 2));
+     return asdl_loader_install(state, 1, stdlib->c_str());
+@@ -138,6 +177,9 @@ int main(int argc, char** argv) try {
+     asdl::resolve_options(schema);
+     asdl::validate(schema);
+ 
++#ifdef ASDL_WITH_REWRITERS
++    if(!cmd.language.empty()) return run_extens1bl(cmd,std::move(schema));
++#endif
+     auto stdlib = locate_stdlib(cmd.stdlib, argv[0]).string();
+     asdl::LuaOptions lua;
+     lua.arguments = std::move(cmd.arguments);
+diff --git a/cornerstone/ASDL/src/typed_ast.cpp b/cornerstone/ASDL/src/typed_ast.cpp
+new file mode 100644
+index 00000000..33adbbf4
+--- /dev/null
++++ b/cornerstone/ASDL/src/typed_ast.cpp
+@@ -0,0 +1,200 @@
++#include <asdl/typed_ast.hpp>
++#include <algorithm>
++#include <bit>
++#include <charconv>
++#include <cmath>
++#include <cstdint>
++#include <functional>
++#include <stdexcept>
++namespace asdl {
++namespace {
++using rewrite::Term;
++void expect(bool b,std::string message){if(!b)throw std::invalid_argument(std::move(message));}
++const std::string& atom(const Term& t){
++    expect(!t.list&&!t.atom.empty()&&t.children.empty(),"expected atom");
++    return t.atom;
++}
++bool head(const Term& t,std::string_view name){
++    return t.list&&!t.children.empty()&&!t.children[0].list&&t.children[0].atom==name;
++}
++bool ident(std::string_view name){
++    auto alpha=[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';};
++    return !name.empty()&&name.size()<=256&&alpha(name[0])&&std::all_of(name.begin()+1,name.end(),[&](char c){
++        return alpha(c)||(c>='0'&&c<='9')||c=='.'||c=='-';
++    });
++}
++bool var(const Term& t){return !t.list&&t.atom.size()>1&&t.atom[0]=='?'&&ident(std::string_view(t.atom).substr(1));}
++template<class N> N number(const Term& t){
++    const auto& s=atom(t);N n{};auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),n);
++    expect(ec==std::errc{}&&end==s.data()+s.size()&&std::to_string(n)==s,"invalid canonical integer");return n;
++}
++Term leaf(std::string n){return {std::move(n),{},false};}
++using Types=std::map<std::string,std::size_t>;
++void type_pattern(const Term& t,const Types& types,std::size_t depth=1){
++    expect(depth<=64,"semantic type complexity limit");
++    if(var(t))return;
++    if(!t.list){auto i=types.find(atom(t));expect(i!=types.end()&&i->second==0,"unknown or nonnullary semantic type");return;}
++    expect(!t.children.empty(),"empty semantic type application");
++    auto i=types.find(atom(t.children[0]));expect(i!=types.end()&&i->second==t.children.size()-1&&i->second>0,"semantic type arity mismatch");
++    for(std::size_t j=1;j<t.children.size();++j)type_pattern(t.children[j],types,depth+1);
++}
++std::string spelling(const Term& t){
++    if(!t.list)return atom(t);
++    std::string s=atom(t.children.at(0))+"<";
++    for(std::size_t i=1;i<t.children.size();++i){if(i>1)s+=',';s+=spelling(t.children[i]);expect(s.size()<=4096,"semantic type spelling limit");}
++    return s+">";
++}
++using Bindings=std::map<std::string,Term>;
++void unify(const Term& pattern,const Term& type,Bindings& env){
++    if(var(pattern)){auto [it,new_value]=env.emplace(pattern.atom,type);expect(new_value||it->second==type,"semantic type variable mismatch: "+pattern.atom);return;}
++    expect(pattern.list==type.list&&pattern.atom==type.atom&&pattern.children.size()==type.children.size(),"semantic type mismatch");
++    for(std::size_t i=0;i<pattern.children.size();++i)unify(pattern.children[i],type.children[i],env);
++}
++Term instantiate_bounded(const Term& p,const Bindings& env,std::size_t depth,std::size_t& bytes,bool substitute){
++    expect(depth<=64,"semantic type depth limit");
++    if(substitute&&var(p)){
++        auto i=env.find(p.atom);expect(i!=env.end(),"unbound result type variable: "+p.atom);
++        return instantiate_bounded(i->second,env,depth,bytes,false);
++    }
++    expect(p.atom.size()+2<=4096-bytes,"semantic type complexity limit");
++    bytes+=p.atom.size()+2;
++    Term r{p.atom,{},p.list};
++    for(const auto& child:p.children)r.children.push_back(instantiate_bounded(child,env,depth+1,bytes,substitute));
++    return r;
++}
++Term instantiate(const Term& p,const Bindings& env){
++    std::size_t bytes=0;
++    return instantiate_bounded(p,env,1,bytes,true);
++}
++bool seq(const Field& f){return f.qualifier=='*'||f.qualifier=='+';}
++bool hex_payload(const std::string& s){
++    return !s.empty()&&s[0]=='x'&&s.size()%2==1&&std::all_of(s.begin()+1,s.end(),[](char c){return(c>='0'&&c<='9')||(c>='a'&&c<='f');});
++}
++void primitive(const Field& f,const Term& t){
++    expect(t.list&&t.children.size()==2,"invalid scalar encoding for "+f.name);
++    const auto& p=atom(t.children[0]);const auto& v=atom(t.children[1]);
++    if(f.type=="int"||f.type=="size"||f.type=="uint"||f.type=="usize"){
++        expect(p=="int","expected integer encoding");auto n=number<std::int64_t>(t.children[1]);
++        expect((f.type!="uint"&&f.type!="usize")||n>=0,"unsigned field cannot be negative");
++    }else if(f.type=="bool"){expect(p=="bool"&&(v=="true"||v=="false"),"expected boolean encoding");}
++    else if(f.type=="real"){
++        expect(p=="real"&&v.size()==17&&hex_payload(v),"expected binary64 encoding");
++        std::uint64_t bits=0;auto [last,ec]=std::from_chars(v.data()+1,v.data()+v.size(),bits,16);
++        expect(ec==std::errc{}&&last==v.data()+v.size()&&std::isfinite(std::bit_cast<double>(bits)),"nonfinite real encoding");
++        expect(bits!=UINT64_C(0x8000000000000000),"noncanonical negative zero");
++    }else if(f.type=="string"||f.type=="identifier"||f.type=="path"||f.type=="buffer"||f.type=="regexp"||f.type=="sexpr"){
++        expect(p=="string"&&hex_payload(v),"expected hexadecimal string encoding");
++    }else throw std::invalid_argument("unsupported scalar type: "+f.type);
++}
++std::vector<const Field*> fields(const Schema& schema,std::string_view ty,std::string_view tag){
++    auto i=schema.types.find(std::string(ty));expect(i!=schema.types.end(),"unknown ASDL type: "+std::string(ty));
++    const auto& def=schema.definitions[i->second];std::vector<const Field*> result;
++    if(def.kind==DefinitionKind::product){
++        expect(tag=="@product","expected product tag");for(const auto& f:def.fields)result.push_back(&f);
++    }else{
++        auto c=std::find_if(def.constructors.begin(),def.constructors.end(),[&](const auto& v){return v.name==tag;});
++        expect(c!=def.constructors.end(),"unknown ASDL constructor: "+std::string(tag));
++        for(const auto& f:c->fields)result.push_back(&f);
++    }
++    for(const auto& f:def.attributes)result.push_back(&f);
++    return result;
++}
++}
++TypedModel::TypedModel(Schema schema,std::string_view model,rewrite::Limits limits):schema_(std::move(schema)){
++    validate(schema_);auto m=rewrite::parse(model,limits);expect(head(m,"model"),"expected (model ...)");
++    for(std::size_t i=1;i<m.children.size();++i){
++        const auto& d=m.children[i];if(!head(d,"type"))continue;
++        expect(d.children.size()==3&&ident(atom(d.children[1]))&&atom(d.children[1])!="_","invalid semantic type declaration");
++        auto n=number<std::size_t>(d.children[2]);
++        expect(n<=64&&types_.size()<1024&&types_.emplace(atom(d.children[1]),n).second,"invalid or duplicate semantic type declaration");
++    }
++    expect(!types_.empty(),"empty semantic model");
++    for(std::size_t i=1;i<m.children.size();++i){
++        const auto& d=m.children[i];if(head(d,"type"))continue;
++        expect(head(d,"signature")&&d.children.size()>=4,"invalid semantic signature");
++        const auto& ty=atom(d.children[1]);const auto& tag=atom(d.children[2]);auto fs=fields(schema_,ty,tag);
++        Signature signature;signature.result=d.children[3];type_pattern(signature.result,types_);
++        bool effect_seen=false;
++        for(std::size_t j=4;j<d.children.size();++j){
++            const auto& clause=d.children[j];
++            if(head(clause,"effects")){
++                expect(!effect_seen,"duplicate effects clause");effect_seen=true;signature.effects.clear();
++                for(std::size_t k=1;k<clause.children.size();++k){const auto& e=atom(clause.children[k]);expect(ident(e)&&signature.effects.insert(e).second,"invalid or duplicate effect");}
++                continue;
++            }
++            expect(clause.list&&clause.children.size()==3,"invalid field type constraint");
++            const auto& mode=atom(clause.children[0]);expect(mode=="one"||mode=="each"||mode=="optional","unknown field type constraint");
++            const auto& name=atom(clause.children[1]);
++            auto f=std::find_if(fs.begin(),fs.end(),[&](const auto* field){return field->name==name;});
++            expect(f!=fs.end()&&schema_.types.count((*f)->type),"constraint requires declared AST child");
++            expect((mode=="each"&&seq(**f))||(mode=="optional"&&(*f)->qualifier=='?')||(mode=="one"&&!seq(**f)&&(*f)->qualifier!='?'),"field constraint cardinality mismatch");
++            type_pattern(clause.children[2],types_);
++            expect(signature.fields.emplace(name,Input{mode,clause.children[2]}).second,"duplicate field constraint");
++        }
++        expect(signatures_.emplace(std::make_pair(ty,tag),std::move(signature)).second,"duplicate semantic signature");
++    }
++}
++TypedAST TypedModel::check_impl(const Term& root,rewrite::Limits limits,bool infer) const{
++    (void)rewrite::print(root,limits);
++    TypedAST answer{root,{}, {},0};
++    std::function<Term(Term&,std::set<std::string>&)> visit;
++    visit=[&](Term& n,std::set<std::string>& effects)->Term{
++        expect(head(n,"node")&&n.children.size()>=4,"expected typed AST node");
++        expect(++answer.nodes<=limits.nodes,"typed AST node limit");
++        auto ty=atom(n.children[1]);auto tag=atom(n.children[2]);auto fs=fields(schema_,ty,tag);
++        expect(n.children.size()==fs.size()+4,"AST field count mismatch");
++        auto rule=signatures_.find({ty,tag});
++        expect(rule!=signatures_.end(),"missing semantic signature: "+ty+"."+tag);
++        Bindings env;
++        for(std::size_t i=0;i<fs.size();++i){
++            const auto& f=*fs[i];auto& row=n.children[i+4];
++            expect(head(row,"field")&&row.children.size()==3&&atom(row.children[1])==f.name,"AST field order/name mismatch");
++            expect(!f.executable_refinement,"native typed model requires external executable refinement handler");
++            auto constraint=rule->second.fields.find(f.name);
++            auto element=[&](Term& v){
++                if(schema_.types.count(f.type)){
++                    expect(head(v,"node")&&v.children.size()>=4&&atom(v.children[1])==f.type,"structural child type mismatch");
++                    auto semantic=visit(v,effects);
++                    if(constraint!=rule->second.fields.end())unify(constraint->second.type,semantic,env);
++                }else primitive(f,v);
++            };
++            auto& v=row.children[2];
++            if(seq(f)){
++                expect(head(v,"seq"),"expected sequence field");
++                expect(f.qualifier!='+'||v.children.size()>1,"nonempty sequence required");
++                for(std::size_t k=1;k<v.children.size();++k)element(v.children[k]);
++            }else if(head(v,"nil")){
++                expect(f.qualifier=='?'&&v.children.size()==1,"unexpected optional nil");
++            }else element(v);
++        }
++        auto semantic=instantiate(rule->second.result,env);
++        type_pattern(semantic,types_);auto actual=spelling(semantic);
++        auto claimed=atom(n.children[3]);
++        expect((infer&&claimed=="_")||claimed==actual,"forged or incorrect semantic annotation at "+ty+"."+tag);
++        n.children[3]=leaf(actual);
++        effects.insert(rule->second.effects.begin(),rule->second.effects.end());
++        return semantic;
++    };
++    answer.type=spelling(visit(answer.tree,answer.effects));
++    (void)rewrite::print(answer.tree,limits);return answer;
++}
++TypedAST TypedModel::check(const Term& root,rewrite::Limits limits) const{
++    return check_impl(root,limits,true);
++}
++TypedAST TypedModel::apply(const Term& root,std::string_view provider,std::string_view source,std::string_view language,rewrite::Limits limits) const{
++    auto before=check(root,limits);
++    Term proposed;
++    if(provider=="pattern") proposed=rewrite::pattern(before.tree,rewrite::rules(source,limits),limits);
++    else if(provider=="egraph"){
++        expect(before.pure(),"e-graph rewriting requires an explicitly pure typed AST");
++        proposed=rewrite::egraph(before.tree,rewrite::rules(source,limits),limits);
++    }else if(provider=="datalog")proposed=rewrite::datalog(before.tree,source,limits);
++    else if(provider=="script")proposed=rewrite::script(before.tree,language,source,limits);
++    else throw std::invalid_argument("unknown AST rewrite provider");
++    auto after=check_impl(proposed,limits,false);
++    expect(atom(after.tree.children[1])==atom(before.tree.children[1]),"rewrite changed structural root type");
++    expect(after.type==before.type,"rewrite changed semantic root type");
++    expect(after.effects==before.effects,"rewrite changed declared effects");
++    return after;
++}
++}
+diff --git a/cornerstone/ASDL/stdlib/std/typed_ast.lua b/cornerstone/ASDL/stdlib/std/typed_ast.lua
+index 9b351efe..b7214c98 100644
+--- a/cornerstone/ASDL/stdlib/std/typed_ast.lua
++++ b/cornerstone/ASDL/stdlib/std/typed_ast.lua
+@@ -35,6 +35,87 @@ local function valid_name(n)
+     return type(n)=="string" and #n<=256 and n:match("^[a-zA-Z_][a-zA-Z_0-9%.%-]*$")
+ end
+ 
++-- Declarative semantic signatures: a string names a nullary type or
++-- ?variable; a table {constructor, arg1, ...} is a composite type.
++local function copy_pattern(t,depth)
++    assert(depth<=64,"type pattern depth limit")
++    if type(t)=="string" then
++        assert(valid_name(t) or (t:sub(1,1)=="?" and valid_name(t:sub(2))),"invalid type pattern")
++        return t
++    end
++    assert(type(t)=="table" and valid_name(t[1]) and #t<=65,"invalid composite type pattern")
++    local r={t[1]}
++    for i=2,#t do r[i]=copy_pattern(t[i],depth+1) end
++    return r
++end
++local function unify(p,t,bindings)
++    if type(p)=="string" and p:sub(1,1)=="?" then
++        assert(not bindings[p] or bindings[p]==t,"semantic type variable mismatch: "..p)
++        bindings[p]=t
++    else
++        local d=assert(type_data[t],"invalid semantic type")
++        if type(p)=="string" then assert(d.name==p and #d.args==0,"semantic type mismatch: "..p)
++        else
++            assert(d.name==p[1] and #d.args==#p-1,"semantic type constructor mismatch")
++            for i=2,#p do unify(p[i],d.args[i-1],bindings) end
++        end
++    end
++end
++local function instantiate(p,bindings,ctx)
++    if type(p)=="string" then
++        if p:sub(1,1)=="?" then return assert(bindings[p],"unbound semantic type variable: "..p) end
++        return ctx.type(p)
++    end
++    local args={}
++    for i=2,#p do args[#args+1]=instantiate(p[i],bindings,ctx) end
++    return ctx.type(p[1],table.unpack(args))
++end
++local function compile_rule(rule)
++    if type(rule)=="function" then return {synthesize=rule,effects={"unknown"}} end
++    assert(type(rule)=="table","invalid semantic rule")
++    local effects={}
++    if rule.effects==nil then effects[1]="unknown"
++    else
++        assert(type(rule.effects)=="table","effects must be a list")
++        for i,e in ipairs(rule.effects) do
++            assert(valid_name(e) and i<=256,"invalid semantic effect")
++            effects[i]=e
++        end
++    end
++    if rule.synthesize then
++        assert(type(rule.synthesize)=="function","invalid synthesis callback")
++        return {synthesize=rule.synthesize,effects=effects}
++    end
++    local result=copy_pattern(rule.result,1)
++    local inputs,names={},{}
++    for key,p in pairs(rule.inputs or {}) do
++        assert(valid_name(key),"invalid signature field name")
++        local mode="one"
++        if type(p)=="table" and (p.each~=nil or p.optional~=nil) then
++            assert(not (p.each~=nil and p.optional~=nil),"ambiguous field type pattern")
++            mode=p.each~=nil and "each" or "optional"
++            p=p.each or p.optional
++        end
++        inputs[key]={mode=mode,pattern=copy_pattern(p,1)}
++        names[#names+1]=key
++    end
++    table.sort(names)
++    return {effects=effects,synthesize=function(node,ctx)
++        local bindings={}
++        for _,name in ipairs(names) do
++            local spec=inputs[name]
++            local item=asdl.get(node,name)
++            if spec.mode=="each" then
++                assert(type(item)=="table","expected sequence field: "..name)
++                for _,child in ipairs(item) do unify(spec.pattern,ctx.type_of(child),bindings) end
++            elseif spec.mode~="optional" or item~=nil then
++                unify(spec.pattern,ctx.type_of(item),bindings)
++            end
++        end
++        return instantiate(result,bindings,ctx)
++    end}
++end
++
+ -- spec.types maps type constructors to arities. spec.rules maps every
+ -- structural ASDL type to a table of tag -> synthesis function; product
+ -- nodes use '@product'. Rules receive the frozen node and the typed context.
+@@ -46,7 +127,7 @@ function LIB.Model(spec)
+         max_depth=integer(spec.max_depth or 128,1,256,"invalid typed AST depth budget")}
+     local n=0
+     for name,arity in pairs(spec.types) do
+-        assert(valid_name(name),"invalid semantic type constructor")
++        assert(valid_name(name) and name~="_","invalid semantic type constructor")
+         n=n+1;assert(n<=1024,"semantic type constructor limit")
+         d.types[name]=integer(arity,0,64,"invalid semantic type constructor arity")
+     end
+@@ -57,8 +138,8 @@ function LIB.Model(spec)
+         local group={}
+         for tag,fn in pairs(tags) do
+             n=n+1;assert(n<=65536,"semantic rule limit")
+-            assert(type(tag)=="string" and type(fn)=="function","invalid semantic rule")
+-            group[tag]=fn
++            assert(type(tag)=="string","invalid semantic rule tag")
++            group[tag]=compile_rule(fn)
+         end
+         d.rules[ty]=group
+     end
+@@ -113,7 +194,7 @@ function model_methods:check(root)
+     local d=model(self)
+     assert(asdl.isnode(root) and asdl.validate(root),"invalid ASDL tree")
+     asdl.freeze(root)
+-    local facts, ordered, active={}, {}, {}
++    local facts, ordered, active, effects={}, {}, {}, {}
+     local visited=0
+     local ctx={
+         type=function(name,...) return model_methods.type(self,name,...) end,
+@@ -131,11 +212,17 @@ function model_methods:check(root)
+         if facts[node] then return facts[node] end
+         visited=visited+1;assert(visited<=d.max_nodes,"typed AST node limit")
+         active[node]=true
+-        for _,child in ipairs(asdl.children(node)) do visit(child,depth+1) end
++        local inherited={}
++        for _,child in ipairs(asdl.children(node)) do
++            visit(child,depth+1)
++            for e in pairs(effects[child]) do inherited[e]=true end
++        end
+         local ty,tag=asdl.type(node),asdl.tag(node) or "@product"
+         local rule=d.rules[ty] and d.rules[ty][tag]
+         assert(rule,"missing semantic type rule for "..ty.."."..tag)
+-        local t=rule(node,ctx)
++        local t=rule.synthesize(node,ctx)
++        for _,e in ipairs(rule.effects) do inherited[e]=true end
++        effects[node]=inherited
+         for_model(d,t)
+         active[node]=nil;facts[node]=t
+         ordered[#ordered+1]=node
+@@ -143,7 +230,7 @@ function model_methods:check(root)
+     end
+     visit(root,1)
+     local result=setmetatable({},result_mt)
+-    result_data[result]={model=self,root=root,facts=facts,order=ordered}
++    result_data[result]={model=self,root=root,facts=facts,order=ordered,effects=effects}
+     return result
+ end
+ function result_methods:type_of(node)
+@@ -156,7 +243,7 @@ function result_methods:entries()
+     local d=checked(self)
+     local out={}
+     for i,node in ipairs(d.order) do
+-        out[i]={node=node,type=d.facts[node]}
++        out[i]={node=node,type=d.facts[node],effects=result_methods.effects(self,node)}
+     end
+     return out
+ end
+@@ -165,6 +252,22 @@ function result_methods:root_type()
+     return d.facts[d.root]
+ end
+ 
++-- Inferred effects are conservative unions; an omitted declaration means
++-- unknown, never pure. Returned lists are defensive copies.
++function result_methods:effects(node)
++    local d=checked(self)
++    local out={}
++    for e in pairs(assert(d.effects[node or d.root],"node not reachable in this checked tree")) do out[#out+1]=e end
++    table.sort(out)
++    return out
++end
++function result_methods:pure(node)
++    return #result_methods.effects(self,node)==0
++end
++function result_methods:model()
++    return checked(self).model
++end
++
+ -- The transform receives the root and checked input. It may use any native
+ -- ASDL transformation tools; root structural type and semantic type must be
+ -- preserved. Every new node is rechecked, not validated using stale facts.
+@@ -179,6 +282,8 @@ function LIB.Transform(before,fn)
+     assert(model_methods.equal(old.model,result_methods.root_type(before),
+                                result_methods.root_type(after)),
+            "typed transform changed semantic root type")
++    assert(table.concat(result_methods.effects(before),",")==table.concat(result_methods.effects(after),","),
++           "typed transform changed declared effects")
+     return after
+ end
+ function LIB.Rewrite(before,rule,order)
+@@ -190,5 +295,183 @@ function LIB.Rewrite(before,rule,order)
+     return LIB.Transform(before,function(root) return fn(root,rule,origin) end), origin
+ end
+ 
++-- A canonical first-order term representation of a checked ASDL tree.
++-- Every structural node carries independently checked semantic type spelling.
++-- Arbitrary bytes in scalar strings are hexadecimal, not source syntax.
++local function atom(x)
++    assert(type(x)=="string" and #x>0 and not x:find("[^!-~]"),"invalid AST wire atom")
++    for _,c in ipairs({"(",")","\"","'",";","\\"}) do
++        assert(not x:find(c,1,true),"invalid AST wire atom")
++    end
++    return x
++end
++local function hex(s)
++    return "x"..s:gsub(".",function(c)return string.format("%02x",c:byte())end)
++end
++local function unhex(s)
++    assert(type(s)=="string" and s:match("^x[0-9a-f]*$") and #s%2==1,"invalid hexadecimal AST scalar")
++    return (s:sub(2):gsub("..",function(c)return string.char(tonumber(c,16))end))
++end
++local function emit_value(v,encode)
++    if asdl.isnode(v) then return encode(v) end
++    if v==nil then return "(nil)" end
++    if type(v)=="boolean" then return "(bool "..tostring(v)..")" end
++    if type(v)=="number" then
++        if math.type(v)=="integer" then return "(int "..tostring(v)..")" end
++        return "(real "..hex(string.pack(">d",v))..")"
++    end
++    if type(v)=="string" then return "(string "..hex(v)..")" end
++    if type(v)=="table" then
++        local args={"seq"}
++        local bytes=5
++        for _,x in ipairs(v) do
++            local piece=emit_value(x,encode)
++            bytes=bytes+#piece+1;assert(bytes<=8*1024*1024,"AST wire byte limit")
++            args[#args+1]=piece
++        end
++        return "("..table.concat(args," ")..")"
++    end
++    error("unsupported AST scalar")
++end
++local function encode_checked(before)
++    local d=checked(before)
++    local original,cache={},{}
++    local function encode(n)
++        if cache[n] then return cache[n] end
++        local fields={"node",atom(asdl.type(n)),atom(asdl.tag(n) or "@product"),atom(LIB.Spelling(before:type_of(n)))}
++        local bytes=2
++        for _,piece in ipairs(fields) do bytes=bytes+#piece+1 end
++        for _,f in ipairs(asdl.fields(n)) do
++            local piece="(field "..atom(f.name).." "..emit_value(f.value,encode)..")"
++            bytes=bytes+#piece+1;assert(bytes<=8*1024*1024,"AST wire byte limit")
++            fields[#fields+1]=piece
++        end
++        local result="("..table.concat(fields," ")..")"
++        assert(#result<=8*1024*1024,"AST wire byte limit")
++        cache[n]=result
++        -- Do not accidentally merge locations of structurally equal but
++        -- distinct source nodes. Ambiguous terms are reconstructed.
++        if original[result]==nil then original[result]=n
++        elseif original[result]~=n then original[result]=false end
++        return result
++    end
++    return encode(d.root),original
++end
++function LIB.Encode(before)
++    local s=encode_checked(before)
++    return s
++end
++
++-- Native providers return a canonical sfsexp-validated expression. Decode
++-- only the AST wire vocabulary, then run schema and semantic validation.
++local function decode(before,wire,original)
++    local old=checked(before)
++    local root=old.root
++    local i=1
++    local function parse_term(depth)
++        assert(depth<=256,"AST wire depth limit")
++        while wire:sub(i,i)==" " do i=i+1 end
++        local c=wire:sub(i,i)
++        if c=="(" then
++            local start=i
++            i=i+1
++            local result={}
++            while true do
++                while wire:sub(i,i)==" " do i=i+1 end
++                assert(i<=#wire,"incomplete AST wire")
++                if wire:sub(i,i)==")" then i=i+1;result.wire=wire:sub(start,i-1);return result end
++                result[#result+1]=parse_term(depth+1)
++            end
++        end
++        local j=i
++        while j<=#wire and not wire:sub(j,j):find("[%s()]") do j=j+1 end
++        assert(j>i,"invalid AST wire atom")
++        local t=atom(wire:sub(i,j-1));i=j;return t
++    end
++    local tree=parse_term(1)
++    assert(i==#wire+1,"trailing AST wire")
++    local declared,origins={},asdl.lib.require("std.sourcemap").New()
++    local record=asdl.lib.require("std.sourcemap").Record
++    local function value(t,fallback)
++        assert(type(t)=="table" and type(t[1])=="string","invalid AST wire value")
++        local op=t[1]
++        if op=="node" then
++            assert(#t>=4 and type(t[2])=="string" and type(t[3])=="string" and type(t[4])=="string","invalid AST wire node")
++            if original[t.wire] then return original[t.wire] end
++            local fields,seen={},{}
++            for k=5,#t do
++                local f=t[k]
++                assert(type(f)=="table" and #f==3 and f[1]=="field" and type(f[2])=="string" and not seen[f[2]],"invalid or duplicate AST wire field")
++                seen[f[2]]=true
++                local child_origin=fallback
++                if asdl.type(fallback)==t[2] and (asdl.tag(fallback) or "@product")==t[3] then
++                    local ok,child=pcall(asdl.get,fallback,f[2])
++                    if ok and asdl.isnode(child) then child_origin=child end
++                end
++                fields[f[2]]=value(f[3],child_origin)
++            end
++            local tag=t[3]~="@product" and t[3] or nil
++            local n=asdl.make(t[2],tag,fields,fallback)
++            local actual=asdl.fields(n)
++            assert(#actual==#t-4,"AST wire must list every schema field")
++            for k,f in ipairs(actual) do assert(t[k+4][2]==f.name,"AST wire fields must follow schema order") end
++            declared[n]=t[4]
++            record(origins,n,fallback)
++            return n
++        elseif op=="seq" then
++            local r={}
++            for k=2,#t do local v=value(t[k],fallback);assert(v~=nil,"nil sequence item");r[k-1]=v end
++            return r
++        elseif op=="nil" then assert(#t==1,"invalid nil value");return nil
++        end
++        assert(#t==2 and type(t[2])=="string","invalid AST wire scalar")
++        if op=="int" then
++            local n=tonumber(t[2]);assert(math.type(n)=="integer" and tostring(n)==t[2],"invalid integer scalar");return n
++        elseif op=="bool" then assert(t[2]=="true" or t[2]=="false","invalid boolean scalar");return t[2]=="true"
++        elseif op=="string" then return unhex(t[2])
++        elseif op=="real" then
++            local raw=unhex(t[2]);assert(#raw==8,"invalid real scalar")
++            local n=string.unpack(">d",raw);assert(n==n and math.abs(n)<math.huge,"invalid finite real scalar");return n
++        end
++        error("unknown AST wire constructor: "..op)
++    end
++    local replacement=value(tree,root)
++    local after=LIB.Transform(before,function()return replacement end)
++    for n,expected in pairs(declared) do
++        assert(LIB.Spelling(after:type_of(n))==expected,"rewrite forged semantic type annotation")
++    end
++    if replacement~=root and not origins[replacement] then record(origins,replacement,root) end
++    return after,origins
++end
++-- A pass is transactional, with structural, semantic and effects checks.
++-- E-graph equations must be supplied by a trusted language implementation;
++-- pure declarations are required but are not an equivalence proof.
++function LIB.Apply(before,provider,source,options)
++    checked(before)
++    options=options or {}
++    assert(type(source)=="string","rewrite source must be a string")
++    if provider=="egraph" then assert(before:pure(),"e-graph rewriting requires an explicitly pure typed AST") end
++    assert(type(asdl.rewrite_term)=="function","native rewrite providers were not built")
++    local input,original=encode_checked(before)
++    local output=asdl.rewrite_term(provider,input,source,options.language,options.limits)
++    if output==input then return before,asdl.lib.require("std.sourcemap").New() end
++    return decode(before,output,original)
++end
++function LIB.Script(before,language,source,limits)
++    return LIB.Apply(before,"script",source,{language=language,limits=limits})
++end
++function LIB.Pipeline(before,passes)
++    local current=before
++    local S=asdl.lib.require("std.sourcemap")
++    local origins=S.New()
++    assert(type(passes)=="table" and #passes<=128,"invalid typed rewrite pipeline")
++    for _,p in ipairs(passes) do
++        local next_result,map=LIB.Apply(current,p.provider,p.source,p)
++        origins=S.Compose(origins,map)
++        current=next_result
++    end
++    return current,origins
++end
++
+ asdl.signlib(LIB)
+ return LIB
+diff --git a/cornerstone/ASDL/tests/asdl.t b/cornerstone/ASDL/tests/asdl.t
+index 71594985..6af36802 100644
+--- a/cornerstone/ASDL/tests/asdl.t
++++ b/cornerstone/ASDL/tests/asdl.t
+@@ -42,7 +42,7 @@ sub run {
+     my ($stderr) = tempfile(DIR => $workspace);
+     print {$stdin} $input or die "write stdin: $!";
+     seek $stdin, 0, 0 or die "rewind stdin: $!";
+-    my $pid = open3(['&', $stdin], ['&', $stdout], ['&', $stderr], @command);
++    my $pid = open3("<&" . fileno($stdin), ">&" . fileno($stdout), ">&" . fileno($stderr), @command);
+     waitpid($pid, 0) == $pid or die "wait for $command[0]: $!";
+     my $status = $?;
+     seek $_, 0, 0 or die "rewind process output: $!" for $stdout, $stderr;
+diff --git a/cornerstone/ASDL/tests/install_package.py b/cornerstone/ASDL/tests/install_package.py
+index e3af9342..6a7fcfed 100644
+--- a/cornerstone/ASDL/tests/install_package.py
++++ b/cornerstone/ASDL/tests/install_package.py
+@@ -52,6 +52,21 @@ with tempfile.TemporaryDirectory(prefix="asdl-install-", dir=build) as scratch:
+             assert(type(asdl.lib.require("std.tree")) == "table")
+         """)
+ 
++    if args.tools and (bin_dir / ("asdl-rewrite" + suffix)).is_file():
++        fixture = tests.parent / "examples" / "TypedAST"
++        paths = [fixture / "Expr.asdl", fixture / "rewrites/Expr.model", fixture / "rewrites/input.ast"]
++        for provider, file in (("pattern", "identity.rules"), ("egraph", "identity.rules"),
++                               ("datalog", "identity.datalog")):
++            run([bin_dir / ("asdl-rewrite" + suffix), *paths, provider,
++                 fixture / "rewrites" / file], cwd=cwd)
++        for language, extension in (("ccamr", "lua"), ("lazuli", "rb"), ("xtl", "tcl")):
++            available = subprocess.run([bin_dir / ("asdl-rewrite" + suffix), "--available", language], cwd=cwd)
++            if available.returncode == 77:
++                continue
++            available.check_returncode()
++            run([bin_dir / ("asdl-run" + suffix), "--language", language, "--model", paths[1],
++                 "--input", paths[2], paths[0], fixture / "rewrites" / ("identity." + extension)], cwd=cwd)
++
+     # Use C and C++ languages for the C entry point's static-library link.
+     (cwd / "CMakeLists.txt").write_text("""
+ cmake_minimum_required(VERSION 3.20)
+@@ -63,10 +78,24 @@ endif()
+ add_executable(consumer abi_consumer.c)
+ target_compile_features(consumer PRIVATE c_std_11)
+ target_link_libraries(consumer PRIVATE ASDL::runtime)
++if(ASDL_REWRITERS_AVAILABLE)
++  add_executable(typed_consumer typed_consumer.cpp)
++  target_link_libraries(typed_consumer PRIVATE ASDL::runtime)
++  add_test(NAME typed_consumer COMMAND typed_consumer)
++endif()
+ enable_testing()
+ add_test(NAME consumer COMMAND consumer)
+ """, encoding="utf-8")
+     (cwd / "abi_consumer.c").write_bytes((tests / "abi_consumer.c").read_bytes())
++    (cwd / "typed_consumer.cpp").write_text("""
++#include <asdl/typed_ast.hpp>
++int main() {
++    auto schema=asdl::parse("module X { expr = N(int value) }");
++    asdl::TypedModel model(std::move(schema), "(model (type integer 0) (signature expr N integer (effects)))");
++    auto out=model.check(asdl::rewrite::parse("(node expr N _ (field value (int 2)))"));
++    return out.pure() && out.type=="integer" ? 0 : 1;
++}
++""", encoding="utf-8")
+     child = cwd / "build"
+     run([args.cmake, "-S", cwd, "-B", child, "-G", args.generator,
+          f"-DCMAKE_C_COMPILER={args.cc}", f"-DCMAKE_CXX_COMPILER={args.cxx}",
+diff --git a/cornerstone/ASDL/tests/rewrite_cli.cmake b/cornerstone/ASDL/tests/rewrite_cli.cmake
+new file mode 100644
+index 00000000..c7c1d05d
+--- /dev/null
++++ b/cornerstone/ASDL/tests/rewrite_cli.cmake
+@@ -0,0 +1,18 @@
++execute_process(COMMAND "${TOOL}" --available "${LANG}" RESULT_VARIABLE status)
++if(status EQUAL 77)
++  message("INTERPRETER_UNAVAILABLE")
++  return()
++elseif(NOT status EQUAL 0)
++  message(FATAL_ERROR "Interpreter query failed: ${status}")
++endif()
++execute_process(COMMAND "${TOOL}" "${SCHEMA}" "${MODEL}" "${INPUT}" script "${LANG}" "${SCRIPT}"
++  RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
++if(NOT status EQUAL 0 OR NOT output STREQUAL "(node expr Number integer (field value (int 42)))\n")
++  message(FATAL_ERROR "Script rewrite failed (${status}): ${output}${error}")
++endif()
++
++execute_process(COMMAND "${RUNNER}" --language "${LANG}" --model "${MODEL}" --input "${INPUT}" "${SCHEMA}" "${SCRIPT}"
++  RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
++if(NOT status EQUAL 0 OR NOT output STREQUAL "(node expr Number integer (field value (int 42)))\n")
++  message(FATAL_ERROR "asdl-run Extens1bl mode failed (${status}): ${output}${error}")
++endif()
+diff --git a/cornerstone/ASDL/tests/rewrite_datalog.cpp b/cornerstone/ASDL/tests/rewrite_datalog.cpp
+new file mode 100644
+index 00000000..cde9358d
+--- /dev/null
++++ b/cornerstone/ASDL/tests/rewrite_datalog.cpp
+@@ -0,0 +1,131 @@
++#include <asdl/rewrite.hpp>
++
++#include <iostream>
++#include <stdexcept>
++#include <string_view>
++
++namespace r = asdl::rewrite;
++namespace {
++std::size_t checks = 0;
++void check(bool result, const char* message) {
++    ++checks;
++    if (!result) throw std::runtime_error(message);
++}
++template <typename F> void rejects(F&& f, std::string_view message) {
++    ++checks;
++    try {
++        f();
++    } catch (const std::exception& e) {
++        if (std::string_view(e.what()).find(message) != std::string_view::npos)
++            return;
++        throw std::runtime_error("wrong rejection: " + std::string(e.what()));
++    }
++    throw std::runtime_error("expected rejection");
++}
++constexpr std::string_view typed = R"((node expr Add integer
++    (field left (node expr Number integer (field value (int 42))))
++    (field right (node expr Number integer (field value (int 0))))))";
++constexpr std::string_view eliminate = R"((datalog
++    (rule (replace ?a ?left)
++        (ast ?a expr Add integer)
++        (field ?a left ?left)
++        (field ?a right ?right)
++        (ast ?right expr Number integer)
++        (field ?right value ?v)
++        (integer ?v 0))))";
++}
++
++int main() {
++    const auto root = r::parse(typed);
++    const auto expected = r::parse("(node expr Number integer (field value (int 42)))");
++    check(r::datalog(root, eliminate) == expected, "typed AST identity elimination");
++    check(root == r::parse(typed), "input unchanged");
++    check(r::datalog(root, "(datalog)") == root, "empty program is identity");
++    check(r::datalog(root, R"((datalog
++        (rule (replace ?a ?left)
++            (ast ?a expr Add integer)
++            (field ?a left ?left)
++            (field ?a right ?right)
++            (field ?right value ?v)
++            (integer ?v ?n)
++            (@smt (= x0 0) ?n))))") == expected, "real SMT guard");
++
++    check(r::datalog(root, R"((datalog
++        (rule (replace ?a ?left)
++            (ast ?a expr Add integer)
++            (field ?a left ?left)
++            (field ?a right ?right)
++            (field ?right value ?v)
++            (integer ?v ?n)
++            (@exists (= w x0) -1 1 ?n))))") == expected, "real bounded SMT witness");
++
++    // Recursive Datalog transitive closure over child facts.
++    const auto generic = r::parse("(wrap (mid (target a)))");
++    const auto target = r::parse("(target a)");
++    check(r::datalog(generic, R"((datalog
++        (decl descendant integer integer)
++        (rule (descendant ?p ?c) (child ?p _ ?c))
++        (rule (descendant ?p ?c) (child ?p _ ?i) (descendant ?i ?c))
++        (rule (replace ?r ?t) (root ?r) (descendant ?r ?t) (head ?t target))))")
++        == target, "recursive Datalog rewrite");
++
++    check(r::datalog(generic, R"((datalog
++        (input keep symbol)
++        (fact (keep mid))
++        (decl permitted integer)
++        (rule (permitted ?n) (head ?n ?h) (not (keep ?h)))
++        (rule (replace ?r ?t) (root ?r) (head ?t target) (permitted ?t))))")
++        == target, "typed base facts and stratified negation");
++
++    const auto args = r::parse("(pair a b)");
++    check(r::datalog(args, "(datalog (rule (replace 2 3)))") == r::parse("(pair b b)"),
++          "preorder IDs including list heads");
++    check(r::datalog(args, "(datalog (rule (replace 0 0)))") == args,
++          "identity replacement");
++    check(r::datalog(r::parse("(pair 42 ?x)"),
++        "(datalog (rule (replace ?r ?n) (root ?r) (atom ?n (symbol 42))))")
++        == r::parse("42"), "explicit numeric-looking symbol");
++    check(r::datalog(r::parse("(pair 42 ?x)"),
++        "(datalog (rule (replace ?r ?n) (root ?r) (atom ?n (symbol ?x))))")
++        == r::parse("?x"), "explicit variable-looking symbol");
++    check(r::datalog(args, "(datalog (rule (replace 0 2)) (rule (replace 2 3)))")
++        == r::parse("b"), "transitive application against snapshot");
++
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace 0 2)) (rule (replace 0 3)))"); }, "conflicting");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace 2 3)) (rule (replace 3 2)))"); }, "cyclic");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace 2 0)))"); }, "cyclic");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace 0 1)) (rule (replace 2 3)) (rule (replace 3 2)))"); },
++        "cyclic"); // unreachable after root replacement still invalid
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace 0 -1)))"); }, "unknown term id");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace 99 0)))"); }, "unknown term id");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace ?a ?b) (root ?a)))"); }, "unbound");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace ?a ?b) (atom ?a ?b)))"); }, "type mismatch");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (decl d integer) (rule (d 0) (not (d 0))))"); }, "recursion through negation");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (fact (atom 3 forged)))"); }, "explicitly declared input");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (decl replace integer integer))"); }, "duplicate");
++    rejects([&] { (void)r::datalog(args,
++        "(datalog (rule (replace 9223372036854775808 0)))"); }, "signed 64-bit");
++    r::Limits tiny; tiny.steps = 1;
++    rejects([&] { (void)r::datalog(args, "(datalog)", tiny); }, "budget");
++    r::Limits one_round; one_round.rounds = 1;
++    rejects([&] { (void)r::datalog(args, "(datalog (rule (replace 0 2)))", one_round); },
++        "round budget");
++    const auto duplicating = r::parse("(pair (large a b c d e f g h i j) x x x x x x x x x x)");
++    r::Limits bounded; bounded.nodes = 60;
++    rejects([&] { (void)r::datalog(duplicating, R"((datalog
++        (rule (replace ?x ?large) (atom ?x x) (head ?large large))))", bounded); },
++        "output node budget");
++    check(args == r::parse("(pair a b)"), "all rejected transforms leave source unchanged");
++    std::cout << checks << " Datalog provider checks passed\n";
++}
+diff --git a/cornerstone/ASDL/tests/rewrite_egraph.cpp b/cornerstone/ASDL/tests/rewrite_egraph.cpp
+new file mode 100644
+index 00000000..22a900b8
+--- /dev/null
++++ b/cornerstone/ASDL/tests/rewrite_egraph.cpp
+@@ -0,0 +1,110 @@
++#include <asdl/rewrite.hpp>
++#include <iostream>
++#include <initializer_list>
++#include <stdexcept>
++
++namespace rw = asdl::rewrite;
++namespace {
++std::size_t checks = 0;
++void check(bool value) {
++    ++checks;
++    if (!value) throw std::runtime_error("ASDL e-graph check " + std::to_string(checks) + " failed");
++}
++void rejects(auto fn) {
++    ++checks;
++    try { fn(); }
++    catch (const std::exception&) { return; }
++    throw std::runtime_error("ASDL e-graph failure expected at check " + std::to_string(checks));
++}
++rw::Term atom(std::string value) { return {std::move(value), {}, false}; }
++rw::Term list(std::initializer_list<rw::Term> children) { return {{}, children, true}; }
++rw::Term call(std::string name, std::initializer_list<rw::Term> children) {
++    auto t = list({atom(std::move(name))});
++    t.children.insert(t.children.end(), children.begin(), children.end());
++    return t;
++}
++}
++int main() try {
++    const auto x = atom("x"), y = atom("y"), z = atom("0");
++    const auto vx = atom("?x"), vy = atom("?y");
++    std::vector<rw::Rule> add_rules{
++        {call("Add", {vx, vy}), call("Add", {vy, vx})},
++        {call("Add", {z, vx}), vx}
++    };
++    // Commutativity is not itself a reduction, but enables the second rule.
++    check(rw::egraph(call("Add", {x, z}), add_rules) == x);
++    check(rw::egraph(call("Add", {call("Add", {z, x}), z}), add_rules) == x);
++    check(rw::egraph(call("Add", {x, y}), add_rules) == call("Add", {x, y}));
++    // Repeated variables must compare e-classes, not syntactic terms.
++    const auto fx = call("f", {x}), gx = call("g", {x});
++    const std::vector<rw::Rule> congruence{
++        {call("f", {vx}), call("g", {vx})},
++        {call("Pair", {vx, vx}), call("Same", {vx})}
++    };
++    const auto result = rw::egraph(call("Pair", {fx, gx}), congruence);
++    check(result == call("Same", {fx}) || result == call("Same", {gx}));
++    for (int i = 0; i < 50; ++i) check(rw::egraph(call("Pair", {fx, gx}), congruence) == result);
++    check(rw::egraph(call("Pair", {fx, call("g", {y})}), congruence).children.front() == atom("Pair"));
++    const std::vector<rw::Rule> subtract{{call("Sub", {vx, vx}), z}};
++    check(rw::egraph(call("Sub", {x, y}), subtract) == call("Sub", {x, y}));
++    check(rw::egraph(call("Sub", {x, x}), subtract) == z);
++    // Distinct empty lists, literal atoms, nullary operators and ?-prefixed
++    // input atoms. The latter are concrete literals only in the input tree.
++    const std::vector<rw::Rule> no_match{{atom("missing"), atom("unused")}};
++    check(rw::egraph(list({}), no_match) == list({}));
++    check(rw::egraph(call("", {}), no_match) == call("", {}));
++    check(rw::egraph(atom(""), no_match) == atom(""));
++    check(rw::egraph(atom("empty-list"), no_match) == atom("empty-list"));
++    check(rw::egraph(atom("head:f"), no_match) == atom("head:f"));
++    check(rw::egraph(atom("?x"), no_match) == atom("?x"));
++    check(rw::egraph(atom(std::string("a\0b", 3)), no_match) == atom(std::string("a\0b", 3)));
++    // A positive extraction cost must break cycles rather than expand them.
++    check(rw::egraph(call("f", {x}), {{call("f", {vx}), vx}}) == x);
++    check(rw::egraph(x, {{vx, call("f", {vx})}}) == x);
++    // A reverse-listed rewrite chain needs multiple rounds. Round exhaustion
++    // returns the best finite representative found so far, not an arbitrary
++    // textual fallback.
++    const std::vector<rw::Rule> chain{
++        {call("g", {vx}), vx}, {call("f", {vx}), call("g", {vx})}
++    };
++    check(rw::egraph(fx, chain) == x);
++    auto limits = rw::Limits{};
++    limits.rounds = 0;
++    check(rw::egraph(fx, chain, limits) == fx);
++    limits.rounds = 1;
++    check(rw::egraph(fx, chain, limits) != x);
++    // Adversarial shape/variable validation is upfront, even for no matches.
++    rejects([&] { (void)rw::egraph(x, {{atom("absent"), vx}}); });
++    rejects([&] { (void)rw::egraph(x, {{atom("?"), x}}); });
++    rejects([&] { (void)rw::egraph(x, {{list({vx,x}), x}}); });
++    rejects([&] { (void)rw::egraph(x, {{vx, list({vx,x})}}); });
++    rejects([&] { (void)rw::egraph(list({list({}),x}), no_match); });
++    rejects([&] { (void)rw::egraph(rw::Term{"bad", {}, true}, no_match); });
++    rejects([&] { (void)rw::egraph(rw::Term{"bad", {x}, false}, no_match); });
++    limits = {};
++    limits.nodes = 2;
++    rejects([&] { (void)rw::egraph(fx, no_match, limits); });
++    rejects([&] { (void)rw::egraph(x, add_rules, limits); });
++    limits = {};
++    limits.depth = 1;
++    rejects([&] { (void)rw::egraph(fx, no_match, limits); });
++    limits = {};
++    limits.steps = 1;
++    rejects([&] { (void)rw::egraph(fx, chain, limits); });
++    // Input trees satisfying the syntactic budget may still saturate beyond
++    // the enode budget. Check that the provider fails rather than falling back.
++    limits = {};
++    limits.nodes = 12;
++    rejects([&] {
++        (void)rw::egraph(call("f", {x}), {{call("f", {vx}), call("f", {call("g", {vx})})}}, limits);
++    });
++    for (int i = 0; i < 100; ++i) {
++        const auto leaf = atom(std::to_string(i));
++        const auto tree = call("Add", {call("Add", {z, leaf}), z});
++        check(rw::egraph(tree, add_rules) == leaf);
++    }
++    std::cout << checks << " EquinoxNG ASDL rewrite checks passed\n";
++} catch (const std::exception& e) {
++    std::cerr << e.what() << '\n';
++    return 1;
++}
+diff --git a/cornerstone/ASDL/tests/rewrite_script.cpp b/cornerstone/ASDL/tests/rewrite_script.cpp
+new file mode 100644
+index 00000000..fabf323c
+--- /dev/null
++++ b/cornerstone/ASDL/tests/rewrite_script.cpp
+@@ -0,0 +1,142 @@
++#include <asdl/rewrite.hpp>
++#include <extens1bl.h>
++
++#include <array>
++#include <cstdlib>
++#include <iostream>
++#include <stdexcept>
++#include <string_view>
++
++namespace rw = asdl::rewrite;
++namespace {
++unsigned checks = 0;
++void expect(bool yes, std::string_view what) {
++    ++checks;
++    if (!yes) throw std::runtime_error(std::string(what));
++}
++template <typename F> void reject(F&& f, std::string_view reason) {
++    bool rejected = false;
++    try { f(); } catch (const std::exception&) { rejected = true; }
++    expect(rejected, reason);
++}
++
++struct Case {
++    ex1_language id;
++    const char* name;
++    const char* identity;
++    const char* structural_edit;
++    const char* malformed;
++    const char* no_submit;
++    const char* duplicate;
++    const char* invalid_arg;
++    const char* invalid_atom;
++    const char* syntax_error;
++    const char* after_submit_error;
++    const char* isolated;
++};
++
++const std::array<Case, 3> languages = {{
++    {
++        EX1_CCAMR, "ccamr",
++        "return extens1bl('asdl.submit', extens1bl('asdl.input'))",
++        "local r=extens1bl('asdl.input'); local a=extens1bl('asdl.children',r); "
++        "if not extens1bl('asdl.is_list',r) then error('list expected') end; "
++        "local h=extens1bl('asdl.atom',a[1]); "
++        "return extens1bl('asdl.submit',extens1bl('asdl.list',{extens1bl('asdl.make_atom',h),a[2],a[2]}))",
++        "return extens1bl('asdl.submit','(bad')",
++        "return 'no submission'",
++        "extens1bl('asdl.submit','x'); return extens1bl('asdl.submit','y')",
++        "return extens1bl('asdl.submit',123)",
++        "return extens1bl('asdl.submit',extens1bl('asdl.make_atom','bad atom'))",
++        "function !",
++        "extens1bl('asdl.submit','replacement'); error('abort')",
++        "if marker then error('session not isolated') end; marker=true; "
++        "return extens1bl('asdl.submit',extens1bl('asdl.input'))"
++    },
++    {
++        EX1_LAZULI, "lazuli",
++        "extens1bl('asdl.submit', extens1bl('asdl.input'))",
++        "r=extens1bl('asdl.input'); a=extens1bl('asdl.children',r); "
++        "h=extens1bl('asdl.atom',a[0]); "
++        "extens1bl('asdl.submit',extens1bl('asdl.list',[extens1bl('asdl.make_atom',h),a[1],a[1]]))",
++        "extens1bl('asdl.submit','(bad')",
++        "'no submission'",
++        "extens1bl('asdl.submit','x'); extens1bl('asdl.submit','y')",
++        "extens1bl('asdl.submit',123)",
++        "extens1bl('asdl.submit',extens1bl('asdl.make_atom','bad atom'))",
++        "def !",
++        "extens1bl('asdl.submit','replacement'); raise 'abort'",
++        "if $marker then raise 'session not isolated' end; $marker=true; "
++        "extens1bl('asdl.submit',extens1bl('asdl.input'))"
++    },
++    {
++        EX1_XTL, "xtl",
++        "extens1bl asdl.submit [extens1bl asdl.input]",
++        "set r [extens1bl asdl.input]; set a [extens1bl asdl.children $r]; "
++        "if {![extens1bl asdl.is_list $r]} {error {list expected}}; "
++        "set h [extens1bl asdl.atom [lindex $a 0]]; "
++        "extens1bl asdl.submit [extens1bl asdl.list [list [extens1bl asdl.make_atom $h] [lindex $a 1] [lindex $a 1]]]",
++        "extens1bl asdl.submit {(bad}",
++        "set x {no submission}",
++        "extens1bl asdl.submit x; extens1bl asdl.submit y",
++        // Tcl has string semantics, so an invalid argument count is a real type/arity failure.
++        "extens1bl asdl.submit x y",
++        "extens1bl asdl.submit [extens1bl asdl.make_atom {bad atom}]",
++        "set x {",
++        "extens1bl asdl.submit replacement; error abort",
++        "if {[info exists marker]} {error {session not isolated}}; set marker 1; "
++        "extens1bl asdl.submit [extens1bl asdl.input]"
++    }
++}};
++} // namespace
++
++int main() try {
++    const auto root = rw::parse("(Add (Num 2) (Num 3))");
++    const auto wanted = rw::parse("(Add (Num 2) (Num 2))");
++    unsigned actual = 0;
++    for (const auto& c : languages) {
++        if (!ex1_available(c.id)) {
++            reject([&]{(void)rw::script(root,c.name,c.identity);}, "disabled interpreter fails closed");
++            continue;
++        }
++        ++actual;
++        std::cout << "testing " << c.name << std::endl;
++        expect(rw::script(root,c.name,c.identity)==root, "identity rewrite");
++        expect(rw::script(root,c.name,c.structural_edit)==wanted, "structural edit");
++        expect(rw::script(root,c.name,c.isolated)==root, "isolated first session");
++        expect(rw::script(root,c.name,c.isolated)==root, "isolated second session");
++        reject([&]{(void)rw::script(root,c.name,c.malformed);}, "malformed output");
++        reject([&]{(void)rw::script(root,c.name,c.no_submit);}, "missing submission");
++        reject([&]{(void)rw::script(root,c.name,c.duplicate);}, "duplicate submission");
++        reject([&]{(void)rw::script(root,c.name,c.invalid_arg);}, "invalid argument");
++        reject([&]{(void)rw::script(root,c.name,c.invalid_atom);}, "invalid atom");
++        reject([&]{(void)rw::script(root,c.name,c.syntax_error);}, "script syntax failure");
++        reject([&]{(void)rw::script(root,c.name,c.after_submit_error);}, "post-submission script failure");
++        rw::Limits limited;
++        limited.steps = 1;
++        reject([&]{(void)rw::script(root,c.name,c.identity,limited);}, "callback budget");
++        expect(rw::print(root)=="(Add (Num 2) (Num 3))","root unchanged after rejected proposals");
++        if (c.id == EX1_CCAMR) {
++            expect(rw::script(root,"Lua",c.identity)==root,"Lua selects CCAMR");
++            reject([&]{(void)rw::script(root,c.name,
++                "extens1bl('asdl.submit','valid'); "
++                "pcall(function() extens1bl('asdl.make_atom','bad atom') end); return true");}, "caught native failure remains fatal");
++        }
++        if (c.id == EX1_LAZULI) {
++            expect(rw::script(root,"Ruby",c.identity)==root,"Ruby selects Lazuli");
++        }
++        if (c.id == EX1_XTL) {
++            expect(rw::script(root,"Tcl",c.identity)==root,"Tcl selects Xtl");
++            reject([&]{(void)rw::script(root,c.name,
++                "extens1bl asdl.submit valid; catch {extens1bl asdl.make_atom {bad atom}}; set result ok");},
++                "caught native failure remains fatal");
++        }
++    }
++    reject([&]{(void)rw::script(root,"python","something");}, "unknown interpreter");
++    if (actual == 0) { std::cout << "No Extens1bl interpreters enabled\n"; return 77; }
++    std::cout << checks << " checks across " << actual << " real interpreters\n";
++    return 0;
++} catch (const std::exception& e) {
++    std::cerr << "script rewrite test: " << e.what() << '\n';
++    return 1;
++}
+diff --git a/cornerstone/ASDL/tests/rewrite_term.cpp b/cornerstone/ASDL/tests/rewrite_term.cpp
+new file mode 100644
+index 00000000..d13d22ec
+--- /dev/null
++++ b/cornerstone/ASDL/tests/rewrite_term.cpp
+@@ -0,0 +1,20 @@
++#include <asdl/rewrite.hpp>
++#include <iostream>
++#include <stdexcept>
++using namespace asdl::rewrite;
++void check(bool b){if(!b)throw std::runtime_error("rewrite term assertion");}
++template<class F> void reject(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}check(failed);}
++int main(){
++    check(print(parse("  (x (y 1) ()) "))=="(x (y 1) ())");
++    check(print(parse("atom"))=="atom");
++    for(auto invalid:{"","(",")","(x) (y)","a b","(a 'b)","(a ;b)","(a \"b\")"})
++        reject([&]{parse(invalid);});
++    check(pattern(parse("(add (add n 0) 0)"),rules("(rules (rule (add ?x 0) ?x))"))==parse("n"));
++    check(pattern(parse("(same x y)"),rules("(rules (rule (same ?x ?x) 1))"))==parse("(same x y)"));
++    check(pattern(parse("(same x x)"),rules("(rules (rule (same ?x ?x) 1))"))==parse("1"));
++    reject([]{pattern(parse("x"),rules("(rules (rule x ?missing))"));});
++    reject([]{pattern(parse("x"),rules("(rules (rule x y) (rule y x))"),{100,10,100,4});});
++    reject([]{parse("(a (b c))",{100,2,100,4});});
++    reject([]{pattern(parse("(a x)"),rules("(rules (rule (a ?x) (a (b ?x))))"),{100,10,100,50});});
++    std::cout<<"sfsexp parse, repeated bindings, fixpoint and rejection passed\n";
++}
+diff --git a/cornerstone/ASDL/tests/rewrite_typed.cpp b/cornerstone/ASDL/tests/rewrite_typed.cpp
+new file mode 100644
+index 00000000..7b42e397
+--- /dev/null
++++ b/cornerstone/ASDL/tests/rewrite_typed.cpp
+@@ -0,0 +1,58 @@
++#include <asdl/typed_ast.hpp>
++#include <stdexcept>
++#include <iostream>
++using namespace asdl;
++namespace rw=asdl::rewrite;
++int count=0;
++void check(bool v){++count;if(!v)throw std::runtime_error("typed assertion failed");}
++template<class F> void reject(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}check(failed);}
++constexpr auto schema=R"(module Expr {
++ expr = Number(int value) | Flag(bool value) | Add(expr left, expr right) | Pair(expr first, expr second) | IO(expr value) | Items(expr* values) | Opt(expr? item)
++})";
++constexpr auto model=R"((model
++ (type integer 0) (type boolean 0) (type pair 2) (type list 1)
++ (signature expr Number integer (effects))
++ (signature expr Flag boolean (effects))
++ (signature expr Add integer (one left integer) (one right integer) (effects))
++ (signature expr Pair (pair ?a ?b) (one first ?a) (one second ?b) (effects))
++ (signature expr IO integer (one value integer) (effects io))
++ (signature expr Items (list ?a) (each values ?a) (effects))
++ (signature expr Opt (list integer) (optional item integer) (effects))))";
++constexpr auto input="(node expr Add _ (field left (node expr Number _ (field value (int 42)))) (field right (node expr Number _ (field value (int 0)))))";
++constexpr auto reduced="(node expr Number integer (field value (int 42)))";
++constexpr auto rules="(rules (rule (node expr Add integer (field left ?x) (field right (node expr Number integer (field value (int 0))))) ?x))";
++constexpr auto dl=R"((datalog (rule (replace ?a ?left) (ast ?a expr Add integer) (field ?a left ?left) (field ?a right ?right) (ast ?right expr Number integer) (field ?right value ?v) (integer ?v 0))))";
++int main(){
++    TypedModel m(parse(schema),model);
++    auto t=rw::parse(input);auto c=m.check(t);
++    check(c.type=="integer"&&c.nodes==3&&c.pure());
++    check(m.apply(t,"pattern",rules).tree==rw::parse(reduced));
++    check(m.apply(t,"egraph",rules).tree==rw::parse(reduced));
++    check(m.apply(t,"datalog",dl).tree==rw::parse(reduced));
++    check(t==rw::parse(input));
++    check(m.check(rw::parse("(node expr Pair _ (field first (node expr Number _ (field value (int 9)))) (field second (node expr Flag _ (field value (bool false)))))")).type=="pair<integer,boolean>");
++    check(m.check(rw::parse("(node expr Items _ (field values (seq (node expr Number _ (field value (int 2))) (node expr Number _ (field value (int 3))))))")).type=="list<integer>");
++    check(m.check(rw::parse("(node expr Opt _ (field item (nil)))")).type=="list<integer>");
++    auto effect=rw::parse("(node expr IO _ (field value (node expr Number _ (field value (int 9)))))");
++    check(m.check(effect).effects==std::set<std::string>{"io"});
++    reject([&]{m.apply(effect,"egraph","(rules)");});
++    reject([&]{m.apply(effect,"pattern","(rules (rule (node expr IO integer (field value ?x)) ?x))");});
++    reject([&]{m.check(rw::parse("(node expr Number boolean (field value (int 1)))"));});
++    reject([&]{m.check(rw::parse("(node expr Number _ (field value (bool true)))"));});
++    reject([&]{m.check(rw::parse("(node expr Number _ (field wrong (int 1)))"));});
++    reject([&]{m.check(rw::parse("(node expr Number _ (field value (int 01)))"));});
++    reject([&]{m.check(rw::parse("(node expr Add _ (field left (node expr Flag _ (field value (bool true)))) (field right (node expr Number _ (field value (int 0)))))"));});
++    reject([&]{m.check(rw::parse("(node expr Items _ (field values (seq)))"));});
++    reject([&]{m.apply(t,"pattern","(rules (rule (node expr Add integer ?a ?b) (node expr Number boolean (field value (int 42)))))");});
++    reject([&]{m.apply(t,"pattern","(rules (rule (node expr Add integer ?a ?b) (node expr Number _ (field value (int 42)))))");});
++    reject([&]{TypedModel invalid(parse(schema),"(model (type integer 0) (signature expr Bad integer))");});
++    reject([&]{TypedModel invalid(parse(schema),"(model (type integer 0) (signature expr Add integer (each left integer)))");});
++    TypedModel payloads(parse("module Payload { payload = (string name, bool* flags, uint n, real sample) }"),
++        "(model (type payload_type 0) (signature payload @product payload_type (effects)))");
++    auto data=rw::parse("(node payload @product _ (field name (string x00ff)) (field flags (seq (bool false) (bool true))) (field n (int 7)) (field sample (real x3ff0000000000000)))");
++    check(payloads.check(data).type=="payload_type");
++    reject([&]{payloads.check(rw::parse("(node payload @product _ (field name (string x0)) (field flags (seq (bool false))) (field n (int 7)) (field sample (real x3ff0000000000000)))"));});
++    reject([&]{payloads.check(rw::parse("(node payload @product _ (field name (string x)) (field flags (seq)) (field n (int -7)) (field sample (real x3ff0000000000000)))"));});
++    reject([&]{payloads.check(rw::parse("(node payload @product _ (field name (string x)) (field flags (seq)) (field n (int 0)) (field sample (real x7ff0000000000000)))"));});
++    std::cout<<count<<" checked typed AST assertions\n";
++}
+diff --git a/cornerstone/ASDL/tests/typed_rewriters.lua b/cornerstone/ASDL/tests/typed_rewriters.lua
+new file mode 100644
+index 00000000..a2d1471b
+--- /dev/null
++++ b/cornerstone/ASDL/tests/typed_rewriters.lua
+@@ -0,0 +1,56 @@
++local T=asdl.lib.require("std.typed_ast")
++local model=T.Model{
++    types={integer=0,boolean=0,pair=2},
++    rules={expr={
++        Number={result="integer",effects={}},
++        Flag={result="boolean",effects={}},
++        Add={result="integer",inputs={left="integer",right="integer"},effects={}},
++        Pair={result={"pair","?a","?b"},inputs={first="?a",second="?b"},effects={}}
++    }}
++}
++local function num(v) return asdl.make("expr","Number",{value=v}) end
++local function add(a,b) return asdl.make("expr","Add",{left=a,right=b},{begin=1,finish=9,origin=77}) end
++local x=num(42)
++local root=add(x,num(0))
++local before=model:check(root)
++assert(before:pure() and before:root_type()==model:type("integer"))
++assert(T.Encode(before)=="(node expr Add integer (field left (node expr Number integer (field value (int 42)))) (field right (node expr Number integer (field value (int 0)))))")
++local pattern=[[(rules (rule (node expr Add integer (field left ?x) (field right (node expr Number integer (field value (int 0))))) ?x))]]
++local program=[[(datalog (rule (replace ?a ?left) (ast ?a expr Add integer) (field ?a left ?left) (field ?a right ?right) (ast ?right expr Number integer) (field ?right value ?v) (integer ?v 0)))]]
++for _,provider in ipairs({"pattern","egraph","datalog"}) do
++    local after,origins=T.Apply(before,provider,provider=="datalog" and program or pattern)
++    assert(after:root()==x and after:root_type()==before:root_type())
++    assert(asdl.lib.require("std.sourcemap").Trace(origins,after:root())==root)
++end
++local replacement="(node expr Number integer (field value (int 9)))"
++local after=T.Pipeline(before,{
++    {provider="pattern",source=pattern},
++    {provider="pattern",source="(rules (rule (node expr Number integer (field value (int 42))) "..replacement.."))"}
++})
++assert(asdl.get(after:root(),"value")==9)
++assert(asdl.get(x,"value")==42 and asdl.tag(root)=="Add")
++assert(not pcall(T.Apply,before,"pattern","(rules (rule (node expr Add integer ?a ?b) (node expr Number boolean (field value (int 7)))))"))
++assert(not pcall(T.Apply,before,"pattern","(rules (rule (node expr Add integer ?a ?b) (node expr Flag boolean (field value (bool true)))))"))
++assert(not pcall(T.Apply,before,"pattern","(rules (rule (node expr Add integer ?a ?b) (node expr Number integer (field bad (int 7)))))"))
++local pair=asdl.make("expr","Pair",{first=x,second=asdl.make("expr","Flag",{value=false})})
++assert(T.Spelling(model:check(pair):root_type())=="pair<integer,boolean>")
++local impure=T.Model{types={integer=0},rules={expr={Number={result="integer",effects={"io"}}}}}
++assert(not pcall(T.Apply,impure:check(x),"egraph","(rules)"))
++print("typed Lua AST all declarative native providers and rejection passed")
++
++for _,lang in ipairs({"ccamr","lazuli","xtl"}) do
++    if asdl.rewrite_script_available(lang) then
++        local script
++        if lang=="xtl" then script="extens1bl asdl.submit {"..replacement.."}"
++        elseif lang=="ccamr" then script="return extens1bl('asdl.submit','"..replacement.."')"
++        else script="extens1bl('asdl.submit','"..replacement.."')" end
++        local r=T.Script(before,lang,script)
++        assert(asdl.get(r:root(),"value")==9)
++        local bad="(node expr Number boolean (field value (int 9)))"
++        if lang=="xtl" then script="extens1bl asdl.submit {"..bad.."}"
++        elseif lang=="ccamr" then script="return extens1bl('asdl.submit','"..bad.."')"
++        else script="extens1bl('asdl.submit','"..bad.."')" end
++        assert(not pcall(T.Script,before,lang,script))
++    end
++end
++print("all available Extens1bl typed AST scripting adapters passed")
+-- 
+2.56.1
+
