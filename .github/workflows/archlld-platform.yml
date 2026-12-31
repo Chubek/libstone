@@ -8,6 +8,14 @@ on:
       - 'yellowstone/qbfd/**'
       - 'leadstone/IPCtk/include/**'
       - 'leadstone/ZethaDB/include/**'
+      - 'leadstone/ZethaDB/third_party/klyspec/IPCtk/DSLUtils.hpp'
+      - 'firestone/libproof/**'
+      - 'firestone/libbignum/**'
+      - 'cornerstone/Henpeck/**'
+      - 'leadstone/Grafitt/include/**'
+      - 'yellowstone/common/**'
+      - 'third_party/metatk/DSLtk/**'
+      - 'third_party/sfsexp/**'
       - '.github/workflows/archlld-platform.yml'
   pull_request:
     paths:
@@ -17,6 +25,14 @@ on:
       - 'yellowstone/qbfd/**'
       - 'leadstone/IPCtk/include/**'
       - 'leadstone/ZethaDB/include/**'
+      - 'leadstone/ZethaDB/third_party/klyspec/IPCtk/DSLUtils.hpp'
+      - 'firestone/libproof/**'
+      - 'firestone/libbignum/**'
+      - 'cornerstone/Henpeck/**'
+      - 'leadstone/Grafitt/include/**'
+      - 'yellowstone/common/**'
+      - 'third_party/metatk/DSLtk/**'
+      - 'third_party/sfsexp/**'
       - '.github/workflows/archlld-platform.yml'
   workflow_dispatch:
 permissions:
@@ -43,8 +59,18 @@ jobs:
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
-          git sparse-checkout init --cone
-          git sparse-checkout set archstone/ArchLLD archstone/ArchBFO             cornerstone/Henpeck firestone/libproof leadstone/ZethaDB/include             leadstone/Grafitt/include leadstone/IPCtk/include             yellowstone/qdwarf yellowstone/qbfd yellowstone/common             third_party/metatk/DSLtk third_party/sfsexp
+          # Non-cone patterns avoid checking out unrelated sibling files in
+          # parent directories, including on Windows. Keep the forwarding
+          # header's target and libproof's relative BigInt include explicit.
+          git sparse-checkout init --no-cone
+          git sparse-checkout set --no-cone \
+            '/archstone/ArchLLD/' '/archstone/ArchBFO/' \
+            '/cornerstone/Henpeck/' '/firestone/libproof/' '/firestone/libbignum/' \
+            '/leadstone/ZethaDB/include/' \
+            '/leadstone/ZethaDB/third_party/klyspec/IPCtk/DSLUtils.hpp' \
+            '/leadstone/Grafitt/include/' '/leadstone/IPCtk/include/' \
+            '/yellowstone/qdwarf/' '/yellowstone/qbfd/' '/yellowstone/common/' \
+            '/third_party/metatk/DSLtk/' '/third_party/sfsexp/'
           export GIT_TERMINAL_PROMPT=0
           if [ -n "$CHECKOUT_TOKEN" ]; then
             auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\r\n')

@@ -112,6 +112,16 @@ The transport is supported on POSIX hosts; it reports unavailable when built
 without `ARCHLLD_WITH_IPCTK`, including Windows. No remote or authenticated
 network transport is advertised. No untested compatibility guarantee is made.
 
+For a sparse source checkout, `leadstone/IPCtk/include` alone is not
+sufficient: the current ArchLLD build also includes
+`leadstone/ZethaDB/include/DSLUtils.hpp`, which forwards to
+`leadstone/ZethaDB/third_party/klyspec/IPCtk/DSLUtils.hpp`. The latter must
+be present even when IPC is disabled, because the session implementation
+uses ZethaDB. The proof implementation also needs both `firestone/libproof`
+and `firestone/libbignum`. See the platform workflow for its explicit sparse
+paths. Its Windows job disables IPC and tests the native provider, not a
+Windows IPC transport.
+
 ## Local subprocess service
 
 The optional `archlld-ipc` service helper accepts only explicit inherited
