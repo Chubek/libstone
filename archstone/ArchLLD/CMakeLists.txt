@@ -89,7 +89,7 @@ install(DIRECTORY "${root}/archstone/ArchBFO/formats/" DESTINATION ${CMAKE_INSTA
 install(FILES ArchLLDConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ArchLLD)
 install(FILES python/archlld.py DESTINATION ${CMAKE_INSTALL_DATADIR}/archlld/python)
 if(BUILD_TESTING)
-  foreach(name link loader elf_loader macho_loader session proof extensions graph policy debug ipc embedding_cpp)
+  foreach(name link loader elf_loader macho_loader loader_proof session proof extensions graph policy debug ipc embedding_cpp)
     add_executable(archlld_${name}_test tests/${name}_test.cpp)
     target_link_libraries(archlld_${name}_test PRIVATE archlld Threads::Threads)
     add_test(NAME archlld-${name} COMMAND archlld_${name}_test "${root}/archstone/ArchBFO/formats")
