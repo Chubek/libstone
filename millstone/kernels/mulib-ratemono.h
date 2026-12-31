@@ -24,7 +24,7 @@ int mulib_ratemono_choose(const mulib_ratemono_task *t,size_t n,size_t *out);
 int mulib_ratemono_choose(const mulib_ratemono_task *t,size_t n,size_t *out){
     if(!t||!out)return 0;
     size_t k=n;
-    for(size_t i=0;i<n;i++)if(t[i].ready&&t[i].remaining&&(k==n||t[i].period<t[k].period||(t[i].period==t[k].period&&t[i].id<t[k].id)))k=i;
+    for(size_t i=0;i<n;i++)if(t[i].ready&&t[i].period&&t[i].remaining&&(k==n||t[i].period<t[k].period||(t[i].period==t[k].period&&t[i].id<t[k].id)))k=i;
     if(k==n)return 0;
     *out=k;
     return 1;

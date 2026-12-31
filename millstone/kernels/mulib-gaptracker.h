@@ -23,6 +23,8 @@ int mulib_gaptracker_observe(mulib_gaptracker_state *s,uint64_t seq);
 #define MULIB_GAPTRACKER_IMPLEMENTED
 int mulib_gaptracker_observe(mulib_gaptracker_state *s,uint64_t seq){
     if(!s||!seq)return 0;
+    uint64_t room=UINT64_MAX-s->contiguous;
+    if((room<64&&(s->mask>>room))||(s->mask&1))return 0;
     if(seq<=s->contiguous)return 2;
     uint64_t d=seq-s->contiguous;
     if(d>64)return 0;

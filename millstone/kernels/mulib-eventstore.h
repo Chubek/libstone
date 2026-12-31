@@ -27,3 +27,17 @@ int mulib_eventstore_advance(mulib_eventstore_version *v,uint64_t expected,uint6
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_EVENTSTORE_EXT_H
+#define MULIB_EVENTSTORE_EXT_H
+#include "detail/mulib-intellimart-core.h"
+typedef int (*mulib_eventstore_append_fn)(void *,uint64_t stream,uint64_t expected,const uint64_t *events,size_t n);
+/* Host callback must perform durable atomic CAS append. */
+static inline int mulib_eventstore_append(mulib_eventstore_version *v,uint64_t expected,const uint64_t *events,size_t n,mulib_eventstore_append_fn fn,void *ctx) {
+    if(!v||!events||!n||!fn)return 0;
+    mulib_eventstore_version next=*v;
+    if(!mulib_eventstore_advance(&next,expected,n)||!fn(ctx,v->stream,expected,events,n))return 0;
+    *v=next;return 1;
+}
+#endif /* MULIB_EVENTSTORE_EXT_H */

@@ -70,3 +70,22 @@ int mulib_mincostflow_augment(mulib_mincostflow_edge *e,size_t m,size_t n,size_t
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_MINCOSTFLOW_EXT_H
+#define MULIB_MINCOSTFLOW_EXT_H
+#include "detail/mulib-intellimart-core.h"
+/* Solve up to limit, using scratch residual graph; do not mutate e on error. */
+static inline int mulib_mincostflow_solve(mulib_mincostflow_edge *e,size_t m,size_t n,size_t source,size_t sink,uint32_t limit,mulib_mincostflow_edge *scratch,int64_t *dist,size_t *prev,uint32_t *sent,int64_t *cost) {
+    if(!e||!scratch||scratch==e||!sent||!cost||!limit||m>SIZE_MAX/sizeof(*e))return 0;
+    memcpy(scratch,e,m*sizeof(*e));uint32_t flow=0;int64_t sum=0;
+    while(flow<limit){
+        uint32_t f;int64_t c;
+        if(!mulib_mincostflow_augment(scratch,m,n,source,sink,limit-flow,dist,prev,&f,&c))return 0;
+        if(!f)break;
+        if((c>0&&sum>INT64_MAX-c)||(c<0&&sum<INT64_MIN-c))return 0;
+        flow+=f;sum+=c;
+    }
+    memcpy(e,scratch,m*sizeof(*e));*sent=flow;*cost=sum;return 1;
+}
+#endif /* MULIB_MINCOSTFLOW_EXT_H */

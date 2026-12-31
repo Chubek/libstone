@@ -26,6 +26,7 @@ int mulib_lotalloc_plan(const mulib_lotalloc_lot *lots,size_t n,uint64_t want,ui
     uint64_t left=want;
     for(size_t i=0;i<n;i++){
         if(!lots[i].lot)return 0;
+        for(size_t j=0;j<i;j++)if(lots[j].lot==lots[i].lot)return 0;
         left-=lots[i].available<left?lots[i].available:left;
     }
     if(left)return 0;

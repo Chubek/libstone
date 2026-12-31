@@ -22,7 +22,7 @@ int mulib_currency_find(const mulib_currency_rate *rates,size_t n,const char fro
 #if defined(MULIB_IMPL_CURRENCY) && !defined(MULIB_CURRENCY_IMPLEMENTED)
 #define MULIB_CURRENCY_IMPLEMENTED
 int mulib_currency_find(const mulib_currency_rate *rates,size_t n,const char from[3],const char to[3],mulib_currency_rate *out) {
-    if(!rates||!from||!to||!out)return 0;
+    if((!rates&&n)||!from||!to||!out)return 0;
     for(size_t j=0;j<3;j++)if(from[j]<'A'||from[j]>'Z'||to[j]<'A'||to[j]>'Z')return 0;
     if(!memcmp(from,to,3)){
         memcpy(out->from,from,3);
@@ -37,3 +37,17 @@ int mulib_currency_find(const mulib_currency_rate *rates,size_t n,const char fro
     return 0;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_CURRENCY_EXT_H
+#define MULIB_CURRENCY_EXT_H
+#include "detail/mulib-intellimart-core.h"
+/* Rational conversion of minor units, rounded half-up without oversized product. */
+static inline int mulib_currency_convert(uint64_t amount,mulib_currency_rate rate,uint64_t *out) {
+    uint64_t q,r,whole;
+    if(!out||!rate.numerator||!rate.denominator||!mulib_im_mul(amount/rate.denominator,rate.numerator,&whole))return 0;
+    r=(amount%rate.denominator)*(uint64_t)rate.numerator;
+    q=r/rate.denominator+(r%rate.denominator>=((uint64_t)rate.denominator+1)/2);
+    return mulib_im_add(whole,q,out);
+}
+#endif /* MULIB_CURRENCY_EXT_H */

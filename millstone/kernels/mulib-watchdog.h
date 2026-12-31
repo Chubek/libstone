@@ -29,6 +29,6 @@ int mulib_watchdog_kick(mulib_watchdog_state *s,uint64_t now){
     return 1;
 }
 int mulib_watchdog_expired(const mulib_watchdog_state *s,uint64_t now){
-    return s&&s->armed&&now>=s->last&&now-s->last>=s->timeout;
+    return s&&s->armed&&s->timeout&&now>=s->last&&now-s->last>=s->timeout;
 }
 #endif

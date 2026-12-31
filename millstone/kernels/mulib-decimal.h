@@ -40,3 +40,26 @@ int mulib_decimal_mul(mulib_decimal_value a,mulib_decimal_value b,mulib_decimal_
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_DECIMAL_EXT_H
+#define MULIB_DECIMAL_EXT_H
+#include "detail/mulib-intellimart-core.h"
+/* Exact scale conversion; fail rather than silently round discarded digits. */
+static inline int mulib_decimal_rescale(mulib_decimal_value a,uint8_t scale,mulib_decimal_value *out) {
+    if(!out||a.scale>18||scale>18)return 0;
+    while(a.scale<scale){
+        if(a.coefficient>INT64_MAX/10||a.coefficient<INT64_MIN/10)return 0;
+        a.coefficient*=10;a.scale++;
+    }
+    while(a.scale>scale){
+        if(a.coefficient%10)return 0;
+        a.coefficient/=10;a.scale--;
+    }
+    *out=a;return 1;
+}
+static inline int mulib_decimal_add_aligned(mulib_decimal_value a,mulib_decimal_value b,mulib_decimal_value *out) {
+    uint8_t scale=a.scale>b.scale?a.scale:b.scale;
+    return mulib_decimal_rescale(a,scale,&a)&&mulib_decimal_rescale(b,scale,&b)&&mulib_decimal_add(a,b,out);
+}
+#endif /* MULIB_DECIMAL_EXT_H */

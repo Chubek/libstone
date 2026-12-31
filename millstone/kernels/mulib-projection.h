@@ -28,3 +28,17 @@ int mulib_projection_apply(mulib_projection_state *s,uint64_t seq,int64_t delta)
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_PROJECTION_EXT_H
+#define MULIB_PROJECTION_EXT_H
+#include "detail/mulib-intellimart-core.h"
+static inline int mulib_projection_batch(mulib_projection_state *s,uint64_t first,const int64_t *d,size_t n) {
+    if(!s||(!d&&n))return 0;
+    mulib_projection_state x=*s;
+    for(size_t i=0;i<n;i++){
+        if(i>UINT64_MAX-first||!mulib_projection_apply(&x,first+i,d[i]))return 0;
+    }
+    *s=x;return 1;
+}
+#endif /* MULIB_PROJECTION_EXT_H */

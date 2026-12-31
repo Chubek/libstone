@@ -38,3 +38,23 @@ int mulib_pickpath_length(const mulib_pickpath_point *p,size_t n,uint64_t *out){
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_PICKPATH_EXT_H
+#define MULIB_PICKPATH_EXT_H
+#include "detail/mulib-intellimart-core.h"
+static inline int mulib_pickpath_nearest(const mulib_pickpath_point *p,size_t n,mulib_pickpath_point start,size_t *order,uint8_t *seen,uint64_t *length) {
+    if(!p||!order||!seen||!length)return 0;
+    memset(seen,0,n);uint64_t sum=0;
+    for(size_t i=0;i<n;i++){
+        size_t k=n;uint64_t best=0;
+        for(size_t j=0;j<n;j++)if(!seen[j]){
+            uint64_t d=mulib_pickpath_distance(start,p[j]);
+            if(k==n||d<best){k=j;best=d;}
+        }
+        if(!mulib_im_add(sum,best,&sum))return 0;
+        seen[k]=1;order[i]=k;start=p[k];
+    }
+    *length=sum;return 1;
+}
+#endif /* MULIB_PICKPATH_EXT_H */

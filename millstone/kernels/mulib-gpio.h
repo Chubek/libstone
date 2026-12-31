@@ -22,7 +22,7 @@ int mulib_gpio_sample(mulib_gpio_state *s,uint64_t now,int level,uint64_t deboun
 #if defined(MULIB_IMPL_GPIO) && !defined(MULIB_GPIO_IMPLEMENTED)
 #define MULIB_GPIO_IMPLEMENTED
 int mulib_gpio_sample(mulib_gpio_state *s,uint64_t now,int level,uint64_t debounce,int *edge){
-    if(!s||!edge||(level!=0&&level!=1)||(s->initialized&&now<s->last))return 0;
+    if(!s||!edge||(level!=0&&level!=1)||(s->initialized&&(now<s->last||s->since>s->last||s->stable>1||s->candidate>1)))return 0;
     *edge=0;
     if(!s->initialized){
         *s=(mulib_gpio_state){

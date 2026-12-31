@@ -39,3 +39,24 @@ int mulib_binpack_firstfit(const uint32_t *items,size_t n,uint32_t capacity,uint
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_BINPACK_EXT_H
+#define MULIB_BINPACK_EXT_H
+#include "detail/mulib-intellimart-core.h"
+/* First-fit decreasing, assignment indexed by original item. */
+static inline int mulib_binpack_decreasing(const uint32_t *items,size_t n,uint32_t capacity,uint32_t *remaining,size_t cap,size_t *bins,size_t *assignment,size_t *order) {
+    if(!items||!remaining||!bins||!assignment||!order||!capacity)return 0;
+    for(size_t i=0;i<n;i++){
+        if(!items[i]||items[i]>capacity)return 0;
+        size_t j=i;while(j&&items[order[j-1]]<items[i]){order[j]=order[j-1];j--;}order[j]=i;
+    }
+    size_t used=0;
+    for(size_t i=0;i<n;i++){
+        size_t k=order[i],j=0;while(j<used&&remaining[j]<items[k])j++;
+        if(j==used){if(used==cap)return 0;remaining[used++]=capacity;}
+        remaining[j]-=items[k];assignment[k]=j;
+    }
+    *bins=used;return 1;
+}
+#endif /* MULIB_BINPACK_EXT_H */

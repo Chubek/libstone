@@ -33,3 +33,15 @@ int mulib_gtin_valid(const char *s,size_t n) {
     return sum%10==0;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_GTIN_EXT_H
+#define MULIB_GTIN_EXT_H
+#include "detail/mulib-intellimart-core.h"
+static inline int mulib_gtin_check_digit(const char *digits,size_t n,char *out) {
+    if(!digits||!out||!(n==7||n==11||n==12||n==13))return 0;
+    unsigned sum=0,w=3;
+    for(size_t i=n;i;i--){if(digits[i-1]<'0'||digits[i-1]>'9')return 0;sum+=(unsigned)(digits[i-1]-'0')*w;w=4-w;}
+    *out=(char)('0'+(10-sum%10)%10);return 1;
+}
+#endif /* MULIB_GTIN_EXT_H */

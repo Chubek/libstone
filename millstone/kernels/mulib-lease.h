@@ -33,3 +33,17 @@ int mulib_lease_valid(const mulib_lease_state *s,uint64_t owner,uint64_t fence,u
     return s&&owner&&s->owner==owner&&s->fence==fence&&now<s->until;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_LEASE_EXT_H
+#define MULIB_LEASE_EXT_H
+#include "detail/mulib-intellimart-core.h"
+static inline int mulib_lease_renew(mulib_lease_state *s,uint64_t owner,uint64_t fence,uint64_t now,uint64_t duration) {
+    if(!duration||duration>UINT64_MAX-now||!mulib_lease_valid(s,owner,fence,now)||now+duration<s->until)return 0;
+    s->until=now+duration;return 1;
+}
+static inline int mulib_lease_release(mulib_lease_state *s,uint64_t owner,uint64_t fence,uint64_t now) {
+    if(!mulib_lease_valid(s,owner,fence,now))return 0;
+    s->owner=0;s->until=now;return 1;
+}
+#endif /* MULIB_LEASE_EXT_H */

@@ -45,3 +45,40 @@ int mulib_timingwheel_pop(mulib_timingwheel_timer *t,size_t n,uint64_t now,uint6
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_TIMINGWHEEL_EXT_H
+#define MULIB_TIMINGWHEEL_EXT_H
+#include "detail/mulib-intellimart-core.h"
+/* Bounded binary min-heap alternative to the legacy scanning timer table. */
+typedef struct {mulib_timingwheel_timer *items;size_t count,capacity;} mulib_timingwheel_heap;
+static inline int mulib_timingwheel_before(mulib_timingwheel_timer a,mulib_timingwheel_timer b) {
+    return a.deadline<b.deadline||(a.deadline==b.deadline&&a.id<b.id);
+}
+static inline void mulib_timingwheel_sift(mulib_timingwheel_heap *h,size_t i) {
+    while(i&&mulib_timingwheel_before(h->items[i],h->items[(i-1)/2])){
+        size_t p=(i-1)/2;mulib_timingwheel_timer x=h->items[p];h->items[p]=h->items[i];h->items[i]=x;i=p;
+    }
+    while(i<h->count/2){
+        size_t j=i*2+1;
+        if(j+1<h->count&&mulib_timingwheel_before(h->items[j+1],h->items[j]))j++;
+        if(!mulib_timingwheel_before(h->items[j],h->items[i]))break;
+        mulib_timingwheel_timer x=h->items[j];h->items[j]=h->items[i];h->items[i]=x;i=j;
+    }
+}
+static inline int mulib_timingwheel_heap_insert(mulib_timingwheel_heap *h,uint64_t id,uint64_t deadline) {
+    if(!h||!h->items||h->count>=h->capacity||!id)return 0;
+    for(size_t i=0;i<h->count;i++)if(h->items[i].id==id)return 0;
+    size_t i=h->count++;h->items[i].id=id;h->items[i].deadline=deadline;h->items[i].active=1;mulib_timingwheel_sift(h,i);return 1;
+}
+static inline int mulib_timingwheel_heap_cancel(mulib_timingwheel_heap *h,uint64_t id) {
+    if(!h||!h->items||h->count>h->capacity||!id)return 0;
+    size_t i=0;while(i<h->count&&h->items[i].id!=id)i++;
+    if(i==h->count)return 0;
+    h->count--;if(i<h->count){h->items[i]=h->items[h->count];mulib_timingwheel_sift(h,i);}return 1;
+}
+static inline int mulib_timingwheel_heap_pop(mulib_timingwheel_heap *h,uint64_t now,uint64_t *id) {
+    if(!h||!h->items||!id||!h->count||h->count>h->capacity||h->items[0].deadline>now)return 0;
+    *id=h->items[0].id;return mulib_timingwheel_heap_cancel(h,*id);
+}
+#endif /* MULIB_TIMINGWHEEL_EXT_H */

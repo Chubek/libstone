@@ -23,9 +23,9 @@ int mulib_stockvaluation_average(uint32_t stock,uint32_t cost,uint32_t added,uin
 #define MULIB_STOCKVALUATION_IMPLEMENTED
 int mulib_stockvaluation_average(uint32_t stock,uint32_t cost,uint32_t added,uint32_t price,uint32_t *out){
     if(!out||!(stock||added))return 0;
-    uint64_t a=(uint64_t)stock*cost,b=(uint64_t)added*price;
-    if(a>UINT64_MAX-b)return 0;
-    *out=(uint32_t)((a+b)/((uint64_t)stock+added));
+    uint64_t total=(uint64_t)stock+added;
+    if(cost<=price)*out=cost+(uint32_t)((uint64_t)added*(price-cost)/total);
+    else *out=price+(uint32_t)((uint64_t)stock*(cost-price)/total);
     return 1;
 }
 #endif

@@ -48,3 +48,16 @@ int mulib_stockledger_post(mulib_stockledger_ledger *l,mulib_stockledger_move m)
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_STOCKLEDGER_EXT_H
+#define MULIB_STOCKLEDGER_EXT_H
+#include "detail/mulib-intellimart-core.h"
+/* Publish all movements or restore the original logical count. */
+static inline int mulib_stockledger_batch(mulib_stockledger_ledger *l,const mulib_stockledger_move *moves,size_t n) {
+    if(!l||!l->data||l->count>l->capacity||(!moves&&n))return 0;
+    size_t old=l->count;
+    for(size_t i=0;i<n;i++)if(!mulib_stockledger_post(l,moves[i])){l->count=old;return 0;}
+    return 1;
+}
+#endif /* MULIB_STOCKLEDGER_EXT_H */

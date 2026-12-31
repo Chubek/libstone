@@ -1,6 +1,6 @@
 # Intellimart kernel primitives
 
-130 bounded C11 kernels. The retail markdown kernel is named mulib-retail-markdown.h because mulib-markdown.h already exists. These are building blocks; hardware drivers, durable transaction adapters, complete standards profiles and optimization solvers remain integration work. See individual scope notes.
+150 bounded C11 kernels. The retail markdown kernel is named mulib-retail-markdown.h because mulib-markdown.h already exists. These are building blocks; hardware drivers, durable transaction adapters, complete standards profiles and optimization solvers remain integration work. See individual scope notes.
 
 - [mulib-rounding](mulib-rounding.md)
 - [mulib-decimal](mulib-decimal.md)
@@ -150,19 +150,84 @@ cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror \
 /tmp/intellimart-kernels
 ```
 
-The following boundaries are intentional in these initial APIs:
+The following boundaries are intentional in these APIs:
 
 | Area | Scope |
 |---|---|
 | Event, checkpoint and workflow | In-memory or host-callback state; caller supplies atomic durable transaction and crash recovery |
 | GS1 and Data Matrix | Restricted numeric and ASCII codewords and selected application identifiers; no complete symbol encoder/decoder |
 | Industrial protocols | Bounded framing and descriptor/state helpers; OS transports, complete device profiles and physical qualification external |
-| MQTT | Fixed header and remaining-length codec; no session handling |
-| Optimization | Exact assignment and knapsack, one minimum-cost flow augmentation, constructive or feasibility primitives for routing, loading and coverage; no general exact VRP or packing solver |
+| MQTT | Fixed header and remaining-length codec, ASCII-topic MQTT 3.1.1 PUBLISH packet codec; no session handling |
+| Optimization | Exact assignment and knapsack, bounded successive shortest-path minimum-cost flow, first-fit decreasing, symmetric 2-opt, constructive or feasibility primitives for routing, loading and coverage; no general exact VRP or packing solver |
 | Real-time | Scheduling decisions and analysis, not a kernel or interrupt-safe synchronization implementation |
-| Timing wheel | Flat deadline scan; no hierarchical wheel |
+| Timing wheel | Flat deadline scan and binary min-heap API; no hierarchical wheel |
 | Tax/currency | Arithmetic with supplied parameters; no jurisdiction rules or exchange-rate service |
 
 The extra ten kernels are lotexpiry, stockvaluation, cashround,
 shipmentfill, supplierlead, cyclecount, stockaging, pickpath, payattempt,
 and quoteversion.
+
+## Additional Intellimart kernels
+
+- [mulib-purchaseorder](mulib-purchaseorder.md)
+- [mulib-goodsreceipt](mulib-goodsreceipt.md)
+- [mulib-stockhold](mulib-stockhold.md)
+- [mulib-inventory-reconcile](mulib-inventory-reconcile.md)
+- [mulib-replenishment](mulib-replenishment.md)
+- [mulib-supplier-score](mulib-supplier-score.md)
+- [mulib-planogram](mulib-planogram.md)
+- [mulib-slotting](mulib-slotting.md)
+- [mulib-orderbatch](mulib-orderbatch.md)
+- [mulib-dockbooking](mulib-dockbooking.md)
+- [mulib-priceaudit](mulib-priceaudit.md)
+- [mulib-retail-taxallocation](mulib-retail-taxallocation.md)
+- [mulib-cashreconcile](mulib-cashreconcile.md)
+- [mulib-loyaltyledger](mulib-loyaltyledger.md)
+- [mulib-returnauthorization](mulib-returnauthorization.md)
+- [mulib-retail-wal](mulib-retail-wal.md)
+- [mulib-device-command](mulib-device-command.md)
+- [mulib-device-backoff](mulib-device-backoff.md)
+- [mulib-iot-telemetry](mulib-iot-telemetry.md)
+- [mulib-synth-artifact](mulib-synth-artifact.md)
+
+
+## Hardening pass
+
+All original 130 headers were inspected; the following existing kernels were
+changed. The legacy declarations and implementation macros are unchanged.
+New inline APIs are available on inclusion, but still call legacy compiled
+functions where applicable; keep defining their implementation macro in one
+translation unit.
+
+| Kernel(s) | Extension or fix |
+|---|---|
+| stockledger, stocktransfer, lotalloc, fefo | Logical atomic batch posting, replay identities, duplicate lots, multi-lot expiry allocation |
+| stockcount, stockvaluation, crdt-counter | Signed-minimum handling, overflow-free exact weighted cost, null merge guard |
+| decimal, currency, pricelist, pricebreak | Exact rescaling, rational half-up conversion, price conflict detection |
+| gtin, sscc, gln, gs1, gs1-128, epc, scanner | Check-digit construction, bounded raw GS1 four-AI parser with dates, numeric codeword decoder, SGTIN-96, group-separator-aware scanner |
+| statereplay, eventstore, snapshot, projection | Strict ordered replay preflight, CAS append callback, framed checksummed snapshots, atomic projection batches |
+| provenance, gaptracker, lease | DAG ordering/cycle detection, bounded-window state validation, fenced renewal and release |
+| supplierlead, safetystock, queuing | Mergeable statistics, variable lead-time uncertainty, Erlang-C M/M/c times |
+| mincostflow, binpack, tsp, pickpath | Multi-augmentation flow, decreasing first fit, symmetric 2-opt, nearest pick route |
+| ratemono, gpio, watchdog, rtpool, priorityinherit, timingwheel | Invalid-state guards, wait-for cycle detection, cancellable heap timers |
+| modbus-rtu, modbus-tcp, canbus, canopen, mqtt | Register PDU codec, stream frame extraction, DLC mapping, SDO request/ack/abort, ASCII-topic PUBLISH |
+
+The new APIs are bounded, allocation-free C11. For functions with caller
+scratch arrays, provide the full documented length, nonoverlapping buffers,
+and serialized access. Logical in-memory atomicity does not guarantee durable
+atomicity. In particular, stock and order updates must be committed with the
+host's journal or database transaction, and callback failures may require
+recovery. Synthesis artifact verification uses explicitly supplied trusted
+cryptographic callbacks; CRCs are for accidental corruption, not authentication.
+No full GS1 standards implementation, hardware device driver or MartOS
+scheduler is implied.
+
+Run the additional hardening regression (all 150 public headers are compiled
+together; new operations, invalid input and compatibility boundaries are tested):
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror \
+  -I millstone/kernels millstone/tests/test-intellimart-hardening.c \
+  -lm -o /tmp/intellimart-hardening
+/tmp/intellimart-hardening
+```

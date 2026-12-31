@@ -26,6 +26,7 @@ int mulib_pricebreak_total(const mulib_pricebreak_tier *t,size_t n,uint32_t qty,
     size_t k=n;
     for(size_t i=0;i<n;i++)if(t[i].min_qty<=qty&&(k==n||t[i].min_qty>t[k].min_qty))k=i;
     if(k==n)return 0;
+    for(size_t i=0;i<n;i++)if(t[i].min_qty==t[k].min_qty&&t[i].unit_price!=t[k].unit_price)return 0;
     *out=(uint64_t)qty*t[k].unit_price;
     return 1;
 }

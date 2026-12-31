@@ -24,6 +24,7 @@ int mulib_stockcount_delta(uint64_t expected,uint64_t counted,int64_t *out);
 int mulib_stockcount_delta(uint64_t expected,uint64_t counted,int64_t *out) {
     if(!out)return 0;
     uint64_t d=expected>counted?expected-counted:counted-expected;
+    if(expected>counted&&d==UINT64_C(1)+INT64_MAX){*out=INT64_MIN;return 1;}
     if(d>INT64_MAX)return 0;
     *out=expected>counted?-(int64_t)d:(int64_t)d;
     return 1;

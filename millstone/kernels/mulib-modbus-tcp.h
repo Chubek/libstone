@@ -45,3 +45,19 @@ int mulib_modbus_tcp_decode(const uint8_t *p,size_t n,mulib_modbus_tcp_frame *ou
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_MODBUS_TCP_EXT_H
+#define MULIB_MODBUS_TCP_EXT_H
+#include "detail/mulib-intellimart-core.h"
+/* Parse one MBAP frame from a TCP stream: 2 need more, 0 malformed. */
+static inline int mulib_modbus_tcp_next(const uint8_t *p,size_t n,mulib_modbus_tcp_frame *out,size_t *used) {
+    if(!p||!out||!used)return 0;
+    if(n<6)return 2;
+    size_t len=(size_t)p[4]*256+p[5];
+    if(p[2]||p[3]||len<2||len>254)return 0;
+    if(n<6+len)return 2;
+    if(!mulib_modbus_tcp_decode(p,6+len,out))return 0;
+    *used=6+len;return 1;
+}
+#endif /* MULIB_MODBUS_TCP_EXT_H */

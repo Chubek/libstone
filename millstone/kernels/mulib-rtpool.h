@@ -35,7 +35,7 @@ int mulib_rtpool_init(mulib_rtpool_state *s,size_t *indices,uint8_t *used,size_t
     return 1;
 }
 int mulib_rtpool_take(mulib_rtpool_state *s,size_t *index){
-    if(!s||!index||!s->free_count||s->free_count>s->capacity)return 0;
+    if(!s||!s->free_indices||!s->used||!index||!s->free_count||s->free_count>s->capacity)return 0;
     size_t i=s->free_indices[s->free_count-1];
     if(i>=s->capacity||s->used[i])return 0;
     s->free_count--;
@@ -44,7 +44,7 @@ int mulib_rtpool_take(mulib_rtpool_state *s,size_t *index){
     return 1;
 }
 int mulib_rtpool_release(mulib_rtpool_state *s,size_t i){
-    if(!s||i>=s->capacity||!s->used[i]||s->free_count>=s->capacity)return 0;
+    if(!s||!s->free_indices||!s->used||i>=s->capacity||!s->used[i]||s->free_count>=s->capacity)return 0;
     s->used[i]=0;
     s->free_indices[s->free_count++]=i;
     return 1;

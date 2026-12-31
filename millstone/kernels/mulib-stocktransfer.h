@@ -34,3 +34,16 @@ int mulib_stocktransfer_remaining(const mulib_stocktransfer_state *s,uint64_t *o
     return 1;
 }
 #endif
+
+/* Intellimart extended API: header-only, caller-owned state. */
+#ifndef MULIB_STOCKTRANSFER_EXT_H
+#define MULIB_STOCKTRANSFER_EXT_H
+#include "detail/mulib-intellimart-core.h"
+typedef struct {uint64_t id,quantity;int loss;} mulib_stocktransfer_update;
+static inline int mulib_stocktransfer_once(mulib_stocktransfer_state *s,mulib_stocktransfer_update *log,size_t *count,size_t cap,mulib_stocktransfer_update event) {
+    if(!s||!log||!count||*count>cap||!event.id||!event.quantity||(event.loss!=0&&event.loss!=1))return 0;
+    for(size_t i=0;i<*count;i++)if(log[i].id==event.id)return log[i].quantity==event.quantity&&log[i].loss==event.loss?2:0;
+    if(*count==cap||!mulib_stocktransfer_record(s,event.quantity,event.loss))return 0;
+    log[(*count)++]=event;return 1;
+}
+#endif /* MULIB_STOCKTRANSFER_EXT_H */

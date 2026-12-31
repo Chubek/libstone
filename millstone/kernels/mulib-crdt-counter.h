@@ -32,6 +32,7 @@ int mulib_crdt_counter_add(mulib_crdt_counter_component *a,size_t n,size_t membe
     return 1;
 }
 void mulib_crdt_counter_merge(mulib_crdt_counter_component *a,const mulib_crdt_counter_component *b,size_t n){
+    if(!a||!b)return;
     for(size_t i=0;i<n;i++){
         if(b[i].p>a[i].p)a[i].p=b[i].p;
         if(b[i].n>a[i].n)a[i].n=b[i].n;
@@ -46,6 +47,7 @@ int mulib_crdt_counter_value(const mulib_crdt_counter_component *a,size_t n,int6
         m+=a[i].n;
     }
     uint64_t d=p>=m?p-m:m-p;
+    if(m>p&&d==UINT64_C(1)+INT64_MAX){*out=INT64_MIN;return 1;}
     if(d>INT64_MAX)return 0;
     *out=p>=m?(int64_t)d:-(int64_t)d;
     return 1;
