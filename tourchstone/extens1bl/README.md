@@ -1,0 +1,140 @@
+# Extens1bl 0.1
+
+Extens1bl is a scripting multiplexer, not another scripting language, FFI
+engine, or code generator. One native function registry is adapted to three
+real Libstone interpreters. An application links **libextens1bl** and any native
+libraries it wants to expose; those libraries publish functions using the
+same C11 SDK. No interpreter headers or language-specific glue are required
+in the native library.
+
+```text
+    application / native extension libraries
+                 | ex1_register
+          libextens1bl registry
+                 |
+       +---------+---------+
+       |         |         |
+    CCAMR      Lazuli      Xtl
+     Lua        Ruby       Tcl
+```
+
+## Build
+
+From this checkout:
+
+```sh
+make -C tourchstone/extens1bl check
+make -C tourchstone/extens1bl install PREFIX="$HOME/.local"
+```
+
+Or use CMake (3.20+; C++20 implementation, C11 public header):
+
+```sh
+cmake -S tourchstone/extens1bl -B /tmp/extens1bl-build
+cmake --build /tmp/extens1bl-build -j2
+ctest --test-dir /tmp/extens1bl-build --output-on-failure
+cmake --install /tmp/extens1bl-build --prefix "$HOME/.local"
+```
+
+All three backends are enabled by default. Turn off individual adapters with
+`EXTENS1BL_WITH_CCAMR`, `EXTENS1BL_WITH_LAZULI`, `EXTENS1BL_WITH_XTL`.
+The Xtl backend uses the Libstone Xtl target, not system Tcl. If Xtl is not
+already supplied by a parent or installed CMake package, its repository
+interpreter is built; its optional JIT, FFI, and interactive shell dependencies
+are disabled by default in that embedded build. Existing caller-selected Xtl
+configuration is respected. The installed library exports the C11 ABI;
+the CMake consumer target is `Tourchstone::extens1bl` after
+`find_package(Extens1bl CONFIG REQUIRED)`.
+
+## Native SDK
+
+```c
+#include <extens1bl.h>
+
+static void twice(ex1_call *call, void *user,
+                  const ex1_value *argv, size_t argc) {
+    (void)user; (void)argc;
+    int64_t x = argv[0].as.i64;
+    if (x > INT64_MAX/2 || x < INT64_MIN/2) {
+        ex1_fail(call, "overflow");
+        return;
+    }
+    ex1_value result = {.type = EX1_I64, .as.i64 = x * 2};
+    ex1_return(call, &result);
+}
+
+ex1_status math_register(ex1_registry *registry) {
+    const ex1_type parameters[] = { EX1_I64 };
+    const ex1_function function = {
+        "math.twice", parameters, 1, EX1_I64, twice, NULL
+    };
+    return ex1_register(registry, &function);
+}
+```
+
+The application calls its libraries' registration functions, creates a
+session with `ex1_open(registry, language, &session)`, and executes source
+with `ex1_eval(session, source, length, &result)`. The native library can
+also own the registry and sessions, if it wishes. All registered names are
+available through a single command named `extens1bl`:
+
+| Interpreter | Script |
+|---|---|
+| CCAMR | `return extens1bl("math.twice", 21)` |
+| Lazuli | `extens1bl("math.twice", 21)` |
+| Xtl | `extens1bl math.twice 21` |
+
+Each executes the same native function. No conversion to another scripting
+language or subprocess is involved. The first call above returns integer
+42, as does Ruby; Xtl's top-level result is the string "42".
+
+See [examples/counter.c](examples/counter.c) and [examples/counterlib.c](examples/counterlib.c) for the complete C host and separately linked native library:
+the same native counter is incremented successively from Lua, Ruby and Tcl.
+After installation, compile the example with:
+
+```sh
+cc -std=c11 counter.c counterlib.c -I"$HOME/.local/include" -L"$HOME/.local/lib" \
+   -Wl,-rpath,"$HOME/.local/lib" -lextens1bl -o counter
+./counter
+```
+
+## Value contract
+
+| Type | CCAMR | Lazuli | Xtl argument (signature-directed) |
+|---|---|---|---|
+| NIL | nil | nil | empty string |
+| BOOL | boolean | Boolean | Tcl Boolean syntax |
+| I64 | integer | Integer in signed 64-bit range | signed wide integer |
+| F64 | finite float | finite Float | finite Tcl double |
+| STRING | string | String | string |
+
+Lua/Ruby arguments must match their declared type exactly. Xtl converts
+according to the signature (Tcl has string representations). Nil results
+are empty Tcl strings; Booleans are 0/1 in Tcl. Native callback strings are
+copied at `ex1_return`, even if they originate in a callback-local buffer.
+Evaluation results are borrowed from the session until the next evaluation
+or close; always copy them if needed longer. Script failures, including
+native failures, return `EX1_SCRIPT` with interpreter-provided diagnostics;
+`ex1_return` itself reports invalid tags, result types and limits to the
+host. Registry descriptors and names are copied; user data is borrowed.
+Each session takes a snapshot of the registry, so subsequently registering a
+function does not mutate live sessions. Native library state is shared only
+when the host deliberately passes the same user pointer.
+
+Use `ex1_available` to discover compiled backends. `ex1_abi_version` reports
+the public ABI version. Source and string values are bounded to 1 MiB,
+function arity to 64 and registry size to 4096. Function names consist of
+dot-separated ASCII identifiers. Integer overflow and nonfinite numbers
+cannot silently cross the boundary. All runtime objects, arrays, hashes,
+blocks, foreign pointers, callbacks from script into script, dynamic module
+loading and automatic C signature discovery are outside this scalar ABI.
+The underlying interpreters retain their own execution and language
+compatibility limits. CCAMR executes each chunk with its own VM heap; do not
+assume Lua closures or tables persist between evaluations. Xtl script evaluation is not subject to a universal
+instruction budget. This is **not a security sandbox**; especially Xtl's
+builtins may access the host. Execute trusted scripts only.
+
+Sessions and registries are thread-confined. Native callbacks must not
+close their executing session or allow exceptions to cross C. Reentry into
+the same active session returns `EX1_BUSY`. Independent sessions may share
+host state only under the host's synchronization policy.

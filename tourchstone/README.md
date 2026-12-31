@@ -54,3 +54,10 @@ hello and self-binding modules. See [REGIMEN.md](REGIMEN.md) for hardening cover
 
 See `xbind/MANUAL.md` for the spec authoring guide and current repository-wide
 binding coverage.
+
+## Extens1bl
+
+[Extens1bl](extens1bl/README.md) provides one C11 registration and invocation
+surface for native libraries exposed to CCAMR (Lua), Lazuli (Ruby), and Xtl
+(Tcl). Build it independently or opt into the Tourchstone aggregate with
+`-DTOURCHSTONE_BUILD_EXTENS1BL=ON`.
