@@ -1,0 +1,12 @@
+(set-logic BV)
+(synth-fun next ((q Bool) (bit Bool)) Bool
+  ((State Bool (q bit false (not Equal) (or Q Bit) (and Q Bit)))
+   (Q Bool (q))
+   (Bit Bool (bit))
+   (Equal Bool ((= Q Bit)))))
+(synth-fun exec ((mask @WORD@) (x @WORD@) (y @WORD@)) @WORD@
+  ((Result @WORD@ (x y (bvadd Left Delta) (bvsub Left Delta) (bvxor Left Delta)))
+   (Left @WORD@ (x))
+   (Delta @WORD@ (y (bvand Right Mask)))
+   (Right @WORD@ (y))
+   (Mask @WORD@ (mask))))

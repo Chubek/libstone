@@ -1,0 +1,7 @@
+synthesizer SemaSynth
+domain joint_sygus
+height 3
+limit @limit@
+arch portable
+@body@
+end

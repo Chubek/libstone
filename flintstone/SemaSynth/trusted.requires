@@ -1,0 +1,2 @@
+requires sdk yass 0.1.0
+requires tourchstone dynload kernels.millstone.popcount 1.0.0

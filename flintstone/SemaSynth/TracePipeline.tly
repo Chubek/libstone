@@ -1,0 +1,22 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "SemaSynth trusted trace pipeline"
+};
+G:ImportKernel(Bits){kernels.millstone.popcount};
+Host:Call(name: "yass.parse");
+-- Preflight the accepting sets, encoded with bit i for the trace of value i:
+-- 0110 (odd number of 1s), 1110 (contains a 1).
+Host:Call(name: "yass.require_equal")
+{
+  Bits:mulib_popcount_u64{6};
+  Host:Value{2};
+};
+Host:Call(name: "yass.require_equal")
+{
+  Bits:mulib_popcount_u64{14};
+  Host:Value{3};
+};
+Host:Call(name: "yass.synthesize");
+Host:Call(name: "yass.verify");
+Host:Call(name: "yass.emit");
