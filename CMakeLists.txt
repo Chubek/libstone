@@ -10,8 +10,15 @@ option(LIBSTONE_BUILD_COMPONENTS "Default to building the core Stone components"
 option(LIBSTONE_BUILD_CORNERSTONE "Default to building the core Cornerstone generators" OFF)
 option(LIBSTONE_BUILD_ASDL "Build the native ASDL toolchain" "${LIBSTONE_BUILD_CORNERSTONE}")
 option(LIBSTONE_BUILD_AUROCKS "Build the Aurocks parser generator" "${LIBSTONE_BUILD_CORNERSTONE}")
+option(LIBSTONE_BUILD_P8CC "Build the Pascal-P8 compiler, interpreter and linter" OFF)
 # Set up explicitly requested generators before consumers add host copies.
-if(LIBSTONE_BUILD_ASDL)
+if(LIBSTONE_BUILD_P8CC)
+  # Pascal-P8 needs the rewrite SDK. ExoML can reuse this runtime and compiler
+  # instead of configuring a second, frontend-only ASDL.
+  set(ASDL_WITH_REWRITERS ON)
+  option(ASDL_BUILD_TOOLS "Build ASDL command-line tools" ON)
+endif()
+if(LIBSTONE_BUILD_ASDL OR LIBSTONE_BUILD_P8CC)
   option(ASDL_BUILD_TESTS "Build ASDL tests" "${LIBSTONE_BUILD_TESTS}")
   option(ASDL_BUILD_TOOLS "Build ASDL command-line tools" "${LIBSTONE_BUILD_TOOLS}")
   add_subdirectory(cornerstone/ASDL)

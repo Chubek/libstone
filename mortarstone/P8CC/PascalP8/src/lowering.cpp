@@ -26,7 +26,7 @@ struct Intrinsic { Signature sig; O op; std::vector<std::int64_t> operands; Sour
 
 class Lowerer {
     sh_context* ctx_;
-    InstructionLocations& locations_;
+    p8ir::Builder ir_;
     SourceSpan here_{0, 0};
     std::vector<std::size_t> line_starts_{0};
     std::size_t instructions_ = 0;
@@ -146,8 +146,7 @@ class Lowerer {
         must(block_!=none,"unreachable statement");auto info=lookup(op);
         must(info&&args.size()==operand_count(*info),"invalid instruction operand count");
         must(++instructions_<=max_code,"instruction budget exceeded");feature(info->requires_mask);
-        locations_[{current_,block_,static_cast<Id>(fn().blocks[block_].code.size())}]=here_;
-        fn().blocks[block_].code.push_back({op,std::move(args)});
+        ir_.append(current_,block_,op,std::move(args),here_);
         if(info->terminator)block_=none;
     }
     void jump(Id b){emit(O::UJP,{b});}
@@ -1360,6 +1359,19 @@ class Lowerer {
         const auto results = child(n, 2);
         for (std::size_t i = 0; i < results.count; ++i) sig.results.push_back(type_spec(child(results, i)));
         const auto op = literal(child(n, 3));
+        const auto arguments = child(n, 4);
+        constexpr View host_prefix = "host.";
+        if (View(op).starts_with(host_prefix)) {
+            const auto* host = lookup_host_intrinsic(View(op).substr(host_prefix.size()));
+            must(host != nullptr, "unknown host intrinsic '" + op + "'");
+            must(arguments.count == 0, "host intrinsic takes no opcode immediates");
+            const std::vector<Id> expected = host->parameter == none ?
+                std::vector<Id>{} : std::vector<Id>{host->parameter};
+            must(sig.params == expected && sig.results == std::vector<Id>{host->result},
+                 "host intrinsic signature mismatch for '" + op + "'");
+            intrinsics_[label] = {std::move(sig), O::CAL_HOST, {static_cast<Id>(host->id)}, here_};
+            return;
+        }
         const OpcodeInfo* info = nullptr;
         for (const auto& entry : isa) if (entry.name == op) info = &entry;
         must(info && !info->terminator, "intrinsic requires nonterminating P8 opcode");
@@ -1369,7 +1381,6 @@ class Lowerer {
            O::EVENT_WAIT,O::PROC_SPAWN,O::PROC_WAIT,O::FENCE,O::TASK_ID,O::ACTOR_TRY_TELL,O::ACTOR_TELL,O::ACTOR_RECV,
            O::SESSION_ADVANCE,O::OFFER_CANCEL,O::SELECT_NEW,O::SELECT_AWAIT,O::CMD_BIND,O::RX_FIND,O::RX_ISMATCH};
         must(allowed.contains(info->code), "opcode not exposed through value intrinsic");
-        const auto arguments = child(n, 4);
         std::vector<std::int64_t> operands;
         for (std::size_t i = 0; i < arguments.count; ++i) {
             const auto operand = child(arguments, i);
@@ -1436,13 +1447,13 @@ class Lowerer {
     }
 
 public:
-    Lowerer(sh_context* ctx, InstructionLocations& locations) : ctx_(ctx), locations_(locations) {
+    explicit Lowerer(sh_context* ctx) : ctx_(ctx) {
         std::size_t size = 0;
         const auto* source = sh_source(ctx_, &size);
         for (std::size_t i = 0; source && i < size; ++i)
             if (source[i] == '\n') line_starts_.push_back(i + 1);
     }
-    Module run() {
+    p8ir::Module run() {
         const auto root = get(sh_root(ctx_, SH_AST));
         At whole(here_, root);
         try {
@@ -1481,7 +1492,7 @@ public:
                 emit(O::RET);
                 (void)label;
             }
-            return std::move(m_);
+            return std::move(ir_).finish(std::move(m_));
         } catch (const Diagnostic&) {
             throw;
         } catch (const Error& e) {
@@ -1492,14 +1503,8 @@ public:
 
 } // namespace
 
-p8code::Module lower(sh_context* ctx) {
-    InstructionLocations locations;
-    return lower(ctx, locations);
-}
-
-p8code::Module lower(sh_context* ctx, InstructionLocations& locations) {
-    locations.clear();
-    return Lowerer(ctx, locations).run();
+p8ir::Module lower(sh_context* ctx) {
+    return Lowerer(ctx).run();
 }
 
 } // namespace pascalp8::detail

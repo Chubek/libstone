@@ -1,10 +1,13 @@
 .POSIX:
+BUILD = build
+CMAKE = cmake
+CTEST = ctest
+CMAKE_ARGS =
+
 all:
-	$(MAKE) -C P8Code all
-	$(MAKE) -C PascalP8 all
-check:
-	$(MAKE) -C P8Code check
-	$(MAKE) -C PascalP8 check
+	$(CMAKE) -S . -B "$(BUILD)" $(CMAKE_ARGS)
+	$(CMAKE) --build "$(BUILD)"
+check: all
+	$(CTEST) --test-dir "$(BUILD)" --output-on-failure
 clean:
-	$(MAKE) -C PascalP8 clean
-	$(MAKE) -C P8Code clean
+	@if test -f "$(BUILD)/CMakeCache.txt"; then $(CMAKE) --build "$(BUILD)" --target clean; fi

@@ -82,7 +82,7 @@ reserved:
   last: '0xFF'
   purpose: reserved
 compatibility: P2/P4/P6/UCSD instructions are translated, not interpreted with these numeric IDs.
-count: 182
+count: 183
 instructions:
 - code: 0
   hex: '0x00'
@@ -1311,6 +1311,20 @@ instructions:
   stack_out: '[]'
   terminator: false
   contract: Register nonthrowing nonsuspending cleanup in current scope.
+- code: 108
+  hex: '0x6C'
+  mnemonic: CAL.HOST
+  family: calls_exceptions
+  requires:
+  - core
+  - host
+  operands:
+  - name: intrinsic
+    kind: host_intrinsic_id
+  stack_in: '[argument if required]'
+  stack_out: '[result]'
+  terminator: false
+  contract: Call the fixed signature for this intrinsic ID if the embedder has granted that ID.
 - code: 112
   hex: '0x70'
   mnemonic: REG.ENTER

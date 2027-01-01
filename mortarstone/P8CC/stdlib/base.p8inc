@@ -1,0 +1,78 @@
+{ P8CC base library. Include after the program header. }
+
+const p8_integer_min = -2147483648;
+      p8_integer_max = 2147483647;
+
+function p8_min(a, b: integer): integer;
+begin
+  if a < b then return a else return b
+end;
+
+function p8_max(a, b: integer): integer;
+begin
+  if a > b then return a else return b
+end;
+
+function p8_abs(value: integer): integer;
+begin
+  if value < 0 then return -value else return value
+end;
+
+function p8_clamp(value, lower, upper: integer): integer;
+begin
+  assert(lower <= upper);
+  return p8_max(lower, p8_min(value, upper))
+end;
+
+function p8_floor_div(value, divisor: integer): integer;
+var quotient: integer;
+begin
+  assert(divisor > 0);
+  quotient := value div divisor;
+  if (value mod divisor) < 0 then return quotient - 1 else return quotient
+end;
+
+function p8_floor_mod(value, divisor: integer): integer;
+var remainder: integer;
+begin
+  assert(divisor > 0);
+  remainder := value mod divisor;
+  if remainder < 0 then return remainder + divisor else return remainder
+end;
+
+function p8_ascii_isdigit(value: byte): boolean;
+begin
+  return (value >= byte(48)) and (value <= byte(57))
+end;
+
+function p8_ascii_isalpha(value: byte): boolean;
+begin
+  return ((value >= byte(65)) and (value <= byte(90))) or
+         ((value >= byte(97)) and (value <= byte(122)))
+end;
+
+function p8_ascii_isspace(value: byte): boolean;
+begin
+  return (value = byte(32)) or ((value >= byte(9)) and (value <= byte(13)))
+end;
+
+function p8_ascii_tolower(value: byte): byte;
+begin
+  if (value >= byte(65)) and (value <= byte(90)) then
+    return value + byte(32)
+  else
+    return value
+end;
+
+function p8_ascii_toupper(value: byte): byte;
+begin
+  if (value >= byte(97)) and (value <= byte(122)) then
+    return value - byte(32)
+  else
+    return value
+end;
+
+function p8_ascii_digit_value(value: byte): integer;
+begin
+  if p8_ascii_isdigit(value) then return integer(value) - 48 else return -1
+end;

@@ -69,16 +69,22 @@ inline void put_ids(Bytes& b,const std::vector<Id>& v){put_u(b,v.size());for(aut
 inline std::vector<Id> get_ids(Reader& r,std::size_t max=max_items){
     auto n=r.count(max);std::vector<Id> v;v.reserve(n);while(n--)v.push_back(r.id());return v;
 }
-inline void encode_instruction(Bytes& code,const Instruction& i) {
+namespace object_detail {
+inline void encode_instruction(Bytes& code,const Instruction& i,bool include_opcode) {
     auto info=lookup(i.op);
     require(info&&operand_count(*info)==i.args.size(),"invalid instruction");
-    code.push_back(static_cast<std::uint8_t>(i.op));auto kinds=info->operands;
+    if(include_opcode)code.push_back(static_cast<std::uint8_t>(i.op));
+    auto kinds=info->operands;
     for(auto x:i.args) {
         auto comma=kinds.find(',');auto kind=kinds.substr(0,comma);
         if(kind=="integer_immediate")put_s(code,x);
         else {require(x>=0&&static_cast<Word>(x)<none,"unsigned operand out of range");put_u(code,static_cast<Word>(x));}
         if(comma!=std::string_view::npos)kinds.remove_prefix(comma+1);
     }
+}
+} // namespace object_detail
+inline void encode_instruction(Bytes& code,const Instruction& i) {
+    object_detail::encode_instruction(code,i,true);
 }
 inline Instruction decode_instruction(Reader& r) {
     Instruction i{static_cast<Opcode>(r.byte()),{}};auto info=lookup(i.op);
@@ -94,7 +100,9 @@ inline Instruction decode_instruction(Reader& r) {
 // P8BC draft section IDs, all mandatory in this local 0.1 profile.
 enum Section : Id { MANIFEST=1, TYPS, SIGS, CNST, FUNC, BLKS, CODE };
 struct SectionData { Bytes bytes; Word count=0; };
-inline Bytes encode(const Module& m) {
+namespace object_detail {
+template<class EmitBlock>
+Bytes encode(const Module& m,EmitBlock emit_block) {
     validate_catalogue(m); // structural serialization can preserve not-yet-executable opcodes
     std::array<SectionData,7> sec;
     auto& man=sec[MANIFEST-1];man.count=1;put_u(man.bytes,m.entry);
@@ -130,7 +138,7 @@ inline Bytes encode(const Module& m) {
             for(auto t:b.input){put_u(bs.bytes,t.type);put_u(bs.bytes,t.variant==none?0:Word{t.variant}+1);}
             put_u(bs.bytes,cs.bytes.size());
             put_u(bs.bytes,b.code.size());cs.count+=b.code.size();
-            for(auto i:b.code)encode_instruction(cs.bytes,i);
+            emit_block(cs.bytes,b.code);
         }
     }
     Bytes out{'P','8','B','C'};put_fixed(out,0,2);put_fixed(out,1,2);
@@ -144,6 +152,12 @@ inline Bytes encode(const Module& m) {
     }
     for(const auto& s:sec)out.insert(out.end(),s.bytes.begin(),s.bytes.end());
     return out;
+}
+} // namespace object_detail
+inline Bytes encode(const Module& m) {
+    return object_detail::encode(m,[](Bytes& bytes,const std::vector<Instruction>& code) {
+        for(const auto& instruction:code)encode_instruction(bytes,instruction);
+    });
 }
 inline Module decode(std::span<const std::uint8_t> bytes) {
     require(bytes.size()<=max_bytes,"object size limit");Reader r(bytes);

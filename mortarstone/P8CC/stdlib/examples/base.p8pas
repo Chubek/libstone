@@ -1,0 +1,18 @@
+program BaseExample: integer;
+// p8cc:stdlib base
+var digit: byte;
+begin
+  digit := byte(55);
+  assert(p8_ascii_isdigit(digit));
+  assert(p8_ascii_isalpha(byte(90)));
+  assert(p8_ascii_isspace(byte(9)));
+  assert(p8_ascii_tolower(byte(65)) = byte(97));
+  assert(p8_ascii_toupper(byte(122)) = byte(90));
+  assert(p8_ascii_tolower(byte(255)) = byte(255));
+  assert(p8_ascii_digit_value(byte(65)) = -1);
+  assert(p8_floor_div(-7, 3) = -3);
+  assert(p8_floor_mod(-7, 3) = 2);
+  assert(p8_floor_div(p8_integer_min, 1) = p8_integer_min);
+  assert(p8_floor_mod(p8_integer_min, p8_integer_max) = p8_integer_max - 1);
+  return p8_clamp(p8_abs(-6) * p8_ascii_digit_value(digit), 0, 100)
+end.

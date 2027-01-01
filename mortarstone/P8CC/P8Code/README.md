@@ -2,12 +2,12 @@
 
 P8CC's portable typed intermediate code, derived from the supplied
 [Pascal P8 design](spec/Pascal-P8-Spec.md) and its
-[182-opcode ISA](spec/Pascal-P8-ISA.yaml). This is a new P8 implementation;
+[183-opcode ISA](spec/Pascal-P8-ISA.yaml). This is a new P8 implementation;
 historical UCSD/P2/P4/P6 bytecodes are not interchangeable with it.
 
 ## Build and embed
 
-Requires a C++20 compiler and the checked-out Dynamo canonical semantic headers.
+Requires a C++20 compiler and the checked-out Dynamo, Machina and MLVM sources.
 The standalone build has no Lua, JSONCPP, external assembler or SMT solver
 dependency. The checked-in catalogue is generated; regenerating it requires
 Python 3 and PyYAML.
@@ -30,13 +30,59 @@ ctest --test-dir /tmp/p8-build --output-on-failure`. Installation exports
 Libstone configuration enable `LIBSTONE_BUILD_P8CC=ON`.
 
 C++: include `<p8code/p8code.hpp>` and use `Module`, `assemble`, `verify`,
-`encode`, `decode`, `load_verified`, `optimize`, `Interpreter`, `lift_pure`,
+`encode`, `compile_object`, `decode`, `load_verified`, `optimize`, `Interpreter`, `lift_pure`,
 `normalize_pure`. The library also installs `<p8code/p8code.h>`: a C11 ABI
 with opaque immutable module handles, caller-owned error buffers, two-pass
 object serialization and scalar bit-pattern arguments/results. A verified
 module is not a host capability grant. The standalone VM and C ABI grant no native imports or process execution;
 C++ embeddings can supply explicitly authorized HostServices. Raw-address
 conversions are not supported.
+
+[`CAL.HOST`](FORMAT.md#02-extension-descriptors) provides fixed-signature
+clock and byte-stream operations. C++ embedders can grant individual
+intrinsics through `HostServices::intrinsics`, using their own callbacks or the
+adapters in `<p8code/host_intrinsics.hpp>`. For example:
+
+```cpp
+p8code::HostServices host;
+using I = p8code::HostIntrinsic;
+host.intrinsics.emplace(I::stdout_write_byte,
+                        p8code::make_host_intrinsic(I::stdout_write_byte, stdout));
+auto execution = p8code::Interpreter(module, {}, &host).run();
+```
+
+The adapters use the supplied `FILE*` and do not close it. The embedder
+chooses the stream mode and observes normal libc buffering and blocking
+behavior. Grant the corresponding flush intrinsic separately if a guest needs
+to request a flush. The clock adapter's monotonic origin is its creation time.
+`p8code --host-intrinsics run INPUT` opts into all seven operations using the
+standard C streams and host clocks; this is also available to C++ embedders as
+`p8code::standard_host_services()`.
+
+## Execution and object emission
+
+`Interpreter`, `p8code run` and the C ABI automatically use Machina for
+supported synchronous functions. The P8 verifier always checks the typed
+module first. Machina runs a word-level CFG derived from that function,
+with one P8 fuel step per transition. The P8 runtime handles direct calls
+between frames, including calls between the two engines.
+
+The Machina profile supports Boolean and integer frame values, stack
+reordering, scalar lexical locals and unprojected frame places, arithmetic,
+conversions, checks, two-way branches, returns and explicit traps. Functions
+can return at most one scalar; a direct call in Machina can take at most eight
+scalar arguments. Unsupported instructions or function shapes use the reference
+runtime for that frame. These include suspendable functions, captures,
+projections, globals, host operations, exception handlers, tail calls, case
+tables, unsigned 64-bit division/remainder and checked or
+saturating 64-bit multiplication.
+
+`p8code::compile_object(const p8code::Module&)`, available from
+`<p8code/compiler.hpp>`, verifies executable P8Code and uses MLVM's bytecode
+encoder for its instruction stream. P8 supplies its LEB operands and
+container metadata. The result is canonical P8BC with the same bytes as
+`encode` on a verified module. `encode` remains a structural codec and can
+serialize declarations outside the executable profile.
 
 ## Bytecode optimization
 
@@ -82,7 +128,7 @@ fixed fuel quota is exhausted can change.
 ## Executable scope
 
 The generated catalogue retains all 182 original opcode numbers and 16 profile
-declarations. Every mnemonic now has a concrete verifier transfer and reference
+declarations and adds `CAL.HOST`. Every mnemonic has a concrete verifier transfer and reference
 execution path. This is instruction coverage, not unrestricted P8 conformance:
 unsupported operand contracts fail closed. The unsafe-native profile is rejected.
 

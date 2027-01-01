@@ -905,7 +905,7 @@ UCSD's environment vector maps local segment numbers to actual segments. P8 uses
 
 ## 13. Instruction architecture
 
-The companion **Pascal-P8-ISA.yaml** proposes 182 machine-readable mnemonic entries, feature gates, operand schemas, symbolic stack effects and draft opcode allocation. It is a design input for a generator and verifier, not a frozen implemented binary ABI.
+The companion **Pascal-P8-ISA.yaml** proposes 183 machine-readable mnemonic entries, feature gates, operand schemas, symbolic stack effects and draft opcode allocation. It is a design input for a generator and verifier, not a frozen implemented binary ABI.
 
 Stack effects are written bottom-to-top. `[a,b] -> [c]` means b is topmost and arbitrary unaffected lower stack contents remain, except terminal instructions and suspension points requiring an exact stack. Types/regions/permissions are symbolic parameters from metadata, not host addresses. A verifier resolves them from the module.
 

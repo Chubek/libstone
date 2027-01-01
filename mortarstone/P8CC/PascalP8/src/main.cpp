@@ -6,8 +6,8 @@
 namespace {
 
 constexpr std::string_view usage =
-    "pascal-p8 [--repair] [--diagnostics=json] [--trace-pipeline] "
-    "compile INPUT OUTPUT | assembly INPUT | check INPUT | run INPUT\n";
+    "pascal-p8 [--repair] [--rewrite] [--diagnostics=json] [--trace-pipeline] [--host-intrinsics] "
+    "compile INPUT OUTPUT | assembly INPUT | check INPUT | lint INPUT | run INPUT\n";
 
 std::string read_source(const std::string& path) {
     std::ifstream input(path, std::ios::binary);
@@ -76,25 +76,31 @@ int main(int argc, char** argv) {
             return 0;
         }
         pascalp8::CompileOptions options;
-        bool json = false, trace = false;
+        bool json = false, trace = false, enable_host = false;
         int arg = 1;
         for (; arg < argc; ++arg) {
             const std::string_view flag = argv[arg];
             if (flag == "--repair") options.repair = true;
+            else if (flag == "--rewrite") options.rewrite = true;
             else if (flag == "--diagnostics=json") json = true;
             else if (flag == "--trace-pipeline") trace = true;
+            else if (flag == "--host-intrinsics") enable_host = true;
             else break;
         }
         require(argc - arg >= 2, "expected command and source file");
         const std::string_view command = argv[arg++];
         const bool compile = command == "compile";
-        require(compile || command == "assembly" || command == "check" || command == "run",
+        require(compile || command == "assembly" || command == "check" || command == "lint" ||
+                    command == "run",
                 "unknown command");
+        require(!enable_host || command == "run", "--host-intrinsics requires run");
         require(argc - arg == (compile ? 2 : 1), "incorrect argument count");
         options.filename = argv[arg++];
-        auto result = pascalp8::translate(read_source(options.filename), options);
+        auto source = read_source(options.filename);
+        auto result = command == "lint" ? pascalp8::lint(source, options) : pascalp8::translate(source, options);
         report(result, json, trace);
         if (!result.module) return 1;
+        if (command == "lint") return 0;
         const auto& module = *result.module;
         if (compile) {
             std::ofstream output(argv[arg], std::ios::binary);
@@ -108,7 +114,9 @@ int main(int argc, char** argv) {
         } else if (command == "check") {
             std::cout << "verified\n";
         } else {
-            for (const auto& value : Interpreter(module).run({}).results) {
+            std::optional<HostServices> host;
+            if (enable_host) host.emplace(standard_host_services());
+            for (const auto& value : Interpreter(module, {}, host ? &*host : nullptr).run({}).results) {
                 const auto type = module.types[value.type];
                 if (type.kind == Kind::sint)
                     std::cout << dynamo::sem::sext_i64(value.bits, type.arg) << '\n';

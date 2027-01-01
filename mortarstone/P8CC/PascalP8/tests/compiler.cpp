@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <random>
 #include <set>
 #include <source_location>
@@ -82,6 +83,33 @@ int main(int argc,char** argv){
                 assertion_trapped = std::string_view(error.what()) == "explicit trap 4";
             }
             check(assertion_trapped, "a false assertion takes P8 trap 4");
+        }
+        {
+            const pascalp8::CompileOptions options{.rewrite = true};
+            const std::string source =
+                "program p: boolean; begin return not (true or false xor true) = true end.";
+            const auto plain = pascalp8::translate(source);
+            const auto folded = pascalp8::translate(source, options);
+            const auto stage = std::find(folded.stages.begin(), folded.stages.end(), "parse");
+            check(stage != folded.stages.end() && std::next(stage) != folded.stages.end() &&
+                  *std::next(stage) == "asdl-rewrite", "ASDL rewrites run after parsing");
+            check(folded.module && folded.object.size() < plain.object.size() &&
+                  scalar_result(*folded.module) == 1, "ASDL folds closed Boolean expressions left to right");
+
+            const auto eager = pascalp8::translate(
+                "program p: integer; global x: integer; "
+                "function called(): boolean; begin x := 42; return true end; "
+                "begin if false and called() then return 0 else return x end.", options);
+            check(eager.module && scalar_result(*eager.module) == 42, "rewrites preserve eager calls");
+            const auto invalid = pascalp8::translate(
+                "program p: integer; begin if not true then return false else return 42 end.", options);
+            check(!invalid.module, "rewrites cannot hide invalid branches");
+
+            const auto repaired = pascalp8::translate(
+                "program p: boolean; begin return false <> true end", {.repair = true, .rewrite = true});
+            check(repaired.repaired_source && repaired.module &&
+                  std::find(repaired.stages.begin(), repaired.stages.end(), "asdl-rewrite") != repaired.stages.end() &&
+                  scalar_result(*repaired.module) == 1, "repair replays opted-in rewrites");
         }
         std::set<Opcode> reached;
         for(auto& path:std::filesystem::directory_iterator(dir)){

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the Pascal-P8 frontend, P8Code tools, and ArchML backend."""
+"""Drive the Pascal-P8 frontend, P8Code tools, and native backend."""
 
 import argparse
 import os
@@ -49,10 +49,17 @@ def program(name, build_dir):
 def frontend_options(parser):
     parser.add_argument("--repair", action="store_true", default=argparse.SUPPRESS,
                         help="try a validated in-memory Pascal source repair")
+    parser.add_argument("--rewrite", action="store_true", default=argparse.SUPPRESS,
+                        help="run ASDL and P8IR rewrites on Pascal source")
     parser.add_argument("--diagnostics", choices=["json"], default=argparse.SUPPRESS,
                         help="render Pascal source diagnostics as JSON")
     parser.add_argument("--trace-pipeline", action="store_true", default=argparse.SUPPRESS,
                         help="show the Pascal frontend stages")
+
+
+def build_option(parser, default=argparse.SUPPRESS):
+    parser.add_argument("--build-dir", default=default, metavar="DIR",
+                        help="find tools in this build tree (or set P8CC_BUILD_DIR)")
 
 
 def output_options(parser):
@@ -60,11 +67,19 @@ def output_options(parser):
     parser.add_argument("-o", "--output", metavar="OUTPUT")
 
 
-def arguments(argv):
+def arguments(argv, name):
+    if name == "p8lint":
+        parser = argparse.ArgumentParser(
+            prog=name, description="Lint Pascal-P8 source using the semantic IR.")
+        build_option(parser, os.environ.get("P8CC_BUILD_DIR"))
+        frontend_options(parser)
+        parser.add_argument("input", metavar="INPUT")
+        parser.set_defaults(operation="lint")
+        return parser, parser.parse_args(argv)
+
     parser = argparse.ArgumentParser(
-        prog="p8cc", description="Compile Pascal-P8, work with P8Code, or emit native assembly.")
-    parser.add_argument("--build-dir", default=os.environ.get("P8CC_BUILD_DIR"), metavar="DIR",
-                        help="find tools in this build tree (or set P8CC_BUILD_DIR)")
+        prog=name, description="Compile or interpret Pascal-P8, work with P8Code, or emit native assembly.")
+    build_option(parser, os.environ.get("P8CC_BUILD_DIR"))
     frontend_options(parser)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     summaries = {
@@ -73,17 +88,18 @@ def arguments(argv):
         "disassemble": "print P8Code assembly from Pascal source or P8Code",
         "check": "check Pascal source or verify P8Code",
         "optimize": "optimize Pascal source or P8Code and write a P8Code object",
-        "run": "run Pascal source or P8Code in the interpreter",
+        "run": "interpret Pascal source or P8Code",
         "native": "emit AMD64 ELF assembly from Pascal source or P8Code",
         "normalize": "print a Dynamo normalization certificate for a P8Code function",
         "catalogue": "list P8Code instructions",
         "dynamo-model": "print the Dynamo semantic model",
     }
-    aliases = {"check": ["verify"], "disassemble": ["assembly"]}
+    aliases = {"check": ["verify"], "disassemble": ["assembly"], "run": ["interpret"]}
     for name, summary in summaries.items():
         command = commands.add_parser(name, aliases=aliases.get(name, []),
                                       help=summary, description=summary)
         command.set_defaults(operation=name)
+        build_option(command)
         if name in {"catalogue", "dynamo-model"}:
             continue
         command.add_argument("input", metavar="INPUT")
@@ -96,6 +112,8 @@ def arguments(argv):
                                  help="run the verified P8Code optimizer first")
         if name == "run":
             command.add_argument("words", nargs="*", metavar="BIT_PATTERN")
+            command.add_argument("--host-intrinsics", action="store_true",
+                                 help="enable access to host intrinsics during interpretation")
         if name == "normalize":
             command.add_argument("function", metavar="FUNCTION_ID")
     args = parser.parse_args(argv)
@@ -122,10 +140,14 @@ def dispatch(parser, args):
         return
 
     suffix = Path(args.input).suffix.lower()
-    source = operation == "compile" or (operation != "assemble" and suffix in PASCAL_SUFFIXES)
+    source = operation in {"compile", "lint"} or (
+        operation != "assemble" and suffix in PASCAL_SUFFIXES)
     flags = []
     if getattr(args, "repair", False):
         flags.append("--repair")
+    optimize = getattr(args, "optimize", False)
+    if getattr(args, "rewrite", False) or (source and (optimize or operation == "optimize")):
+        flags.append("--rewrite")
     if getattr(args, "diagnostics", None):
         flags.append(f"--diagnostics={args.diagnostics}")
     if getattr(args, "trace_pipeline", False):
@@ -136,7 +158,11 @@ def dispatch(parser, args):
     def frontend(command, *outputs):
         invoke("pascal-p8", *flags, command, args.input, *outputs)
 
-    optimize = getattr(args, "optimize", False)
+    if operation == "lint":
+        frontend("lint")
+        return
+
+    host_flags = ("--host-intrinsics",) if getattr(args, "host_intrinsics", False) else ()
     if operation in {"check", "disassemble"}:
         if source:
             frontend("check" if operation == "check" else "assembly")
@@ -150,11 +176,11 @@ def dispatch(parser, args):
         invoke("p8code", operation, args.input, args.output)
         return
     if operation == "run" and not optimize and source and not args.words:
-        frontend("run")
+        invoke("pascal-p8", *flags, *host_flags, "run", args.input)
         return
     if not source and not optimize:
         if operation == "run":
-            invoke("p8code", "run", args.input, *args.words)
+            invoke("p8code", *host_flags, "run", args.input, *args.words)
             return
         if operation == "normalize":
             invoke("p8code", "normalize", args.input, args.function)
@@ -183,20 +209,23 @@ def dispatch(parser, args):
         elif operation == "normalize":
             invoke("p8code", "normalize", artifact, args.function)
         else:
-            invoke("p8code", "run", artifact, *args.words)
+            invoke("p8code", *host_flags, "run", artifact, *args.words)
 
 
-def main(argv):
-    parser, args = arguments(argv)
+def main(argv, name):
+    parser, args = arguments(argv, name)
     try:
         dispatch(parser, args)
     except subprocess.CalledProcessError as error:
         return error.returncode if error.returncode > 0 else 128 - error.returncode
+    except KeyboardInterrupt:
+        return 130
     except OSError as error:
-        print(f"p8cc: {error}", file=sys.stderr)
+        print(f"{name}: {error}", file=sys.stderr)
         return 1
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    name = "p8lint" if Path(sys.argv[0]).name == "p8lint" else "p8cc"
+    sys.exit(main(sys.argv[1:], name))

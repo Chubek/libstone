@@ -48,6 +48,66 @@ struct Events : EventProvider {
     std::optional<Word> poll(Word id)override{check(id==303,"event generation");++polled;if(polled==1)return {};return 9;}
     void deregister(Word id)noexcept override{if(id==303)++released;}
 };
+static void check_host_intrinsics() {
+    using I = HostIntrinsic;
+    const auto read_byte = assemble(R"(
+.features 1025 0
+.entry 0
+.sig 0 1 5
+.func 0 0 0
+.block 0
+    CAL.HOST 2
+    RET
+.end
+)");
+    const auto write_byte = assemble(R"(
+.features 1025 0
+.entry 0
+.sig 0 1 0
+.func 0 0 0
+.block 0
+    LDI 2 42
+    CAL.HOST 3
+    FJP 1 2
+.block 0
+    LDI 0 0
+    RET
+.block 0
+    CAL.HOST 5
+    RET
+.end
+)");
+    HostServices host;
+    host.native[2]=[](const auto&){return std::vector<Word>{42};};
+    reject([&]{Interpreter(read_byte,{},&host).run();});
+    host.intrinsics[I::stdin_read_byte]=[](Word){return Word{256};};
+    reject([&]{Interpreter(read_byte,{},&host).run();});
+    auto invalid=read_byte;
+    invalid.functions[0].blocks[0].code[0].args[0]=7;
+    reject([&]{verify(invalid);});
+    invalid=read_byte;
+    invalid.required=1;
+    reject([&]{verify(invalid);});
+    invalid=write_byte;
+    invalid.functions[0].blocks[0].code[0].args[0]=i32;
+    reject([&]{verify(invalid);});
+
+    auto close_stream=[](std::FILE* file){std::fclose(file);};
+    std::unique_ptr<std::FILE,decltype(close_stream)> stream(std::tmpfile(),close_stream);
+    check(bool(stream),"host test stream");
+    host.intrinsics[I::stdin_read_byte]=make_host_intrinsic(I::stdin_read_byte,stream.get());
+    host.intrinsics[I::stdout_write_byte]=make_host_intrinsic(I::stdout_write_byte,stream.get());
+    host.intrinsics[I::stdout_flush]=make_host_intrinsic(I::stdout_flush,stream.get());
+    auto denied=write_byte;
+    denied.functions[0].blocks[0].code[1].args[0]=static_cast<Id>(I::stderr_write_byte);
+    reject([&]{Interpreter(denied,{},&host).run();});
+    auto write=Interpreter(optimize(write_byte),{},&host).run();
+    check(write.results[0].type==boolean&&write.results[0].bits==1,"host byte write and flush");
+    std::rewind(stream.get());
+    tested(optimize(read_byte),&host);
+    auto eof=Interpreter(read_byte,{},&host).run();
+    check(eof.results[0].type==i32&&eof.results[0].bits==host_read_eof,"host byte EOF");
+}
 int main(int argc,char** argv){
     try{
         require(argc==2,"examples path required");std::filesystem::path dir=argv[1];
@@ -71,6 +131,7 @@ int main(int argc,char** argv){
         check(events->registered==1&&events->polled==2&&events->released==1,"event registration exact cleanup");
         auto denied=host;denied.processes.clear();reject([&]{Interpreter(hostmod,{},&denied).run();});
         auto wrong=host;wrong.native[0]=[](const auto&){return std::vector<Word>{7,7};};reject([&]{Interpreter(hostmod,{},&wrong).run();});
+        check_host_intrinsics();
         // Fuzz valid new metadata sections; accepted structurally valid objects
         // must be canonical, and untrusted descriptors must not crash the verifier.
         std::uint32_t rand=0x5ca1ab1e;

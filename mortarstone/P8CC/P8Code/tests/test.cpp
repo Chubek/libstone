@@ -128,7 +128,7 @@ int main() {
             Bytes b;encode_instruction(b,sample);Reader r(b);
             check(decode_instruction(r)==sample&&r.remaining()==0,"all opcode codecs");
         }
-        check(ids.size()==182&&profiles.size()==16,"draft counts");
+        check(ids.size()==183&&profiles.size()==16,"draft counts");
         for(unsigned n=0;n<256;++n)if(!ids.count(n)){Bytes b{static_cast<std::uint8_t>(n)};reject([&]{Reader r(b);decode_instruction(r);});}
         for(auto n:{std::int64_t{-65},std::int64_t{-64},std::int64_t{63},std::int64_t{64},
                     std::numeric_limits<std::int64_t>::min(),std::numeric_limits<std::int64_t>::max()}) {

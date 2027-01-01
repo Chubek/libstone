@@ -1,0 +1,12 @@
+program ByteCode;
+// p8cc:stdlib os
+var input: integer;
+begin
+  input := p8_read_byte();
+  if input <> p8_eof then begin
+    assert(input <> p8_io_error);
+    assert(p8_write_integer(input));
+    assert(p8_write_newline());
+    assert(p8_flush_output())
+  end
+end.

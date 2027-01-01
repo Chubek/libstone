@@ -1,7 +1,9 @@
 #include <pascalp8/compiler.hpp>
+#include <p8code/compiler.hpp>
 
 #include "analysis.hpp"
 #include "lowering.hpp"
+#include "rewrite.hpp"
 #include "syntax.hpp"
 
 #include <shiba30_diag.h>
@@ -19,11 +21,14 @@ namespace {
 
 constexpr auto flow_stage = "wetstone-analysis";
 constexpr auto emission_stage = "emit-p8code";
+enum class FrontendGoal { lint, object };
 constexpr std::size_t source_limit = 1024 * 1024;
 using Context = std::unique_ptr<sh_context, decltype(&sh_free)>;
 
 struct Pipeline {
+    std::optional<p8ir::Module> ir;
     std::optional<p8code::Module> lowered;
+    bool rewrite = false;
     detail::InstructionLocations locations;
     std::exception_ptr unexpected;
     Context context{sh_new(), sh_free};
@@ -39,7 +44,8 @@ int fail(sh_context* ctx, const char* code, const char* message,
 sh_semantic_state bind_and_verify(sh_context* ctx, void* user) {
     auto& pipeline = *static_cast<Pipeline*>(user);
     try {
-        pipeline.lowered = detail::lower(ctx, pipeline.locations);
+        pipeline.ir = detail::lower(ctx);
+        pipeline.lowered = pipeline.ir->preview(pipeline.locations);
     } catch (const Diagnostic& diagnostic) {
         fail(ctx, "pascalp8.semantic", diagnostic.message.c_str(), diagnostic.begin, diagnostic.end);
         return SH_SEMANTIC_INVALID;
@@ -78,6 +84,7 @@ sh_semantic_state bind_and_verify(sh_context* ctx, void* user) {
 int analyze_flow(sh_context* ctx, void* user) {
     auto& pipeline = *static_cast<Pipeline*>(user);
     try {
+        pipeline.ir->analyze();
         detail::analyze(ctx, pipeline.lowered.value(), pipeline.locations);
         return !sh_diag_has_errors(ctx);
     } catch (...) {
@@ -89,7 +96,9 @@ int analyze_flow(sh_context* ctx, void* user) {
 int emit_object(sh_context* ctx, void* user) {
     auto& pipeline = *static_cast<Pipeline*>(user);
     try {
-        auto bytes = p8code::encode(pipeline.lowered.value());
+        if (pipeline.rewrite)
+            pipeline.lowered = std::move(*pipeline.ir).emit(pipeline.locations);
+        auto bytes = p8code::compile_object(pipeline.lowered.value());
         return sh_pipeline_write(ctx, bytes.data(), bytes.size());
     } catch (const p8code::Error& error) {
         return fail(ctx, "pascalp8.object", error.what());
@@ -108,8 +117,11 @@ int append(void* output, const void* data, std::size_t size) {
     }
 }
 
-FrontendResult run_frontend(Pipeline& pipeline, std::string_view source, const std::string& filename) {
+FrontendResult run_frontend(Pipeline& pipeline, std::string_view source, const CompileOptions& options,
+                            FrontendGoal goal) {
     auto* ctx = pipeline.context.get();
+    const auto& filename = options.filename;
+    pipeline.rewrite = options.rewrite;
     if (!ctx) throw std::bad_alloc();
     auto policy = sh_restricted_policy();
     policy.input_bytes = source_limit;
@@ -126,20 +138,24 @@ FrontendResult run_frontend(Pipeline& pipeline, std::string_view source, const s
     for (const auto& descriptor : descriptors) check(sh_diag_register(ctx, &descriptor));
     detail::register_diagnostics(ctx);
     check(detail::install_syntax(ctx));
+    if (options.rewrite) check(detail::install_rewrites(ctx));
     check(sh_set_language(ctx, detail::syntax_language));
     check(sh_semantic_register(ctx, detail::syntax_language, bind_and_verify, &pipeline));
     check(sh_semantic_select(ctx, detail::syntax_language));
     const sh_pipeline_stage flow{flow_stage, SH_ARTIFACT_ANALYZED, analyze_flow, &pipeline};
-    const sh_pipeline_stage emission{emission_stage, SH_ARTIFACT_TRANSFORMED, emit_object, &pipeline};
     check(sh_pipeline_add_stage(ctx, &flow));
     check(sh_pipeline_place(ctx, "analyze", flow_stage, 1));
-    check(sh_pipeline_add_stage(ctx, &emission));
-    check(sh_pipeline_place(ctx, "transform", emission_stage, 1));
-    check(sh_pipeline_relinquish_after(ctx, emission_stage, nullptr, nullptr));
+    const auto* handoff_stage = goal == FrontendGoal::object ? emission_stage : flow_stage;
+    if (goal == FrontendGoal::object) {
+        const sh_pipeline_stage emission{emission_stage, SH_ARTIFACT_TRANSFORMED, emit_object, &pipeline};
+        check(sh_pipeline_add_stage(ctx, &emission));
+        check(sh_pipeline_place(ctx, "transform", emission_stage, 1));
+    }
+    check(sh_pipeline_relinquish_after(ctx, handoff_stage, nullptr, nullptr));
 
-    const sh_options options{"ast", "json", "memory", "", 1, 0, 1, 1};
+    const sh_options shiba_options{"ast", "json", "memory", "", 1, 0, 1, 1};
     const bool success = sh_compile(ctx, source.empty() ? "" : source.data(),
-                                    source.size(), filename.c_str(), &options);
+                                    source.size(), filename.c_str(), &shiba_options);
     if (pipeline.unexpected) std::rethrow_exception(pipeline.unexpected);
     if (!success && !sh_diag_has_errors(ctx))
         sh_diag_report(ctx, "pascalp8.frontend", sh_error(ctx), 0, 0, 0, nullptr, 0);
@@ -160,18 +176,21 @@ FrontendResult run_frontend(Pipeline& pipeline, std::string_view source, const s
         result.diagnostics.push_back(std::move(report));
     }
     if (success) {
-        std::size_t size = 0;
-        const auto* bytes = static_cast<const std::uint8_t*>(sh_pipeline_payload(ctx, emission_stage, &size));
         const auto* handoff = sh_pipeline_relinquished(ctx);
-        p8code::require(bytes && size && pipeline.lowered && handoff && std::string_view(handoff) == emission_stage,
-                       "Shiba30 finished without emitting P8Code");
-        result.object.assign(bytes, bytes + size);
+        p8code::require(pipeline.lowered && handoff && std::string_view(handoff) == handoff_stage,
+                        "Shiba30 finished without handing off Pascal-P8");
+        if (goal == FrontendGoal::object) {
+            std::size_t size = 0;
+            const auto* bytes = static_cast<const std::uint8_t*>(sh_pipeline_payload(ctx, emission_stage, &size));
+            p8code::require(bytes && size, "Shiba30 finished without emitting P8Code");
+            result.object.assign(bytes, bytes + size);
+        }
         result.module = std::move(pipeline.lowered);
     }
     return result;
 }
 
-std::optional<FrontendResult> repair(sh_context* ctx, const std::string& filename) {
+std::optional<FrontendResult> repair(sh_context* ctx, const CompileOptions& options, FrontendGoal goal) {
     // At most eight diagnostic searches and four independent compiler replays.
     constexpr sh_repair_limits limits{4, 0};
     const auto count = sh_diag_count(ctx);
@@ -196,7 +215,7 @@ std::optional<FrontendResult> repair(sh_context* ctx, const std::string& filenam
             if (tried.size() == limits.max_candidates) return std::nullopt;
             tried.push_back(source);
             Pipeline fresh;
-            auto result = run_frontend(fresh, source, filename);
+            auto result = run_frontend(fresh, source, options, goal);
             if (!result.module) continue;
             if (accepted) return std::nullopt;
             result.repaired_source = std::move(source);
@@ -215,20 +234,28 @@ std::optional<FrontendResult> repair(sh_context* ctx, const std::string& filenam
     throw p8code::Error("Pascal-P8 translation failed");
 }
 
-} // namespace
-
-FrontendResult translate(std::string_view source, const CompileOptions& options) {
+FrontendResult run(std::string_view source, const CompileOptions& options, FrontendGoal goal) {
     p8code::require(!options.filename.empty() && options.filename.find('\0') == std::string::npos,
                     "invalid Pascal-P8 source filename");
     Pipeline pipeline;
-    auto result = run_frontend(pipeline, source, options.filename);
+    auto result = run_frontend(pipeline, source, options, goal);
     if (!result.module && options.repair) {
-        if (auto fixed = repair(pipeline.context.get(), options.filename)) {
+        if (auto fixed = repair(pipeline.context.get(), options, goal)) {
             fixed->original_diagnostics = std::move(result.diagnostics);
             return std::move(*fixed);
         }
     }
     return result;
+}
+
+} // namespace
+
+FrontendResult translate(std::string_view source, const CompileOptions& options) {
+    return run(source, options, FrontendGoal::object);
+}
+
+FrontendResult lint(std::string_view source, const CompileOptions& options) {
+    return run(source, options, FrontendGoal::lint);
 }
 
 p8code::Module compile(std::string_view source) {

@@ -25,7 +25,7 @@ if(LIBSTONE_BUILD_TILLY AND NOT TARGET Tilly::sdk)
   add_subdirectory(Tilly)
 endif()
 
-option(LIBSTONE_BUILD_P8CC "Build P8CC's typed P8Code assembler, verifier and reference interpreter" OFF)
+option(LIBSTONE_BUILD_P8CC "Build the Pascal-P8 compiler, interpreter and linter" OFF)
 if(LIBSTONE_BUILD_P8CC)
   option(P8CODE_BUILD_TESTS "Build and register P8Code tests" "${LIBSTONE_BUILD_TESTS}")
   add_subdirectory(P8CC)

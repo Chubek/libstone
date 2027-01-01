@@ -3,19 +3,13 @@
 #include <p8code/p8code.hpp>
 #include <shiba30.h>
 
-#include <map>
-#include <tuple>
+#include "P8IR.hpp"
 
 namespace pascalp8::detail {
 
-struct SourceSpan {
-    std::size_t begin, end; // Half-open byte offsets in the current Shiba30 source.
-};
+using p8ir::InstructionLocations;
+using p8ir::SourceSpan;
 
-using InstructionLocations =
-    std::map<std::tuple<p8code::Id, p8code::Id, p8code::Id>, SourceSpan>;
-
-p8code::Module lower(sh_context*);
-p8code::Module lower(sh_context*, InstructionLocations&);
+p8ir::Module lower(sh_context*);
 
 } // namespace pascalp8::detail

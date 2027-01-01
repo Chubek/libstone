@@ -26,6 +26,7 @@ struct Diagnostic : p8code::Error {
 struct CompileOptions {
     std::string filename = "<input>";
     bool repair = false;
+    bool rewrite = false; // Enable closed-expression rewrites in the AST and P8IR.
 };
 
 enum class Severity { info, note, warning, error, fatal };
@@ -49,6 +50,8 @@ struct FrontendResult {
 };
 
 FrontendResult translate(std::string_view source, const CompileOptions& options = {});
+// Run frontend analysis and diagnostics without emitting a codefile.
+FrontendResult lint(std::string_view source, const CompileOptions& options = {});
 p8code::Module compile(std::string_view source);
 p8code::Bytes compile_object(std::string_view source);
 

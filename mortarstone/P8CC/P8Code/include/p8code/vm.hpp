@@ -125,7 +125,20 @@ struct HostServices {
     std::map<Id,std::shared_ptr<ProcessProvider>> processes;
     std::map<Id,std::shared_ptr<EventProvider>> events;
     std::function<bool()> wait; // trusted bounded host wait; false = no progress
+    std::map<HostIntrinsic,HostIntrinsicCallback> intrinsics;
 };
+inline HostServices standard_host_services() {
+    using I=HostIntrinsic;
+    HostServices host;
+    host.intrinsics.emplace(I::monotonic_ns,make_host_intrinsic(I::monotonic_ns));
+    host.intrinsics.emplace(I::unix_seconds,make_host_intrinsic(I::unix_seconds));
+    host.intrinsics.emplace(I::stdin_read_byte,make_host_intrinsic(I::stdin_read_byte,stdin));
+    host.intrinsics.emplace(I::stdout_write_byte,make_host_intrinsic(I::stdout_write_byte,stdout));
+    host.intrinsics.emplace(I::stderr_write_byte,make_host_intrinsic(I::stderr_write_byte,stderr));
+    host.intrinsics.emplace(I::stdout_flush,make_host_intrinsic(I::stdout_flush,stdout));
+    host.intrinsics.emplace(I::stderr_flush,make_host_intrinsic(I::stderr_flush,stderr));
+    return host;
+}
 inline std::memory_order host_order(Id x){
     switch(x){case 0:return std::memory_order_seq_cst;case 1:return std::memory_order_relaxed;case 2:return std::memory_order_acquire;case 3:return std::memory_order_release;case 4:return std::memory_order_acq_rel;default:throw Error("invalid memory order");}
 }
@@ -136,12 +149,15 @@ struct Limits {
     unsigned value_depth=128;
 };
 struct Execution { std::vector<Value> results; std::uint64_t steps=0, virtual_time=0; };
+namespace detail { struct MachinaProgram; }
 class Interpreter {
     const Module& m_;
     Limits limits_;
     const HostServices* host_=nullptr;
     bool running_=false;
     std::uint64_t steps_=0, fields_=0, virtual_time_=0;
+    std::map<Id,std::shared_ptr<const detail::MachinaProgram>> machina_programs_;
+    std::optional<std::vector<Value>> execute_machina(Id function,const std::vector<Value>& arguments,unsigned depth);
     enum class TaskStatus { running,done,cancelled };
     struct Task {
         Suspension frame;
@@ -329,6 +345,8 @@ class Interpreter {
         require(depth<=limits_.call_depth,"call depth exhausted");
         using O=Opcode;
         for(;;) {
+            if(!suspended&&!retained&&captures.empty())
+                if(auto result=execute_machina(function,arguments,depth))return std::move(*result);
             const auto& f=m_.functions[function];const auto& sig=m_.signatures[f.signature];
             const auto fl=layout(m_,f);const auto& frame=fl.types;
             std::vector<std::optional<Value>> local(frame.size());
@@ -581,6 +599,17 @@ class Interpreter {
                         else if(type.kind==Kind::event_cap)require(result[j]<none&&host_->events.count(static_cast<Id>(result[j]))&&host_->events.at(static_cast<Id>(result[j])),"native event authority absent");
                         else require(!(result[j]&~mask(type.arg)),"noncanonical native result");
                         push(Value(ts.results[j],result[j]));}break;}
+                case O::CAL_HOST:{
+                    const auto* intrinsic=lookup_host_intrinsic(a());
+                    require(host_&&host_->intrinsics.count(intrinsic->id),"host intrinsic capability not granted");
+                    const auto& callback=host_->intrinsics.at(intrinsic->id);
+                    require(bool(callback),"host intrinsic callback absent");
+                    const Word argument=intrinsic->parameter==none?0:pop().bits;
+                    const Word result=callback(argument);
+                    require((result&~mask(m_.types[intrinsic->result].arg))==0,"noncanonical host intrinsic result");
+                    if(intrinsic->id==HostIntrinsic::stdin_read_byte)
+                        require(result<=255||result==host_read_eof||result==host_read_error,"invalid host byte read result");
+                    push(Value(intrinsic->result,result));break;}
                 case O::CALV:{auto f=m_.witnesses[b()].methods[arg(i,2)];auto av=pop_many(m_.signatures[a()].params.size());extend(execute(f,std::move(av),{},depth+1));break;}
                 case O::RX_COMPILE:{
                     auto flags=pop().bits;auto input=pop();auto type=unique_sum(m_,{{singleton(m_,Kind::regex)},{i32}});std::optional<ByteRegex> regex;
@@ -722,7 +751,7 @@ public:
     Execution run(const std::vector<Word>& args={}) {
         // Verify every invocation, not merely a producer's assertion of verification.
         require(!running_,"interpreter is not reentrant");running_=true;struct Reset{bool& flag;~Reset(){flag=false;}} reset{running_};
-        verify(m_);tasks_.clear();gc_heap_.clear();globals_=init_storage(m_.globals);tls_=init_storage(m_.tls);tasklocals_.clear();steps_=fields_=virtual_time_=0;
+        verify(m_);machina_programs_.clear();tasks_.clear();gc_heap_.clear();globals_=init_storage(m_.globals);tls_=init_storage(m_.tls);tasklocals_.clear();steps_=fields_=virtual_time_=0;
         const auto& sig=m_.signatures[m_.functions[m_.entry].signature];
         require(args.size()==sig.params.size(),"entry argument count");
         std::vector<Value> v;

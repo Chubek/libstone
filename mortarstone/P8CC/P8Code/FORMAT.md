@@ -117,6 +117,25 @@ UTF-8 text bytes, and command templates (program bytes, arity, argument slot+1
 or zero for a literal, literal bytes). Empty extension tails are rejected.
 Existing 0.1 objects with none of these tables keep exactly their old bytes.
 
+`CAL.HOST` (opcode `0x6C`) encodes one unsigned LEB128 intrinsic ID and
+requires the `host` profile in addition to `core`. The ID refers directly
+to the following fixed signatures; there is no MANIFEST entry. Unassigned
+IDs are verification errors.
+
+| ID | Name | P8 signature | Result |
+|---:|---|---|---|
+| 0 | `monotonic_ns` | `() -> u64` | Nanoseconds from an embedder-chosen monotonic origin. |
+| 1 | `unix_seconds` | `() -> i64` | Wall-clock Unix seconds, rounded down. |
+| 2 | `stdin_read_byte` | `() -> i32` | 0–255 for a byte, -1 for EOF, -2 for an input error. |
+| 3 | `stdout_write_byte` | `(u8) -> bool` | Whether the byte was accepted by the output stream. |
+| 4 | `stderr_write_byte` | `(u8) -> bool` | Whether the byte was accepted by the error stream. |
+| 5 | `stdout_flush` | `() -> bool` | Whether the output stream was flushed successfully. |
+| 6 | `stderr_flush` | `() -> bool` | Whether the error stream was flushed successfully. |
+
+These are synchronous host operations. The interpreter requires an explicit
+grant for each ID when called; bytecode verification grants no access. The
+separate positional `CAL.NATIVE` import table retains its original ABI.
+
 Assembler additions use implicit zero-based descriptor IDs:
 
     .global <type> <constant-or->

@@ -1,0 +1,33 @@
+{ P8CC hosted library. Include after the program header. }
+
+const p8_eof = -1;
+      p8_io_error = -2;
+
+intrinsic p8_monotonic_ns(): qword = 'host.monotonic_ns'();
+intrinsic p8_unix_seconds(): longint = 'host.unix_seconds'();
+intrinsic p8_read_byte(): integer = 'host.stdin_read_byte'();
+intrinsic p8_write_byte(value: byte): boolean = 'host.stdout_write_byte'();
+intrinsic p8_error_byte(value: byte): boolean = 'host.stderr_write_byte'();
+intrinsic p8_flush_output(): boolean = 'host.stdout_flush'();
+intrinsic p8_flush_error(): boolean = 'host.stderr_flush'();
+
+function p8_write_qword(value: qword): boolean;
+begin
+  if value >= qword(10) then
+    if not p8_write_qword(value div qword(10)) then return false;
+  return p8_write_byte(byte(value mod qword(10)) + byte(48))
+end;
+
+function p8_write_integer(value: integer): boolean;
+begin
+  if value < 0 then begin
+    if not p8_write_byte(byte(45)) then return false;
+    return p8_write_qword(qword(-longint(value)))
+  end;
+  return p8_write_qword(qword(value))
+end;
+
+function p8_write_newline(): boolean;
+begin
+  return p8_write_byte(byte(10))
+end;

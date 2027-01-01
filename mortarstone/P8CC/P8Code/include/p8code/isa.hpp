@@ -96,6 +96,7 @@ enum class Opcode : std::uint8_t {
     ENDTRY = 0x69,
     RAISE = 0x6A,
     DEFER = 0x6B,
+    CAL_HOST = 0x6C,
     REG_ENTER = 0x70,
     REG_LEAVE = 0x71,
     ALLOCA = 0x72,
@@ -208,7 +209,7 @@ inline constexpr std::array<Profile, 16> profiles{{
     {"unsafe_native", 32768, 1024},
 }};
 struct OpcodeInfo { Opcode code; std::string_view name, family, operands, stack_in, stack_out, contract; std::uint64_t requires_mask; bool terminator; };
-inline constexpr std::array<OpcodeInfo, 182> isa{{
+inline constexpr std::array<OpcodeInfo, 183> isa{{
     {Opcode::NOP, "NOP", "stack", "", "[]", "[]", "No observable operation.", 1, false},
     {Opcode::LDC, "LDC", "stack", "type_id,const_id", "[]", "[T]", "Load immutable constant of declared type; cannot create runtime resource or owner.", 1, false},
     {Opcode::LDI, "LDI", "stack", "int_type,integer_immediate", "[]", "[I]", "Validate range for declared integer type.", 1, false},
@@ -300,6 +301,7 @@ inline constexpr std::array<OpcodeInfo, 182> isa{{
     {Opcode::ENDTRY, "ENDTRY", "calls_exceptions", "", "[]", "[]", "Exit matching protected range.", 1, false},
     {Opcode::RAISE, "RAISE", "calls_exceptions", "type_id", "[E]", "exceptional edge", "Typed exception edge; unwind loans/scopes and drop initialized live values.", 1, true},
     {Opcode::DEFER, "DEFER", "calls_exceptions", "scope_id", "[FnOnce<()->unit>]", "[]", "Register nonthrowing nonsuspending cleanup in current scope.", 4, false},
+    {Opcode::CAL_HOST, "CAL.HOST", "calls_exceptions", "host_intrinsic_id", "[argument if required]", "[result]", "Call the fixed signature for this intrinsic ID if the embedder has granted that ID.", 1025, false},
     {Opcode::REG_ENTER, "REG.ENTER", "allocation", "region_id", "[]", "[]", "Enter declared new lifetime scope.", 2, false},
     {Opcode::REG_LEAVE, "REG.LEAVE", "allocation", "region_id", "[]", "[]", "Exit innermost matching region only after required cleanup and no escaping loans.", 2, false},
     {Opcode::ALLOCA, "ALLOCA", "allocation", "type_id,region_id", "[]", "[Place<Uninit<T>>]", "Allocate region storage; initializedness tracked; structural allocation trap on failure.", 2, false},

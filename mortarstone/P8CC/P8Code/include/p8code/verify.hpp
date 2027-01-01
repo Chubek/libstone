@@ -1,4 +1,5 @@
 #pragma once
+#include "host_intrinsics.hpp"
 #include "numeric.hpp"
 #include <deque>
 #include <optional>
@@ -52,7 +53,7 @@ inline bool implemented(Opcode o) {
     case O::CLONE:case O::RC_NEW:case O::ARC_NEW:case O::GC_NEW:case O::CELL_NEW:case O::CELL_BORROW:case O::PIN_NEW:case O::PIN_INTO:case O::CLNEW_STACK:
     case O::AT_LOAD:case O::AT_STORE:case O::AT_CAS:case O::AT_RMW:case O::FENCE:case O::MUTEX_NEW:case O::LOCK:case O::UNLOCK:
     case O::A_POLL:case O::EVENT_WAIT:case O::PROC_SPAWN:case O::PROC_WAIT:case O::PROC_PIPE:case O::PROC_TERMINATE:
-    case O::CAL_NATIVE:case O::CALV:case O::TRY:case O::ENDTRY:case O::RAISE:case O::DEFER:
+    case O::CAL_NATIVE:case O::CAL_HOST:case O::CALV:case O::TRY:case O::ENDTRY:case O::RAISE:case O::DEFER:
     case O::RX_COMPILE:case O::RX_ISMATCH:case O::RX_FIND:case O::CMD_BIND:
     case O::GEN_NEW:case O::GEN_NEXT:case O::GEN_YIELD:case O::GEN_RET:
     case O::ACTOR_SPAWN:case O::ACTOR_TRY_TELL:case O::ACTOR_TELL:case O::ACTOR_SELF:case O::ACTOR_RECV:case O::ACTOR_BECOME:
@@ -378,6 +379,12 @@ inline void verify(const Module& m) {
                     case O::PROC_PIPE:require(a()<=2,"bad process pipe");expect(singleton(m,Kind::process));val(singleton(m,Kind::process));val(unique_sum(m,{{singleton(m,Kind::pipe)},{i32}}));break;
                     case O::PROC_TERMINATE:expect(singleton(m,Kind::process));expect(singleton(m,Kind::process_cap));val(singleton(m,Kind::process_cap));val(singleton(m,Kind::process));val(unique_sum(m,{{},{i32}}));break;
                     case O::CAL_NATIVE:{no_external_loan();const auto& ts=at(m.signatures,at(m.imports,a()));for(auto t:ts.params)require(scalar(at(m.types,t)),"native scalar parameter required");for(auto t:ts.results)require(native_result_type(at(m.types,t)),"native scalar/capability result required");args(ts.params);results(ts.results);break;}
+                    case O::CAL_HOST:{
+                        no_external_loan();
+                        const auto* intrinsic=lookup_host_intrinsic(a());
+                        require(intrinsic!=nullptr,"unknown host intrinsic");
+                        if(intrinsic->parameter!=none)expect(intrinsic->parameter);
+                        val(intrinsic->result);break;}
                     case O::CALV:{no_external_loan();const auto& w=at(m.witnesses,b());require(w.signature==a(),"witness signature mismatch");at(w.methods,arg(i,2));const auto& ts=at(m.signatures,a());require(!ts.params.empty(),"witness needs receiver");args(ts.params);results(ts.results);break;}
                     case O::TRY:{auto h=at(m.handlers,a());require(h.function==fi&&s.empty(),"handler must be local and empty entry stack");state.handlers.push_back({a(),state.regions.size()});break;}
                     case O::ENDTRY:require(!state.handlers.empty()&&state.handlers.back().second==state.regions.size(),"unbalanced handler");state.handlers.pop_back();break;

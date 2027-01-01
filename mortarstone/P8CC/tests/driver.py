@@ -15,10 +15,10 @@ def main():
     parser.add_argument("--native", action="store_true")
     args = parser.parse_args()
 
-    def drive(*command, expected=0):
+    def drive(*command, expected=0, tool="p8cc", stdin=None):
         result = subprocess.run(
-            [sys.executable, args.driver, "--build-dir", args.build_dir, *command],
-            capture_output=True, text=True, timeout=30)
+            [sys.executable, args.driver.with_name(tool), "--build-dir", args.build_dir, *command],
+            input=stdin, capture_output=True, text=True, timeout=30)
         if result.returncode != expected:
             raise AssertionError(f"{command}: {result.returncode}\n{result.stdout}{result.stderr}")
         return result
@@ -30,10 +30,21 @@ def main():
         object_file = root / "example object.p8"
         diagnostics = drive("compile", "-O", "--trace-pipeline", "--diagnostics=json",
                             source, "-o", object_file)
-        assert json.loads(diagnostics.stderr)["stages"][-1] == "emit-p8code"
+        stages = json.loads(diagnostics.stderr)["stages"]
+        assert "asdl-rewrite" in stages
+        assert stages[-1] == "emit-p8code"
         assert drive("verify", object_file).stdout == "verified\n"
         assert drive("run", object_file).stdout == "42\n"
+        assert drive("interpret", object_file).stdout == "42\n"
         assert drive("run", source, "-O").stdout == "42\n"
+
+        warning = root / "warning.p8pas"
+        warning.write_text("program p: integer; begin return 6 div 0 end.", encoding="utf-8")
+        lint = drive("--diagnostics=json", "--trace-pipeline", warning, tool="p8lint")
+        lint_report = json.loads(lint.stderr)
+        assert any("division-by-zero" in item["code"] for item in lint_report["diagnostics"])
+        assert lint_report["stages"][-1] == "wetstone-analysis"
+        assert lint.stdout == ""
 
         assembly = root / "example bytecode.p8a"
         assembly.write_text(drive("disassemble", object_file).stdout, encoding="utf-8")
@@ -43,6 +54,30 @@ def main():
         drive("optimize", source, roundtrip)
         assert roundtrip.read_bytes() == object_file.read_bytes()
         json.loads(drive("normalize", object_file, "0").stdout)
+
+        word = root / "word.p8pas"
+        word.write_text("program wordtest: i16; const a: i16 = 6; b: i16 = 7; "
+                        "begin return a * b end.", encoding="utf-8")
+        unoptimized = drive("disassemble", word).stdout
+        rewritten = drive("disassemble", "--rewrite", word).stdout
+        assert "MUL" in unoptimized and "MUL" not in rewritten
+        assert drive("interpret", "--rewrite", word).stdout == "42\n"
+
+        library = args.driver.parent.parent / "stdlib"
+        for fragment in ("base", "os"):
+            expanded = root / f"{fragment}.p8pas"
+            expanded.write_text(subprocess.check_output(
+                [sys.executable, library / "expand.py", library / "examples" / expanded.name],
+                text=True, timeout=30), encoding="utf-8")
+        assert drive("interpret", root / "base.p8pas").stdout == "42\n"
+        hosted = root / "os.p8pas"
+        hosted_object = root / "os.p8"
+        drive("compile", "-O", hosted, "-o", hosted_object)
+        for target in (hosted, hosted_object):
+            denied = drive("interpret", target, expected=1, stdin="A")
+            assert "host intrinsic capability not granted" in denied.stderr
+            assert drive("interpret", "--host-intrinsics", target, stdin="A").stdout == "65\n"
+        assert drive("interpret", "--host-intrinsics", hosted_object, stdin="").stdout == ""
 
         if args.native:
             output = root / "example native.s"
@@ -55,6 +90,9 @@ def main():
         invalid_output = root / "invalid.p8"
         drive("compile", "-O", source, "-o", invalid_output, expected=1)
         assert not invalid_output.exists()
+        drive(source, tool="p8lint", expected=1)
+        lint = drive("--repair", "--diagnostics=json", source, tool="p8lint")
+        assert json.loads(lint.stderr)["repaired"]
         assert drive("run", source, "--repair").stdout == "42\n"
         assert source.read_text(encoding="utf-8") == missing_period
 

@@ -3,13 +3,27 @@ project(P8Code VERSION 0.2.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 option(P8CODE_BUILD_TESTS "Build and register P8Code tests" ON)
 set(P8CODE_DYNAMO_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../../../cornerstone/Dynamo/host/include" CACHE PATH "Dynamo include directory")
-add_library(p8code STATIC src/capi.cpp)
+set(p8code_repository "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+set(p8code_machina "${p8code_repository}/cornerstone/Machina")
+add_library(p8code_machina OBJECT
+    "${p8code_machina}/src/grammar.cpp"
+    "${p8code_machina}/src/semantics.cpp"
+    "${p8code_machina}/src/compiler.cpp"
+    "${p8code_machina}/src/engine.cpp"
+    "${p8code_machina}/src/jit.cpp")
+target_compile_features(p8code_machina PRIVATE cxx_std_17)
+target_include_directories(p8code_machina PRIVATE "${p8code_machina}/include")
+set_target_properties(p8code_machina PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(p8code STATIC src/capi.cpp src/mlvm_compiler.cpp src/machina_vm.cpp
+    $<TARGET_OBJECTS:p8code_machina>)
 add_library(P8Code::P8Code ALIAS p8code)
 target_compile_features(p8code PUBLIC cxx_std_20)
 target_include_directories(p8code PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${P8CODE_DYNAMO_INCLUDE}>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE "${p8code_machina}/include" "${p8code_repository}/novostone")
+target_link_libraries(p8code PRIVATE ${CMAKE_DL_LIBS})
 add_executable(p8code_cli src/main.cpp)
 set_target_properties(p8code_cli PROPERTIES OUTPUT_NAME p8code)
 target_link_libraries(p8code_cli PRIVATE p8code)

@@ -3,10 +3,10 @@
 Pascal-P8 is a statically typed Pascal dialect for P8Code 0.2. Its Shiba30
 profile parses source into a byte-spanned Pascal-P8 AST. A semantic provider
 resolves types, routine signatures and storage places and lowers the AST into
-P8Code's typed CFG. The P8 verifier checks every module, including unused routines
-and intrinsic contracts. A Wetstone-backed flow stage runs on the verified CFG,
-then Shiba30 hands off canonical P8Code object bytes. Execution and numeric
-semantics use P8Code and its Dynamo bridge.
+[P8IR](../P8IR/README.md). The P8 verifier checks a selected preview, including
+unused routines and intrinsic contracts. Wetstone analyzes the verified CFG,
+then MLVM emits canonical P8Code. Machina executes supported scalar frames
+alongside the P8 interpreter.
 
 ## Quick start
 
@@ -19,6 +19,8 @@ From this directory:
     build/p8code/p8code verify build/async.p8
     build/p8code/p8code run build/async.p8
     build/pascal-p8 --trace-pipeline --diagnostics=json check examples/arithmetic.p8pas
+    build/pascal-p8 --rewrite --trace-pipeline check examples/assert.p8pas
+    build/pascal-p8 lint examples/arithmetic.p8pas
 
 Or configure the parent P8CC directory with CMake and run CTest.
 The existing aggregate Libstone option LIBSTONE_BUILD_P8CC enables both
@@ -163,6 +165,17 @@ the frame. Neither example requires a second runtime.
 | native function, process_spawn/wait, event_wait | CAL.NATIVE/PROC.SPAWN/PROC.WAIT/EVENT.WAIT |
 | typed intrinsic declarations | allowlisted ordinary-value instructions, validated even if unused |
 
+Hosted intrinsics use a symbolic name in the same declaration syntax:
+
+```pascal
+intrinsic byte_in(): integer = 'host.stdin_read_byte'();
+```
+
+The compiler checks the signature and emits the corresponding fixed P8
+intrinsic ID. Grant host operations at run time with `--host-intrinsics`
+or with an embedder's `HostServices`. See the [standard library](../stdlib/README.md)
+for the available clock and byte-I/O operations and their Pascal wrappers.
+
 The optional P8 features and transitive prerequisites are derived from emitted
 opcodes and types, rather than blindly granting all features.
 
@@ -177,8 +190,15 @@ C++:
 
 Compile directly to canonical bytes with `pascalp8::compile_object(source)`.
 `pascalp8::translate(source, options)` exposes the stage trace, structured
-diagnostics, verified module and object bytes (when successful). Set
-`CompileOptions::repair` to opt in to validated repairs and retrieve the
+diagnostics, verified module and object bytes (when successful).
+`pascalp8::lint(source, options)` exposes the same diagnostics without
+emitting object bytes.
+Set `CompileOptions::rewrite` to run the `asdl-rewrite` stage after parsing
+and before semantic lowering. Its built-in ASDL pattern rules fold closed
+Boolean expressions with `not`, `and`, `or`, `xor`, `=` and `<>`. The stage
+retains source spans and preserves eager evaluation and branch checking.
+The same option enables P8IR's verified scalar expression rewrites.
+Set `CompileOptions::repair` to opt in to validated repairs and retrieve the
 accepted source in `FrontendResult::repaired_source`. `Diagnostic` carries
 line and column where known. C++ embedding supports host providers through
 the existing Interpreter constructor. The installed CMake target is
@@ -188,7 +208,7 @@ C11: include <pascalp8/pascalp8.h>; pascalp8_compile accepts explicit source
 length, a caller-owned diagnostic buffer and a two-pass object output buffer.
 The returned object is accepted by p8code_load, and scalar results can be
 obtained with p8code_run. No C++ exception crosses the C boundary. Linking
-uses PascalP8, P8Code, Shiba30 and the C++ standard runtime.
+uses PascalP8, P8Code, Shiba30, ASDL and the C++ standard runtime.
 
 ## Explicit boundaries
 
