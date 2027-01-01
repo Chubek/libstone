@@ -1,1 +1,5 @@
+if(@EXTENS1BL_WITH_TILLY@)
+  include(CMakeFindDependencyMacro)
+  find_dependency(Tilly CONFIG)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/Extens1blTargets.cmake")

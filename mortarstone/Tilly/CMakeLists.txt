@@ -102,7 +102,11 @@ add_custom_command(OUTPUT bundle.cpp
   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp ${lua}
   DEPENDS src/bundle.pl ${lua} VERBATIM)
 target_sources(tilly_sdk PRIVATE bundle.cpp)
-install(TARGETS tilly_sdk LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+set_target_properties(tilly_sdk PROPERTIES EXPORT_NAME sdk)
+install(TARGETS tilly_sdk EXPORT TillyTargets LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(EXPORT TillyTargets FILE TillyConfig.cmake NAMESPACE Tilly::
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Tilly)
 install(DIRECTORY include/tilly DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 if(TILLY_BUILD_CLI)
   install(TARGETS tilly RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

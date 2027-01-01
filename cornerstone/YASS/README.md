@@ -26,13 +26,27 @@ checked predecessor; a failed phase cannot publish a result.
 The repository uses `tourchstone` (its actual spelling), `headstone/SMTLIB2`
 (the implementation's actual location), and **Marble** (Tilly's project
 manager, called Pebble in the design discussion). Build Extens1bl with Tilly
-enabled first. A minimal embedding build is:
+and KernCC enabled first. On Linux, install libyaml and libffi development
+packages in addition to the C/C++ toolchain and CMake. A minimal embedding
+build (without the full Tilly CLI) is:
 
 ```sh
-# from libstone root; see Extens1bl and Tilly documentation for prerequisites
+# from libstone root; see the dependency README files for other prerequisites
+cmake -S cornerstone/Shiba30 -B cornerstone/Shiba30/build \
+  -DSHIBA30_BUILD_TESTS=OFF -DSHIBA30_BUILD_CLI=OFF \
+  -DSHIBA30_ENABLE_LUA=OFF -DSHIBA30_ENABLE_TCL=OFF \
+  -DSHIBA30_ENABLE_NATIVE_PLUGINS=OFF
+cmake --build cornerstone/Shiba30/build --target shiba30 -j2
+cmake -S tourchstone/dynload -B tourchstone/dynload/build \
+  -DBUILD_SHARED_LIBS=ON -DDYNLOAD_BUILD_TOOLS=OFF \
+  -DDYNLOAD_BUILD_TESTS=OFF -DQBFD_BUILD_TESTS=OFF
+cmake --build tourchstone/dynload/build --target tdynload -j2
+make -C millstone/kerncc -j2 \
+  SHIBA_LIBDIR="$PWD/cornerstone/Shiba30/build" \
+  DYNLOAD_LIBDIR="$PWD/tourchstone/dynload/build"
 cmake -S tourchstone/extens1bl -B tourchstone/extens1bl/build \
   -DEXTENS1BL_WITH_TILLY=ON -DTILLY_BUILD_CLI=OFF \
-  -DTILLY_WITH_KERNCC=OFF -DEXTENS1BL_WITH_CCAMR=OFF \
+  -DTILLY_WITH_KERNCC=ON -DEXTENS1BL_WITH_CCAMR=OFF \
   -DEXTENS1BL_WITH_LAZULI=OFF -DEXTENS1BL_WITH_XTL=OFF \
   -DEXTENS1BL_WITH_MULL=OFF -DEXTENS1BL_BUILD_TESTS=OFF
 cmake --build tourchstone/extens1bl/build -j2
@@ -48,12 +62,15 @@ build/CLIUtilGen/CLIUtilGen replay examples/xor8.util build/xor8
 ```
 
 With a full Tilly CLI including Marble (KernCC enabled), check and lock the
-Tilly project with `make marble-check marble-install`. The `Marble.toml`
+Tilly project with `make marble-check marble-install`. If you enabled
+`TILLY_BUILD_CLI=ON` in the Extens1bl build above, pass
+`TILLY=../../tourchstone/extens1bl/build/tilly/tilly` to those make targets.
+The `Marble.toml`
 entrypoint is `tilly/Project.tly`, which runs the checked-in CLIUtilGen
 example through the full host. `make marble-demo` requires a fresh
 `build/CLIUtilGen` output directory name. Marble's own CLI reports evaluated
-process statuses; inspect the child result and generated artifact rather
-than interpreting a successful Marble evaluation as a successful build.
+process statuses; the make target checks that the expected executable has
+actually been produced.
 
 The explicit native bootstrap uses precisely the same SDK and performs the
 same validation, without running the Tilly orchestration layer:
@@ -70,6 +87,58 @@ require an external SMT solver. The Makefile embeds the source directory;
 set `YASS_HOME` to an alternate full YASS checkout when relocating a binary.
 `EX1_LIB`, `EX1_INCLUDE`, and `TILLY` can be overridden on the make command
 line. Generated projects link `build/libyass.a` under `YASS_ROOT`.
+
+## KernCC and programmable Tilly pipelines
+
+YASS can execute a trusted Tilly program that imports any supported kernel
+from the actual Millstone catalog. It runs in Extens1bl's Tilly backend:
+Tilly invokes KernCC to compile the catalogued C into KernIR, generates a
+native shared object, and calls the checked exports through DynLOAD and
+libffi. There is no fallback to direct headers on this import path.
+
+```sh
+# from cornerstone/YASS
+TILLY_ALLOW_NATIVE_KERNELS=1 build/yass kernel examples/popcount.tly
+# 8
+
+TILLY_ALLOW_NATIVE_KERNELS=1 build/yass generate \
+  profiles/CLIUtilGen.yass build/kernel-CLIUtilGen \
+  --pipeline tilly/KernelPipeline.tly
+```
+
+A custom pipeline may call kernel functions directly or as nested arguments
+to native YASS callbacks. `yass.require_equal(i64,i64)->i64` permits
+kernel-result assertions to gate generation. The pipeline must invoke
+`yass.parse`, `yass.synthesize`, `yass.verify` and `yass.emit` exactly once
+and in that order, and return i64 value 1. The last callback requests
+publication; the SDK publishes only after Extens1bl has validated the
+entire evaluation. The standalone `kernel` command requires an i64 final
+result and does not expose the generation callbacks.
+
+```text
+G:ImportKernel(Bits){kernels.millstone.popcount};
+Host:Call(name: "yass.require_equal")
+{
+  Bits:mulib_popcount_u64{255};
+  Host:Value{8};
+};
+```
+
+Native imports are **opt-in**: set `TILLY_ALLOW_NATIVE_KERNELS=1` for trusted
+scripts and catalogs only. `TILLY_KERNCC_CATALOG` selects the Millstone
+catalog directory; `TILLY_KERNCC_INCLUDE_PATH` overrides the C system header
+search path. The current import ABI supports fixed-prototype integer
+exports and enforces argument arity and range. Pointer, struct and floating
+point exports are not exposed by this Tilly binding. See Tilly's README for
+the native trust model and the complete environment settings. The core
+SDK still uses directly linked Millstone process, hash and artifact kernels.
+Generated synthesizer binaries retain their native SDK execution path.
+
+`make check-host` exercises the Extens1bl path independently of native
+kernel permission; `make check-kerncc` tests the real kernel route. `make
+check` runs both. To build just the core orchestrator without native kernel
+support, configure Extens1bl with `-DTILLY_WITH_KERNCC=OFF` and run
+`make check-host` rather than the full check.
 
 ## Example: CLIUtilGen.yass
 

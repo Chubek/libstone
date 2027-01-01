@@ -106,5 +106,6 @@ install(TARGETS extens1bl EXPORT Extens1blTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(EXPORT Extens1blTargets NAMESPACE Tourchstone:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Extens1bl)
-install(FILES cmake/Extens1blConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Extens1bl)
+configure_file(cmake/Extens1blConfig.cmake "${CMAKE_CURRENT_BINARY_DIR}/Extens1blConfig.cmake" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Extens1blConfig.cmake" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Extens1bl)
 install(FILES include/extens1bl.h include/extens1bl.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

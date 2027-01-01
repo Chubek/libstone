@@ -1,0 +1,18 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "YASS KernCC pipeline"
+};
+-- Compile the catalogued header and resolve its checked integer exports.
+G:ImportKernel(Bits){kernels.millstone.popcount};
+Host:Call(name: "yass.parse");
+-- Example of a kernel-backed precondition on generation. A failed
+-- native result aborts the transaction, before YASS will publish.
+Host:Call(name: "yass.require_equal")
+{
+  Bits:mulib_popcount_u64{255};
+  Host:Value{8};
+};
+Host:Call(name: "yass.synthesize");
+Host:Call(name: "yass.verify");
+Host:Call(name: "yass.emit");

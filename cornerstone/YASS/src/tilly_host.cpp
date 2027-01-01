@@ -1,50 +1,134 @@
 #include <yass/sdk.hpp>
 #include <extens1bl.h>
+#include <cstdint>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+
 namespace {
-struct Phase {
-    yass::Job* job;
-    void (yass::Job::*action)();
-    bool completed=false;
+using Registry = std::unique_ptr<ex1_registry, decltype(&ex1_registry_free)>;
+using Session = std::unique_ptr<ex1_session, decltype(&ex1_close)>;
+using Action = void (yass::Job::*)();
+
+struct Pipeline {
+    yass::Job& job;
+    unsigned next = 0;
 };
-void invoke(ex1_call* call,void* context,const ex1_value*,size_t argc){
-    auto& p=*static_cast<Phase*>(context);
-    try{
-        if(argc||p.completed)throw std::runtime_error("invalid phase invocation");
-        (p.job->*p.action)();
-        p.completed=true;
-        ex1_value v{};v.type=EX1_I64;v.as.i64=1;
-        if(ex1_return(call,&v)!=EX1_OK)ex1_fail(call,"phase result rejected");
-    }catch(const std::exception& e){ex1_fail(call,e.what());}
-    catch(...){ex1_fail(call,"unknown native exception");}
+struct Phase {
+    Pipeline& pipeline;
+    unsigned index;
+    Action action;
+};
+void return_integer(ex1_call* call, std::int64_t n) {
+    ex1_value v{};
+    v.type = EX1_I64;
+    v.as.i64 = n;
+    if (ex1_return(call, &v) != EX1_OK)
+        throw std::runtime_error("Extens1bl rejected native result");
 }
-}
-int main(int argc,char** argv){
-    if(argc!=4||std::string_view(argv[1])!="generate"){
-        std::cerr<<"usage: yass generate INPUT.yass OUTPUT_DIR\n";return 2;
+void invoke(ex1_call* call, void* context, const ex1_value*, size_t argc) {
+    auto& p = *static_cast<Phase*>(context);
+    try {
+        if (argc || p.index != p.pipeline.next)
+            throw std::runtime_error("invalid YASS phase invocation or phase order");
+        // The last callback requests publication. Do NOT publish until the
+        // entire Tilly evaluation, including its typed result, has succeeded.
+        if (p.action) (p.pipeline.job.*p.action)();
+        ++p.pipeline.next;
+        return_integer(call, 1);
+    } catch (const std::exception& e) {
+        ex1_fail(call, e.what());
+    } catch (...) {
+        ex1_fail(call, "unknown native exception");
     }
-    try{
-        if(!ex1_available(EX1_TILLY))throw std::runtime_error("Extens1bl must be built with Tilly enabled");
-        yass::Job job("generate",argv[2],argv[3]);
-        Phase phases[]={{&job,&yass::Job::parse},{&job,&yass::Job::synthesize},{&job,&yass::Job::verify},{&job,&yass::Job::emit}};
-        const char* names[]={"yass.parse","yass.synthesize","yass.verify","yass.emit"};
-        std::unique_ptr<ex1_registry,decltype(&ex1_registry_free)> registry(ex1_registry_new(),ex1_registry_free);
-        if(!registry)throw std::runtime_error("registry allocation failed");
-        for(unsigned i=0;i<4;i++){
-            ex1_function f{names[i],nullptr,0,EX1_I64,invoke,&phases[i]};
-            if(ex1_register(registry.get(),&f)!=EX1_OK)throw std::runtime_error("cannot register phase");
+}
+void require_equal(ex1_call* call, void*, const ex1_value* args, size_t argc) {
+    try {
+        if (argc != 2 || args[0].type != EX1_I64 || args[1].type != EX1_I64)
+            throw std::runtime_error("yass.require_equal expects two i64 values");
+        if (args[0].as.i64 != args[1].as.i64)
+            throw std::runtime_error("YASS pipeline assertion failed: " +
+                std::to_string(args[0].as.i64) + " != " + std::to_string(args[1].as.i64));
+        return_integer(call, 1);
+    } catch (const std::exception& e) {
+        ex1_fail(call, e.what());
+    } catch (...) {
+        ex1_fail(call, "unknown native exception");
+    }
+}
+Registry make_registry() {
+    if (!ex1_available(EX1_TILLY))
+        throw std::runtime_error("Extens1bl must be built with Tilly enabled");
+    Registry registry(ex1_registry_new(), ex1_registry_free);
+    if (!registry) throw std::runtime_error("registry allocation failed");
+    return registry;
+}
+void register_function(ex1_registry* registry, const ex1_function& f) {
+    const auto status = ex1_register(registry, &f);
+    if (status != EX1_OK) {
+        const auto* error = ex1_registry_error(registry);
+        throw std::runtime_error(std::string("cannot register ") + f.name + ": " +
+            (error && *error ? error : ex1_status_name(status)));
+    }
+}
+std::int64_t evaluate(ex1_registry* registry, const std::string& code) {
+    ex1_session* raw = nullptr;
+    auto status = ex1_open(registry, EX1_TILLY, &raw);
+    Session session(raw, ex1_close);
+    if (status != EX1_OK)
+        throw std::runtime_error(std::string("cannot open Tilly: ") + ex1_status_name(status));
+    const ex1_tree* value = nullptr;
+    status = ex1_eval_tree(session.get(), code.data(), code.size(), "i64", &value);
+    if (status != EX1_OK) {
+        const auto* error = ex1_error(session.get());
+        throw std::runtime_error(error && *error ? error : ex1_status_name(status));
+    }
+    if (!value || value->value.type != EX1_I64)
+        throw std::runtime_error("Tilly evaluation did not supply an i64 result");
+    return value->value.as.i64;
+}
+void generate(const char* input, const char* output, const std::string& path) {
+    yass::Job job("generate", input, output);
+    Pipeline pipeline{job};
+    Phase phases[] = {{pipeline, 0, &yass::Job::parse},
+        {pipeline, 1, &yass::Job::synthesize}, {pipeline, 2, &yass::Job::verify},
+        {pipeline, 3, nullptr}};
+    const char* names[] = {"yass.parse", "yass.synthesize", "yass.verify", "yass.emit"};
+    auto registry = make_registry();
+    for (unsigned i = 0; i < 4; ++i)
+        register_function(registry.get(), {names[i], nullptr, 0, EX1_I64, invoke, &phases[i]});
+    static const ex1_type params[] = {EX1_I64, EX1_I64};
+    register_function(registry.get(), {"yass.require_equal", params, 2, EX1_I64, require_equal, nullptr});
+    const auto result = evaluate(registry.get(), yass::read_text(path, 1024 * 1024));
+    if (pipeline.next != 4 || result != 1)
+        throw std::runtime_error("Tilly pipeline did not complete successfully (expected four phases and result 1)");
+    job.emit();
+}
+void usage() {
+    std::cerr << "usage: yass generate INPUT.yass OUTPUT_DIR [--pipeline PROGRAM.tly]\n"
+                 "       yass kernel PROGRAM.tly\n";
+}
+}
+int main(int argc, char** argv) {
+    try {
+        if (argc == 3 && std::string_view(argv[1]) == "kernel") {
+            // The Tilly SDK handles catalog resolution, KernCC, DynLOAD and
+            // typed native dispatch. No direct header invocation/fallback.
+            auto registry = make_registry();
+            const auto code = yass::read_text(argv[2], 1024 * 1024);
+            std::cout << evaluate(registry.get(), code) << '\n';
+            return 0;
         }
-        ex1_session* raw=nullptr;
-        if(ex1_open(registry.get(),EX1_TILLY,&raw)!=EX1_OK)throw std::runtime_error("cannot open Tilly");
-        std::unique_ptr<ex1_session,decltype(&ex1_close)> session(raw,ex1_close);
-        auto code=yass::read_text(yass::home()+"/tilly/Pipeline.tly",65536);
-        const ex1_tree* value=nullptr;
-        if(ex1_eval_tree(session.get(),code.data(),code.size(),"i64",&value)!=EX1_OK)
-            throw std::runtime_error(ex1_error(session.get())?ex1_error(session.get()):"Tilly pipeline failed");
-        for(auto& p:phases)if(!p.completed)throw std::runtime_error("Tilly pipeline did not complete");
-        return 0;
-    }catch(const std::exception& e){std::cerr<<"YASS: "<<e.what()<<"\n";return 1;}
+        if ((argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--pipeline")) &&
+            std::string_view(argv[1]) == "generate") {
+            generate(argv[2], argv[3], argc == 6 ? argv[5] : yass::home() + "/tilly/Pipeline.tly");
+            return 0;
+        }
+        usage();
+        return 2;
+    } catch (const std::exception& e) {
+        std::cerr << "YASS: " << e.what() << '\n';
+        return 1;
+    }
 }

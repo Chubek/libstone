@@ -12,8 +12,13 @@ dynamic specification -> checked Problem -> finite candidate frontier
 
 * Tilly owns the top-level phase sequence. `src/tilly_host.cpp` registers
   four native callbacks through Extens1bl, with a job-scoped user pointer;
-  each callback validates the phase transition. The host fails if the
-  interpreter or a phase fails, or if the pipeline omitted a phase.
+  each callback validates the phase transition. Publication is deferred
+  until evaluation returns i64 1 and every phase was requested in order.
+  A custom Tilly pipeline can import Millstone through KernCC and test
+  integer results with the typed `yass.require_equal` callback. The separate
+  `yass kernel PROGRAM.tly` command evaluates an integer-valued script with
+  no generation callbacks. Both use the same real Extens1bl backend;
+  native imports require Tilly's explicit trust setting.
 * NeoTMG validates both Yass and Utility lexical structure and the complete
   source. The C++ layer validates names, values, field scopes, arity, caps,
   operator semantics and domain type. Joint SyGuS is parsed with Henpeck's

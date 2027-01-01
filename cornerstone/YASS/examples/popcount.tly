@@ -1,0 +1,7 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "KernCC popcount"
+};
+G:ImportKernel(Bits){kernels.millstone.popcount};
+Bits:mulib_popcount_u64{255};

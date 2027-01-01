@@ -26,8 +26,12 @@ build/yass: src/tilly_host.cpp build/libyass.a
 	$(CXX) $(CXXFLAGS) -Iinclude -I$(EX1_INCLUDE) src/tilly_host.cpp build/libyass.a -L$(EX1_LIB) -Wl,-rpath,$(abspath $(EX1_LIB)) -lextens1bl -pthread -o $@
 check-core: build/yass-native
 	python3 tests/check.py build/yass-native
-check: build/yass
+check: check-host check-kerncc
+check-host: build/yass
 	python3 tests/check.py build/yass
+	python3 tests/check_host.py build/yass
+check-kerncc: build/yass
+	python3 tests/check_host.py build/yass --kerncc
 clean:
 	rm -rf build
 
@@ -39,4 +43,6 @@ marble-check:
 marble-install:
 	$(TILLY) marble install
 marble-demo: build/yass
+	test ! -e build/CLIUtilGen
 	$(TILLY) marble run
+	test -x build/CLIUtilGen/CLIUtilGen

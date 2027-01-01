@@ -5,6 +5,7 @@ G:Declare(Program, type: CLI, specs: YAML)
 };
 -- The Tilly pipeline controls the life cycle. Native functions are registered
 -- once via Extens1bl. Each stage checks its predecessor and fails closed.
+-- emit requests publication; the host commits only if evaluation succeeds.
 Host:Call(name: "yass.parse");
 Host:Call(name: "yass.synthesize");
 Host:Call(name: "yass.verify");
