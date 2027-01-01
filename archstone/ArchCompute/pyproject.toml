@@ -1,0 +1,15 @@
+[build-system]
+requires = ["poetry-core>=2,<3"]
+build-backend = "poetry.core.masonry.api"
+
+[project]
+name = "archcompute"
+version = "0.1.0"
+description = "Python ctypes SDK for the ArchCompute resource runtime"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+
+[tool.poetry]
+packages = [{include = "archcompute", from = "python"}]

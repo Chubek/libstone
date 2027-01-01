@@ -22,7 +22,28 @@ int main(int argc,char** argv){
         if(command=="resource"&&argc==3){std::cout<<describe_resource(parse_resource(file(argv[2])));return 0;}
         if(command=="graph"&&argc==3){std::cout<<parse_program(file(argv[2])).dot();return 0;}
         if(command=="devices"&&argc==2){Engine e;providers(e);for(auto& r:e.resources())std::cout<<r.id<<" ("<<r.label<<") "<<r.memory_bytes<<" bytes\n";return 0;}
-        if(command=="plan"&&(argc==3||argc==4)){Engine e;providers(e);Options o;if(argc==4)o.only_resource=argv[3];show_plan(e.plan(parse_program(file(argv[2])),o));return 0;}
+        if(command=="devices"&&argc==3&&std::string_view(argv[2])=="vulkan"){
+            if(!vulkan_available())throw std::runtime_error("Vulkan support not built");
+            for(auto& p:vulkan_devices())std::cout<<p.resource.id<<" ("<<p.resource.label<<") "
+                <<(p.resource.access==AC_SIMULATED?"simulated":"runtime")<<"\n";
+            return 0;
+        }
+        if(command=="devices"&&argc==3&&std::string_view(argv[2])=="cuda"){
+            if(!cuda_available())throw std::runtime_error("CUDA support not built");
+            for(auto& p:cuda_devices())std::cout<<p.resource.id<<" ("<<p.resource.label<<") runtime\n";
+            return 0;
+        }
+        if(command=="plan"&&(argc==3||argc==4)){
+            Engine e;Options o;if(argc==4)o.only_resource=argv[3];
+            if(o.only_resource.starts_with("vulkan.")){
+                if(!vulkan_available())throw std::runtime_error("Vulkan support not built");
+                e.add_many(vulkan_devices());
+            }else if(o.only_resource.starts_with("cuda.")){
+                if(!cuda_available())throw std::runtime_error("CUDA support not built");
+                e.add_many(cuda_devices());
+            }else providers(e);
+            show_plan(e.plan(parse_program(file(argv[2])),o));return 0;
+        }
         if(command=="demo"&&argc==2){
             Engine e;e.add(scalar_cpu());e.add(simd_cpu());
             auto p=parse_program("computeir 1\ninput a u32 257\ninput b u32 257\nlet c mul a b\nlet total sum c\noutput total\n");
@@ -31,7 +52,7 @@ int main(int argc,char** argv){
             Options o;o.tile_words=64;o.integer_proofs=true;auto plan=e.plan(p,o);auto result=e.run(p,plan,bindings,o);show_plan(plan);
             auto total=result.outputs.at("total").words.at(0);std::cout<<"result "<<total<<" expected "<<expected<<"\n";return total!=expected;
         }
-        std::cout<<"archcompute devices | inventory | resource FILE | graph FILE | plan FILE [RESOURCE] | demo | serve READ_FD WRITE_FD\n";
+        std::cout<<"archcompute devices [vulkan|cuda] | inventory | resource FILE | graph FILE | plan FILE [RESOURCE] | demo | serve READ_FD WRITE_FD\n";
         return command=="help"?0:2;
     }catch(const std::exception& e){std::cerr<<"archcompute: "<<e.what()<<"\n";return 1;}
 }

@@ -5,10 +5,34 @@
 When enabled and a genuine ICD is installed, enumerate available devices,
 check compiler and endian compatibility, query global memory and allocation
 limits, create an OpenCL context and command queue, compile the fixed known
-elementwise kernel and allocate/copy/read real buffers. OpenCL never receives
+elementwise and u32 reduction kernels, and allocate/copy/read real buffers. OpenCL never receives
 arbitrary user source from this API. Each state serializes dispatches. Devices
 with the CPU type share the host CPU domain. No ICD or no available device
 returns an empty resource list; an initialization or dispatch error is reported.
+
+## Vulkan
+
+The explicitly registered Vulkan 1.1 provider runs the fixed u32 elementwise
+compute shader on eligible devices. Capability and discovery examples are in
+the [SDK](SDK.md); tested GPUs and runtime versions are in
+[COMPLETION.md](../COMPLETION.md).
+
+## CUDA
+
+The Linux CUDA provider is opt-in. Set `ARCHCOMPUTE_WITH_CUDA=ON` and point
+`CUDAToolkit_ROOT` at an official NVIDIA Toolkit 12.5+ installation if it is
+not on the default search path. The Toolkit builds the fixed device image;
+discovery loads the installed driver on demand. A device must have compute
+capability 7.5+ and a driver API at least as new as the build Toolkit.
+
+Use `cuda_devices()` in C++, `ac_engine_discover_cuda()` in C, or
+`Engine.discover_cuda()` in Python. `archcompute devices cuda` lists the
+eligible devices, and `archcompute plan FILE <cuda-resource-id>` pins a
+plan to one of them. The profile includes eight u32
+elementwise operations, modular u32 sum, and f32 add, subtract, and multiply.
+Dispatches stage host inputs and outputs through cached device allocations.
+CUDA and Vulkan resources reporting the same device UUID share a scheduling
+domain. Discovery still keeps their backend identities distinct.
 
 ## Linux demo kernel UAPI
 
@@ -33,6 +57,19 @@ kernel_device(Resource, path) adapter opens only a caller-selected existing
 character device, checks the capability handshake, intersects its limits,
 and invokes bounded ioctls. /dev/null and incompatible descriptors fail.
 The C ABI equivalent is ac_engine_add_kernel_device.
+
+For a disposable x86-64 QEMU test, supply a bootable `bzImage` and its matching
+configured Kbuild tree. From the repository root:
+
+```sh
+python3 archstone/ArchCompute/tests/linux_kdev_vm.py \
+  --kernel /path/to/guest/bzImage --headers /path/to/guest/headers
+```
+
+The harness builds in a temporary directory, boots without disks, networking,
+or device passthrough, and loads and unloads the test module inside the guest.
+It requires a static C++ toolchain and a guest kernel with initramfs, serial
+console, devtmpfs, and module load/unload enabled.
 
 ## IPCtk service
 

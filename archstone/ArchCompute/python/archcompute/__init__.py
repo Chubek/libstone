@@ -2,6 +2,8 @@
 import ctypes as C
 import ctypes.util
 import os
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 U32 = 1
@@ -48,6 +50,13 @@ class _Sample(C.Structure):
 
 _EXEC = C.CFUNCTYPE(INT, PTR, INT, INT, SIZE, WORDP, WORDP, WORDP, PTR, SIZE)
 _RELEASE = C.CFUNCTYPE(None, PTR)
+_DAG_PENDING, _DAG_READY, _DAG_CANCELLED = 0, 1, 2
+_provider_callbacks = {}
+
+
+@_RELEASE
+def _release_provider(token):
+    _provider_callbacks.pop(token, None)
 
 
 class _Provider(C.Structure):
@@ -101,7 +110,6 @@ class Engine:
     def __init__(self, library=None, cpu=True):
         self.lib = C.CDLL(library or os.environ.get("ARCHCOMPUTE_LIBRARY") or
                          ctypes.util.find_library("archcompute") or "libarchcompute.so")
-        self._callbacks = []
         self._handle = None
         L = self.lib
 
@@ -123,6 +131,11 @@ class Engine:
         bind("ac_engine_add_ipc", INT, PTR, C.POINTER(_Resource), INT, INT, INT)
         bind("ac_engine_discover_opencl", INT, PTR, C.POINTER(SIZE))
         bind("ac_opencl_available", INT)
+        if hasattr(L, "ac_engine_discover_vulkan"):
+            bind("ac_engine_discover_vulkan", INT, PTR, C.POINTER(SIZE))
+        if hasattr(L, "ac_engine_discover_cuda"):
+            bind("ac_engine_discover_cuda", INT, PTR, C.POINTER(SIZE))
+            bind("ac_cuda_available", INT)
         bind("ac_ipc_available", INT)
         bind("ac_engine_resource_count", SIZE, PTR)
         bind("ac_engine_resource", INT, PTR, SIZE, C.POINTER(_Resource))
@@ -146,6 +159,16 @@ class Engine:
         bind("ac_result_sample", INT, PTR, SIZE, C.POINTER(_Sample))
         bind("ac_engine_save_profiles", INT, PTR, STR)
         bind("ac_engine_load_profiles", INT, PTR, STR)
+        if hasattr(L, "ac_dag_available"):
+            bind("ac_dag_available", INT)
+            bind("ac_dag_loop_create", PTR, C.c_uint, SIZE)
+            bind("ac_dag_loop_pump", INT, PTR, INT)
+            bind("ac_dag_loop_free", INT, PTR)
+            bind("ac_engine_submit_dag", PTR, PTR, PTR, PTR, PTR, C.POINTER(_Binding), SIZE, C.POINTER(_Options))
+            bind("ac_dag_job_cancel", INT, PTR)
+            bind("ac_dag_job_poll", INT, PTR)
+            bind("ac_dag_job_take_result", INT, PTR, C.POINTER(PTR))
+            bind("ac_dag_job_free", INT, PTR)
         self._handle = self._ptr(L.ac_engine_create())
         try:
             if cpu:
@@ -176,7 +199,6 @@ class Engine:
         if self._handle:
             self.lib.ac_engine_free(self._handle)
             self._handle = None
-            self._callbacks.clear()
 
     def __enter__(self):
         return self
@@ -201,6 +223,25 @@ class Engine:
     def discover_opencl(self):
         count = SIZE()
         self._ok(self.lib.ac_engine_discover_opencl(self._alive(), C.byref(count)))
+        return count.value
+
+    def discover_vulkan(self):
+        if not hasattr(self.lib, "ac_engine_discover_vulkan"):
+            raise RuntimeError("Vulkan discovery requires a newer ArchCompute library")
+        count = SIZE()
+        self._ok(self.lib.ac_engine_discover_vulkan(self._alive(), C.byref(count)))
+        return count.value
+
+    def cuda_available(self):
+        """Return whether the native library was built with CUDA support."""
+        return hasattr(self.lib, "ac_cuda_available") and bool(self.lib.ac_cuda_available())
+
+    def discover_cuda(self):
+        """Register eligible NVIDIA devices; return the number registered."""
+        if not hasattr(self.lib, "ac_engine_discover_cuda"):
+            raise RuntimeError("CUDA discovery requires a newer ArchCompute library")
+        count = SIZE()
+        self._ok(self.lib.ac_engine_discover_cuda(self._alive(), C.byref(count)))
         return count.value
 
     def add_virtual(self, resource):
@@ -228,15 +269,27 @@ class Engine:
                 return 0
             except BaseException as exc:
                 if cap:
-                    msg = str(exc).encode(errors="replace")[:cap-1] + b"\0"
-                    C.memmove(error, msg, len(msg))
+                    try:
+                        try:
+                            text = str(exc).encode(errors="replace")
+                        except BaseException:
+                            text = b"Python provider raised an exception"
+                        msg = text[:cap-1] + b"\0"
+                        C.memmove(error, msg, len(msg))
+                    except BaseException:
+                        pass  # The declared failure status survives error-reporting failures.
                 return -1
 
-        # No Python callback is invoked after native destruction; keep the
-        # CFUNCTYPE and provider closure alive for the engine's full lifetime.
-        provider = _Provider(C.sizeof(_Provider), 1, resource._c(), None, callback, _RELEASE())
-        self._ok(self.lib.ac_engine_register(self._alive(), C.byref(provider)))
-        self._callbacks.append(callback)
+        handle = self._alive()
+        token = id(callback)
+        provider = _Provider(C.sizeof(_Provider), 1, resource._c(), token, callback, _release_provider)
+        # A submitted job can outlive the engine. Pin the thunk until native
+        # code releases its last provider reference, even on a worker thread.
+        _provider_callbacks[token] = callback
+        status = self.lib.ac_engine_register(handle, C.byref(provider))
+        if status != 0:
+            _provider_callbacks.pop(token, None)
+            raise self._error()
 
     def _plan(self, handle):
         out = []
@@ -253,58 +306,197 @@ class Engine:
                             selection_proof=self.lib.ac_plan_selection_proof(handle, i).decode(), scores=scores))
         return out
 
-    def plan(self, source, options=Options()):
+    @contextmanager
+    def _prepared(self, source, options):
         raw = source.encode()
         p = self._ptr(self.lib.ac_program_parse(raw, len(raw)))
         try:
             o = options._c()
             pl = self._ptr(self.lib.ac_engine_plan(self._alive(), p, C.byref(o)))
             try:
-                return self._plan(pl)
+                yield p, pl, o
             finally:
                 self.lib.ac_plan_free(pl)
         finally:
             self.lib.ac_program_free(p)
 
-    def run(self, source, bindings, options=Options()):
-        raw = source.encode()
-        p = self._ptr(self.lib.ac_program_parse(raw, len(raw)))
+    def plan(self, source, options=Options()):
+        with self._prepared(source, options) as (_, pl, _):
+            return self._plan(pl)
+
+    @staticmethod
+    def _bindings(bindings):
+        entries = []
+        for name, words in bindings.items():
+            words = tuple(words)
+            if len(words) > 1 << 24 or any(not isinstance(w, int) or not 0 <= w <= 0xffffffff for w in words):
+                raise ValueError("invalid input words")
+            arr = (WORD * len(words))(*words)
+            entries.append(_Binding(name.encode(), arr, len(arr)))
+        return (_Binding * len(entries))(*entries)
+
+    def _read_result(self, result):
         L = self.lib
-        try:
-            o = options._c()
-            pl = self._ptr(L.ac_engine_plan(self._alive(), p, C.byref(o)))
+        outputs, samples = {}, []
+        for i in range(L.ac_result_count(result)):
+            n, typ = SIZE(), INT()
+            name = self._ptr(L.ac_result_name(result, i)).decode()
+            words = self._ptr(L.ac_result_words(result, i, C.byref(n), C.byref(typ)))
+            outputs[name] = (typ.value, tuple(words[j] for j in range(n.value)))
+        for i in range(L.ac_result_sample_count(result)):
+            s = _Sample()
+            self._ok(L.ac_result_sample(result, i, C.byref(s)))
+            samples.append(dict(node=s.node, offset=s.offset, count=s.count,
+                                resource=s.resource.decode(), elapsed_ns=s.elapsed_ns))
+        return dict(outputs=outputs, samples=samples)
+
+    def run(self, source, bindings, options=Options()):
+        L = self.lib
+        with self._prepared(source, options) as (p, pl, o):
+            array = self._bindings(bindings)
+            result = self._ptr(L.ac_engine_run(self._alive(), p, pl, array, len(array), C.byref(o)))
             try:
-                entries = []
-                for name, words in bindings.items():
-                    words = tuple(words)
-                    if len(words) > 1 << 24 or any(not isinstance(w, int) or not 0 <= w <= 0xffffffff for w in words):
-                        raise ValueError("invalid input words")
-                    arr = (WORD * len(words))(*words)
-                    entries.append(_Binding(name.encode(), arr, len(arr)))
-                array = (_Binding * len(entries))(*entries)
-                result = self._ptr(L.ac_engine_run(self._alive(), p, pl, array, len(array), C.byref(o)))
-                try:
-                    outputs, samples = {}, []
-                    for i in range(L.ac_result_count(result)):
-                        n, typ = SIZE(), INT()
-                        name = L.ac_result_name(result, i).decode()
-                        words = self._ptr(L.ac_result_words(result, i, C.byref(n), C.byref(typ)))
-                        outputs[name] = (typ.value, tuple(words[j] for j in range(n.value)))
-                    for i in range(L.ac_result_sample_count(result)):
-                        s = _Sample()
-                        self._ok(L.ac_result_sample(result, i, C.byref(s)))
-                        samples.append(dict(node=s.node, offset=s.offset, count=s.count,
-                                            resource=s.resource.decode(), elapsed_ns=s.elapsed_ns))
-                    return dict(outputs=outputs, samples=samples, plan=self._plan(pl))
-                finally:
-                    L.ac_result_free(result)
+                decoded = self._read_result(result)
+                decoded["plan"] = self._plan(pl)
+                return decoded
             finally:
-                L.ac_plan_free(pl)
-        finally:
-            L.ac_program_free(p)
+                L.ac_result_free(result)
+
+    def dag_available(self):
+        """Whether the native library was built with LibEvt DAG support."""
+        query = getattr(self.lib, "ac_dag_available", None)
+        return bool(query and query())
+
+    def dag_loop(self, workers=0, max_pending=0):
+        """Create a native DAG loop owned by the current thread."""
+        return DagLoop(self, workers, max_pending)
+
+    def submit_dag(self, loop, source, bindings, options=Options()):
+        """Submit without pumping; the job and loop can outlive this engine."""
+        loop_handle = loop._alive()
+        if self.lib._handle != loop._engine.lib._handle:
+            raise ValueError("DAG loop uses a different ArchCompute library")
+        with self._prepared(source, options) as (p, pl, o):
+            array = self._bindings(bindings)
+            job = DagJob(self, self._plan(pl))
+            job._handle = self._ptr(self.lib.ac_engine_submit_dag(
+                self._alive(), loop_handle, p, pl, array, len(array), C.byref(o)))
+            return job
 
     def save_profiles(self, directory):
         self._ok(self.lib.ac_engine_save_profiles(self._alive(), os.fsencode(directory)))
 
     def load_profiles(self, directory):
         self._ok(self.lib.ac_engine_load_profiles(self._alive(), os.fsencode(directory)))
+
+
+class DagCancelledError(RuntimeError):
+    """A DAG job completed with cooperative cancellation."""
+
+
+class DagLoop:
+    """Owner-thread context manager; pump outstanding work before closing."""
+    def __init__(self, engine, workers=0, max_pending=0):
+        if not engine.dag_available():
+            raise RuntimeError("LibEvt DAG support is unavailable in this ArchCompute library")
+        if not isinstance(workers, int) or not 0 <= workers <= 64:
+            raise ValueError("DAG workers must be between 0 and 64")
+        if not isinstance(max_pending, int) or not 0 <= max_pending <= 1_000_000:
+            raise ValueError("DAG max_pending must be between 0 and 1000000")
+        self._engine = engine
+        self._owner = threading.current_thread()
+        self._handle = engine._ptr(engine.lib.ac_dag_loop_create(workers, max_pending))
+
+    def _check_owner(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("DAG loop owner thread required")
+
+    def _alive(self):
+        self._check_owner()
+        if not self._handle:
+            raise RuntimeError("DAG loop has been closed")
+        return self._handle
+
+    def pump(self, *, block=False):
+        """Pump LibEvt; block=True may wait for a loop iteration."""
+        self._engine._ok(self._engine.lib.ac_dag_loop_pump(self._alive(), bool(block)))
+
+    def close(self):
+        self._check_owner()
+        if self._handle:
+            self._engine._ok(self._engine.lib.ac_dag_loop_free(self._handle))
+            self._handle = None
+
+    def __enter__(self):
+        self._alive()
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class DagJob:
+    """One-shot DAG result. Only cancel can be called from another thread."""
+    def __init__(self, engine, plan):
+        self._engine = engine
+        self._plan = plan
+        self._owner = threading.current_thread()
+        self._lock = threading.Lock()
+        self._handle = None
+
+    def _check_owner(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("DAG job owner thread required")
+
+    def _alive(self):
+        if not self._handle:
+            raise RuntimeError("DAG job has been closed")
+        return self._handle
+
+    def cancel(self):
+        """Request cancellation without interrupting running providers."""
+        with self._lock:
+            self._engine._ok(self._engine.lib.ac_dag_job_cancel(self._alive()))
+
+    def done(self):
+        """Test whether a result, failure or cancellation can be collected."""
+        self._check_owner()
+        status = self._engine.lib.ac_dag_job_poll(self._alive())
+        if status < 0:
+            raise self._engine._error()
+        return status == _DAG_READY
+
+    def result(self):
+        """Collect once, without pumping or waiting."""
+        self._check_owner()
+        result = PTR()
+        L = self._engine.lib
+        status = L.ac_dag_job_take_result(self._alive(), C.byref(result))
+        if status < 0:
+            raise self._engine._error()
+        if status == _DAG_PENDING:
+            raise RuntimeError("DAG job result is not ready")
+        if status == _DAG_CANCELLED:
+            raise DagCancelledError("ArchCompute DAG job cancelled")
+        try:
+            decoded = self._engine._read_result(result)
+            decoded["plan"] = self._plan
+            return decoded
+        finally:
+            L.ac_result_free(result)
+
+    def close(self):
+        """Discard the handle; pending work still needs to drain on its loop."""
+        self._check_owner()
+        with self._lock:
+            if self._handle:
+                self._engine._ok(self._engine.lib.ac_dag_job_free(self._handle))
+                self._handle = None
+
+    def __enter__(self):
+        self._check_owner()
+        self._alive()
+        return self
+
+    def __exit__(self, *_):
+        self.close()

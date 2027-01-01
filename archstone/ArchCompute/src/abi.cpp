@@ -1,14 +1,23 @@
-#include <archcompute/compute.hpp>
+#include <archcompute/dag.hpp>
+#ifdef ARCHCOMPUTE_LIBEVT
+#include <libevt/evt.h>
+#endif
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
+#include <thread>
 using namespace archcompute;
 struct ac_engine {Engine engine;};
 struct ac_program {Program program;};
 struct ac_plan {Plan plan;};
 struct ac_result {Result result;};
+struct ac_dag_job {
+    DagJobV3 job;
+    const std::thread::id owner = std::this_thread::get_id();
+};
 namespace {
 thread_local std::string error;
 template<class F> auto guard(F&& f,decltype(f()) fallback) noexcept -> decltype(f()){
@@ -48,6 +57,34 @@ struct Owner{
 auto output_at(const ac_result* r,size_t i){
     require(r&&i<r->result.outputs.size(),"result index");return std::next(r->result.outputs.begin(),static_cast<std::ptrdiff_t>(i));
 }
+Bindings copy_bindings(const Program& program, const ac_binding* input, size_t count) {
+    Bindings bindings;
+    for (size_t i = 0; i < count; ++i) {
+        const auto& binding = input[i];
+        require(binding.name && binding.words && binding.count, "invalid binding");
+        const auto node = std::find_if(program.nodes.begin(), program.nodes.end(), [&](const auto& candidate) {
+            return candidate.op == AC_INPUT && candidate.name == binding.name;
+        });
+        require(node != program.nodes.end() && node->count == binding.count &&
+                !bindings.count(binding.name), "binding name/extent mismatch");
+        bindings.emplace(binding.name, Words(binding.words, binding.words + binding.count));
+    }
+    return bindings;
+}
+void require_dag_job_owner(const ac_dag_job* job) {
+    require(job, "null DAG job");
+    require(job->owner == std::this_thread::get_id(), "DAG job owner thread required");
+}
+bool dag_job_ready(const ac_dag_job* job) {
+    require_dag_job_owner(job);
+    require(job->job.completion.valid(), "DAG job result already consumed");
+    return job->job.completion.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+#ifdef ARCHCOMPUTE_LIBEVT
+void check_dag_evt(int status) {
+    if (status != EVT_OK) throw std::runtime_error(std::string("LibEvt: ") + evt_strerror(status));
+}
+#endif
 }
 extern "C" {
 uint32_t ac_abi_version(void){return AC_ABI_VERSION;}
@@ -68,6 +105,10 @@ int ac_engine_register(ac_engine* e,const ac_provider* p){
 }
 int ac_engine_discover_opencl(ac_engine* e,size_t* added){return guard([&](){require(e&&added,"null discovery argument");*added=0;require(opencl_available(),"OpenCL support not built");auto p=opencl_devices();auto n=p.size();e->engine.add_many(std::move(p));*added=n;return 0;},-1);}
 int ac_opencl_available(void){return opencl_available();}
+int ac_engine_discover_vulkan(ac_engine* e,size_t* added){return guard([&](){require(e&&added,"null discovery argument");*added=0;require(vulkan_available(),"Vulkan support not built");auto p=vulkan_devices();auto n=p.size();e->engine.add_many(std::move(p));*added=n;return 0;},-1);}
+int ac_vulkan_available(void){return vulkan_available();}
+int ac_engine_discover_cuda(ac_engine* e,size_t* added){return guard([&](){require(e&&added,"null discovery argument");*added=0;require(cuda_available(),"CUDA support not built");auto p=cuda_devices();auto n=p.size();e->engine.add_many(std::move(p));*added=n;return 0;},-1);}
+int ac_cuda_available(void){return cuda_available();}
 int ac_ipc_available(void){return ipc_available();}
 int ac_engine_add_virtual(ac_engine* e,const ac_resource* r){return guard([&](){require(e,"null engine");e->engine.add(virtual_device(from_c(r)));return 0;},-1);}
 int ac_engine_add_kernel_device(ac_engine* e,const ac_resource* r,const char* path){return guard([&](){require(e&&path,"null device argument");e->engine.add(kernel_device(from_c(r),path));return 0;},-1);}
@@ -89,14 +130,7 @@ int ac_engine_verify_plan(ac_engine* e,const ac_program* p,const ac_plan* plan,c
 ac_result* ac_engine_run(ac_engine* e,const ac_program* p,const ac_plan* plan,const ac_binding* b,size_t n,const ac_options* o){
     return guard([&](){
         require(e&&p&&plan&&(!n||b)&&n<=4096,"invalid execution arguments");auto options=opts(o);e->engine.verify(p->program,plan->plan,options);
-        Bindings bind;
-        for(size_t i=0;i<n;++i){
-            require(b[i].name&&b[i].words&&b[i].count,"invalid binding");
-            auto it=std::find_if(p->program.nodes.begin(),p->program.nodes.end(),[&](auto& node){return node.op==AC_INPUT&&node.name==b[i].name;});
-            require(it!=p->program.nodes.end()&&it->count==b[i].count&&!bind.count(b[i].name),"binding name/extent mismatch");
-            bind.emplace(b[i].name,Words(b[i].words,b[i].words+b[i].count));
-        }
-        return new ac_result{e->engine.run(p->program,plan->plan,bind,options)};
+        return new ac_result{e->engine.run(p->program,plan->plan,copy_bindings(p->program,b,n),options)};
     },static_cast<ac_result*>(nullptr));
 }
 void ac_result_free(ac_result* r){delete r;}
@@ -107,5 +141,117 @@ size_t ac_result_sample_count(const ac_result* r){return guard([&](){require(r,"
 int ac_result_sample(const ac_result* r,size_t i,ac_sample* out){return guard([&](){require(r&&out,"null sample argument");auto& s=r->result.samples.at(i);*out={s.node,s.offset,s.count,s.resource.c_str(),s.elapsed_ns};return 0;},-1);}
 int ac_engine_save_profiles(ac_engine* e,const char* d){return guard([&](){require(e&&d,"null profile argument");e->engine.save_profiles(d);return 0;},-1);}
 int ac_engine_load_profiles(ac_engine* e,const char* d){return guard([&](){require(e&&d,"null profile argument");e->engine.load_profiles(d);return 0;},-1);}
-const ac_api* ac_get_api(uint32_t version){static const ac_api api{sizeof(ac_api),AC_ABI_VERSION,ac_engine_create,ac_engine_free,ac_engine_register,ac_program_parse,ac_program_free,ac_engine_plan,ac_plan_free,ac_engine_run,ac_result_free,ac_last_error};return version==AC_ABI_VERSION?&api:nullptr;}
+
+int ac_dag_available(void) { return dag_available_v3(); }
+#ifdef ARCHCOMPUTE_LIBEVT
+ac_dag_loop* ac_dag_loop_create(unsigned workers, size_t max_pending) {
+    return guard([&]() -> ac_dag_loop* {
+        auto options = evt_default_options(EVT_NATIVE);
+        if (workers) options.worker_count = workers;
+        if (max_pending) options.max_pending = max_pending;
+        ac_dag_loop* loop{};
+        check_dag_evt(evt_loop_new_ex(&options, &loop));
+        return loop;
+    }, static_cast<ac_dag_loop*>(nullptr));
+}
+int ac_dag_loop_pump(ac_dag_loop* loop, int wait) {
+    return guard([&] {
+        require(wait == 0 || wait == 1, "invalid DAG pump mode");
+        check_dag_evt(evt_run(loop, wait ? EVT_RUN_ONCE : EVT_RUN_NOWAIT));
+        return 0;
+    }, -1);
+}
+int ac_dag_loop_free(ac_dag_loop* loop) {
+    return guard([&] {
+        if (!loop) return 0;
+        evt_stats pending{};
+        check_dag_evt(evt_get_stats(loop, &pending));
+        require(!pending.timers_and_posts && !pending.work, "DAG loop has pending work; pump it before freeing");
+        check_dag_evt(evt_loop_free(loop));
+        return 0;
+    }, -1);
+}
+ac_dag_job* ac_engine_submit_dag(ac_engine* engine, ac_dag_loop* loop, const ac_program* program,
+    const ac_plan* plan, const ac_binding* input, size_t count, const ac_options* options) {
+    return guard([&]() -> ac_dag_job* {
+        require(engine && loop && program && plan && (!count || input) && count <= 4096,
+                "invalid DAG submission arguments");
+        evt_stats stats{};
+        check_dag_evt(evt_get_stats(loop, &stats)); // Reject submission off the loop's owner thread.
+        const auto execution = opts(options);
+        engine->engine.verify(program->program, plan->plan, execution);
+        return new ac_dag_job{engine->engine.submit_dag_v3(loop, program->program, plan->plan,
+            copy_bindings(program->program, input, count), execution)};
+    }, static_cast<ac_dag_job*>(nullptr));
+}
+#else
+ac_dag_loop* ac_dag_loop_create(unsigned, size_t) {
+    return guard([]() -> ac_dag_loop* { throw std::runtime_error("LibEvt DAG support not built"); },
+                 static_cast<ac_dag_loop*>(nullptr));
+}
+int ac_dag_loop_pump(ac_dag_loop*, int) {
+    return guard([]() -> int { throw std::runtime_error("LibEvt DAG support not built"); }, -1);
+}
+int ac_dag_loop_free(ac_dag_loop* loop) {
+    return guard([&] {
+        require(!loop, "LibEvt DAG support not built");
+        return 0;
+    }, -1);
+}
+ac_dag_job* ac_engine_submit_dag(ac_engine*, ac_dag_loop*, const ac_program*,
+    const ac_plan*, const ac_binding*, size_t, const ac_options*) {
+    return guard([]() -> ac_dag_job* { throw std::runtime_error("LibEvt DAG support not built"); },
+                 static_cast<ac_dag_job*>(nullptr));
+}
+#endif
+int ac_dag_job_cancel(ac_dag_job* job) {
+    return guard([&] {
+        require(job, "null DAG job");
+        job->job.cancel();
+        return 0;
+    }, -1);
+}
+int ac_dag_job_poll(const ac_dag_job* job) {
+    return guard([&]() -> int { return dag_job_ready(job) ? AC_DAG_READY : AC_DAG_PENDING; }, -1);
+}
+int ac_dag_job_take_result(ac_dag_job* job, ac_result** out) {
+    return guard([&]() -> int {
+        require(out, "null DAG result output");
+        *out = nullptr;
+        if (!dag_job_ready(job)) return AC_DAG_PENDING;
+        try {
+            auto result = std::make_unique<ac_result>();
+            result->result = job->job.completion.get();
+            *out = result.release();
+            return AC_DAG_READY;
+        } catch (const DagCancelledV3&) {
+            return AC_DAG_CANCELLED;
+        }
+    }, -1);
+}
+int ac_dag_job_free(ac_dag_job* job) {
+    return guard([&] {
+        if (!job) return 0;
+        require_dag_job_owner(job);
+        job->job.cancel();
+        delete job;
+        return 0;
+    }, -1);
+}
+
+const ac_api* ac_get_api(uint32_t version){static const ac_api api{
+    sizeof(ac_api),AC_ABI_VERSION,ac_engine_create,ac_engine_free,ac_engine_register,
+    ac_program_parse,ac_program_free,ac_engine_plan,ac_plan_free,ac_engine_run,
+    ac_result_free,ac_last_error,ac_options_init,ac_engine_add_cpu,
+    ac_engine_add_parallel_cpu,ac_engine_discover_opencl,ac_opencl_available,
+    ac_ipc_available,ac_engine_add_virtual,ac_engine_add_kernel_device,
+    ac_engine_add_ipc,ac_ipc_serve_cpu,ac_engine_resource_count,ac_engine_resource,
+    ac_plan_tile_count,ac_plan_tile,ac_plan_tile_proof,ac_plan_selection_proof,
+    ac_plan_score_count,ac_plan_score,ac_engine_verify_plan,ac_result_count,
+    ac_result_name,ac_result_words,ac_result_sample_count,ac_result_sample,
+    ac_engine_save_profiles,ac_engine_load_profiles,ac_engine_discover_vulkan,
+    ac_vulkan_available,ac_dag_available,ac_dag_loop_create,ac_dag_loop_pump,ac_dag_loop_free,
+    ac_engine_submit_dag,ac_dag_job_cancel,ac_dag_job_poll,ac_dag_job_take_result,ac_dag_job_free,
+    ac_engine_discover_cuda,ac_cuda_available};
+    return version==AC_ABI_VERSION?&api:nullptr;}
 }

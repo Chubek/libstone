@@ -4,13 +4,53 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <condition_variable>
+#include <deque>
 #include <limits>
 #include <future>
+#include <mutex>
 #include <thread>
 #include <stdexcept>
 namespace archcompute {
 namespace {
 static_assert(sizeof(float)==sizeof(Word)&&std::numeric_limits<float>::is_iec559);
+class CpuPool {
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::deque<std::function<void()>> queue_;
+    std::vector<std::thread> workers_;
+    bool stopping_=false;
+    void stop() noexcept {
+        {std::lock_guard lock(mutex_);stopping_=true;}
+        ready_.notify_all();
+        for(auto& worker:workers_)worker.join();
+    }
+public:
+    explicit CpuPool(unsigned count){
+        try {
+            for(unsigned i=0;i<count;++i)workers_.emplace_back([this]{
+                for(;;){
+                    std::function<void()> job;
+                    {
+                        std::unique_lock lock(mutex_);
+                        ready_.wait(lock,[this]{return stopping_||!queue_.empty();});
+                        if(stopping_&&queue_.empty())return;
+                        job=std::move(queue_.front());queue_.pop_front();
+                    }
+                    job();
+                }
+            });
+        } catch(...) {stop();throw;}
+    }
+    ~CpuPool(){stop();}
+    std::future<void> submit(std::function<void()> job){
+        auto task=std::make_shared<std::packaged_task<void()>>(std::move(job));
+        auto result=task->get_future();
+        {std::lock_guard lock(mutex_);queue_.emplace_back([task]{(*task)();});}
+        ready_.notify_one();
+        return result;
+    }
+};
 Word integer(Op op,Word a,Word b){
     switch(op){case AC_ADD:return a+b;case AC_SUB:return a-b;case AC_MUL:return a*b;
         case AC_AND:return a&b;case AC_OR:return a|b;case AC_XOR:return a^b;
@@ -72,21 +112,27 @@ Provider parallel_cpu(unsigned threads){
     if(threads>64)throw std::invalid_argument("CPU thread count limit");
     auto r=simd_cpu().resource;r.id="cpu.parallel."+std::to_string(threads);r.label="Multicore Simdette CPU";
     r.latency_ns=20000;r.ns_per_word=std::max(0.1,r.ns_per_word/threads);
-    return {r,[threads](Type t,Op op,std::span<const Word> a,std::span<const Word> b,std::span<Word> out){
+    auto pool=std::make_shared<CpuPool>(threads);
+    return {r,[threads,pool](Type t,Op op,std::span<const Word> a,std::span<const Word> b,std::span<Word> out){
         check(t,op,a,b,out);
         auto n=std::min<std::size_t>(threads,std::max<std::size_t>(1,a.size()/8192));
         if(n==1){simd(t,op,a,b,out);return;}
         std::vector<Word> partials(n);
         std::vector<std::future<void>> tasks;
-        for(std::size_t i=0;i<n;++i){
-            auto begin=(a.size()/n)*i, end=i+1==n?a.size():(a.size()/n)*(i+1);
-            auto count=end-begin;
-            tasks.push_back(std::async(std::launch::async,[&,i,begin,count](){
-                simd(t,op,a.subspan(begin,count),op==AC_SUM?std::span<const Word>{}:b.subspan(begin,count),
-                     op==AC_SUM?std::span<Word>(&partials[i],1):out.subspan(begin,count));
-            }));
-        }
-        for(auto& task:tasks)task.get();
+        tasks.reserve(n);
+        std::exception_ptr error;
+        try {
+            for(std::size_t i=0;i<n;++i){
+                auto begin=(a.size()/n)*i, end=i+1==n?a.size():(a.size()/n)*(i+1);
+                auto count=end-begin;
+                tasks.push_back(pool->submit([&,i,begin,count](){
+                    simd(t,op,a.subspan(begin,count),op==AC_SUM?std::span<const Word>{}:b.subspan(begin,count),
+                         op==AC_SUM?std::span<Word>(&partials[i],1):out.subspan(begin,count));
+                }));
+            }
+        } catch(...) {error=std::current_exception();}
+        for(auto& task:tasks)try{task.get();}catch(...){if(!error)error=std::current_exception();}
+        if(error)std::rethrow_exception(error);
         if(op==AC_SUM){Word v=0;for(auto x:partials)v+=x;out[0]=v;}
     }};
 }

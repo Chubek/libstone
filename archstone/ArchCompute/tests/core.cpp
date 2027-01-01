@@ -5,10 +5,12 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <thread>
 using namespace archcompute;
 namespace {
 std::size_t checks=0;
@@ -21,6 +23,26 @@ std::string program(std::size_t n,std::string op, std::string type="u32"){
 int main(){
     Engine e;e.add(scalar_cpu());e.add(simd_cpu());check(e.resource_count()==2);
     auto r=e.resource(1);auto parsed=parse_resource(describe_resource(r));check(parsed.id==r.id&&parsed.type_mask==r.type_mask&&parsed.memory_bytes==r.memory_bytes);
+    auto device=parse_device_description(
+        "computeml 2\nid example\nbus pci\ncoherence noncoherent\nfirmware fw1\n"
+        "power managed\nreset function\ndma_alignment 64\ndma_max_bytes 4096\n"
+        "events true\ninterrupts false\nregister control 0 256 4\n"
+        "register doorbell 256 4 4\npacket submit 64 16\nqueue main control submit 32\n");
+    auto roundtrip=parse_device_description(describe_device(device));
+    check(roundtrip.id=="example"&&roundtrip.registers.size()==2&&roundtrip.queues[0].packet=="submit");
+    check(e.resource_count()==2); // Description never registers or opens a device.
+    auto invalid=device;invalid.registers[1].offset=252;rejects([&]{validate_device_description(invalid);});
+    invalid=device;invalid.registers[0].offset=UINT64_MAX-3;rejects([&]{validate_device_description(invalid);});
+    invalid=device;invalid.queues[0].packet="missing";rejects([&]{validate_device_description(invalid);});
+    invalid=device;invalid.dma_alignment=3;rejects([&]{validate_device_description(invalid);});
+    invalid=device;invalid.dma_alignment=0;invalid.dma_max_bytes=0;validate_device_description(invalid);
+    rejects([&]{parse_device_description(describe_device(device)+"events true\n");});
+    rejects([&]{parse_device_description(describe_device(device)+"packet submit 16 4\n");});
+    rejects([&]{parse_device_description(describe_device(device)+"queue bad control submit 0\n");});
+    rejects([&]{parse_device_description(describe_device(device)+"unknown_field x\n");});
+    invalid=device;invalid.packets[0].size=65;rejects([&]{validate_device_description(invalid);});
+    rejects([&]{parse_device_description(describe_resource(r));});
+    rejects([&]{parse_resource(describe_device(device));});
     rejects([&]{e.add(simd_cpu());});rejects([&]{parse_resource("computeml 1\nid fake\n");});
     rejects([&]{parse_program("computeir 1\ninput a u32 1\nlet b add a y\noutput b\n");});
     rejects([&]{parse_program("computeir 1\ninput a f32 2\nlet b sum a\noutput b\n");});
@@ -70,11 +92,43 @@ int main(){
     check(!sp.tiles.front().selection_proof.empty());
     auto sr=e.run(p,sp,b,so);check(sr.outputs.at("d").words==result.outputs.at("d").words);
     auto tampered=sp;tampered.tiles[0].candidate_scores.pop_back();rejects([&]{e.verify(p,tampered,so);});
+    // The global certificate covers dependency indices, ordered complete tile
+    // partitions and the conservative sum of host graph buffers.
+    Options dag;dag.tile_words=128;dag.use_profiles=false;dag.synth_selection=true;
+    auto dp=e.plan(p,dag);auto dag_proof=certify_dag_constraints(p,dp,dag.max_live_bytes);check(!dag_proof.empty());
+    check(verify_dag_constraints(p,dp,dag.max_live_bytes,dag_proof));
+    auto dp2=e.plan(p,dag);check(dp.tiles.size()==dp2.tiles.size());
+    for(std::size_t k=0;k<dp.tiles.size();++k)check(dp.tiles[k].resource==dp2.tiles[k].resource&&dp.tiles[k].count==dp2.tiles[k].count);
+    check(e.run(p,dp,b,dag).outputs.at("d").words==result.outputs.at("d").words);
+    auto dbad=dp;dbad.tiles[0].count--;check(!verify_dag_constraints(p,dbad,dag.max_live_bytes,dag_proof));
+    auto corrupt=dag_proof;corrupt[0]='!';check(!verify_dag_constraints(p,dp,dag.max_live_bytes,corrupt));
+    check(!verify_dag_constraints(p,dp,1,dag_proof));
+    auto pbad=p;pbad.nodes[2].left=2;check(!verify_dag_constraints(pbad,dp,dag.max_live_bytes,dag_proof));
+    pbad=p;pbad.nodes[2].left=1;check(!verify_dag_constraints(pbad,dp,dag.max_live_bytes,dag_proof));
     Engine mc;mc.add(parallel_cpu(4));
     auto mp=parse_program("computeir 1\ninput a u32 65537\ninput b u32 65537\nlet c mul a b\nlet total sum c\noutput total\n");
     Options mo;mo.tile_words=65537;
     auto mr=mc.run(mp,mc.plan(mp,mo),{{"a",Words(65537,7)},{"b",Words(65537,13)}},mo);
     check(mr.outputs.at("total").words[0]==65537u*91u);
+    // Copies share persistent workers; simultaneous dispatches must not share
+    // reduction scratch space or return before their own work has completed.
+    auto shared=parallel_cpu(4);auto copied=shared;
+    std::vector<std::future<bool>> cpu_tasks;
+    for(unsigned task=0;task<8;++task)cpu_tasks.push_back(std::async(std::launch::async,[copied,task]{
+        Words a(32771),b(a.size()),out(a.size());
+        for(std::size_t i=0;i<a.size();++i){a[i]=Word(i+task);b[i]=Word(i*3+1);}
+        for(unsigned repeat=0;repeat<6;++repeat){
+            copied.execute(AC_U32,AC_ADD,a,b,out);
+            Word expected=0;
+            for(std::size_t i=0;i<a.size();++i){if(out[i]!=a[i]+b[i])return false;expected+=a[i];}
+            Word sum=0;copied.execute(AC_U32,AC_SUM,a,{},std::span<Word>(&sum,1));
+            if(sum!=expected)return false;
+        }
+        return true;
+    }));
+    for(auto& task:cpu_tasks)check(task.get());
+    rejects([&]{Words a(1),out(1);shared.execute(AC_U32,AC_ADD,a,{},out);});
+    rejects([&]{(void)parallel_cpu(65);});
     Options badpolicy;badpolicy.choose=[](std::size_t,std::size_t,Type,Op,std::span<const PlacementCandidate> c){return c.size();};
     rejects([&]{e.plan(p,badpolicy);});
     badpolicy.synth_selection=true;rejects([&]{e.plan(p,badpolicy);});
@@ -88,7 +142,31 @@ int main(){
     // Actual runtime enumeration. Any advertised device must execute correctly;
     // absent devices are honestly reported, not emulated as GPUs.
     auto devs=opencl_devices();std::size_t tested=0;
-    for(auto& dev:devs){Engine ce;auto res=dev.resource;ce.add(std::move(dev));Options co;co.only_resource=res.id;co.tile_words=31;
+    for(auto& dev:devs){Engine ce;auto res=dev.resource;
+        // Reuse and grow the same provider's buffers, including aliased output.
+        for(auto n:{1u,31u,7u,67u,3u,67u}){
+            if(n>res.max_words)continue;
+            Words a(n),b(n);for(unsigned k=0;k<n;++k){a[k]=rng();b[k]=rng();}
+            auto expected=a;for(unsigned k=0;k<n;++k)expected[k]+=b[k];
+            dev.execute(AC_U32,AC_ADD,a,b,a);check(a==expected);
+        }
+        std::atomic<bool> concurrent_ok{true};std::vector<std::thread> threads;
+        for(unsigned j=0;j<4;++j)threads.emplace_back([&,j]{
+            try{
+                for(unsigned n=1;n<=16&&n<=res.max_words;++n){
+                    Words a(n,j+1),b(n,n),out(n);
+                    dev.execute(AC_U32,AC_MUL,a,b,out);
+                    if(!std::all_of(out.begin(),out.end(),[&](Word x){return x==(j+1)*n;}))concurrent_ok=false;
+                }
+            }catch(...){concurrent_ok=false;}
+        });
+        for(auto& thread:threads)thread.join();
+        check(concurrent_ok);
+        Words one(1,1),out(1);
+        rejects([&]{dev.execute(AC_U32,AC_SUM,one,one,out);});
+        rejects([&]{dev.execute(AC_U32,AC_ADD,one,Words{},out);});
+        if(!(res.type_mask&AC_TYPE_BIT(AC_F32)))rejects([&]{dev.execute(AC_F32,AC_ADD,one,one,out);});
+        ce.add(std::move(dev));Options co;co.only_resource=res.id;co.tile_words=31;
         unsigned sequence=0;for(auto op:{"add","sub","mul","and","or","xor","min","max","add","sub","mul"}){
             // Exercise full advertised integer and binary32 elementwise profiles.
             bool fp=(sequence++>=8);

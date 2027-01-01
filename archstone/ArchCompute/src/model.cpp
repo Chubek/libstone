@@ -134,6 +134,73 @@ std::string describe_resource(const Resource& r){
     s<<"\nmemory_bytes "<<r.memory_bytes<<"\nmax_words "<<r.max_words<<"\nlatency_ns "<<r.latency_ns<<"\nns_per_word "<<r.ns_per_word<<"\ntransfer_ns_per_word "<<r.transfer_ns_per_word<<"\n";
     return s.str();
 }
+void validate_device_description(const DeviceDescription& d){
+    auto one_of=[](const std::string& value,std::initializer_list<std::string_view> choices){
+        return std::find(choices.begin(),choices.end(),value)!=choices.end();
+    };
+    auto aligned=[](std::uint64_t n){return n && !(n&(n-1));};
+    if(!ident(d.id)||!ident(d.firmware)||
+       !one_of(d.bus,{"pci","usb","platform","virtual","other"})||
+       !one_of(d.coherence,{"coherent","noncoherent","unknown"})||
+       !one_of(d.power,{"always-on","managed","unknown"})||
+       !one_of(d.reset,{"none","device","function","unknown"})||
+       !((d.dma_alignment==0&&d.dma_max_bytes==0)||
+         (aligned(d.dma_alignment)&&d.dma_max_bytes&&d.dma_max_bytes%d.dma_alignment==0))||
+       d.registers.size()>256||d.packets.size()>256||d.queues.size()>256)
+        fail("invalid device description");
+    std::set<std::string> blocks,packets,queues;
+    for(const auto& b:d.registers){
+        if(!ident(b.name)||!blocks.insert(b.name).second||!aligned(b.alignment)||
+           !b.size||b.offset%b.alignment||b.size%b.alignment||
+           b.offset>std::numeric_limits<std::uint64_t>::max()-b.size)
+            fail("invalid register block");
+    }
+    for(std::size_t i=0;i<d.registers.size();++i)
+        for(std::size_t j=0;j<i;++j){
+            const auto& a=d.registers[i];const auto& b=d.registers[j];
+            if(a.offset<b.offset+b.size&&b.offset<a.offset+a.size)fail("overlapping register blocks");
+        }
+    for(const auto& p:d.packets)
+        if(!ident(p.name)||!packets.insert(p.name).second||!aligned(p.alignment)||
+           !p.size||p.size%p.alignment)fail("invalid command packet");
+    for(const auto& q:d.queues)
+        if(!ident(q.name)||!queues.insert(q.name).second||!q.depth||
+           !blocks.count(q.register_block)||!packets.count(q.packet))fail("invalid device queue");
+}
+DeviceDescription parse_device_description(std::string_view source){
+    DeviceDescription d;bool header=false;std::set<std::string> seen;
+    auto boolean=[](const std::string& s){if(s=="true")return true;if(s=="false")return false;fail("invalid boolean");};
+    for(const auto& v:lines(source)){
+        if(!header){if(v!=std::vector<std::string>{"computeml","2"})fail("expected computeml 2");header=true;continue;}
+        const auto& key=v[0];
+        if(key=="register"){if(v.size()!=5)fail("register arity");d.registers.push_back({v[1],number(v[2]),number(v[3]),number(v[4])});}
+        else if(key=="packet"){if(v.size()!=4)fail("packet arity");d.packets.push_back({v[1],number(v[2]),number(v[3])});}
+        else if(key=="queue"){if(v.size()!=5)fail("queue arity");d.queues.push_back({v[1],v[2],v[3],number(v[4])});}
+        else {
+            if(v.size()!=2||!seen.insert(key).second)fail("duplicate or invalid device field");
+            const auto& val=v[1];
+            if(key=="id")d.id=val;else if(key=="bus")d.bus=val;else if(key=="coherence")d.coherence=val;
+            else if(key=="firmware")d.firmware=val;else if(key=="power")d.power=val;else if(key=="reset")d.reset=val;
+            else if(key=="dma_alignment")d.dma_alignment=number(val);else if(key=="dma_max_bytes")d.dma_max_bytes=number(val);
+            else if(key=="events")d.events=boolean(val);else if(key=="interrupts")d.interrupts=boolean(val);
+            else fail("unknown device field "+key);
+        }
+    }
+    for(auto key:{"id","bus","coherence","firmware","power","reset","dma_alignment","dma_max_bytes","events","interrupts"})
+        if(!seen.count(key))fail("missing device field "+std::string(key));
+    validate_device_description(d);return d;
+}
+std::string describe_device(const DeviceDescription& d){
+    validate_device_description(d);std::ostringstream s;s.imbue(std::locale::classic());
+    s<<"computeml 2\nid "<<d.id<<"\nbus "<<d.bus<<"\ncoherence "<<d.coherence
+     <<"\nfirmware "<<d.firmware<<"\npower "<<d.power<<"\nreset "<<d.reset
+     <<"\ndma_alignment "<<d.dma_alignment<<"\ndma_max_bytes "<<d.dma_max_bytes
+     <<"\nevents "<<(d.events?"true":"false")<<"\ninterrupts "<<(d.interrupts?"true":"false")<<"\n";
+    for(const auto& b:d.registers)s<<"register "<<b.name<<" "<<b.offset<<" "<<b.size<<" "<<b.alignment<<"\n";
+    for(const auto& p:d.packets)s<<"packet "<<p.name<<" "<<p.size<<" "<<p.alignment<<"\n";
+    for(const auto& q:d.queues)s<<"queue "<<q.name<<" "<<q.register_block<<" "<<q.packet<<" "<<q.depth<<"\n";
+    return s.str();
+}
 std::string Program::dot() const {
     validate();grafitt::imperative_graph<std::string,std::string> g(grafitt::direction::directed);
     for(auto& n:nodes)g.add_vertex(n.name);

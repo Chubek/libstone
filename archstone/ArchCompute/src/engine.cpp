@@ -12,13 +12,55 @@ namespace {
 std::string key(const Resource& r,Type t,Op o){
     return r.id+"|"+r.domain+"|"+std::to_string(r.kind)+"|"+std::to_string(r.access)+"|"+type_name(t)+"|"+op_name(o);
 }
-void options(const Options& o,const Program& p){
+void options(const Options& o,const Program& p,bool live_memory){
     if(o.tile_words==0||o.tile_words>(1u<<24)||o.max_live_bytes==0||o.max_live_bytes>(std::size_t{1}<<30))fail("invalid execution limits");
     if(o.synth_selection&&o.choose)fail("script policy conflicts with verified minimum selection");
-    // All values are host-staged in this release. Conservative total is an upper
-    // bound on live graph buffers; inputs and outputs are not aliased.
+    if(live_memory)return;
+    // Preserve the aggregate value-storage check for the original API.
     std::size_t bytes=0;
     for(auto& n:p.nodes){if(n.count>(o.max_live_bytes-bytes)/sizeof(Word))fail("graph exceeds host buffer budget");bytes+=n.count*sizeof(Word);}
+}
+std::vector<std::size_t> value_last_uses(const Program& program){
+    std::vector<std::size_t> last_uses(program.nodes.size());
+    for(std::size_t i=0;i<program.nodes.size();++i){
+        const auto& node=program.nodes[i];
+        last_uses[i]=i;
+        if(node.op==AC_INPUT)continue;
+        last_uses[node.left]=i;
+        if(node.op!=AC_SUM)last_uses[node.right]=i;
+    }
+    for(auto output:program.outputs)last_uses[output]=program.nodes.size();
+    return last_uses;
+}
+template<class Release>
+void retire_values(const Program& program,std::span<const std::size_t> last_uses,
+                   std::size_t i,Release release){
+    const auto& node=program.nodes[i];
+    if(last_uses[i]==i)release(i);
+    if(node.op==AC_INPUT)return;
+    if(last_uses[node.left]==i)release(node.left);
+    if(node.op!=AC_SUM&&node.right!=node.left&&last_uses[node.right]==i)release(node.right);
+}
+HostMemoryUsageV2 host_memory_usage(const Program& program,const Plan& plan,
+                                   std::span<const std::size_t> last_uses,std::size_t budget){
+    HostMemoryUsageV2 usage;
+    std::size_t value_bytes=0, pos=0;
+    for(std::size_t i=0;i<program.nodes.size();++i){
+        const auto& node=program.nodes[i];
+        if(node.count>(budget-value_bytes)/sizeof(Word))fail("live values exceed host buffer budget");
+        value_bytes+=node.count*sizeof(Word);
+        const auto begin=pos;
+        while(pos<plan.tiles.size()&&plan.tiles[pos].node==i)++pos;
+        const auto staging_bytes=node.op==AC_SUM?(pos-begin)*sizeof(Word):0;
+        if(staging_bytes>budget-value_bytes)fail("reduction staging exceeds host buffer budget");
+        usage.peak_value_bytes=std::max(usage.peak_value_bytes,value_bytes);
+        usage.peak_staging_bytes=std::max(usage.peak_staging_bytes,staging_bytes);
+        usage.peak_total_bytes=std::max(usage.peak_total_bytes,value_bytes+staging_bytes);
+        retire_values(program,last_uses,i,[&](std::size_t index){
+            value_bytes-=program.nodes[index].count*sizeof(Word);
+        });
+    }
+    return usage;
 }
 const Provider& find(const std::vector<Provider>& pp,std::string_view id){
     auto it=std::find_if(pp.begin(),pp.end(),[&](auto& p){return p.resource.id==id;});
@@ -48,7 +90,13 @@ std::vector<Resource> Engine::resources() const {
     std::vector<Resource> r;for(auto& p:providers_)r.push_back(p.resource);return r;
 }
 Plan Engine::plan(const Program& p,const Options& o) const{
-    p.validate();options(o,p);Plan plan;
+    return plan_impl(p,o,false);
+}
+Plan Engine::plan_memory_v2(const Program& p,const Options& o) const{
+    return plan_impl(p,o,true);
+}
+Plan Engine::plan_impl(const Program& p,const Options& o,bool live_memory) const{
+    p.validate();options(o,p,live_memory);Plan plan;
     for(std::size_t node=0;node<p.nodes.size();++node){
         auto& n=p.nodes[node];if(n.op==AC_INPUT)continue;
         const auto total=workload(p,node);
@@ -99,10 +147,20 @@ Plan Engine::plan(const Program& p,const Options& o) const{
             plan.tiles.push_back(std::move(t));domain_load[best->domain]+=estimate;off+=count;
         }
     }
-    verify(p,plan,o);return plan;
+    std::vector<std::size_t> last_uses;
+    verify_impl(p,plan,o,live_memory?&last_uses:nullptr);
+    return plan;
 }
 void Engine::verify(const Program& p,const Plan& plan,const Options& o) const{
-    p.validate();options(o,p);
+    verify_impl(p,plan,o,nullptr);
+}
+HostMemoryUsageV2 Engine::verify_memory_v2(const Program& p,const Plan& plan,const Options& o) const{
+    std::vector<std::size_t> last_uses;
+    return verify_impl(p,plan,o,&last_uses);
+}
+HostMemoryUsageV2 Engine::verify_impl(const Program& p,const Plan& plan,const Options& o,
+                                     std::vector<std::size_t>* last_uses) const{
+    p.validate();options(o,p,last_uses!=nullptr);
     if(plan.tiles.size()>max_tiles||(o.integer_proofs&&plan.tiles.size()>2048)||(o.synth_selection&&plan.tiles.size()>256))fail("excessive plan size");
     std::size_t i=0;
     for(std::size_t node=0;node<p.nodes.size();++node){
@@ -136,31 +194,57 @@ void Engine::verify(const Program& p,const Plan& plan,const Options& o) const{
         if(offset!=total)fail("incomplete tile coverage");
     }
     if(i!=plan.tiles.size())fail("extraneous or misordered tiles");
+    if(!last_uses)return {};
+    *last_uses=value_last_uses(p);
+    return host_memory_usage(p,plan,*last_uses,o.max_live_bytes);
 }
 Result Engine::run(const Program& p,const Plan& plan,const Bindings& bindings,const Options& o){
-    verify(p,plan,o);
+    return run_impl(p,plan,bindings,o,false);
+}
+Result Engine::run_memory_v2(const Program& p,const Plan& plan,const Bindings& bindings,const Options& o){
+    return run_impl(p,plan,bindings,o,true);
+}
+Result Engine::run_impl(const Program& p,const Plan& plan,const Bindings& bindings,const Options& o,
+                        bool live_memory){
+    std::vector<std::size_t> last_uses;
+    verify_impl(p,plan,o,live_memory?&last_uses:nullptr);
     std::size_t inputs=0;
     for(auto& n:p.nodes)if(n.op==AC_INPUT){++inputs;auto it=bindings.find(n.name);if(it==bindings.end()||it->second.size()!=n.count)fail("missing or wrong-size input");}
     if(inputs!=bindings.size())fail("unexpected input");
     std::vector<Words> values(p.nodes.size());
-    std::vector<Word> partials(plan.tiles.size());
+    Words all_partials(live_memory?0:plan.tiles.size());
     Result result;result.samples.resize(plan.tiles.size());
+    auto release=[&](std::size_t index){Words{}.swap(values[index]);};
     std::size_t pos=0;
     for(std::size_t i=0;i<p.nodes.size();++i){
         auto& n=p.nodes[i];
-        if(n.op==AC_INPUT){values[i]=bindings.at(n.name);continue;}
+        if(n.op==AC_INPUT){
+            values[i]=bindings.at(n.name);
+            if(live_memory)retire_values(p,last_uses,i,release);
+            continue;
+        }
         values[i].resize(n.count);const auto begin=pos;
         std::map<std::string,std::vector<std::size_t>> groups;
         while(pos<plan.tiles.size()&&plan.tiles[pos].node==i){
             auto& t=plan.tiles[pos];auto& r=find(providers_,t.resource).resource;
             groups[o.parallel?r.domain:"serial"].push_back(pos++);
         }
+        Words node_partials;
+        std::span<Word> partials;
+        if(n.op==AC_SUM){
+            if(live_memory){
+                node_partials.resize(pos-begin);
+                partials=node_partials;
+            }else{
+                partials=std::span<Word>(all_partials).subspan(begin,pos-begin);
+            }
+        }
         auto work=[&](const std::vector<std::size_t>& indices){
             for(auto j:indices){
                 auto& tile=plan.tiles[j];auto& provider=find(providers_,tile.resource);
                 auto a=std::span<const Word>(values[n.left]).subspan(tile.offset,tile.count);
                 auto b=n.op==AC_SUM?std::span<const Word>{}:std::span<const Word>(values[n.right]).subspan(tile.offset,tile.count);
-                auto out=n.op==AC_SUM?std::span<Word>(&partials[j],1):std::span<Word>(values[i]).subspan(tile.offset,tile.count);
+                auto out=n.op==AC_SUM?partials.subspan(j-begin,1):std::span<Word>(values[i]).subspan(tile.offset,tile.count);
                 const auto start=std::chrono::steady_clock::now();
                 provider.execute(n.type,n.op,a,b,out);
                 auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
@@ -175,7 +259,8 @@ Result Engine::run(const Program& p,const Plan& plan,const Bindings& bindings,co
             }
             for(auto& task:tasks)task.get();
         }
-        if(n.op==AC_SUM){Word sum=0;for(auto j=begin;j<pos;++j)sum+=partials[j];values[i][0]=sum;}
+        if(n.op==AC_SUM){Word sum=0;for(auto partial:partials)sum+=partial;values[i][0]=sum;}
+        if(live_memory)retire_values(p,last_uses,i,release);
     }
     // Never update learned profiles on an incomplete invocation.
     for(const auto& s:result.samples){

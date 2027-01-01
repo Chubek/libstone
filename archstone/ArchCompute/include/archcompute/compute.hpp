@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+struct evt_loop;
 namespace archcompute {
 using Word=std::uint32_t;
 using Words=std::vector<Word>;
@@ -24,6 +25,31 @@ struct Resource {
     std::uint64_t memory_bytes{64u<<20}, max_words{1u<<20};
     double latency_ns{1000}, ns_per_word{10}, transfer_ns_per_word{};
 };
+// Static hardware description only: parsing or validating this structure does
+// not open a device, authorize I/O, or register an executable provider.
+struct RegisterBlock {
+    std::string name;
+    std::uint64_t offset{}, size{}, alignment{};
+};
+struct CommandPacket {
+    std::string name;
+    std::uint64_t size{}, alignment{};
+};
+struct DeviceQueue {
+    std::string name, register_block, packet;
+    std::uint64_t depth{};
+};
+struct DeviceDescription {
+    std::string id, bus, coherence, firmware, power, reset;
+    std::uint64_t dma_alignment{}, dma_max_bytes{};
+    bool events{}, interrupts{};
+    std::vector<RegisterBlock> registers;
+    std::vector<CommandPacket> packets;
+    std::vector<DeviceQueue> queues;
+};
+DeviceDescription parse_device_description(std::string_view);
+std::string describe_device(const DeviceDescription&);
+void validate_device_description(const DeviceDescription&);
 struct Node {
     std::string name;
     Type type{AC_U32}; Op op{AC_INPUT};
@@ -53,6 +79,10 @@ Provider virtual_device(Resource);
 Provider kernel_device(Resource,const std::string& path);
 std::vector<Provider> opencl_devices();
 bool opencl_available() noexcept;
+std::vector<Provider> vulkan_devices();
+bool vulkan_available() noexcept; // build support, not device presence
+std::vector<Provider> cuda_devices();
+bool cuda_available() noexcept; // build support, not driver or device presence
 std::vector<Resource> inventory(); // Linux PCI/USB discovery only, not executable claims
 struct PlacementCandidate {std::string resource;std::size_t count;std::uint64_t score;};
 using PlacementHook=std::function<std::size_t(std::size_t node,std::size_t offset,Type,Op,std::span<const PlacementCandidate>)>;
@@ -85,6 +115,12 @@ struct Result {
 struct Profile {
     std::uint64_t words{}, elapsed_ns{}, calls{};
 };
+// High-water marks for requested Word storage. The total is measured while
+// values and reduction staging coexist; it can be less than the sum of peaks.
+struct HostMemoryUsageV2 {
+    std::size_t peak_value_bytes{}, peak_staging_bytes{}, peak_total_bytes{};
+};
+class DagJobV3;
 class Engine {
     std::vector<Provider> providers_;
     std::map<std::string,Profile> profiles_;
@@ -103,12 +139,35 @@ public:
     const auto& profiles() const noexcept {return profiles_;}
     void save_profiles(const std::string& directory) const;
     void load_profiles(const std::string& directory);
+    // Execute in program order and release each non-output value after its last
+    // consumer completes. The budget counts engine-owned Word payloads (including
+    // input copies, outputs and per-node reduction scratch), not caller bindings,
+    // provider allocations, allocator overhead or execution metadata.
+    // Uses the standard placement rules and rejects plans over budget.
+    Plan plan_memory_v2(const Program&,const Options& = {}) const;
+    HostMemoryUsageV2 verify_memory_v2(const Program&,const Plan&,const Options& = {}) const;
+    Result run_memory_v2(const Program&,const Plan&,const Bindings&,const Options& = {});
+    // See <archcompute/dag.hpp>. LibEvt owns worker threads and the caller
+    // pumps the loop. The job owns the submitted graph, plan and bindings.
+    DagJobV3 submit_dag_v3(evt_loop*, Program, Plan, Bindings, const Options& = {}) const;
+private:
+    Plan plan_impl(const Program&,const Options&,bool live_memory) const;
+    HostMemoryUsageV2 verify_impl(const Program&,const Plan&,const Options&,
+                                 std::vector<std::size_t>* last_uses) const;
+    Result run_impl(const Program&,const Plan&,const Bindings&,const Options&,bool live_memory);
 };
 struct SynthChoice {std::uint64_t minimum{};std::string proof;};
 SynthChoice synthesize_minimum(std::span<const std::uint64_t> scores);
 bool verify_minimum(std::span<const std::uint64_t> scores,const SynthChoice&);
+// Opt-in list scheduling: place longer remaining dependency paths first, with
+// projected execution-domain queues and operand transfer costs. Estimates
+// include tile work and modeled transfers, without queue wait. The returned v1
+// plan executes in node order; the projected queues describe placement only.
+Plan plan_critical_path(const Engine&,const Program&,const Options& = {});
 std::string certify_tile(std::size_t offset,std::size_t count,std::size_t total,std::size_t cap);
 bool verify_tile(std::size_t offset,std::size_t count,std::size_t total,std::size_t cap,std::string_view proof);
+std::string certify_dag_constraints(const Program&,const Plan&,std::size_t max_live_bytes);
+bool verify_dag_constraints(const Program&,const Plan&,std::size_t max_live_bytes,std::string_view proof);
 // POSIX IPCtk transport; caller explicitly supplies a connected two-way channel.
 // The provider takes duplicate descriptors and closes them on last use.
 Provider ipc_provider(Resource, int read_fd, int write_fd, int timeout_ms=30000);

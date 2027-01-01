@@ -31,6 +31,23 @@ cross-product is further intersected with ComputeIR semantics. The inventory
 API deliberately returns descriptive devices with zero operation capability.
 A device only becomes executable once an embedding owner registers a provider.
 
+ComputeML 2 is a separate static device description, parsed with
+`parse_device_description`; it does not replace the version 1 resource API.
+It records a bus, coherence, firmware compatibility identifier, power and reset
+classification, DMA alignment and maximum transfer size, event and interrupt
+presence, register blocks, command packet sizes and queue references. A pair
+of zero DMA values means no DMA is described. Register offsets are relative to
+one abstract address space; blocks cannot overlap. Alignments must be powers
+of two and sizes and offsets must satisfy them. Queue references must name
+declared blocks and packets. Firmware is an opaque identifier, not a version
+constraint or a checked firmware measurement.
+
+These are untrusted claims, not device discovery, an instruction set, or proof
+that a device actually supports the described features. Validation performs no
+I/O and grants no permission to map registers, submit commands, reset hardware
+or perform DMA. The caller must independently authenticate hardware and
+authorize any provider and I/O. No execution backend consumes version 2.
+
 For an elementwise tile of N words, the working buffer cap is 12*N bytes
 (two inputs plus output); sum requires 4*N + 4 bytes. Provider-specific costs
 include a fixed startup latency, a per-word estimate and transfer estimate.
@@ -56,6 +73,15 @@ positive length, capacity and offset+length <= workload extent. The checker
 reconstructs that exact judgment and checks it against the axiom-free LibProof
 kernel. Full graph dependency, coverage, provider eligibility and memory budget
 are independently checked structurally.
+
+For small graphs, `certify_dag_constraints` separately produces a LibProof
+certificate for numeric dependency ordering, positive contiguous tile coverage
+and the sum of graph value-buffer sizes against a caller-supplied byte budget.
+`verify_dag_constraints` reconstructs and replays the claim for the supplied
+program and plan. Both limit graphs and plans to 128 nodes and tiles. This
+certificate does not check provider eligibility, queue execution, the actual
+live-memory peak, temporary buffers, or cost estimates; use `Engine::verify`
+as well. It is not a critical-path or global-optimality certificate.
 
 If synth_selection is on, eligible placement scores are quantized to integers
 in units of 1/1024 predicted nanoseconds per useful word. The actual Henpeck

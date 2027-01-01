@@ -10,3 +10,19 @@ access   = "runtime" | "native" | "user-driver" | "kernel-driver" | "remote" | "
 type     = "u32" | "f32" ;
 op       = "add" | "sub" | "mul" | "and" | "or" | "xor" | "min" | "max" | "sum" ;
 (* Exactly one of every field, arbitrary field order; one field per line. *)
+
+(* Version 2 is a separate, descriptive hardware record, not a v1 resource. *)
+device = "computeml", "2", EOL, device_field, { device_field }, EOF ;
+device_field = "id", identifier | "bus", bus | "coherence", coherence |
+               "firmware", identifier | "power", power | "reset", reset |
+               "dma_alignment", integer | "dma_max_bytes", integer |
+               "events", boolean | "interrupts", boolean |
+               "register", identifier, integer, positive_integer, positive_integer |
+               "packet", identifier, positive_integer, positive_integer |
+               "queue", identifier, identifier, identifier, positive_integer ;
+bus = "pci" | "usb" | "platform" | "virtual" | "other" ;
+coherence = "coherent" | "noncoherent" | "unknown" ;
+power = "always-on" | "managed" | "unknown" ;
+reset = "none" | "device" | "function" | "unknown" ;
+boolean = "true" | "false" ;
+(* Scalar fields occur exactly once; register, packet and queue can repeat. *)

@@ -8,7 +8,7 @@ execution costs and optional independently replayable placement evidence.
 
 This is an executable first release, not a claim that arbitrary silicon has
 become programmable. It supports portable scalar, Simdette vector and multicore
-execution, real OpenCL 1.2 devices when present, virtual devices, architecture
+execution, real OpenCL 1.2, Vulkan 1.1, and opt-in CUDA devices, virtual devices, architecture
 simulation through ArchML and generated ArchBE RTL, POSIX IPCtk workers,
 trusted native/Python compute providers and a bounded Linux kernel-device UAPI.
 
@@ -18,6 +18,7 @@ trusted native/Python compute providers and a bounded Linux kernel-device UAPI.
 cd archstone/ArchCompute
 make check
 ./build/archcompute devices
+./build/archcompute devices vulkan
 ./build/archcompute inventory
 ./build/archcompute graph examples/dot.acir
 ./build/archcompute plan examples/dot.acir
@@ -32,6 +33,12 @@ Extens1bl policy adapter is enabled by
 `-DARCHCOMPUTE_WITH_EXTENS1BL=ON -DCMAKE_PREFIX_PATH=<extens1bl-prefix>`.
 IPCtk is enabled on Unix by default; disable it with
 `-DARCHCOMPUTE_WITH_IPCTK=OFF`.
+Vulkan discovery is explicit and requires the Vulkan SDK and `glslang` when
+building; disable it with `-DARCHCOMPUTE_WITH_VULKAN=OFF`. On Linux,
+`-DARCHCOMPUTE_WITH_CUDA=ON` builds the CUDA provider with NVIDIA's Toolkit
+12.5 or newer. C++ programs can
+enable asynchronous DAG jobs with `-DARCHCOMPUTE_WITH_LIBEVT=ON` and an
+installed LibEvt SDK. See [SDK](docs/SDK.md) for the worker and loop contract.
 
 ```python
 from archcompute import Engine, Options
@@ -51,15 +58,18 @@ with Engine() as engine:
 
 Set `PYTHONPATH=<install-prefix>/share/archcompute/python` and
 `ARCHCOMPUTE_LIBRARY=<installed-shared-library>` when not using a system-wide
-installation. `Options.only_resource` permits forcing a particular device.
+installation. You can also install the Python wrapper with `pip install .`
+from this directory. The Python wheel is platform-independent and uses the
+separately built native library; it does not bundle an accelerator runtime.
+`Options.only_resource` permits forcing a particular device.
 
 ## Design
 
 | Facility | Implemented |
 |---|---|
-| ComputeIR | Typed static vector DAG, 32-bit modular integers and binary32, 9 integer ops, 3 floating ops |
+| ComputeIR | Typed static vectors, modular u32 and binary32; separate bounded u32 tensor reference layer with vector lowering |
 | ComputeML | Strict declarative resource capability, cost, domain and memory descriptors |
-| ComputeSched | Bounded tiling, model-based placement, shared execution domains, parallel distinct domains |
+| ComputeSched | Bounded tiling, model-based placement, shared execution domains, opt-in asynchronous DAG execution |
 | ComputeSynth | Actual Henpeck finite grammar search for minimum quantized candidate score, independent LibProof proof replay |
 | ComputeMem | Explicit host buffers, per-tile capacity and graph allocation budget, staged device transfers |
 | ComputeProf | Timings per operation/device, learned cost, persistent ZethaLOG snapshots |
@@ -85,12 +95,13 @@ is run by the engine.
 See [ComputeIR and ComputeML](docs/MODEL.md), [SDK](docs/SDK.md),
 [drivers and services](docs/PROVIDERS.md), [completion backlog](COMPLETION.md),
 and [third-party prerequisites](VENDORED.md).
+The optional [ComputeIR-to-C99 compiler](docs/COMPILER.md) uses Amalgam8.
 
 ## Scope
 
 The current portable data plane is host-staged vectors. ComputeIR is not yet a
 general tensor IR, SIMD compiler, arbitrary kernel language, or FPGA toolchain.
-There is no claim of native CUDA, DirectCompute, Metal, HIP, driver coverage
+There is no claim of native DirectCompute, Metal, HIP, driver coverage
 for arbitrary undocumented hardware, a distributed network scheduler, or
 kernel ABI portability. Architecture simulation is explicitly labeled virtual;
 the Linux demo driver is bounded software computation in kernel space.
