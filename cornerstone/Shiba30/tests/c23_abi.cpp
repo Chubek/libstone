@@ -114,9 +114,43 @@ static void host(sh_context *c) {
     auto hidden=decl(c,only(c,"binding","hidden"));
     CHECK(hidden.linkage==SH_C23_LINK_INTERNAL&&hidden.definition==SH_C23_DECL_TENTATIVE&&
           hidden.storage==SH_C23_STORAGE_STATIC);
-    CHECK(decl(c,only(c,"function","g")).definition==SH_C23_DECL_DEFINITION);
+    auto gid=only(c,"function","g");
+    CHECK(decl(c,gid).definition==SH_C23_DECL_DEFINITION);
+    auto gt=nodeType(c,gid);
+    CHECK(gt.kind==SH_C23_FUNCTION&&gt.parameters==1&&!gt.variadic);
+    CHECK(type(c,gt.inner).kind==SH_C23_INTEGER);
+    CHECK(type(c,sh_c23_type_parameter(c,decl(c,gid).type,0)).kind==SH_C23_POINTER);
     auto e=nodeType(c,only(c,"binding","fx"));CHECK(e.kind==SH_C23_ENUM&&e.complete&&type(c,e.inner).is_unsigned);
     CHECK(sh_c23_type_count(c)>10);
+}
+static void definitions(sh_context *c) {
+    CHECK(compile(c,"int rec(int n); int rec(int n) {return n?rec(n-1):0;}"
+                    "struct Mix {double f;long i;};"
+                    "struct Mix relay(struct Mix m, long n) {m.i+=n;return m;}"
+                    "int variadic(int n, ...) {return n;}"
+                    "void empty(void) {}"));
+    CHECK(sh_semantic_status(c)==SH_SEMANTIC_CHECKED);
+    auto rec=only(c,"function","rec"), prototype=only(c,"binding","rec");
+    auto ref=only(c,"identifier","rec");
+    auto f=nodeType(c,rec), p=nodeType(c,prototype), r=nodeType(c,ref);
+    CHECK(f.kind==SH_C23_FUNCTION&&p.kind==SH_C23_FUNCTION&&r.kind==SH_C23_FUNCTION);
+    CHECK(f.parameters==1&&p.parameters==1&&r.parameters==1);
+    CHECK(decl(c,rec).type==sh_c23_type_for_node(c,rec));
+    CHECK(decl(c,prototype).definition==SH_C23_DECL_ONLY);
+    CHECK(sh_semantic_declaration(c,ref)==rec);
+    CHECK(type(c,f.inner).kind==SH_C23_INTEGER);
+    CHECK(type(c,sh_c23_type_parameter(c,decl(c,rec).type,0)).integer_bits==sizeof(int)*8);
+    auto relay=only(c,"function","relay");auto mt=nodeType(c,relay);
+    CHECK(mt.kind==SH_C23_FUNCTION&&mt.parameters==2);
+    auto ret=type(c,mt.inner);
+    auto arg=type(c,sh_c23_type_parameter(c,decl(c,relay).type,0));
+    CHECK(ret.kind==SH_C23_STRUCT&&arg.kind==SH_C23_STRUCT&&ret.nominal_origin==arg.nominal_origin);
+    CHECK(ret.members==2&&arg.members==2);
+    auto var=nodeType(c,only(c,"function","variadic"));
+    CHECK(var.kind==SH_C23_FUNCTION&&var.variadic&&var.parameters==1);
+    auto empty=nodeType(c,only(c,"function","empty"));
+    CHECK(empty.kind==SH_C23_FUNCTION&&empty.parameters==0&&!empty.variadic);
+    CHECK(type(c,empty.inner).kind==SH_C23_VOID);
 }
 static void cross(sh_context *c) {
     sh_semantic_target t{8,16,32,32,64,32,1};
@@ -169,6 +203,6 @@ static void cross(sh_context *c) {
 }
 int main() {
     auto *c=sh_new();
-    try {CHECK(c);CHECK(sh_set_semantic_analysis(c,1));host(c);cross(c);sh_free(c);return 0;}
+    try {CHECK(c);CHECK(sh_set_semantic_analysis(c,1));host(c);definitions(c);cross(c);sh_free(c);return 0;}
     catch(const std::exception &e){std::cerr<<e.what()<<": "<<(c?sh_error(c):"no context")<<"\n";if(c)sh_free(c);return 1;}
 }

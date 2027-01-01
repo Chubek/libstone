@@ -1892,7 +1892,10 @@ Ty commonArithmetic(Ty left, Ty right) {
 
     Value visit(sh_id id) {
         auto value = visitImpl(id);
-        recordType(id, value.type);
+        // Declaration visitors bind their declared type directly. Their
+        // statement result is unknown, not the type of the declaration.
+        // Preserve the signature recorded by bind() for function definitions.
+        if (!facts.c23Declarations.contains(id)) recordType(id, value.type);
         facts.c23Values[id] = {static_cast<sh_c23_value_category>(value.lvalue), value.bitField};
         return value;
     }
