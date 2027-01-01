@@ -1,6 +1,6 @@
-# Verification — YASS v0.2 integration
+# Verification — YASS extended KernCC integration
 
-Baseline: libstone master at `50b10e8303b35edb567ecdbb39b041ee472c84a9`.
+Baseline: libstone master at `7f1b8565e84564e0a654662f9ee9eaf35663d990`.
 Tested on Linux x86-64 with GCC 14.2, CMake 4.5.2, libyaml and libffi,
 building the actual Shiba30, DynLOAD, KernCC, Tilly and Extens1bl libraries
 from this checkout.
@@ -8,13 +8,15 @@ from this checkout.
 | Command / check | Observed result |
 |---|---|
 | Extens1bl configure/build with Tilly enabled | Passed. Fixed CMake export of the private Tilly SDK dependency. |
-| Extens1bl install and separate CMake C consumer | Passed (Tilly enabled, KernCC disabled for the install smoke test). |
-| Extens1bl CTest | 5/5 passed in the minimal Tilly-only configuration, both with and without KernCC. |
-| `make check-host` | Passed against the actual interpreter, with and without KernCC. |
-| KernCC CLI compilation of Millstone's catalogued popcount kernel | Passed; generated checked KernIR. |
+| Extens1bl install and separate CMake C consumer | Passed in the preceding integration revision; not repeated here. |
+| Extens1bl CTest | 5/5 passed with the full Tilly CLI and KernCC enabled. |
+| `make check-host` | Passed against the actual interpreter with KernCC enabled. |
+| KernCC catalog compilation of Millstone popcount, CRC32 and geometry | Passed through the actual Tilly/YASS import route; generated checked KernIR. |
 | KernIR native shared-library emission with NeoTMG | Passed. |
-| `make check-kerncc` | Passed on the KernCC-enabled embedding: actual integer calls, nested results, custom pipeline and rejection cases. |
-| Marble check/install/demo | Passed with the KernCC-enabled full Tilly CLI: checked one package, created the lock, ran the pipeline and produced the CLIUtilGen executable. |
+| KernCC `build/bridge-test` | Passed: real aggregate frame call, expected signature mismatch rejection, and native compiler rejection of a deliberately wrong member offset without publishing an artifact. |
+| `make check-kerncc` | Passed: integer calls, real catalog CRC32 pointer/buffer call, geometry struct-by-value/double call, nested results, custom pipeline and rejection cases. |
+| Tilly `tests/kerncc.sh` | Passed: mixed frame adapters, structs/unions, nested arrays, float/real results, typed buffers and pointer handles, bounds and invalid signature tests. |
+| Marble check/install/demo | Passed in the preceding integration revision; not repeated here. |
 
 The full generation suite creates CLIUtilGen, UnaryGen, WideGen, and
 ProtocolGen. It exercises XOR/add/AND, example-only behavior, unary
@@ -34,10 +36,13 @@ permission or with missing kernels, incorrect arity or non-integer
 arguments, and checks that kernel-backed assertion failures cannot
 publish a generator.
 
-Limitations: the runtime kernel bridge follows Tilly's checked integer ABI
-(up to eight arguments, with signed-64-bit representability and range
-checks). Pointer, floating-point, struct and variadic kernels are not
-supported by this bridge. The default generation pipeline needs no native
+Limitations: the runtime kernel bridge supports checked fixed-prototype
+integer, real, object-pointer and complete struct/union layouts, fixed
+array members and single array-parameter adjustment (up to eight
+arguments). Integers retain signed-64-bit representability. Function
+pointers/callbacks, variadic calls, unknown record layouts and complex
+adjusted array declarators remain unsupported; borrowed pointers are
+subject to explicit native lifetime contracts. The default generation pipeline needs no native
 kernel permission; native core helpers remain compiled directly, and
 generated synthesizer binaries use the native SDK. The synthesis domains
 remain bounded CLI-word and proof-only generic joint SyGuS, without

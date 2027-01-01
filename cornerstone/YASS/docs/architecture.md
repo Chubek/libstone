@@ -16,9 +16,12 @@ dynamic specification -> checked Problem -> finite candidate frontier
   until evaluation returns i64 1 and every phase was requested in order.
   A custom Tilly pipeline can import Millstone through KernCC and test
   integer results with the typed `yass.require_equal` callback. The separate
-  `yass kernel PROGRAM.tly` command evaluates an integer-valued script with
-  no generation callbacks. Both use the same real Extens1bl backend;
-  native imports require Tilly's explicit trust setting.
+  `yass kernel PROGRAM.tly [--result TYPE]` command evaluates a scalar-valued
+  script with no generation callbacks. Both use the same real Extens1bl
+  backend. Extended kernel signatures retain Shiba's complete supported
+  layout facts; the native compiler verifies and marshals them through
+  KernIR frame adapters. Native imports require Tilly's explicit trust
+  setting; opaque handles never cross the Extens1bl scalar result boundary.
 * NeoTMG validates both Yass and Utility lexical structure and the complete
   source. The C++ layer validates names, values, field scopes, arity, caps,
   operator semantics and domain type. Joint SyGuS is parsed with Henpeck's

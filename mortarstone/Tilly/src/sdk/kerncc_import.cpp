@@ -4,6 +4,7 @@
 #include <kerncc/catalog.hpp>
 #include <kernir/backend.hpp>
 #include <dynidl/integer.hpp>
+#include "kernel_values.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -64,12 +65,16 @@ struct Workspace {
 struct Kernel {
     kir::Module module;
     std::map<std::string, dyn::IntegerSignature> signatures;
+    std::map<std::string, kir::Json> bridge_signatures;
+    std::map<std::string, dyn::BridgeFunction> bridge_functions;
     std::optional<dyn::Library> library;
     std::map<std::string, dyn::IntegerFunction> functions;
     std::string exports() const {
         std::string list;
         for (const auto& [name, sig] : signatures)
             list += name + ":" + std::to_string(sig.arguments.size()) + ",";
+        for (const auto& [name, sig] : bridge_signatures)
+            list += name + ":" + std::to_string(sig.at("parameters").size()) + ",";
         return list;
     }
 };
@@ -83,6 +88,7 @@ struct Session::Impl {
     std::optional<kcc::Catalog> catalog;
     std::map<std::string, Kernel> modules;
     std::map<std::string, Kernel*> aliases;
+    NativeValues values;
     explicit Impl(ccamr::State& s, bool check) : state(s), check_only(check) {}
     static Impl& current(ccamr::State& s) {
         if (!active || &active->state != &s) throw kir::Error("no active KernCC session");
@@ -97,19 +103,19 @@ struct Session::Impl {
         parameters.includes = split_paths(setting("TILLY_KERNCC_INCLUDE_PATH", TILLY_KERNCC_DEFAULT_INCLUDES));
         Kernel k;
         k.module = catalog->compile(name, parameters);
-        // Project only defined, fixed-prototype integer functions. The full
-        // checked AST and dependencies are retained for the KernIR backend.
+        // Keep legacy exact-width integers; extended types use a compiler-checked
+        // uniform frame adapter rather than guessing aggregate register ABI.
         auto& m = k.module;
         std::erase_if(m.exports, [&](const kir::Export& e) {
             kir::Json f = e;
             f["return_type"] = m.nodes.at(e.node).type;
             auto sig = dyn::integer_signature(f, m.target);
-            if (!sig) return true;
-            k.signatures.emplace(e.name, std::move(*sig));
-            return false;
+            if (sig) { k.signatures.emplace(e.name, std::move(*sig)); return false; }
+            if (dyn::bridgeable(f)) { k.bridge_signatures.emplace(e.name, std::move(f)); return false; }
+            return true;
         });
-        if (k.signatures.empty()) throw kir::Error("kernel has no supported integer exports: " + name);
-        if (k.signatures.size() > 256) throw kir::Error("kernel export limit exceeded: " + name);
+        if (m.exports.empty()) throw kir::Error("kernel has no supported exports: " + name);
+        if (m.exports.size() > 256) throw kir::Error("kernel export limit exceeded: " + name);
         kir::verify(m);
         return modules.emplace(name, std::move(k)).first->second;
     }
@@ -133,11 +139,16 @@ struct Session::Impl {
                 throw kir::Error("invalid KernIR link library name");
             request.link_arguments.push_back("-l" + lib);
         }
+        for (const auto& [name, sig] : k.bridge_signatures) request.bridge_exports.push_back(name);
         kir::native_build(k.module, path, "shared", request);
         auto library = dyn::Library::load(path, true);
         std::map<std::string, dyn::IntegerFunction> functions;
         for (const auto& [name, sig] : k.signatures)
             functions.emplace(name, dyn::IntegerFunction(library, name, sig));
+        std::map<std::string, dyn::BridgeFunction> bridges;
+        for (const auto& [name, sig] : k.bridge_signatures)
+            bridges.emplace(name, dyn::BridgeFunction(library, sig));
+        k.bridge_functions = std::move(bridges);
         k.library.emplace(std::move(library));
         k.functions = std::move(functions);
     }
@@ -159,7 +170,26 @@ struct Session::Impl {
         auto& kernel = *alias->second;
         auto name = string_arg(args, 1);
         auto sig = kernel.signatures.find(name);
-        if (sig == kernel.signatures.end()) throw kir::Error("kernel function is not exported");
+        if (sig == kernel.signatures.end()) {
+            auto it=kernel.bridge_signatures.find(name);
+            if(it==kernel.bridge_signatures.end())throw kir::Error("kernel function is not exported");
+            const auto& f=it->second;
+            const auto& params=f.at("parameters");
+            if(args.size()!=params.size()+2)throw kir::Error("kernel argument count mismatch");
+            std::vector<Bytes> slots; slots.reserve(params.size());
+            std::vector<std::span<const std::byte>> frame;
+            for(std::size_t i=0;i<params.size();++i){
+                const auto& t=params.at(i).at("type").at("abi");
+                slots.emplace_back(t.at("size").get<std::size_t>());
+                self.values.pack(t,args[i+2],slots.back(),&kernel);
+                frame.emplace_back(slots.back());
+            }
+            const auto& rt=f.at("return_type").at("abi");
+            Bytes result(rt.value("size",std::size_t(0)));
+            self.build(kernel);
+            kernel.bridge_functions.at(name)(result,frame);
+            return self.values.unpack(rt,result,&kernel);
+        }
         if (args.size() != sig->second.arguments.size() + 2) throw kir::Error("kernel argument count mismatch");
         std::vector<std::int64_t> values;
         for (const auto& arg : args.subspan(2)) {
@@ -171,6 +201,21 @@ struct Session::Impl {
         auto result = kernel.functions.at(name)(values);
         return result ? Value(*result) : Value();
     }
+    static Value memory(ccamr::State& s, Args args, ccamr::Span) {
+        auto& self=current(s);
+        if(self.check_only||setting("TILLY_ALLOW_NATIVE_KERNELS","0")!="1")
+            throw kir::Error("KernCC values require TILLY_ALLOW_NATIVE_KERNELS=1");
+        auto op=string_arg(args,0);
+        if(op=="Alloc"&&args.size()==2)return self.values.allocate(args[1]);
+        if(op=="Buffer"&&args.size()==2)return self.values.buffer(args[1]);
+        if(op=="Read"&&args.size()==3)return self.values.read(args[1],args[2]);
+        if(op=="Write"&&args.size()==3)return self.values.write(args[1],args[2]);
+        if(op=="Field"&&args.size()==3)return self.values.field(args[1],args[2]);
+        if(op=="Address"&&args.size()==2)return self.values.address(args[1]);
+        if(op=="Deref"&&args.size()==2)return self.values.dereference(args[1]);
+        if(op=="Size"&&args.size()==2)return self.values.object_size(args[1]);
+        throw kir::Error("invalid KernCC value operation");
+    }
 };
 Session::Session(ccamr::State& s, bool check_only) : impl_(std::make_unique<Impl>(s, check_only)) {
     if (!s.register_function("tilly_kerncc_import", Impl::load)) throw kir::Error("cannot register KernCC import callback");
@@ -178,9 +223,15 @@ Session::Session(ccamr::State& s, bool check_only) : impl_(std::make_unique<Impl
         s.libraries().remove("tilly_kerncc_import");
         throw kir::Error("cannot register KernCC call callback");
     }
+    if (!s.register_function("tilly_kerncc_value", Impl::memory)) {
+        s.libraries().remove("tilly_kerncc_import");
+        s.libraries().remove("tilly_kerncc_call");
+        throw kir::Error("cannot register KernCC value callback");
+    }
     impl_->previous = std::exchange(Impl::active, impl_.get());
 }
 Session::~Session() {
+    impl_->state.libraries().remove("tilly_kerncc_value");
     impl_->state.libraries().remove("tilly_kerncc_call");
     impl_->state.libraries().remove("tilly_kerncc_import");
     Impl::active = impl_->previous;

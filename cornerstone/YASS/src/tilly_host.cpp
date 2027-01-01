@@ -2,6 +2,8 @@
 #include <extens1bl.h>
 #include <cstdint>
 #include <iostream>
+#include <iomanip>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -72,21 +74,27 @@ void register_function(ex1_registry* registry, const ex1_function& f) {
             (error && *error ? error : ex1_status_name(status)));
     }
 }
-std::int64_t evaluate(ex1_registry* registry, const std::string& code) {
+template<class Consumer>
+auto evaluate(ex1_registry* registry, const std::string& code, const char* type, Consumer consume) {
     ex1_session* raw = nullptr;
     auto status = ex1_open(registry, EX1_TILLY, &raw);
     Session session(raw, ex1_close);
     if (status != EX1_OK)
         throw std::runtime_error(std::string("cannot open Tilly: ") + ex1_status_name(status));
     const ex1_tree* value = nullptr;
-    status = ex1_eval_tree(session.get(), code.data(), code.size(), "i64", &value);
+    status = ex1_eval_tree(session.get(), code.data(), code.size(), type, &value);
     if (status != EX1_OK) {
         const auto* error = ex1_error(session.get());
         throw std::runtime_error(error && *error ? error : ex1_status_name(status));
     }
-    if (!value || value->value.type != EX1_I64)
-        throw std::runtime_error("Tilly evaluation did not supply an i64 result");
-    return value->value.as.i64;
+    if (!value) throw std::runtime_error("Tilly evaluation did not supply a result");
+    return consume(value->value);
+}
+std::int64_t evaluate_integer(ex1_registry* registry,const std::string& code) {
+    return evaluate(registry,code,"i64",[](const ex1_value& v){
+        if(v.type!=EX1_I64)throw std::runtime_error("expected i64 result");
+        return v.as.i64;
+    });
 }
 void generate(const char* input, const char* output, const std::string& path) {
     yass::Job job("generate", input, output);
@@ -100,24 +108,39 @@ void generate(const char* input, const char* output, const std::string& path) {
         register_function(registry.get(), {names[i], nullptr, 0, EX1_I64, invoke, &phases[i]});
     static const ex1_type params[] = {EX1_I64, EX1_I64};
     register_function(registry.get(), {"yass.require_equal", params, 2, EX1_I64, require_equal, nullptr});
-    const auto result = evaluate(registry.get(), yass::read_text(path, 1024 * 1024));
+    const auto result = evaluate_integer(registry.get(), yass::read_text(path, 1024 * 1024));
     if (pipeline.next != 4 || result != 1)
         throw std::runtime_error("Tilly pipeline did not complete successfully (expected four phases and result 1)");
     job.emit();
 }
 void usage() {
     std::cerr << "usage: yass generate INPUT.yass OUTPUT_DIR [--pipeline PROGRAM.tly]\n"
-                 "       yass kernel PROGRAM.tly\n";
+                 "       yass kernel PROGRAM.tly [--result i64|f64|string|bool|nil]\n";
 }
 }
 int main(int argc, char** argv) {
     try {
-        if (argc == 3 && std::string_view(argv[1]) == "kernel") {
+        if ((argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--result")) && std::string_view(argv[1]) == "kernel") {
             // The Tilly SDK handles catalog resolution, KernCC, DynLOAD and
             // typed native dispatch. No direct header invocation/fallback.
             auto registry = make_registry();
             const auto code = yass::read_text(argv[2], 1024 * 1024);
-            std::cout << evaluate(registry.get(), code) << '\n';
+            const char* type=argc==5?argv[4]:"i64";
+            const std::string_view kind(type);
+            if(kind!="i64"&&kind!="f64"&&kind!="string"&&kind!="bool"&&kind!="nil"){
+                usage();return 2;
+            }
+            evaluate(registry.get(),code,type,[](const ex1_value& v){
+                switch(v.type){
+                case EX1_I64: std::cout<<v.as.i64;break;
+                case EX1_F64: std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10)<<v.as.f64;break;
+                case EX1_STRING: std::cout.write(v.as.string.data,v.as.string.size);break;
+                case EX1_BOOL: std::cout<<(v.as.boolean?"true":"false");break;
+                case EX1_NIL: std::cout<<"nil";break;
+                default: throw std::runtime_error("unsupported scalar kernel result");
+                }
+                std::cout<<'\n';return 0;
+            });
             return 0;
         }
         if ((argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--pipeline")) &&

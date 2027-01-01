@@ -467,7 +467,12 @@ For `check` and `inspect`, Tilly projects the checked KernIR interface without
 executing a host C compiler, IDLGen, or a native library. On the first call in
 `run`, KernIR emits a private ELF shared object with a NeoTMG-generated
 KrnIDL section and checked prototypes. DynLOAD/DynIDL validate the artifact,
-host ABI and function signatures; libffi performs exact-width integer calls.
+host ABI and function signatures. Libffi performs exact-width integer calls;
+for other supported types, KernCC retains Shiba30's checked signature layouts
+and KernIR generates a fixed frame adapter for each requested export. The
+native compiler verifies scalar types, sizes, alignments and record-member
+offsets and performs the true C call (including aggregate register/stack
+classification and hidden return storage).
 Aliases for the same catalog record share an execution-local module and any
 native state. Native libraries and private output files are released at session
 end; nothing is cached across executions.
@@ -482,14 +487,77 @@ end; nothing is cached across executions.
 | `TILLY_KERNIR_LIBRARIES` | Optional colon-separated link library names (e.g. `m`), passed to KernIR as `-l` arguments. |
 
 Only fixed-prototype, defined functions with checked default C calling
-convention are exposed. The integer adapter supports zero to eight arguments,
-standard signed/unsigned integer types up to 64 bits, booleans (0/1), and
-void results. Values must fit both the declared ABI and Tilly's signed 64-bit
-integer representation. Pointer, array, aggregate, floating-point, variadic,
-unknown or non-default-ABI exports are omitted; an import with no remaining
-callables fails. The former synthetic container handle namespace (including
-`Queue:New`/`Push`/`Pop`) is not a KernCC resource ABI. Those calls need a
-separate explicit resource adapter and must not be reinterpreted as integers.
+convention are exposed. Up to eight arguments are supported. Standard
+integers must fit both the declared ABI and Tilly's signed 64-bit integer
+representation, booleans use 0/1, and void results are nil. Float and double
+use Tilly's real values; extended precision long-double results must be
+exactly representable as a Tilly double. Object pointers are opaque
+session handles (0 or nil denotes null). Named, complete structs and
+unions with checked layouts can be passed and returned by value, including
+nested records and fixed-size array members. A single array parameter
+is adjusted to a pointer as in C.
+
+### Kernel values
+
+```tilly
+G:ImportKernel(CRC){kernels.millstone.crc32};
+CRC:mulib_crc32
+{
+  Kern:Buffer{"123456789"};
+  Kern:Value{9};
+};
+```
+
+This returns 3421780262. The helper namespace is available in both
+standalone and Extens1bl-embedded Tilly when KernCC is enabled.
+
+| Form | Meaning |
+| --- | --- |
+| `Kern:Value{literal}` | Integer, real, string or existing value. |
+| `Kern:Alloc{byte_count}` | Zero-filled session-owned native buffer. |
+| `Kern:Buffer{"text"}` | Session-owned copy of bytes with a trailing NUL. |
+| `Kern:Read` (pointer, length) | Bounded read of untyped owned buffer (use nested forms for handles). |
+| `Kern:Write` (pointer, bytes) | Bounded write returning the same untyped owned buffer. |
+| `Kern:Record{...}` | Named entries via nested `Kern:Entry(key:"field"){value};`; every struct field, or exactly one union member. |
+| `Kern:Array{...}` | Dense sequence for a fixed-size array member. |
+| `Kern:Field` (aggregate, name) | Extract a record member, or a one-based array element. |
+| `Kern:Address{aggregate}` | Copy an aggregate handle into a session-owned native buffer. |
+| `Kern:Deref{pointer}` | Snapshot the aggregate stored in a typed buffer created by Address. |
+| `Kern:Size{handle}` | Object size in bytes for owned buffers/aggregate handles. |
+
+For example, the actual Millstone geometry kernel accepts structured
+values directly and returns a real. Set `TILLY_KERNIR_LIBRARIES=m`:
+
+```tilly
+G:ImportKernel(Geo){kernels.millstone.geometry};
+Geo:mulib_geometry_distance
+{
+  Kern:Record{Kern:Entry(key:"x"){0.0}; Kern:Entry(key:"y"){0.0};};
+  Kern:Record{Kern:Entry(key:"x"){1.5}; Kern:Entry(key:"y"){2.0};};
+};
+```
+
+Native pointer results may be passed back to compatible functions; raw
+nonzero integer addresses are rejected. Borrowed native pointers are not
+automatically freed or readable through the managed-buffer helpers; the
+kernel's own allocation/free and lifetime contract applies. Managed
+buffers belong to Tilly and must never be freed or reallocated by a
+callee. A returned pointer to a managed buffer's exact start retains its
+identity when writable. A string argument is copied for `const char *`.
+All handles expire with the session, and borrowed typed handles are
+checked against their originating kernel/type (void pointers can be used
+as opaque interchange). Buffers/aggregate data are bounded to 1 MiB per
+object, 16 MiB and 4096 handles per session. The user must ensure that
+native buffer sizes, alignment, pointer lifetimes, union active members and
+other C-level contracts are correct; the permission gate is **not a
+sandbox**. In particular it cannot detect native use-after-free or native
+out-of-bounds writes.
+
+Variadic calls, callbacks/function-pointer signatures, complex adjusted
+array declarators and records whose field layout is unknown (e.g. bitfields
+or flexible-array members) remain unexposed. An import with no supported
+exports fails. The former synthetic container handle namespace is not
+reintroduced; resource ownership remains explicit.
 
 Use the exact catalog record name, including hyphens when present. To expose
 custom trusted headers, create a KernCC-compatible catalog (see the KernCC

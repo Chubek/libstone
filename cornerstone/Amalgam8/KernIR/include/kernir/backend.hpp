@@ -12,6 +12,8 @@ struct BackendRequest {
     std::string archiver = "ar";
     std::string neotmg = "neotmg";
     std::vector<std::string> link_arguments;
+    // Opt-in C-compiler-checked frame adapters for dynamic hosts.
+    std::vector<std::string> bridge_exports;
 };
 struct Artifact {
     std::string media_type, bytes;

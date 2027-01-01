@@ -4,6 +4,7 @@
 #include <shiba30_policy.h>
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -166,6 +167,110 @@ void extract(Module& m,const Parameters& p,const std::vector<std::string>& physi
     for(const auto& name:p.exports)if(std::none_of(m.exports.begin(),m.exports.end(),[&](const Export& e){return e.name==name;}))
         throw Error("requested function export not found: "+name);
 }
+// Retain the checked C23 signature graph for the dynamic ABI. The old
+// flattened type facts remain unchanged for existing KernIR consumers.
+std::string pointee_key(const sh_context* c,sh_c23_type_id id,unsigned depth=0) {
+    sh_c23_type_info t{};
+    if(depth>24||!sh_c23_type_at(c,id,&t))return "unknown";
+    std::string key;
+    if(t.kind==SH_C23_POINTER)key="pointer("+pointee_key(c,t.inner,depth+1)+")";
+    else if(t.kind==SH_C23_ARRAY)key="array("+std::to_string(t.extent)+","+pointee_key(c,t.inner,depth+1)+")";
+    else {
+        key=std::string(t.spelling?t.spelling:"")+" "+(t.tag?t.tag:"");
+        if(t.kind==SH_C23_STRUCT||t.kind==SH_C23_UNION)key+="#"+std::to_string(t.nominal_origin);
+    }
+    // Top-level pointee constness is handled separately by the bridge;
+    // nested qualifiers are part of pointer compatibility.
+    if(depth&&t.qualifiers)key+=" qualifiers="+std::to_string(t.qualifiers);
+    return key;
+}
+std::optional<Json> abi_type(const sh_context* c, sh_c23_type_id id, unsigned depth=0) {
+    if(depth>24 || id==SH_C23_TYPE_NONE)return {};
+    sh_c23_type_info t{};
+    if(!sh_c23_type_at(c,id,&t)||(t.qualifiers&SH_C23_ATOMIC))return {};
+    std::string spelling=t.spelling?t.spelling:"", tag=t.tag?t.tag:"";
+    Json out={{"name",spelling},{"tag",tag}};
+    if(t.kind==SH_C23_VOID) { out["kind"]="void"; return out; }
+    if(!t.layout.has_size||!t.layout.has_alignment||!t.layout.size||
+       t.layout.size>1024*1024||!t.layout.alignment||t.layout.alignment>alignof(std::max_align_t))return {};
+    out["size"]=t.layout.size;out["align"]=t.layout.alignment;
+    switch(t.kind) {
+    case SH_C23_INTEGER:
+        if(!t.signedness_known || (t.integer_bits!=8&&t.integer_bits!=16&&
+           t.integer_bits!=32&&t.integer_bits!=64&&spelling!="_Bool"&&spelling!="bool"))return {};
+        out["kind"]="integer";out["unsigned"]=bool(t.is_unsigned);
+        out["boolean"]=spelling=="_Bool"||spelling=="bool";
+        return out;
+    case SH_C23_FLOATING:
+        if(spelling!="float"&&spelling!="double"&&spelling!="long double")return {};
+        out["kind"]="real";return out;
+    case SH_C23_POINTER: {
+        sh_c23_type_info inner{};
+        if(!sh_c23_type_at(c,t.inner,&inner)||inner.kind==SH_C23_FUNCTION)return {};
+        out["kind"]="pointer";
+        // Pointers are represented as session handles, not raw Lua addresses.
+        // Do not recursively expand pointees (recursive records are legal).
+        out["pointee"]=pointee_key(c,t.inner);
+        out["const_pointee"]=bool(inner.qualifiers&SH_C23_CONST);
+        return out;
+    }
+    case SH_C23_STRUCT: case SH_C23_UNION: {
+        if(!t.complete||!t.members||t.members>256)return {};
+        out["kind"]=t.kind==SH_C23_STRUCT?"struct":"union";
+        out["nominal_origin"]=t.nominal_origin;
+        out["fields"]=Json::array();
+        for(size_t i=0;i<t.members;++i) {
+            sh_c23_member_info member{};
+            if(!sh_c23_type_member(c,id,i,&member)||!member.name||
+               !am8::kernir::identifier(member.name)||!member.has_offset||
+               member.bit_width!=SH_NONE)return {};
+            auto field=abi_type(c,member.type,depth+1);
+            if(!field||field->at("kind")=="void"||member.offset>t.layout.size||
+               field->at("size").get<size_t>()>t.layout.size-member.offset)return {};
+            out["fields"].push_back({{"name",member.name},{"offset",member.offset},{"type",*field}});
+        }
+        return out;
+    }
+    case SH_C23_ARRAY: {
+        if(!t.has_extent||!t.extent||t.extent>65536)return {};
+        auto elem=abi_type(c,t.inner,depth+1);
+        if(!elem||elem->at("kind")=="void"||
+           elem->at("size").get<size_t>()*t.extent!=t.layout.size)return {};
+        out["kind"]="array";out["extent"]=t.extent;out["element"]=*elem;return out;
+    }
+    default:return {};
+    }
+}
+void capture_abi(const sh_context* c, Module& m, const Capture& cap) {
+    std::vector<sh_id> reverse(m.nodes.size(),SH_NONE);
+    for(const auto& [id,index]:cap.ids)reverse[index]=id;
+    for(auto& e:m.exports) {
+        if(!e.definition||e.variadic||e.call_abi!="c-default"||e.parameters.size()>8)continue;
+        const auto fn=sh_c23_type_for_node(c,reverse[e.node]);
+        sh_c23_type_info t{};
+        if(!sh_c23_type_at(c,fn,&t)||t.kind!=SH_C23_FUNCTION||
+           t.parameters!=e.parameters.size()||t.variadic)continue;
+        auto ret=abi_type(c,t.inner);
+        if(!ret||ret->at("kind")=="array")continue;
+        std::vector<Json> args;
+        for(size_t i=0;i<e.parameters.size();++i) {
+            auto a=abi_type(c,sh_c23_type_parameter(c,fn,i));
+            // The bridge typedefs normalized checked parameter declarations.
+            // Single array parameters undergo C's pointer adjustment.
+            const auto& p=e.parameters[i];
+            if(!a||a->at("kind")=="void"||a->at("kind")=="array"||
+               am8::kernir::bridge_parameter_declaration(p).empty())break;
+            args.push_back(std::move(*a));
+        }
+        if(args.size()!=e.parameters.size())continue;
+        if(!m.nodes[e.node].type.is_object())m.nodes[e.node].type=Json::object();
+        m.nodes[e.node].type["abi"]=std::move(*ret);
+        for(size_t i=0;i<args.size();++i) {
+            if(!e.parameters[i].type.is_object())e.parameters[i].type=Json::object();
+            e.parameters[i].type["abi"]=std::move(args[i]);
+        }
+    }
+}
 void analyze(Module& m) {
     Json calls=Json::array(),bindings=Json::array(),counts=Json::object();
     for(std::size_t i=0;i<m.nodes.size();i++) {
@@ -232,6 +337,7 @@ Module Compiler::compile(Input input) const {
     }
     m.dependencies.assign(files.begin(),files.end());
     extract(m,p,cap.physical);
+    capture_abi(c,m,cap);
     if(p.collect_analysis) {
         analyze(m); Json digests=Json::object();
         for(const auto& dependency:m.dependencies) {

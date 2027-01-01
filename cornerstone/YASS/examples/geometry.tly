@@ -1,0 +1,19 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Millstone geometry"
+};
+G:ImportKernel(Geo){kernels.millstone.geometry};
+Geo:mulib_geometry_distance
+{
+  Kern:Record
+  {
+    Kern:Entry(key:"x"){0.0};
+    Kern:Entry(key:"y"){0.0};
+  };
+  Kern:Record
+  {
+    Kern:Entry(key:"x"){1.5};
+    Kern:Entry(key:"y"){2.0};
+  };
+};

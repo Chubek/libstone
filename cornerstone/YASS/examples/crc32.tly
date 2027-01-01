@@ -1,0 +1,11 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Millstone CRC32 buffer"
+};
+G:ImportKernel(CRC){kernels.millstone.crc32};
+CRC:mulib_crc32
+{
+  Kern:Buffer{"123456789"};
+  Kern:Value{9};
+};

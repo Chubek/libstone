@@ -78,3 +78,20 @@ out-of-range parameters/results rather than truncating, and keeps the loaded
 library alive. Pointers, aggregates, floats, and unknown type spellings need
 explicit adapters. Load only trusted, stable native libraries through
 `Library::load`, as with the typed API.
+
+
+### Compiler-checked dynamic frame adapters
+
+`<dynidl/bridge.hpp>` adds `BridgeFunction` for extended fixed-prototype
+signatures when the library was built with
+`am8::kernir::BackendRequest::bridge_exports`. The expected checked
+function JSON (including Shiba's `abi` layout facts) must match the
+KrnIDL function record exactly. DynLOAD verifies the adapter's native
+symbol; the resulting callable retains the loaded library. Its uniform
+C ABI transfers bounded argument/result object representations, while
+the compiler-generated adapter invokes the actual typed C function.
+KernIR asserts sizes, alignments, scalar categories and record offsets
+in the native compilation, including arrays and unions. The bridge
+validates frame lengths but does not manage object lifetimes; dynamic
+hosts such as Tilly provide typed marshalling and managed handles on top.
+This is a trusted-native API, not a sandbox or portable serialization.

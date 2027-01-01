@@ -144,6 +144,24 @@ inline bool identifier(std::string_view s) {
     for(char c:s)if(!alpha(c)&&!(c>='0'&&c<='9'))return false;
     return true;
 }
+// A single C array parameter is adjusted to a pointer by the C function
+// declarator rules. Produce a typedef-compatible declaration from the
+// checked source; complex multidimensional/declarator cases fail closed.
+inline std::string bridge_parameter_declaration(const Parameter& p) {
+    if(p.name.empty()||p.name.starts_with("__krn_")||p.declaration.starts_with("register "))return {};
+    auto bracket=p.declaration.find('[');
+    if(bracket==std::string::npos)return p.declaration;
+    auto close=p.declaration.find(']',bracket+1);
+    if(close==std::string::npos||p.declaration.find('[',bracket+1)!=std::string::npos||
+       p.declaration.find_first_not_of(" \t\r\n",close+1)!=std::string::npos)return {};
+    auto last=p.declaration.find_last_not_of(" \t\r\n",bracket-1);
+    if(last==std::string::npos||last+1<p.name.size())return {};
+    auto start=last+1-p.name.size();
+    if(!start||p.declaration.substr(start,p.name.size())!=p.name||
+       (p.declaration[start-1]!='*'&&p.declaration[start-1]!=' '&&p.declaration[start-1]!='\t')||
+       p.declaration.substr(0,start).find('(')!=std::string::npos)return {};
+    return p.declaration.substr(0,start)+"*"+p.name;
+}
 void verify(const Module&, Limits = {});
 // Independent semantic contract; does not upgrade or interpret KernIR/1 trees.
 void verify_semantic(const Json&);

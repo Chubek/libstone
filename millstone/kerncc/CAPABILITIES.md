@@ -117,9 +117,13 @@ difference between them.
 * AMIR and Wasm cover restricted scalar subsets. Pointer-heavy ring rejection
   is reproducible with `make -C millstone/kerncc check`; broader lowering needs
   executable differential tests for memory, calls, control flow and ABI.
-* KrnIDL/1 lacks floating representation and aggregate layout evidence;
-  safe typed calls and portable projection for those types require versioned,
-  verified ABI metadata. Native replay is trusted code, not a sandbox.
+* KernCC now retains supported Shiba C23 ABI layouts in KrnIDL function
+  facts. The opt-in native frame adapters assert the actual compiler's
+  scalar types, record sizes, alignment and offsets, enabling typed real,
+  object-pointer and aggregate calls in Tilly. This does not establish a
+  portable floating/aggregate representation, a general memory/ownership
+  proof or unknown record layouts. Native replay is trusted code, not a
+  sandbox.
 * The opt-in CLI cache fingerprints source, options and tool contents for
   dependency-free inputs. Caching include-bearing inputs still needs complete
   dependency and include-resolution tracking.

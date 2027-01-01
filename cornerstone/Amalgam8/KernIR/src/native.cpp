@@ -1,6 +1,8 @@
 #include <kernir/backend.hpp>
 #include <dynidl/krnidl.hpp>
 #include <fstream>
+#include <algorithm>
+#include <set>
 #include <sstream>
 #include <system_error>
 #include <cerrno>
@@ -78,6 +80,97 @@ std::string wrappers(const Module& m) {
     }
     return out;
 }
+// The wrapper has a single fixed C ABI regardless of its target. The
+// native compiler, not a guessed libffi aggregate classification, passes
+// and returns real C records (including unions). Assert the Shiba layout
+// recursively against this compiler before loading any code.
+void check_layout(std::string& out,const Json& t,const std::string& expr,unsigned depth=0) {
+    if(depth>32||!t.is_object())throw Error("invalid bridge type");
+    auto kind=t.at("kind").get<std::string>();
+    if(kind=="void")return;
+    std::size_t n=0,a=0;
+    get_unsigned_field(t,n,"size");get_unsigned_field(t,a,"align");
+    if(!n||n>1024*1024||!a||a>alignof(std::max_align_t))throw Error("invalid bridge layout");
+    out+="_Static_assert(sizeof("+expr+")=="+std::to_string(n)+
+         " && _Alignof(__typeof__("+expr+"))=="+std::to_string(a)+", \"KrnIDL bridge layout mismatch\");\n";
+    if(kind=="integer"||kind=="real") {
+        auto spelling=t.at("name").get<std::string>();
+        if(t.value("boolean",false))spelling="_Bool";
+        static const std::set<std::string> valid={"_Bool","char","signed char","unsigned char",
+          "short","short int","signed short","signed short int","unsigned short","unsigned short int",
+          "int","signed","signed int","unsigned","unsigned int","long","long int","signed long",
+          "signed long int","unsigned long","unsigned long int","long long","long long int",
+          "signed long long","signed long long int","unsigned long long","unsigned long long int",
+          "float","double","long double"};
+        if(!valid.contains(spelling))throw Error("unsupported bridge scalar spelling");
+        out+="_Static_assert(__builtin_types_compatible_p(__typeof__("+expr+"), "+spelling+
+             "), \"KrnIDL bridge scalar type mismatch\");\n";
+    } else if(kind=="pointer"||kind=="struct"||kind=="union") {
+        out+="_Static_assert(__builtin_classify_type("+expr+")=="+
+             std::to_string(kind=="pointer"?5:kind=="struct"?12:13)+
+             ", \"KrnIDL bridge C type category mismatch\");\n";
+    }
+    if(kind=="struct"||kind=="union") {
+        const auto& fields=t.at("fields");
+        if(!fields.is_array()||fields.empty()||fields.size()>256)throw Error("invalid bridge fields");
+        for(const auto& f:fields) {
+            auto name=f.at("name").get<std::string>();
+            if(!identifier(name))throw Error("invalid bridge field name");
+            std::size_t off=0;get_unsigned_field(f,off,"offset");
+            out+="_Static_assert(__builtin_offsetof(__typeof__("+expr+"), "+name+")=="+
+                 std::to_string(off)+", \"KrnIDL bridge member offset mismatch\");\n";
+            check_layout(out,f.at("type"),"("+expr+")."+name,depth+1);
+        }
+    } else if(kind=="array") {
+        check_layout(out,t.at("element"),"("+expr+")[0]",depth+1);
+    } else if(kind!="integer"&&kind!="real"&&kind!="pointer")throw Error("unsupported bridge type");
+}
+std::string bridge_name(const std::string& name) {return "krn_bridge_"+name;}
+std::string bridges(const Module& m,const BackendRequest& r) {
+    std::string out;
+    std::set<std::string> names;
+    for(const auto& e:m.exports)names.insert(e.symbol);
+    for(const auto& name:r.bridge_exports) {
+        auto it=std::find_if(m.exports.begin(),m.exports.end(),[&](const Export& e){return e.name==name;});
+        if(it==m.exports.end()||!names.insert(bridge_name(name)).second)
+            throw Error("missing or duplicate bridge export: "+name);
+        const auto& e=*it;
+        if(!e.definition||e.variadic||e.call_abi!="c-default"||e.parameters.size()>8)
+            throw Error("unsupported bridge function");
+        auto ret=m.nodes[e.node].type.at("abi");
+        out+="\nvoid "+bridge_name(name)+"(void *__krn_out, const void *const *__krn_arg) {\n";
+        // Keep the callable independent of any parameter name shadowing.
+        out+="__typeof__(&"+e.name+") __krn_fn = &"+e.name+";\n";
+        if(ret.at("kind")!="void") {
+            out+="typedef "+e.result+" __krn_result_type;\n";
+            check_layout(out,ret,"*(__krn_result_type*)0");
+        }
+        for(std::size_t i=0;i<e.parameters.size();++i) {
+            const auto& p=e.parameters[i];
+            auto declaration=bridge_parameter_declaration(p);
+            if(declaration.empty())throw Error("unsupported bridge parameter declarator");
+            auto num=std::to_string(i);
+            // Each typedef lives inside its own scope; aliasing a byte slot
+            // as an arbitrary C object is avoided by a local C union.
+            out+="{ typedef "+declaration+";\n";
+            check_layout(out,p.type.at("abi"),"*("+p.name+"*)0");
+            out+="union { "+p.name+" value; unsigned char bytes[sizeof("+p.name+
+                 ")]; } __krn_slot"+num+";\n";
+            out+="__builtin_memcpy(__krn_slot"+num+".bytes, __krn_arg["+num+"], sizeof("+p.name+"));\n";
+        }
+        if(ret.at("kind")!="void")out+="__krn_result_type __krn_value = ";
+        out+="__krn_fn(";
+        for(std::size_t i=0;i<e.parameters.size();++i) {
+            if(i)out+=",";
+            out+="__krn_slot"+std::to_string(i)+".value";
+        }
+        out+=");\n";
+        if(ret.at("kind")!="void")out+="__builtin_memcpy(__krn_out, &__krn_value, sizeof(__krn_value));\n";
+        for(std::size_t i=0;i<e.parameters.size();++i)out+="}\n";
+        out+="}\n";
+    }
+    return out;
+}
 std::string abi_checks(const Module& m) {
     std::string s="\n#include <limits.h>\n";
     s+="_Static_assert(CHAR_BIT == "+std::to_string(m.target.at("char_bits").get<unsigned>())+
@@ -147,6 +240,10 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
     auto parent=fs::absolute(output).parent_path(); Temp temp(parent);
     auto src=temp.path/"kernel.c",obj=temp.path/"kernel.o",result=temp.path/"result";
     original+=abi_checks(m); original+=wrappers(m);
+    if(!r.bridge_exports.empty()) {
+        if(kind!="shared")throw Error("bridge adapters require a shared library");
+        original+=bridges(m,r);
+    }
     if(kind=="shared") {
         auto mdl=temp.path/"input.json",idl=temp.path/"interface.json";
         auto expected=Json::parse(interface_model(m).bytes);
@@ -176,6 +273,7 @@ void native_build(const Module& m,const fs::path& output,std::string_view kind,c
     else {
         std::string map="{ global: ";
         for(auto& e:m.exports)map+=e.symbol+"; ";
+        for(const auto& name:r.bridge_exports)map+=bridge_name(name)+"; ";
         map+="local: *; };\n";
         auto script=temp.path/"exports.map";write_checked(script,map);
         std::vector<std::string> link={r.compiler,"-shared","-Wl,-z,defs",

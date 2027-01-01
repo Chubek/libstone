@@ -63,6 +63,10 @@ with tempfile.TemporaryDirectory(prefix="yass-host-") as directory:
     elif sys.argv[2:] == ["--kerncc"]:
         example = root / "examples/popcount.tly"
         run("kernel", example, env=trusted, stdout="8\n")
+        run("kernel", root / "examples/crc32.tly", env=trusted, stdout="3421780262\n")
+        run("kernel", root / "examples/geometry.tly", "--result", "f64",
+            env=dict(trusted, TILLY_KERNIR_LIBRARIES="m"), stdout="2.5\n")
+
         run("kernel", example, ok=False, error="TILLY_ALLOW_NATIVE_KERNELS")
         imports = 'G:ImportKernel(Bits){kernels.millstone.popcount};\n'
         run("kernel", script("nested", imports +

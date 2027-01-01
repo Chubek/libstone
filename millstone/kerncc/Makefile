@@ -106,7 +106,9 @@ $(BUILD)/sdk-options-test: tests/sdk_options.c $(BUILD)/libkerncc.so $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 $(INCLUDES) tests/sdk_options.c $(LDFLAGS) $(LOCAL) -o "$@"
 $(BUILD)/sdk-filters-test: tests/sdk_filters.cpp $(BUILD)/libkerncc.so $(HEADERS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) tests/sdk_filters.cpp $(LDFLAGS) $(LOCAL) -o "$@"
-check: all $(BUILD)/sdk-test $(BUILD)/abi-test $(BUILD)/catalog-regression $(BUILD)/export-regression $(BUILD)/codec-regression $(BUILD)/semantic-cfg-regression $(BUILD)/sdk-options-test $(BUILD)/sdk-filters-test FORCE
+$(BUILD)/bridge-test: tests/bridge.cpp $(BUILD)/libkerncc.so $(HEADERS) $(ROOT)/tourchstone/dynidl/include/dynidl/bridge.hpp
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(INCLUDES) tests/bridge.cpp $(LDFLAGS) $(LOCAL) $(LINK) -o "$@"
+check: all $(BUILD)/sdk-test $(BUILD)/abi-test $(BUILD)/catalog-regression $(BUILD)/export-regression $(BUILD)/codec-regression $(BUILD)/semantic-cfg-regression $(BUILD)/sdk-options-test $(BUILD)/sdk-filters-test $(BUILD)/bridge-test FORCE
 	sh tests/check.sh "`cd "$(BUILD)" && pwd`/kerncc" "`cd "$(BUILD)" && pwd`/kernir" "`cd "$(BUILD)" && pwd`/sdk-test" "`cd "$(BUILD)" && pwd`/abi-test" "`cd "$(ROOT)/millstone" && pwd`" "$(NEOTMG)"
 	"$(BUILD)/catalog-regression" "`cd "$(ROOT)/millstone" && pwd`"
 	"$(BUILD)/export-regression"
@@ -114,6 +116,7 @@ check: all $(BUILD)/sdk-test $(BUILD)/abi-test $(BUILD)/catalog-regression $(BUI
 	"$(BUILD)/semantic-cfg-regression"
 	"$(BUILD)/sdk-options-test"
 	"$(BUILD)/sdk-filters-test"
+	"$(BUILD)/bridge-test" "$(NEOTMG)"
 	if command -v node >/dev/null 2>&1; then \
 	  CC="$(CC)" sh tests/lowering_branch_regression.sh "$(BUILD)/kerncc" "$(BUILD)/kernir"; \
 	else \

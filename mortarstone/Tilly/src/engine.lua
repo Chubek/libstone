@@ -185,6 +185,66 @@ if embedded then
   aliases.Host = host
 end
 
+-- Kernel literals preserve integers, reals and strings. Native handles and
+-- record values are evaluated as nested forms, never decoded from addresses.
+local function kernel_value(raw, env)
+  local key = trim(raw)
+  local v = env[key]
+  if v ~= nil then return v end
+  local number = tonumber(key)
+  if number ~= nil then return number end
+  return decode(key)
+end
+local function kernel_arguments(f, env)
+  local values = {}
+  if #f.kids > 0 then
+    for i, child in ipairs(f.kids) do values[i] = child.evaluate(env) end
+  else
+    for i, raw in ipairs(modules["std.types.core"].split(trim(f.raw))) do
+      values[i] = kernel_value(raw, env)
+    end
+  end
+  return values
+end
+if have_kerncc then
+  local k = {kernel=true, children=true,
+    forms={Alloc=true, Buffer=true, Read=true, Write=true, Field=true,
+           Address=true, Deref=true, Size=true,
+           Record=true, Entry=true, Array=true, Value=true},
+    options={Entry={key="string"}}}
+  function k.lower(f)
+    local op=f.op
+    assert(#f.kids==0 or trim(f.raw)=="", "mixed kernel value arguments")
+    if op=="Record" then
+      assert(trim(f.raw)=="", "Kern:Record expects entries")
+      for _, child in ipairs(f.kids) do
+        assert(child.module==k and child.op=="Entry", "Kern:Record expects Kern:Entry")
+      end
+      return function(env)
+        local m={}
+        for _, child in ipairs(f.kids) do
+          local key,value=child.a.key,child.evaluate(env)
+          assert(m[key]==nil and value~=nil,"duplicate or nil kernel record member")
+          m[key]=value
+        end
+        return m
+      end
+    elseif op=="Entry" then
+      assert(f.a.key and #f.kids<=1,"Kern:Entry requires key and one value")
+    end
+    local expected=({Alloc=1, Buffer=1, Read=2, Write=2, Field=2, Address=1, Deref=1, Size=1, Entry=1, Value=1})[op]
+    local n=#f.kids>0 and #f.kids or #modules["std.types.core"].split(trim(f.raw))
+    assert(op=="Array" or expected==n,"kernel value argument count mismatch on "..f.head)
+    return function(env)
+      local values=kernel_arguments(f,env)
+      if op=="Entry" or op=="Value" then return values[1] end
+      if op=="Array" then return values end
+      return tilly_kerncc_value(op,table.unpack(values,1,n))
+    end
+  end
+  aliases.Kern=k
+end
+
 local function resolve(form)
   local ns, op = form.head:match("^([%w_]+):([%w_]+)$")
   if ns == "Meta" then
@@ -420,26 +480,7 @@ for _, form in ipairs(forms) do
                "kernel argument count mismatch on " .. f.head .. ": expected " ..
                tostring(arity[f.op]) .. ", got " .. tostring(supplied))
         return function(env)
-          local values = {}
-          if #f.kids > 0 then
-            for i, child in ipairs(f.kids) do
-              local value = child.evaluate(env)
-              assert(math.type(value) == "integer",
-                     "kernel expects integer arguments for " .. f.head ..
-                     " (argument " .. i .. ")")
-              values[i] = value
-            end
-          else
-            for i, word in ipairs(words) do
-              local key = trim(word)
-              local value = env[key]
-              if value == nil then value = decode(key) end
-              assert(math.type(value) == "integer",
-                     "kernel expects integer arguments for " .. f.head ..
-                     " (argument " .. i .. ")")
-              values[i] = value
-            end
-          end
+          local values = kernel_arguments(f, env)
           return tilly_kerncc_call(name, f.op, table.unpack(values, 1, arity[f.op]))
         end
       end,

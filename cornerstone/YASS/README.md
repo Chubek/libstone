@@ -93,8 +93,10 @@ line. Generated projects link `build/libyass.a` under `YASS_ROOT`.
 YASS can execute a trusted Tilly program that imports any supported kernel
 from the actual Millstone catalog. It runs in Extens1bl's Tilly backend:
 Tilly invokes KernCC to compile the catalogued C into KernIR, generates a
-native shared object, and calls the checked exports through DynLOAD and
-libffi. There is no fallback to direct headers on this import path.
+native shared object, and calls checked exports through DynLOAD. Integer
+calls retain libffi; extended types use KernIR's C-compiler-checked frame
+adapters, which preserve the actual aggregate calling convention. There is
+no fallback to direct headers on this import path.
 
 ```sh
 # from cornerstone/YASS
@@ -112,8 +114,8 @@ kernel-result assertions to gate generation. The pipeline must invoke
 `yass.parse`, `yass.synthesize`, `yass.verify` and `yass.emit` exactly once
 and in that order, and return i64 value 1. The last callback requests
 publication; the SDK publishes only after Extens1bl has validated the
-entire evaluation. The standalone `kernel` command requires an i64 final
-result and does not expose the generation callbacks.
+entire evaluation. The standalone `kernel` command defaults to an i64 final result and supports
+`--result i64|f64|string|bool|nil`. It does not expose generation callbacks.
 
 ```text
 G:ImportKernel(Bits){kernels.millstone.popcount};
@@ -127,12 +129,26 @@ Host:Call(name: "yass.require_equal")
 Native imports are **opt-in**: set `TILLY_ALLOW_NATIVE_KERNELS=1` for trusted
 scripts and catalogs only. `TILLY_KERNCC_CATALOG` selects the Millstone
 catalog directory; `TILLY_KERNCC_INCLUDE_PATH` overrides the C system header
-search path. The current import ABI supports fixed-prototype integer
-exports and enforces argument arity and range. Pointer, struct and floating
-point exports are not exposed by this Tilly binding. See Tilly's README for
-the native trust model and the complete environment settings. The core
-SDK still uses directly linked Millstone process, hash and artifact kernels.
+search path. The import ABI accepts fixed-prototype functions with checked
+integer, real, object-pointer, struct/union and supported array layouts.
+Aggregate objects remain session-local; use `Kern:Record`, `Kern:Field`,
+`Kern:Address` and `Kern:Deref` to construct and manipulate them. Buffer
+operations are available through `Kern:Alloc`, `Kern:Buffer`, `Kern:Read`
+and `Kern:Write`. See Tilly's README for the lifetime and native trust
+model, ABI limits and the complete environment settings. The core SDK
+still uses directly linked Millstone process, hash and artifact kernels.
 Generated synthesizer binaries retain their native SDK execution path.
+
+Real catalog examples:
+
+```sh
+TILLY_ALLOW_NATIVE_KERNELS=1 build/yass kernel examples/crc32.tly
+# 3421780262 (CRC32 of "123456789")
+
+TILLY_ALLOW_NATIVE_KERNELS=1 TILLY_KERNIR_LIBRARIES=m \
+  build/yass kernel examples/geometry.tly --result f64
+# 2.5 (two structs passed by value, double returned)
+```
 
 `make check-host` exercises the Extens1bl path independently of native
 kernel permission; `make check-kerncc` tests the real kernel route. `make
