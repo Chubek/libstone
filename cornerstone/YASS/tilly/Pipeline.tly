@@ -1,0 +1,11 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "YASS"
+};
+-- The Tilly pipeline controls the life cycle. Native functions are registered
+-- once via Extens1bl. Each stage checks its predecessor and fails closed.
+Host:Call(name: "yass.parse");
+Host:Call(name: "yass.synthesize");
+Host:Call(name: "yass.verify");
+Host:Call(name: "yass.emit");

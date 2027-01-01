@@ -1,0 +1,12 @@
+synthesizer UnaryGen
+domain cli_word
+width 16
+arity 1
+height 2
+limit 100
+arch portable
+operator not
+operator neg
+operator add
+constant 1
+end

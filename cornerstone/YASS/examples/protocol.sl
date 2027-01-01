@@ -1,0 +1,7 @@
+(set-logic ALL)
+(synth-fun encode ((a Bool)) Bool ((B Bool (a false (not B)))))
+(synth-fun decode ((b Bool)) Bool ((B Bool (b false (not B)))))
+(declare-var x Bool)
+(constraint (= (encode x) (not x)))
+(constraint (= (decode (encode x)) x))
+(check-synth)

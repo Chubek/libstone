@@ -1,0 +1,6 @@
+utility add8
+example 1 2 3
+example 255 2 1
+example 17 200 217
+contract x0 x1 add
+end

@@ -1,0 +1,13 @@
+synthesizer ProtocolGen
+domain joint_sygus
+height 2
+limit 100
+arch portable
+sygus (set-logic ALL)
+sygus (synth-fun encode ((a Bool)) Bool ((B Bool (a false (not B)))))
+sygus (synth-fun decode ((b Bool)) Bool ((B Bool (b false (not B)))))
+sygus (declare-var x Bool)
+sygus (constraint (= (encode x) (not x)))
+sygus (constraint (= (decode (encode x)) x))
+sygus (check-synth)
+end

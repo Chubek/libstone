@@ -1,0 +1,6 @@
+utility complement
+example 0 65535
+example 65535 0
+example 1 65534
+contract x0 not
+end

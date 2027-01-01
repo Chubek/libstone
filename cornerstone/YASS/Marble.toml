@@ -1,0 +1,4 @@
+"$schema" = "Marble.schema.json@v1"
+name = "yass"
+version = "0.1.0"
+entrypoint = "tilly/Project.tly"

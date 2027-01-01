@@ -1,0 +1,6 @@
+utility mask8
+example 255 3 3
+example 240 15 0
+example 128 128 128
+contract x0 x1 and
+end

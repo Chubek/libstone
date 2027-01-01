@@ -1,0 +1,8 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "YASS project example"
+};
+-- Marble entry point for the checked-in profile. The native host launches
+-- Pipeline.tly through Extens1bl and returns the generation status.
+G:Exec{./build/yass generate profiles/CLIUtilGen.yass build/CLIUtilGen};

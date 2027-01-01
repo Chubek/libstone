@@ -1,0 +1,6 @@
+utility xor8
+example 7 3 4
+example 255 1 254
+example 1 1 0
+contract x0 x1 xor
+end

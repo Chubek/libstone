@@ -1,0 +1,8 @@
+%start main
+%skip /[ \t]*/
+%token HEADER /utility[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\r?\n/
+%token ROW /example([ \t]+[0-9]+)+[ \t]*\r?\n/
+%token CONTRACT /contract([ \t]+[A-Za-z_0-9]+)+[ \t]*\r?\n/
+%token END /end[ \t]*\r?\n/
+main: HEADER.h examples.b eof = { h b } emit;
+examples: ROW.r examples.b = { r b } | CONTRACT.c END.e = { c e } | END.e = { e };
