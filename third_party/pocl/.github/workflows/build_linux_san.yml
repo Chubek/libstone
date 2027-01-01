@@ -1,0 +1,122 @@
+---
+name: Linux / CPU x86-64 / CTS+Sanitizers
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  schedule:
+# at 0:11 UTC every saturday
+    - cron: '11 0 * * 6'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  cts_san_matrix:
+    name: LLVM ${{ matrix.llvm }} - ${{ matrix.config }}
+    runs-on: [self-hosted, linux, x64, "${{ matrix.config }}" ]
+    # CPU runners have action runner directly in the home directory
+    env:
+      CCACHE_BASEDIR: "${{ github.workspace }}"
+      CCACHE_DIR: "${{ github.workspace }}/../../../ccache_storage"
+      EXAMPLES_DIR: "${{ github.workspace }}/../../../examples"
+      TSAN_OPTIONS: "second_deadlock_stack=1"
+    strategy:
+      fail-fast: false
+      matrix:
+        # cts_asan = CTS build with AddressSanitizer
+        # cts_tsan = CTS build with ThreadSanitizer
+        include:
+          - llvm: 23
+            config: cts_tsan
+          - llvm: 23
+            config: cts_asan
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Load Env vars
+        id: load-env
+        run: |
+          cat ${{ github.workspace }}/.github/variables.txt >> $GITHUB_ENV
+
+      - name: CMake
+        id: cmake
+        run: |
+          runCMake() {
+            BUILD_FLAGS="-O2 -ggdb -fno-omit-frame-pointer -march=native"
+            cmake -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_FLAGS_RELWITHDEBINFO=$BUILD_FLAGS" \
+            "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=$BUILD_FLAGS" \
+            "$@" -B ${{ github.workspace }}/build ${{ github.workspace }}
+          }
+
+          rm -rf ${{ github.workspace }}/build
+          mkdir ${{ github.workspace }}/build
+          if [ "${{ matrix.config }}" == "cts_asan" ]; then
+            mkdir -p ${EXAMPLES_DIR}/build_cts_asan
+            mkdir -p ${EXAMPLES_DIR}/source
+            runCMake -DENABLE_ICD=0 -DENABLE_SPIRV=0 -DENABLE_ASAN=1 -DENABLE_LOADABLE_DRIVERS=0 -DENABLE_TESTSUITES=conformance -DENABLE_CONFORMANCE=ON -DTESTSUITE_SOURCE_BASEDIR=${EXAMPLES_DIR}/source -DTESTSUITE_BASEDIR=${EXAMPLES_DIR}/build_cts_asan -DWITH_LLVM_CONFIG=/opt/LLVM_${{ matrix.llvm }}_ASAN/bin/llvm-config
+          elif [ "${{ matrix.config }}" == "cts_tsan" ]; then
+            mkdir -p ${EXAMPLES_DIR}/build_cts_tsan
+            mkdir -p ${EXAMPLES_DIR}/source
+            runCMake -DENABLE_ICD=0 -DENABLE_SPIRV=0 -DENABLE_TSAN=1 -DENABLE_LOADABLE_DRIVERS=0 -DENABLE_TESTSUITES=conformance -DENABLE_CONFORMANCE=ON -DTESTSUITE_SOURCE_BASEDIR=${EXAMPLES_DIR}/source -DTESTSUITE_BASEDIR=${EXAMPLES_DIR}/build_cts_tsan -DWITH_LLVM_CONFIG=/opt/LLVM_${{ matrix.llvm }}_TSAN/bin/llvm-config
+          else
+            echo "Unknown configuration" && exit 1
+          fi
+
+      - name: Build PoCL
+        id: build_pocl
+        timeout-minutes: 30
+        run: |
+          cd ${{ github.workspace }}/build && make -j$(${{ github.workspace }}/.github/scripts/get_cpus.sh)
+
+      - name: Build CTS Examples
+        id: build_cts_examples
+        # occasionally git timeouts on git clone of the examples
+        timeout-minutes: 60
+        run: |
+          cd ${{ github.workspace }}/build/examples/conformance && make -j$(${{ github.workspace }}/.github/scripts/get_cpus.sh) conformance
+
+      - name: Restore cached CTest timings
+        id: restore_ctest_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ github.workspace }}/build/Testing/Temporary/CTestCostData.txt
+          key: ctest-cache-${{ runner.name }}-${{ matrix.config }}-llvm-${{ matrix.llvm }}
+
+      - name: Run Tests
+        env:
+          POCL_CACHE_DIR: "${{ runner.temp }}/GH_POCL_CACHE"
+          CL_PLATFORM_NAME: "Portable"
+          CL_DEVICE_TYPE: "cpu"
+        id: ctest
+        timeout-minutes: 2400
+        run: |
+          runCTest() {
+            cd ${{ github.workspace }}/build && ${{ github.workspace }}/tools/scripts/run_cpu_tests -j$(${{ github.workspace }}/.github/scripts/get_cpus.sh) $CTEST_FLAGS "$@"
+          }
+          rm -rf ${{ env.POCL_CACHE_DIR }}
+          # hardcoded path in test_compiler / execute_after_included_header_link
+          rm -rf /tmp/foo
+          mkdir ${{ env.POCL_CACHE_DIR }}
+          if [ "${{ matrix.config }}" == "cts_asan" ]; then
+            # conformance_main_spirv_new_micro_2 fails with lifetime.end only applies to pointers
+            runCTest -L conformance_suite_micro_main -L asan -E conformance_main_spirv_new_micro_2
+          elif [ "${{ matrix.config }}" == "cts_tsan" ]; then
+            runCTest -L conformance_suite_micro_main -L tsan
+          else
+            echo "Unknown configuration" && exit 1
+          fi
+
+      - name: Save cached CTest timings
+        id: save_ctest_cache
+        if: always() && steps.restore_ctest_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ github.workspace }}/build/Testing/Temporary/CTestCostData.txt
+          key: ctest-cache-${{ runner.name }}-${{ matrix.config }}-llvm-${{ matrix.llvm }}-${{ github.run_id }}
