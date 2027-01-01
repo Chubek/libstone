@@ -7,7 +7,7 @@ from archbe.irgen.target_ir import TargetIR
 from .assembler import Assembler,AssemblyResult
 from .profiles import DirectiveRegistry,SyntaxProfile
 from .native import Native,Error
-from .highlevel import lower_highlevel
+from .highlevel import lower_with_origins
 
 BASE=Path(__file__).resolve().parents[1]
 def specs(root=None):
@@ -44,9 +44,11 @@ def assembler(spec,*,native=None,directive_sources=(),syntax=None,scripts=None,f
     return Assembler(db,native=native,registry=registry,syntax=syntax_source(syntax) if syntax else None,
                      scripts=scripts,formats=formats,neotmg=neotmg)
 def assemble_highlevel(engine,source,*,name="<hasm>",parser=None,defines=None,include_root=None,**options):
-    source=engine.native.preprocess(source,name,defines or {},include_root)
-    lowered=lower_highlevel(source,parser,engine.db["address_width"])
-    return engine.assemble(lowered,name=name+":lowered",preprocess=False,**options)
+    if not isinstance(source,str) or len(source.encode())>1<<20 or "\0" in source:raise Error("HASM source size/NUL limit")
+    rendered=engine.native.preprocess(source,name,defines or {},include_root)
+    rendered_name=name if rendered==source else name+":rendered"
+    lowered,origins=lower_with_origins(rendered,parser,engine.db["address_width"],rendered_name,debug=options.get("debug",False))
+    return engine._assemble(lowered,name+":lowered",origins=origins,debug_name=rendered_name,**options)
 def disassemble(db,data,*,structured=False):
     ir=TargetIR(db);program=ir.lift(data)
     if structured:return "\n".join(".op "+r["op"]+" "+json.dumps(r["operands"],sort_keys=True,separators=(",",":")) for r in program["records"])+"\n"

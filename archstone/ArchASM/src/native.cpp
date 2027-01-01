@@ -38,6 +38,24 @@ uint64_t string_add(Bytes& table,const std::string& value) {
     table.insert(table.end(),value.begin(),value.end());table.push_back(0);return n;
 }
 struct Sec { std::string name;U type=0,flags=0,off=0,size=0,link=0,info=0,alignment=0,entsize=0; };
+U implicit_addend(const aa_relocation& r){
+    if(r.width==8)return static_cast<U>(r.addend);
+    auto bits=r.width*8;require(bits&&bits<64&&r.addend>=-(I(1)<<(bits-1))&&(r.addend<0||U(r.addend)<(U(1)<<bits)),"implicit addend overflow");
+    return U(r.addend)&((U(1)<<bits)-1);
+}
+std::vector<std::vector<const aa_relocation*>> object_relocs(const Descriptor& d,const aa_object_plan& p){
+    std::vector<std::vector<const aa_relocation*>> rows(p.section_count);
+    for(size_t i=0;i<p.relocation_count;++i){
+        auto& r=p.relocations[i];require(r.section<p.section_count&&r.symbol<p.symbol_count,"relocation index");
+        auto& s=p.sections[r.section];auto& spec=relocation(d,p.machine,r.type);
+        require(!s.nobits&&r.width==spec.width&&r.offset<=s.size&&r.width<=s.size-r.offset,"relocation extent");
+        require(std::all_of(s.data+r.offset,s.data+r.offset+r.width,[](auto x){return x==0;}),"nonzero relocation placeholder");
+        rows[r.section].push_back(&r);
+    }
+    for(auto& row:rows){std::sort(row.begin(),row.end(),[](auto a,auto b){return a->offset<b->offset;});
+        for(size_t j=1;j<row.size();++j)require(row[j-1]->offset+row[j-1]->width<=row[j]->offset,"overlapping relocations");
+    }return rows;
+}
 Bytes elf(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p) {
     require(p.abi_version==ARCHASM_NATIVE_ABI,"object plan ABI mismatch");
     require(p.bits==32||p.bits==64,"invalid ELF class");
@@ -49,7 +67,12 @@ Bytes elf(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p) {
     require(p.relocation_count<=100000&&(!p.relocation_count||p.relocations),"relocation count limit");
     Limits limits{};limits.file=limit;
     Layout l(endian,limits);
-    auto& header=d->record("Header");auto& sh=d->record("Shdr");auto& sym=d->record("Sym");auto& rela=d->record("Rela");
+    // The reviewed MIPS32 O32 data relocation has an in-place addend.
+    constexpr unsigned mips_abi_mask=0xf000,mips_abi2=0x20,mips_o32=0x1000;
+    const bool implicit=p.bits==32&&p.machine==8&&(p.flags&(mips_abi_mask|mips_abi2))==mips_o32;
+    require(p.machine!=8||!p.relocation_count||implicit,"MIPS relocations require reviewed ELF32 O32 identity");
+    auto& header=d->record("Header");auto& sh=d->record("Shdr");auto& sym=d->record("Sym");
+    auto& rel=d->record(implicit?"Rel":"Rela");
     l.reserve(header.size);std::vector<Sec> sections(1);
     std::set<std::string> names;
     for(size_t i=0;i<p.section_count;++i) {
@@ -85,31 +108,29 @@ Bytes elf(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p) {
     sections[symidx].off=so;sections[symidx].size=(p.symbol_count+1)*sym.size;
     sections[symidx].link=stridx;sections[symidx].info=local;
     sections[stridx].off=l.append(strings);sections[stridx].size=strings.size();
-    std::vector<std::vector<const aa_relocation*>> relocations(p.section_count);
-    std::set<std::pair<unsigned,U>> sites;
-    for(size_t i=0;i<p.relocation_count;++i) {
-        auto& r=p.relocations[i];
-        require(r.section<p.section_count&&r.symbol<p.symbol_count,"relocation index out of bounds");
-        auto& s=p.sections[r.section];auto& spec=relocation(*d,p.machine,r.type);
-        require(!s.nobits&&r.width==spec.width&&r.offset<=s.size&&r.width<=s.size-r.offset,"invalid relocation field");
-        require(sites.emplace(r.section,r.offset).second,"duplicate relocation site");
-        require(std::all_of(s.data+r.offset,s.data+r.offset+r.width,[](uint8_t b){return b==0;}),"RELA field must contain zero placeholder");
-        relocations[r.section].push_back(&r);
-    }
+    auto relocations=object_relocs(*d,p);
     for(size_t i=0;i<relocations.size();++i) {
         auto& rows=relocations[i];if(rows.empty())continue;
-        std::sort(rows.begin(),rows.end(),[](auto a,auto b){return a->offset<b->offset;});
-        for(size_t j=1;j<rows.size();++j)require(rows[j-1]->offset+rows[j-1]->width<=rows[j]->offset,"overlapping relocation fields");
-        U off=l.reserve(mul(rela.size,rows.size()),p.bits/8);
+        auto name=std::string(implicit?".rel":".rela")+sections[i+1].name;
+        require(names.insert(name).second,"relocation section name collision");
+        U off=l.reserve(mul(rel.size,rows.size()),p.bits/8);
         for(size_t j=0;j<rows.size();++j){
-            auto& r=*rows[j];U info,addend;
+            auto& r=*rows[j];U info=(remap[r.symbol]<<32)|r.type;
             if(p.bits==32){
-                require(r.type<=255&&remap[r.symbol]<=0xffffff&&r.addend>=INT32_MIN&&r.addend<=INT32_MAX,"ELF32 relocation overflow");
-                info=(remap[r.symbol]<<8)|r.type;addend=uint32_t(r.addend);
-            }else {info=(remap[r.symbol]<<32)|r.type;addend=uint64_t(r.addend);}
-            l.record(off+j*rela.size,rela,{{"offset",r.offset},{"info",info},{"addend",addend}});
+                require(r.type<=255&&remap[r.symbol]<=0xffffff,"ELF32 relocation overflow");
+                info=(remap[r.symbol]<<8)|r.type;
+            }
+            if(implicit){
+                l.field(sections[i+1].off+r.offset,r.width,implicit_addend(r));
+                l.record(off+j*rel.size,rel,{{"offset",r.offset},{"info",info}});
+            }else{
+                require(p.bits==64||(r.addend>=INT32_MIN&&r.addend<=INT32_MAX),"ELF32 relocation overflow");
+                U addend=p.bits==64?U(r.addend):uint32_t(r.addend);
+                l.record(off+j*rel.size,rel,{{"offset",r.offset},{"info",info},{"addend",addend}});
+            }
         }
-        sections.push_back({".rela"+sections[i+1].name,4,0,off,mul(rela.size,rows.size()),symidx,i+1,p.bits/8,rela.size});
+        constexpr U shf_info_link=0x40;
+        sections.push_back({std::move(name),implicit?9u:4u,shf_info_link,off,mul(rel.size,rows.size()),symidx,i+1,p.bits/8,rel.size});
     }
     Bytes section_names{0};std::vector<U> name_offsets{0};
     for(size_t i=1;i<sections.size();++i)name_offsets.push_back(string_add(section_names,sections[i].name));
@@ -130,7 +151,15 @@ Bytes elf(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p) {
     require(result.select(Role::section).size()==sections.size()&&result.select(Role::symbol).size()==p.symbol_count+1&&result.select(Role::relocation).size()==p.relocation_count,"ELF entity roundtrip mismatch");
     for(size_t i=0;i<p.section_count;++i){
         auto& entity=result.section(sections[i+1].name);auto raw=result.contents(entity);auto& s=p.sections[i];
-        require(entity.get("size")==s.size&&raw.size()==s.data_size&&(!s.data_size||std::equal(raw.begin(),raw.end(),s.data)),"ELF payload roundtrip mismatch");
+        require(entity.get("size")==s.size&&raw.size()==s.data_size,"ELF payload roundtrip mismatch");
+        if(raw.empty())continue;
+        U cursor=0;
+        if(implicit)for(auto* r:relocations[i]){
+            require(std::equal(raw.begin()+cursor,raw.begin()+r->offset,s.data+cursor)&&
+                read(raw,r->offset,r->width,endian)==implicit_addend(*r),"ELF REL payload roundtrip mismatch");
+            cursor=r->offset+r->width;
+        }
+        require(std::equal(raw.begin()+cursor,raw.end(),s.data+cursor),"ELF payload roundtrip mismatch");
     }
     return emit_exact(result);
 }
@@ -141,6 +170,8 @@ void valid_plan(const aa_object_plan& p){
     for(size_t i=0;i<p.section_count;++i){
         auto& s=p.sections[i];require(names.insert(checked_name(s.name)).second&&s.alignment&&s.alignment<=1048576&&power2_or_zero(s.alignment)&&s.size<=limit&&s.nobits<=1,"invalid section");
         require((s.nobits?s.data_size==0:s.data_size==s.size)&&(!s.data_size||s.data),"invalid section bytes");
+        require(!(s.flags&~U(7)),"unsupported COFF/Mach-O section flags");
+        require(!s.nobits||!(s.flags&4),"executable zero-fill section unsupported");
     }
     names.clear();
     for(size_t i=0;i<p.symbol_count;++i){
@@ -151,81 +182,121 @@ void valid_plan(const aa_object_plan& p){
         }else require(s.section==-2||(s.section==-1&&s.binding!=0&&!s.value&&!s.size),"invalid undefined symbol");
     }
 }
-U implicit_addend(const aa_relocation& r){
-    if(r.width==8)return static_cast<U>(r.addend);
-    auto bits=r.width*8;require(bits&&bits<64&&r.addend>=-(I(1)<<(bits-1))&&(r.addend<0||U(r.addend)<(U(1)<<bits)),"implicit addend overflow");
-    return U(r.addend)&((U(1)<<bits)-1);
-}
-std::vector<std::vector<const aa_relocation*>> object_relocs(const Descriptor& d,const aa_object_plan& p){
-    std::vector<std::vector<const aa_relocation*>> rows(p.section_count);
-    for(size_t i=0;i<p.relocation_count;++i){
-        auto& r=p.relocations[i];require(r.section<p.section_count&&r.symbol<p.symbol_count,"relocation index");
-        auto& s=p.sections[r.section];auto& spec=relocation(d,p.machine,r.type);
-        require(!s.nobits&&r.width==spec.width&&r.offset<=s.size&&r.width<=s.size-r.offset,"relocation extent");
-        require(std::all_of(s.data+r.offset,s.data+r.offset+r.width,[](auto x){return x==0;}),"nonzero relocation placeholder");
-        rows[r.section].push_back(&r);
-    }
-    for(auto& row:rows){std::sort(row.begin(),row.end(),[](auto a,auto b){return a->offset<b->offset;});
-        for(size_t j=1;j<row.size();++j)require(row[j-1]->offset+row[j-1]->width<=row[j]->offset,"overlapping relocations");
-    }return rows;
-}
 void fixed_name(Layout& l,U off,std::string_view s,unsigned n){
     require(s.size()<=n,"fixed string too long");
     for(size_t i=0;i<s.size();++i)l.field(off+i,1,static_cast<unsigned char>(s[i]));
+}
+uint32_t coff_section_checksum(View bytes){
+    // COFF section definition checksums use the reflected CRC-32 polynomial
+    // with an initial value of zero and no final complement.
+    uint32_t checksum=0;
+    for(auto byte:bytes){
+        checksum^=byte;
+        for(unsigned bit=0;bit<8;++bit){
+            auto polynomial=(checksum&1u)?0xedb88320u:0u;
+            checksum=(checksum>>1)^polynomial;
+        }
+    }
+    return checksum;
 }
 Bytes coff(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p){
     valid_plan(p);require(d->name=="coff64"&&(p.machine==0x8664||p.machine==0xaa64)&&!p.flags,"unsupported COFF target");
     auto rows=object_relocs(*d,p);Limits limits{};limits.file=limit;Layout l(Endian::little,limits);
     auto& sh=d->record("Section");auto& sr=d->record("Symbol");auto& rr=d->record("Reloc");
+    auto& aux=d->record("SectionDefinition");
     l.reserve(20+p.section_count*sh.size);
-    Bytes strings(4);std::vector<U> offsets;
+    Bytes strings(4);
+    auto symbol_name=[&](U off,const std::string& name){
+        if(name.size()<=8)fixed_name(l,off,name,8);
+        else l.record(off,sr,{{"strindex",string_add(strings,name)}});
+    };
+    const U first_symbol=2*p.section_count; // Each section symbol has one auxiliary slot.
+    const U symbol_count=first_symbol+p.symbol_count;
+    std::vector<uint32_t> checksums(p.section_count);
     for(size_t i=0;i<p.section_count;++i){
         auto& s=p.sections[i];require(s.alignment<=8192&&rows[i].size()<=65535,"COFF alignment/relocation limit");
         auto name=checked_name(s.name);U h=20+i*sh.size;
         if(name.size()<=8)fixed_name(l,h,name,8);
         else fixed_name(l,h,"/"+std::to_string(string_add(strings,name)),8);
-        U data=s.nobits?0:l.append(View(s.data,s.data_size),s.alignment);offsets.push_back(data);
+        U data=s.nobits?0:l.append(View(s.data,s.data_size),s.alignment);
         U ro=rows[i].empty()?0:l.reserve(rows[i].size()*rr.size,4);
         for(size_t j=0;j<rows[i].size();++j){
             auto& r=*rows[i][j];l.field(data+r.offset,r.width,implicit_addend(r));
-            l.record(ro+j*rr.size,rr,{{"offset",r.offset},{"symbol",r.symbol},{"type",r.type}});
+            l.record(ro+j*rr.size,rr,{{"offset",r.offset},{"symbol",first_symbol+r.symbol},{"type",r.type}});
         }
+        if(!s.nobits)checksums[i]=coff_section_checksum(slice(l.bytes(),data,s.size));
         unsigned flags=(s.flags&4?0x60000020u:s.nobits?0x40000080u:0x40000040u)|
             (s.flags&1?0x80000000u:0u)|(unsigned(std::countr_zero(s.alignment)+1)<<20);
         l.record(h,sh,{{"size",s.size},{"offset",data},{"reloc",ro},{"nreloc",rows[i].size()},{"flags",flags}});
     }
-    U symoff=l.reserve(sr.size*p.symbol_count,4);
+    U symoff=l.reserve(sr.size*symbol_count,4);
+    for(size_t i=0;i<p.section_count;++i){
+        U off=symoff+2*i*sr.size;
+        symbol_name(off,p.sections[i].name);
+        l.record(off,sr,{{"section",i+1},{"storage",3},{"aux",1}});
+        l.record(off+sr.size,aux,{{"length",p.sections[i].size},{"nreloc",rows[i].size()},
+            {"checksum",checksums[i]},{"number",i+1}});
+    }
     for(size_t i=0;i<p.symbol_count;++i){
         auto& s=p.symbols[i];require(s.binding<=1&&!s.visibility&&s.type!=6,"COFF weak/visibility/TLS symbols unsupported");
-        U off=symoff+i*sr.size;auto name=checked_name(s.name);
-        if(name.size()<=8)fixed_name(l,off,name,8);
-        else l.record(off,sr,{{"strindex",string_add(strings,name)}});
+        U off=symoff+(first_symbol+i)*sr.size;
+        symbol_name(off,s.name);
         l.record(off,sr,{{"value",s.value},{"section",s.section==-2?65535u:s.section==-1?0u:U(s.section)+1},
             {"type",s.type==2?32u:0u},{"storage",s.binding?2u:3u}});
     }
     put(strings,0,4,strings.size(),Endian::little);l.append(strings);
-    l.field(0,2,p.machine);l.field(2,2,p.section_count);l.field(8,4,symoff);l.field(12,4,p.symbol_count);
+    l.field(0,2,p.machine);l.field(2,2,p.section_count);l.field(8,4,symoff);l.field(12,4,symbol_count);
     auto result=l.finish(d);
-    require(result.select(Role::section).size()==p.section_count&&result.select(Role::symbol).size()==p.symbol_count&&result.select(Role::relocation).size()==p.relocation_count,"COFF entity mismatch");
+    require(result.select(Role::section).size()==p.section_count&&result.select(Role::symbol).size()==p.section_count+p.symbol_count&&result.select(Role::relocation).size()==p.relocation_count,"COFF entity mismatch");
     return emit_exact(result);
 }
 Bytes macho(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p){
     valid_plan(p);require(d->name=="macho64le"&&(p.machine==0x01000007||p.machine==0x0100000c)&&!p.flags,"unsupported Mach-O target");
     auto rows=object_relocs(*d,p);Limits limits{};limits.file=limit;Layout l(Endian::little,limits);
     auto& sh=d->record("Section");auto& seg=d->record("Segment");auto& symcmd=d->record("SymCommand");auto& sym=d->record("Nlist");auto& rr=d->record("Relocation");
-    U cmdsize=seg.size+p.section_count*sh.size,sc=32+cmdsize;
-    l.reserve(sc+symcmd.size);
-    U fileoff=l.bytes().size(),filesz=0,address=0;std::vector<U> addresses,offsets;
-    std::set<std::string> section_names;
+    auto& dysym=d->record("DysymCommand");
+    U cmdsize=seg.size+p.section_count*sh.size,sc=32+cmdsize,dc=sc+symcmd.size;
+    l.reserve(dc+dysym.size);
+    U fileoff=l.bytes().size(),address=0;
+    std::vector<U> addresses(p.section_count),offsets(p.section_count);
+    // Keep section ordinals stable. In the segment image, file-backed sections
+    // precede zero-fill and use the same padding for file and virtual offsets.
     for(size_t i=0;i<p.section_count;++i){
-        auto& s=p.sections[i];address=align(address,s.alignment);addresses.push_back(address);address=add(address,s.size);
-        U data=s.nobits?0:l.append(View(s.data,s.data_size),s.alignment);offsets.push_back(data);
-        if(!s.nobits)filesz=l.bytes().size()-fileoff;
+        auto& s=p.sections[i];if(s.nobits)continue;
+        addresses[i]=align(address,s.alignment);
+        l.reserve(addresses[i]-address);
+        offsets[i]=l.append(View(s.data,s.data_size));
+        address=add(addresses[i],s.size);
+    }
+    U filesz=address;
+    std::set<std::pair<std::string,std::string>> section_names;
+    for(size_t i=0;i<p.section_count;++i){
+        auto& s=p.sections[i];
+        if(s.nobits){addresses[i]=align(address,s.alignment);address=add(addresses[i],s.size);}
         auto name=checked_name(s.name);name=name==".rodata"?"__const":name.starts_with(".")?"__"+name.substr(1):name;
-        require(section_names.insert(name).second&&name.size()<=16,"Mach-O section name collision/length");
-        U h=32+seg.size+i*sh.size;fixed_name(l,h,name,16);fixed_name(l,h+16,s.flags&1?"__DATA":"__TEXT",16);
+        const char* segment=s.flags&1?"__DATA":"__TEXT";
+        require(section_names.emplace(segment,name).second&&name.size()<=16,"Mach-O section name collision/length");
+        U h=32+seg.size+i*sh.size;fixed_name(l,h,name,16);fixed_name(l,h+16,segment,16);
         U flags=s.nobits?1u:s.flags&4?0x80000400u:0u;
-        l.record(h,sh,{{"address",addresses[i]},{"size",s.size},{"offset",data},{"alignment",U(std::countr_zero(s.alignment))},{"flags",flags}});
+        l.record(h,sh,{{"address",addresses[i]},{"size",s.size},{"offset",offsets[i]},{"alignment",U(std::countr_zero(s.alignment))},{"flags",flags}});
+    }
+    // LC_DYSYMTAB partitions the symbol table by class. External relocations
+    // always use indices into the reordered table, including local targets.
+    auto symbol_class=[](const aa_symbol& symbol){
+        return symbol.section==-1?2u:symbol.binding?1u:0u;
+    };
+    U counts[3]={};
+    std::vector<size_t> order(p.symbol_count),remap(p.symbol_count);
+    std::iota(order.begin(),order.end(),0);
+    std::stable_sort(order.begin(),order.end(),[&](size_t a,size_t b){
+        auto& lhs=p.symbols[a];auto& rhs=p.symbols[b];
+        auto lc=symbol_class(lhs),rc=symbol_class(rhs);
+        if(lc!=rc)return lc<rc;
+        return lc!=0&&std::string_view(lhs.name)<std::string_view(rhs.name);
+    });
+    for(size_t j=0;j<order.size();++j){
+        remap[order[j]]=j;
+        ++counts[symbol_class(p.symbols[order[j]])];
     }
     for(size_t i=0;i<p.section_count;++i){
         if(rows[i].empty())continue;
@@ -235,27 +306,29 @@ Bytes macho(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p){
         for(size_t j=0;j<rows[i].size();++j){
             auto& r=*rows[i][j];require(r.type==0&&r.width==8&&r.offset<=INT32_MAX&&r.symbol<0x1000000,"unsupported Mach-O relocation");
             l.field(offsets[i]+r.offset,8,implicit_addend(r));
-            U info=U(r.symbol)|(U(3)<<25)|(U(1)<<27);
+            U info=U(remap[r.symbol])|(U(3)<<25)|(U(1)<<27);
             l.record(ro+j*rr.size,rr,{{"address",r.offset},{"info",info}});
         }
         l.record(32+seg.size+i*sh.size,sh,{{"reloc",ro},{"nreloc",rows[i].size()}});
     }
     Bytes strings{0};U so=l.reserve(sym.size*p.symbol_count,8);
-    for(size_t i=0;i<p.symbol_count;++i){
-        auto& s=p.symbols[i];require(s.type!=6,"Mach-O TLS symbol unsupported");
+    for(size_t j=0;j<order.size();++j){
+        auto& s=p.symbols[order[j]];require(s.type!=6,"Mach-O TLS symbol unsupported");
         U type=s.section>=0?0xe:s.section==-2?2:0;U value=s.value,sect=0,desc=0;
         if(s.section>=0){sect=U(s.section)+1;value=add(addresses[s.section],s.value);}
         if(s.binding)type|=1;
         if(s.visibility==2&&s.binding)type|=0x10;else require(s.visibility==0,"unsupported Mach-O visibility");
         if(s.binding==2)desc=s.section==-1?0x40:0x80;
-        l.record(so+i*sym.size,sym,{{"strx",string_add(strings,checked_name(s.name))},{"type",type},{"sect",sect},{"desc",desc},{"value",value}});
+        l.record(so+j*sym.size,sym,{{"strx",string_add(strings,checked_name(s.name))},{"type",type},{"sect",sect},{"desc",desc},{"value",value}});
     }
     U stro=l.append(strings);
     l.field(0,4,0xfeedfacf);l.field(4,4,p.machine);l.field(8,4,p.machine==0x01000007?3:0);
-    l.field(12,4,1);l.field(16,4,2);l.field(20,4,cmdsize+symcmd.size);
+    l.field(12,4,1);l.field(16,4,3);l.field(20,4,cmdsize+symcmd.size+dysym.size);
     l.record(32,seg,{{"cmd",25},{"size",cmdsize},{"memsz",address},{"offset",fileoff},{"filesz",filesz},{"nsects",p.section_count}});
     l.field(32+56,4,7);l.field(32+60,4,7);
     l.record(sc,symcmd,{{"cmd",2},{"size",symcmd.size},{"symoff",so},{"count",p.symbol_count},{"stroff",stro},{"strsize",strings.size()}});
+    l.record(dc,dysym,{{"cmd",11},{"size",dysym.size},{"ilocal",0},{"nlocal",counts[0]},
+        {"iextdef",counts[0]},{"nextdef",counts[1]},{"iundef",counts[0]+counts[1]},{"nundef",counts[2]}});
     auto result=l.finish(d);
     require(result.select(Role::section).size()==p.section_count&&result.select(Role::symbol).size()==p.symbol_count&&result.select(Role::relocation).size()==p.relocation_count,"Mach-O entity mismatch");
     return emit_exact(result);

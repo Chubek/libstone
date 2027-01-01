@@ -7,11 +7,13 @@ format coff64 {
  validate { count>0; count<=65535; optsize==0; }
  record Section 40 { vsize:u32@8; address:u32@12; size:u32@16; offset:u32@20; reloc:u32@24; nreloc:u16@32; flags:u32@36; }
  record Symbol 18 { zero:u32@0; strindex:u32@4; value:u32@8; section:u16@12; type:u16@14; storage:u8@16; aux:u8@17; }
+ record SectionDefinition 18 { length:u32@0; nreloc:u16@4; checksum:u32@8; number:u16@12; }
  record Reloc 10 { offset:u32@0; symbol:u32@4; type:u16@8; }
  table sections Section at sectoff count count stride 40 as section {
   assert (r.flags&0x01000000)==0;
   name=choose_str(u8(r.pos)==47,symoff+symcount*18,u32(symoff+symcount*18),decimalz(r.pos+1,7),r.pos,8); index=r.ordinal+1; size=if(r.vsize>r.size,r.vsize,r.size); file_size=if(r.offset==0,0,r.size);
-  offset=if(r.size==0 || r.offset==0,0,r.offset); address=r.address; flags=r.flags; alignment=0;
+  offset=if(r.size==0 || r.offset==0,0,r.offset); address=r.address; flags=r.flags;
+  alignment=if((r.flags>>20&15)==0 || (r.flags>>20&15)==15,0,1<<((r.flags>>20&15)-1));
   tls_template=u32(r.pos)==0x736c742e && (u8(r.pos+4)==0 || u8(r.pos+4)==36);
   tls_callback_contribution=u32(r.pos)==0x5452432e && u16(r.pos+4)==0x5824 && u8(r.pos+6)==76;
  }
@@ -21,8 +23,10 @@ format coff64 {
  }
  table symbols Symbol at symoff until symoff+symcount*18 stride 18*(1+r.aux) as symbol {
     name=choose_str(r.zero==0,symoff+symcount*18,u32(symoff+symcount*18),r.strindex,r.pos,8);
-    index=(r.pos-symoff)/18; value=r.value; section=r.section; type=r.type; binding=r.storage;
+    index=(r.pos-symoff)/18; value=r.value; section=r.section; type=r.type; binding=r.storage; aux_count=r.aux;
  }
  reloc IMAGE_REL_AMD64_ADDR64 machine 0x8664 id 1 encoding unsigned u64 expression S + A;
  reloc IMAGE_REL_AMD64_ADDR32 machine 0x8664 id 2 encoding unsigned u32 expression S + A;
+ reloc IMAGE_REL_ARM64_ADDR64 machine 0xaa64 id 14 encoding unsigned u64 expression S + A;
+ reloc IMAGE_REL_ARM64_ADDR32 machine 0xaa64 id 1 encoding unsigned u32 expression S + A;
 }

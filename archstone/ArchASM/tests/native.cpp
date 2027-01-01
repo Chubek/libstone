@@ -32,6 +32,15 @@ int main(int argc,char** argv){
     CHECK(aa_verify_object(cp.c_str(),coff.b.data,coff.b.size)==0);
     plan.machine=0x01000007;reloc.type=0;auto mp=root+"/macho64le.abfo";CHECK(aa_emit_macho(mp.c_str(),&plan,&macho.b)==0);
     CHECK(aa_verify_object(mp.c_str(),macho.b.data,macho.b.size)==0);
+    // Exercise short input spans and descriptor mismatches under the native sanitizers.
+    for(size_t size=0;size<20;++size){
+        CHECK(aa_verify_object(ep.c_str(),elf.b.data,size)!=0);
+        CHECK(aa_verify_object(cp.c_str(),coff.b.data,size)!=0);
+        CHECK(aa_verify_object(mp.c_str(),macho.b.data,size)!=0);
+    }
+    CHECK(aa_verify_object(ep.c_str(),coff.b.data,coff.b.size)!=0);
+    CHECK(aa_verify_object(cp.c_str(),macho.b.data,macho.b.size)!=0);
+    CHECK(aa_verify_object(mp.c_str(),elf.b.data,elf.b.size)!=0);
     reloc.offset=7;Owned invalid;CHECK(aa_emit_macho(mp.c_str(),&plan,&invalid.b)!=0&&!invalid.b.data);
     aa_debug_row rows[]={{0,0,3,4,0,"sample.s"},{0,1,3,5,0,"sample.s"}};
     Owned debug,fixups;

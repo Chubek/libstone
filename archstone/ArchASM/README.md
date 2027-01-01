@@ -83,6 +83,15 @@ existing output.
 | macho | Thin Mach-O64 object for the reviewed AMD64/AArch64 profiles |
 | spirv | SPIR-V header and encoded instruction records with explicit ID bound; not a whole-module verifier |
 
+MIPS32 O32 ELF uses in-place addends for `R_MIPS_32`; AArch64 and RV64
+support target-specific absolute data relocations. COFF includes section
+definition auxiliary records and checksums. Mach-O includes dynamic symbol
+table partitions and aligned segment-relative section layout.
+
+The object ABI tests use independent Clang and binutils/LLVM inspection
+tools when available. Set `ARCHASM_TEST_ARCHLLD` to the ArchLLD executable
+to also run the AMD64 ELF link/proof and PE32+ image preparation fixtures.
+
 An operation can always be expressed explicitly as a typed record, regardless
 of display syntax:
 
@@ -117,7 +126,9 @@ addi x1, x1, {{ i }}
 Use -D count=5 and --include-root DIR. Use --no-qmr for literal assembly.
 QMR's bounded execution is not an OS sandbox; assembly and template files are
 trusted inputs. QMR coordinates refer to the template, while subsequent listing
-coordinates refer to rendered source.
+coordinates refer to rendered source. ArchHASM reports statement origins
+alongside the lowered listing positions; if QMR changes the input, the
+origin filenames end in `:rendered`.
 
 Native macros are defined in the directive DSL and use explicit parameters and
 hygienic local labels:
@@ -173,8 +184,9 @@ directive code layout 0 0 select_section [".text","ax",16,"progbits"];
 
 A directive is a checked call to a primitive builder action. Literal JSON
 arguments inject constants, "$1" selects the first operand, and "$args"
-splices the complete operand vector. The trusted Python SDK may register new
-actions or whole directives:
+splices the complete operand vector. Layout directives can also compose
+bounded [action sequences](directives/README.md). The trusted Python SDK may
+register new actions or whole directives:
 
 ```python
 engine.registry.register_action("emit_pair",
@@ -203,8 +215,14 @@ form movq {"tokens":["REG",",","REG"],"render":"mov $3, $1"};
 
 Forms declare a token sequence and canonical rendering using 1-based token
 captures (not operand ordinals). The compiled LALR table must be conflict-free.
+Profiles can opt into additional punctuation tokens with a `punctuation`
+option, for example `"punctuation":["+","-"]` to recognize a form such as
+`["REG",",","[","REG","+","IMM","]"]` even without whitespace. The supported
+characters are `+`, `-`, `*`, `{`, `}`, `!`, `:` and `=`. Opting into `+` or
+`-` also separates signs from numeric literals, so forms must account for them.
 Default profiles: [AMD64 GAS](syntax/amd64-gas.asmsyn),
-[AMD64 Intel](syntax/amd64-intel.asmsyn), and [AArch64](syntax/aarch64.asmsyn).
+[AMD64 Intel](syntax/amd64-intel.asmsyn), [AArch64](syntax/aarch64.asmsyn),
+and [RV64IM GAS aliases](syntax/riscv64im-gas.asmsyn).
 Without a profile, use the actual ArchML instruction templates directly.
 Profiles normalize syntax; they do not supply missing ISA encodings.
 
@@ -217,9 +235,10 @@ structures, routines, repetitions and coroutine state entries:
 
 ```text
 type Pair { first:u32; second:u64; }
+type Box { item:Pair; }
 global initial:u64 = 10;
 routine transform {
-    insn "mov rax, rbx";
+    insn MOV "{\"dst\":0,\"src\":3}";
     repeat 2 { insn "not rax"; }
 }
 coroutine work {
@@ -227,6 +246,12 @@ coroutine work {
     state resume { insn "bswap rax"; }
 }
 ```
+
+Structures can refer to other declared structures, including forward
+references; cyclic types are rejected. `offset u32 "Box.item.second";` emits
+the checked byte offset of a nested field. For an array field, a path denotes
+the first element. Instructions can be written as target text or as a named
+operation with a quoted JSON operand object, as shown above.
 
 Routines become symbols with typed size metadata. Coroutine state entry
 points and relocatable state-address tables are emitted explicitly;
@@ -245,10 +270,12 @@ finished coroutine machine synthesis.
   initializes CPython and supplies trusted import roots; the facade does
   not finalize a host-owned interpreter.
 - CMake targets ArchASM::native and ArchASM::embed are installable.
-- -g emits DWARF v4 line tables using Yellowstone's new writer.
-  Section-relative addresses use real ELF relocations; the decoded linked
-  line table can be read by qdwarf. .file and .loc override rendered
-  source coordinates. No DIE/type/unwind information is claimed.
+- `-g` emits ELF DWARF v4 line tables, compile units, functions, ranges, and
+  scalar variable descriptions. Section addresses and debug offsets use ELF
+  relocations. `.file` and `.loc` override source coordinates; `.debugvar
+  symbol,type` describes a sized object symbol. ArchHASM supplies this
+  metadata for its scalar globals. Unwind and non-ELF debug emission are
+  still outside the supported scope.
 - ArchBE's generated assembler launcher supports assembler=archasm,
   an adjacent validated ArchDB, assembler_format and optional named
   archasm_syntax. It calls the actual ArchASM CLI.

@@ -68,13 +68,18 @@ Children: Vec<%Entry>
 .end
 
 .rule Statement
-'syntax: row:Insn | row:Label | row:Repeat | row:Data | row:Alignment
+'syntax: row:Insn | row:StructuredInsn | row:Label | row:Repeat | row:Data | row:Offset | row:Alignment
 'semantics: return $row;
 .end
 
 .rule Insn
 'syntax: "insn" text:QTEXT ";"
 'semantics: return %Entry("insn","","",0,$text,[]);
+.end
+
+.rule StructuredInsn
+'syntax: "insn" name:ID operands:QTEXT ";"
+'semantics: return %Entry("record",$name,"",0,$operands,[]);
 .end
 
 .rule Label
@@ -96,6 +101,11 @@ Children: Vec<%Entry>
 .rule Data
 'syntax: "data" ty:ID value:INT ";"
 'semantics: return %Entry("data","",$ty,$value,"",[]);
+.end
+
+.rule Offset
+'syntax: "offset" ty:ID path:QTEXT ";"
+'semantics: return %Entry("offset","",$ty,0,$path,[]);
 .end
 
 .rule Alignment

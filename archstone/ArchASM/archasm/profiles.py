@@ -41,10 +41,13 @@ class Directive:
     maximum:int
     action:str
     parameters:tuple
+    actions:tuple|None=None
     def arguments(self,args):
+        return self._arguments(self.parameters,args)
+    def _arguments(self,parameters,args):
         if not self.minimum<=len(args)<=self.maximum:raise Error(f".{self.name} expects {self.minimum}..{self.maximum} arguments")
         result=[]
-        for x in self.parameters:
+        for x in parameters:
             if x=="$args":result.extend(args)
             elif isinstance(x,str) and re.fullmatch(r"\$[1-9][0-9]*",x):
                 i=int(x[1:])-1
@@ -52,6 +55,13 @@ class Directive:
                 result.append(args[i])
             else:result.append(x)
         return result
+    def plan(self,args):
+        if self.actions is None:return [(self.action,self.arguments(args))]
+        # Resolve all substitutions before executing any action.
+        if any(sum(len(args) if x=="$args" else 1 for x in parameters)>4096
+               for _,parameters in self.actions):
+            raise Error(f".{self.name} sequence action argument limit")
+        return [(action,self._arguments(parameters,args)) for action,parameters in self.actions]
 
 class DirectiveRegistry:
     def __init__(self,neotmg=None,standard=True):
@@ -64,10 +74,24 @@ class DirectiveRegistry:
         for line in compile_dsl(source,BASE/"directives"/"Directives.nt",self.neotmg):
             name,phase,mi,ma,action,payload=line.split("|",5)
             lo,hi=int(mi),int(ma);args=_json(payload)
-            if phase not in {"layout","expand"} or not 0<=lo<=hi<=4096 or type(args) is not list or len(args)>128 or any(type(x) not in (str,int,bool) for x in args):
+            if phase not in {"layout","expand"} or not 0<=lo<=hi<=4096 or type(args) is not list or len(args)>128:
+                raise Error("invalid directive declaration")
+            actions=None
+            if action=="sequence" and any(type(x) in (list,dict) for x in args):
+                if phase!="layout" or len(args)>32:raise Error("invalid directive sequence")
+                actions=[]
+                for row in args:
+                    if (type(row) is not list or len(row)!=2 or type(row[0]) is not str
+                        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",row[0])
+                        or row[0]=="structured_instruction" or type(row[1]) is not list
+                        or len(row[1])>128 or any(type(x) not in (str,int,bool) for x in row[1])):
+                        raise Error("invalid directive sequence action")
+                    actions.append((row[0],tuple(row[1])))
+                actions=tuple(actions);args=[]
+            elif any(type(x) not in (str,int,bool) for x in args):
                 raise Error("invalid directive declaration")
             if name in candidate:raise Error(f"duplicate directive {name}")
-            candidate[name]=Directive(name,phase,lo,hi,action,tuple(args))
+            candidate[name]=Directive(name,phase,lo,hi,action,tuple(args),actions)
         self.directives=candidate
     def register_action(self,name,handler):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",name) or not callable(handler) or name in self.handlers:
@@ -83,16 +107,34 @@ class DirectiveRegistry:
         return self.directives[name]
 
 class SyntaxProfile:
+    """Compile forms with optional single-character dialect punctuation.
+
+    The optional ``punctuation`` list may contain distinct characters from
+    ``+-*{}!:=``. Each is a separate literal token even without whitespace;
+    for example a form can match ``[REG+IMM]``. The original delimiters
+    remain enabled and omitted punctuation preserves legacy tokenization.
+    Splitting ``+`` or ``-`` also splits signs on numeric literals.
+    """
+    CAPTURES={"REG","IMM"}
+
     def __init__(self,source,db,native,neotmg=None):
         lines=compile_dsl(source,BASE/"syntax"/"Syntax.nt",neotmg)
         if not lines or not lines[0].startswith("profile|"):raise Error("missing syntax profile")
         _,self.name,self.target,options=lines[0].split("|",3)
         if self.target!=db["architecture"]:raise Error("syntax profile target mismatch")
         options=_json(options)
-        if type(options) is not dict or set(options)!={"register_prefix","immediate_prefix","fallback"} or type(options["fallback"]) is not bool or any(not isinstance(options[k],str) or len(options[k])>1 or options[k] not in ("","%","$","#") for k in ("register_prefix","immediate_prefix")):
+        required={"register_prefix","immediate_prefix","fallback"}
+        if type(options) is not dict or not required<=set(options) or set(options)-required-{"punctuation"} or type(options["fallback"]) is not bool or any(not isinstance(options[k],str) or len(options[k])>1 or options[k] not in ("","%","$","#") for k in ("register_prefix","immediate_prefix")):
             raise Error("invalid syntax profile options")
+        punctuation=options.get("punctuation",[])
+        if type(punctuation) is not list or any(type(c) is not str or len(c)!=1 or c not in "+-*{}!:=" for c in punctuation) or len(set(punctuation))!=len(punctuation):
+            raise Error("invalid syntax profile punctuation")
         self.options=options;self.db=db
+        delimiters=",()[]"+"".join(punctuation)
+        chars=re.escape(delimiters)
+        self.token_pattern=re.compile(r"\s*(["+chars+r"]|[^\s"+chars+r"]+)")
         self.forms=[];self.render=[];self.mnemonics=set()
+        grammar=[]
         for line in lines[1:]:
             tag,mnemonic,body=line.split("|",2);obj=_json(body)
             if tag!="form" or type(obj) is not dict or set(obj)!={"tokens","render"} or not isinstance(obj["tokens"],list) or not isinstance(obj["render"],str):
@@ -103,7 +145,10 @@ class SyntaxProfile:
             for n in re.findall(r"\$([0-9]+)",render):
                 if not 1<=int(n)<=len(tokens):raise Error("syntax capture index out of range")
             self.forms.append([mnemonic,*tokens]);self.render.append(render);self.mnemonics.add(mnemonic)
-        self.parser=native.syntax(self.forms) if self.forms else None
+            # A literal token from source must never impersonate a typed capture.
+            encoded=[("capture:" if token in self.CAPTURES else "literal:")+token for token in tokens]
+            grammar.append([mnemonic,*encoded])
+        self.parser=native.syntax(grammar) if grammar else None
     def normalize(self,text):
         # Lex a strict, finite token alphabet. Addressing-form semantics remain
         # in ArchML; unknown forms may pass only to its own parser.
@@ -116,22 +161,26 @@ class SyntaxProfile:
         tokens=[mnemonic];values=[]
         reg=self.db.get("registers") or {}
         rp=self.options["register_prefix"];ip=self.options["immediate_prefix"]
+        register=re.compile(re.escape(reg["prefix"])+r"([0-9]+)") if reg else None
+        register_digits=len(str(reg["count"]-1)) if reg else 0
         # The profile's prefix is stripped only for a recognized register or
         # immediate, never blindly from a user-controlled string.
-        pattern=re.compile(r"\s*(,|\(|\)|\[|\]|[^\s,()\[\]]+)")
         pos=0
         while pos<len(rest):
-            match=pattern.match(rest,pos)
+            match=self.token_pattern.match(rest,pos)
             if not match:
                 if rest[pos:].strip():raise Error("invalid syntax token")
                 break
             raw=match[1];pos=match.end();value=raw
             stripped=raw[len(rp):] if (not rp or raw.startswith(rp)) else None
-            if stripped is not None and reg and (stripped in reg["aliases"] or re.fullmatch(re.escape(reg["prefix"])+r"[0-9]+",stripped)):
-                token="REG";value=stripped
+            numbered=register.fullmatch(stripped) if register and stripped is not None else None
+            digits=(numbered[1].lstrip("0") or "0") if numbered else ""
+            valid_number=digits and len(digits)<=register_digits and int(digits)<reg["count"]
+            if reg and (stripped in reg["aliases"] or valid_number):
+                token="capture:REG";value=stripped
             elif (not ip or raw.startswith(ip)) and re.fullmatch(r"[+-]?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|[0-9]+)",raw[len(ip):]):
-                token="IMM";value=raw[len(ip):]
-            else:token=raw
+                token="capture:IMM";value=raw[len(ip):]
+            else:token="literal:"+raw
             tokens.append(token);values.append(value)
         chosen=self.parser.match(tokens) if self.parser else None
         if chosen is None:

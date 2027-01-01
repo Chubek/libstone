@@ -14,17 +14,24 @@
   only reviewed AMD64/AArch64 object identities and available relocation
   descriptors. ELF target identities are reviewed for AMD64, AArch64, RISC-V
   and MIPS32; explicit machine identity is available for other ArchDBs.
+- Verified data relocation coverage includes MIPS32 O32 `R_MIPS_32` in both
+  byte orders, AArch64 ELF `ABS16`/`ABS32`, RV64 ELF `R_RISCV_32`, and ARM64
+  COFF `ADDR32`/`ADDR64`. COFF emits section-definition auxiliary records
+  with checksums; Mach-O emits `LC_DYSYMTAB` partitions and uses aligned
+  segment-relative section layout.
 - Genuine QMR preprocessor, NeoTMG directive DSL with all default directive
   declarations, NeoTMG .asmsyn syntax profile DSL with actual LibLR LALR
   parser generation, script-defined macros and templates via Extens1bl,
   native macro recursion/size limits and explicit hygiene, trusted Python
   directive/action SDK.
 - LLSynth-generated ArchHASM with real std.Sequences and std.Integer:
-  global instructions, globals, scalar data, records, routines, repetition,
-  coroutine state entries and relocation-bearing state tables.
-- Yellowstone DWARF32 v4 line writer with exact section-relative fixups,
-  optional ELF -g; linked results independently inspect with readelf and
-  Yellowstone qdwarf.
+  global text/structured instructions, globals, scalar data, records, routines,
+  repetition, coroutine state entries and relocation-bearing state tables.
+- ELF `-g` emits DWARF32 v4 line tables using Yellowstone, plus compile units,
+  function DIEs, address ranges, and scalar variable descriptions with
+  section-relative relocations. Linked AMD64 results were independently
+  verified; AArch64, RV32, RV64, and explicit big-endian MIPS32 were checked
+  as relocatable objects.
 - CLI, Python API, native C11 object bridge, CPython embedding C ABI and C++
   wrapper, installed CMake SDK, ArchBE-generated launcher provider.
 
@@ -53,8 +60,10 @@ TLS, architecture-specific relocation kinds, dynamic sections and other
 binary/record containers. Present ELF/COFF/Mach-O emitters handle simple
 relocatable sections and admitted data relocations; COFF/Mach-O do not
 preserve every ELF symbol property. Other formats require explicit supported
-providers. Add integration fixtures with ArchLLD on all native targets and
-cross-format object linking only where ABI/relocation rules are proved.
+providers. An AMD64 ELF64 fixture verifies static linking and link proofs with
+ArchLLD; an AMD64 COFF fixture links with GNU ld and verifies that ArchLLD can
+prepare the PE32+ image at a different guest base. Extend the fixtures to
+other targets as their ABI and relocation support is established.
 Native LLVM/SPIR-V/DXIL/PTX/Wasm/JVM/CLR/DEX module validation remains distinct
 from instruction encoding. SPIR-V emits a record envelope with a declared
 bound and version; adding module validation and full grammar is necessary
@@ -63,42 +72,44 @@ before claiming arbitrary valid shaders. Do not silently call host assemblers.
 ## Frontend, extensibility and high-level assembly
 
 - Expand syntax profile grammar to richer addressing modes, operand modifiers,
-  dialect-specific lexical tokens, statement grammar and diagnostic recovery.
-  Current .asmsyn forms are finite token patterns with checked captures;
-  canonical syntax remains governed by ArchML. Add more shipped profiles.
+  statement grammar and diagnostic recovery. Profiles can opt into additional
+  dialect punctuation; .asmsyn forms remain finite token patterns with checked
+  captures, and canonical syntax remains governed by ArchML. The RV64IM GAS
+  profile adds four common aliases. Add more shipped profiles.
 - Add a richer declarative directive action language with typed nested
   expressions, custom block forms, composable primitive actions, inspection
-  and lifecycle contracts; current NeoTMG grammar declares one primitive/SDK
-  action per directive. QMR source-map support covers its own diagnostics;
-  the assembly listing currently records rendered source coordinates and
-  explicit macro expansion traces. Full template-to-original multi-file
-  provenance is not attached automatically.
+  and lifecycle contracts; layout directives now support bounded sequences of
+  primitive/SDK actions. ArchHASM tracks statement locations for listings,
+  diagnostics, and DWARF, labeling QMR-modified input as `:rendered`.
+  Assembly listings include macro expansion traces. Full template-to-original
+  multi-file provenance is not attached automatically.
 - Add native SDK callbacks for directives, arbitrary structured extension
   providers, shared-library registration/versioning, and per-plugin authority
   policies. Python SDK callbacks are trusted; Extens1bl script returns typed
   rows and are checked by the ordinary assembler.
-- Extend ArchHASM with nested structures, explicit ABI-aware routine
-  parameters/returns, typed operand expressions, global instruction
-  declarations, control-flow verification, lowering of automatic frames
+- Extend ArchHASM with explicit ABI-aware routine
+  parameters/returns, typed operand expressions, control-flow verification,
+  lowering of automatic frames
   and register allocation using ArchBE, and real stackless coroutine dispatch,
   suspension, resume state and frame lifetime. Current state entry points and
   state-address tables are tangible object artifacts, not automatic native
   coroutine execution or scheduling. Require target-specific instruction and
-  ABI evidence for this expansion.
+  ABI evidence for this expansion. Nested structures and checked field-offset
+  emission are supported; array field paths address the first element.
 
 ## Debugging and verification
 
-DWARF v4 line rows and relocations are implemented in Yellowstone. Complete
-DIE/.debug_abbrev/.debug_info type and variable descriptors, frame unwind,
-CFI, split debug, DWARF v5, richer inline/macro locations, COFF/Mach-O DWARF,
-and disassembly/source correlation. Expand coverage with independently
-decoded object files and linked images on AArch64, RISC-V, big endian, and
-Windows/macOS target toolchains. Host build/SDK validation is currently
-Linux AMD64; portable runtime support outside that host is not asserted.
+Extend the DWARF v4 compile units with aggregate types and local variables,
+frame unwind, CFI, split debug, DWARF v5, richer inline/macro locations,
+COFF/Mach-O DWARF, and disassembly/source correlation. Verify linked debug
+images on AArch64, RISC-V, big-endian targets, and Windows/macOS target
+toolchains. Host build/SDK validation is currently Linux AMD64.
 Add differential testing against external assemblers for every expanded ISA,
-malformed descriptor/property tests, randomized macro expansion, fuzzing,
-large-output/performance checks and binary layout round-trip verification. Keep
-the direct native sanitizer target and installed SDK check.
+malformed descriptor/property tests, fuzzing, large-output/performance checks
+and binary layout round-trip verification. Deterministic model-based tests
+cover nested macro expansion and hygiene. The native sanitizer test covers
+short object headers and format-descriptor mismatches. Keep direct native
+sanitizer coverage and the installed SDK check.
 
 No new third-party vendor is required. The in-tree libraries and licenses
 are retained; host tools for this build are Python, Perl, a C/C++ toolchain

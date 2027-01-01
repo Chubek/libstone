@@ -43,6 +43,10 @@ def definitions(rows):
         if type(value) not in (str,int,bool):raise Error("define requires string, integer or Boolean")
         out[k]=value
     return out
+def listing_line(row):
+    origin=row.get("origin")
+    location=f"{origin['file']}:{origin['line']}:{origin['column']}" if origin else f"{row['file']}:{row['line']}"
+    return f"{row['section']}+{row['offset']:08x}  {row['bytes']:<24} {location}  {row['source']}"
 def common(p):
     p.add_argument("--target","-t",required=True)
     p.add_argument("--stdspec")
@@ -106,7 +110,7 @@ def main(argv=None):
                     preprocess=not args.no_qmr,**options)
             outputs=[(args.output,result.artifact)]
             if args.manifest:outputs.append((args.manifest,(json.dumps(result.manifest(),indent=2,sort_keys=True)+"\n").encode()))
-            if args.listing:outputs.append((args.listing,("\n".join(f"{r['section']}+{r['offset']:08x}  {r['bytes']:<24} {r['file']}:{r['line']}  {r['source']}" for r in result.listing)+"\n").encode()))
+            if args.listing:outputs.append((args.listing,("\n".join(map(listing_line,result.listing))+"\n").encode()))
             if args.expanded:outputs.append((args.expanded,("\n".join(x.text for x in result.expanded)+"\n").encode()))
             protected=[args.source,args.target,args.syntax,*args.directives]
             if len({str(Path(x).resolve()) if x!="-" else "-" for x,_ in outputs})!=len(outputs):raise Error("duplicate output path")

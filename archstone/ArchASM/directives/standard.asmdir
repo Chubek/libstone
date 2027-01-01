@@ -38,3 +38,4 @@ directive struct layout 2 129 define_struct ["$args"];
 directive instance layout 2 2 instantiate_struct ["$args"];
 directive file layout 1 1 debug_file ["$1"];
 directive loc layout 1 2 debug_loc ["$args"];
+directive debugvar layout 2 2 debug_var ["$args"];

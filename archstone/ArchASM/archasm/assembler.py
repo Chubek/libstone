@@ -15,6 +15,7 @@ from .profiles import DirectiveRegistry,SyntaxProfile,_json
 from .expressions import Affine,expression,integer,IDENT,split_args,literal_string
 from .expand import Expander,parse_directive,SourceLine
 from .scripts import Scripts
+from .debug import DebugSection,Fixup,compile_unit,scalar_type
 
 MAX=16<<20
 BASE=Path(__file__).resolve().parents[1]
@@ -98,12 +99,16 @@ class Assembler:
         self.scripts=Scripts(scripts) if scripts else None
         self.formats=Path(formats or os.environ.get("ARCHASM_BFO_FORMATS") or BASE.parents[1]/"archstone"/"ArchBFO"/"formats")
     def assemble(self,source,*,name="<assembly>",format="bin",base=0,defines=None,include_root=None,
-                 preprocess=True,machine=None,elf_flags=None,spirv_bound=None,spirv_version=None,debug=False):
+                  preprocess=True,machine=None,elf_flags=None,spirv_bound=None,spirv_version=None,debug=False):
         if not isinstance(source,str) or len(source.encode())>1<<20 or "\0" in source:raise Error("source size/NUL limit")
         if preprocess:source=self.native.preprocess(source,name,defines or {},include_root)
+        return self._assemble(source,name,format=format,base=base,machine=machine,elf_flags=elf_flags,
+                              spirv_bound=spirv_bound,spirv_version=spirv_version,debug=debug)
+    def _assemble(self,source,name,*,format="bin",base=0,machine=None,elf_flags=None,
+                  spirv_bound=None,spirv_version=None,debug=False,origins=None,debug_name=None):
         if len(source.encode())>4*1024*1024 or "\0" in source:raise Error("preprocessed source limit")
-        lines=Expander(self.registry,self.db,self.scripts).expand(source,name)
-        return _Assembly(self,format,base,machine,elf_flags,spirv_bound,spirv_version,debug).run(lines)
+        lines=Expander(self.registry,self.db,self.scripts).expand(source,name,origins)
+        return _Assembly(self,format,base,machine,elf_flags,spirv_bound,spirv_version,debug).run(lines,debug_name or name)
 
 class DirectiveContext:
     """Trusted SDK action surface. The action still goes through layout checks."""
@@ -126,6 +131,7 @@ class _Assembly:
         self.items=[];self.records=[];self.relocs=[];self.listing=[]
         self.current=self.select(".text","ax",16,"progbits")
         self.bound=bound;self.spirv_version=version;self.debug=debug;self.debug_file=None;self.debug_line=None;self.debug_rows=[]
+        self.debug_types={}
         self.machine=machine;self.flags=flags
         self.descriptor=None
         if fmt=="elf":
@@ -214,8 +220,10 @@ class _Assembly:
     def reserve(self,kind,payload,size,ln):
         if type(size) is not int or size<0 or size>MAX or self.current.size+size>MAX or len(self.items)>=100000:raise Error("assembly layout limit")
         if self.debug and kind in ("instruction","record") and size and self.current.flags&4:
-            line,col=self.debug_line or (ln.line,0)
-            self.debug_rows.append((self.current.name,self.current.size,line,col,self.debug_file or ln.file))
+            origin=ln.position
+            line,col=self.debug_line or ((origin.line,origin.column) if origin else (ln.line,0))
+            file=self.debug_file or (origin.file if origin else ln.file)
+            self.debug_rows.append((self.current.name,self.current.size,line,col,file))
         self.items.append(Item(self.current.name,self.current.size,size,kind,payload,ln));self.current.size+=size
     def zero(self,count,ln,fill=0):
         if not 0<=fill<=255 or self.current.nobits and fill:raise Error("invalid padding byte")
@@ -308,6 +316,11 @@ class _Assembly:
             line=self.absolute(args[0]);col=self.absolute(args[1]) if len(args)>1 else 0
             if not 1<=line<1<<31 or not 0<=col<1<<31:raise Error("invalid debug location")
             self.debug_line=(line,col)
+        elif action=="debug_var":
+            name,t=map(check_name,args)
+            scalar_type(t,(self.bits+7)//8)
+            if name in self.debug_types:raise Error("duplicate debug variable")
+            self.debug_types[name]=(t,ln)
         elif custom and action in self.a.registry.handlers:
             self.a.registry.handlers[action](DirectiveContext(self,ln),*args)
         else:raise Error(f"unknown directive action {action}")
@@ -390,7 +403,8 @@ class _Assembly:
                     directive=self.a.registry.get(d[0])
                     if directive.phase!="layout":raise Error("unexpanded directive")
                     args=[d[1]] if directive.action=="structured_instruction" else split_args(d[1])
-                    self.action(directive.action,directive.arguments(args),ln)
+                    for action,parameters in directive.plan(args):
+                        self.action(action,parameters,ln)
                 else:self.instruction(text,ln)
             except (Error,am.ArchMLError,ValueError,TypeError) as exc:raise Error(f"{ln.location()}: {exc}") from exc
     def resolved(self,raw,section,offset,relative=False):
@@ -449,7 +463,72 @@ class _Assembly:
             except (Error,am.ArchMLError) as exc:errors.append(str(exc))
         if len(matches)!=1:raise Error("ambiguous instruction" if matches else (errors[0] if errors else "no valid encoding"))
         return matches[0]
-    def run(self,lines):
+    def debug_variables(self):
+        variables=[]
+        for name,(type_name,origin) in self.debug_types.items():
+            symbol=self.symbols.get(name)
+            width=scalar_type(type_name,(self.bits+7)//8)[1]
+            if (not symbol or not symbol.defined or symbol.type!=1 or symbol.size!=width
+                    or symbol.section not in self.sections or not self.sections[symbol.section].flags&2):
+                raise Error(f"{origin.location()}: debug variable {name} requires a defined, allocated object symbol of size {width}")
+            variables.append((symbol,type_name))
+        return variables
+    def emit_debug(self,name,variables):
+        address_bytes=self.bits//8
+        names=list(self.sections)
+        indices={section:i for i,section in enumerate(names)}
+        sections={}
+        ranges={}
+
+        def extent(section,start,end):
+            low,high=ranges.get(section,(start,end))
+            ranges[section]=(min(low,start),max(high,end))
+
+        if self.debug_rows:
+            rows=[]
+            for section,off,line,col,file in self.debug_rows:
+                size=self.sections[section].size
+                rows.append((indices[section],off,size,line,col,file))
+                extent(section,off,size)
+            data,sites=self.a.native.debug_line(rows,address_bytes,self.endian=="big")
+            line=DebugSection(self.endian)
+            line.data=data
+            line.fixups=[Fixup(off,names[index],address_bytes,0) for index,off in sites]
+            sections[".debug_line"]=line
+        functions=[s for s in self.symbols.values() if s.defined and s.type==2 and s.size
+                   and s.section in self.sections and self.sections[s.section].flags&4]
+        for s in functions:
+            extent(s.section,s.value,s.value+s.size)
+        types={}
+        if sections or functions or variables:
+            try:
+                types[4]=self.a.native.relocation_type(self.descriptor,self.machine,4,False,False)
+            except Error as exc:
+                # Preserve line-only output on descriptors with address-width
+                # relocations but no unsigned 32-bit section-offset relocation.
+                if str(exc)!="no compatible ArchBFO relocation policy":raise
+            if 4 in types:
+                sections.update(compile_unit(name,address_bytes,self.endian,bool(self.debug_rows),
+                    [(section,*ranges[section]) for section in names if section in ranges],functions,variables))
+        for section in sections:
+            if section in self.sections:raise Error(f"debug section collision: {section}")
+        for section,content in sections.items():
+            data=bytes(content.data)
+            indices[section]=len(indices)
+            self.sections[section]=Section(section,0,1,False,len(data),data)
+        anchors={}
+        for section,content in sections.items():
+            for fixup in content.fixups:
+                if fixup.section not in anchors:
+                    anchor=f"__aa_debug_section_{indices[fixup.section]}"
+                    if anchor in self.symbols or anchor in self.constants:raise Error("debug symbol collision")
+                    anchors[fixup.section]=anchor
+                    self.symbols[anchor]=Symbol(anchor,fixup.section,0,defined=True)
+                if fixup.width not in types:
+                    types[fixup.width]=self.a.native.relocation_type(self.descriptor,self.machine,fixup.width,False,False)
+                self.relocs.append(Relocation(section,anchors[fixup.section],types[fixup.width],
+                    fixup.width,fixup.offset,fixup.addend))
+    def run(self,lines,name):
         self.parse(lines)
         pos=self.base
         for s in self.sections.values():
@@ -471,6 +550,7 @@ class _Assembly:
                 if not 0<=s.size<=MAX:raise Error("invalid symbol size")
             if s.defined and s.section in self.sections and s.size>self.sections[s.section].size-s.value:
                 raise Error("symbol size outside section")
+        variables=self.debug_variables()
         buffers={s.name:bytearray() for s in self.sections.values()}
         data_nodes=False
         for item in self.items:
@@ -497,6 +577,7 @@ class _Assembly:
                 if rec:self.records.append(rec)
                 self.listing.append({"section":item.section,"offset":item.offset,"size":item.size,"bytes":data.hex(),
                     "source":item.origin.text,"file":item.origin.file,"line":item.origin.line,"trace":list(item.origin.trace),"record":rec})
+                if item.origin.position:self.listing[-1]["origin"]=vars(item.origin.position).copy()
             except (Error,am.ArchMLError,ValueError,TypeError) as exc:raise Error(f"{item.origin.location()}: {exc}") from exc
         for s in self.sections.values():s.data=bytes(buffers[s.name])
         if self.format in {"tir","text"}:
@@ -504,19 +585,7 @@ class _Assembly:
             program=self.target.program(self.records)
             artifact=(json.dumps(program,indent=2,sort_keys=True)+"\n").encode() if self.format=="tir" else self.target.render(program).encode()
         elif self.object:
-            if self.debug and self.debug_rows:
-                if ".debug_line" in self.sections:raise Error("debug section collision")
-                names=list(self.sections);idx={n:i for i,n in enumerate(names)}
-                rows=[(idx[s],o,self.sections[s].size,l,c,f) for s,o,l,c,f in self.debug_rows]
-                data,sites=self.a.native.debug_line(rows,self.bits//8,self.endian=="big")
-                self.sections[".debug_line"]=Section(".debug_line",0,1,False,len(data),data)
-                for section,off in sites:
-                    name=f"__aa_debug_section_{section}"
-                    if name in self.symbols or name in self.constants:raise Error("debug symbol collision")
-                    self.symbols[name]=Symbol(name,names[section],0,defined=True)
-                    width=self.bits//8
-                    typ=self.a.native.relocation_type(self.descriptor,self.machine,width,False,False)
-                    self.relocs.append(Relocation(".debug_line",name,typ,width,off,0))
+            if self.debug:self.emit_debug(name,variables)
             artifact=self.a.native.object(self.format,self.descriptor,self.bits,self.endian=="big",self.machine,self.flags,
                 list(self.sections.values()),list(self.symbols.values()),self.relocs)
         else:

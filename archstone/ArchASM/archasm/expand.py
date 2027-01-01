@@ -1,6 +1,6 @@
 """Bounded native and Extens1bl macro expansion over preprocessed text."""
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 import json
 import re
 from .native import Error
@@ -15,12 +15,21 @@ def parse_directive(text):
     return (m[1],m[2] or "") if m else None
 
 @dataclass(frozen=True)
+class SourcePosition:
+    file:str
+    line:int
+    column:int
+
+@dataclass(frozen=True)
 class SourceLine:
     text:str
     file:str
     line:int
     trace:tuple=()
-    def location(self):return f"{self.file}:{self.line}"
+    position:SourcePosition|None=None
+    def location(self):
+        if self.position:return f"{self.position.file}:{self.position.line}:{self.position.column}"
+        return f"{self.file}:{self.line}"
 @dataclass(frozen=True)
 class Macro:
     params:tuple
@@ -64,14 +73,15 @@ class Expander:
                 if d is None or self.registry.get(d[0]).phase!="layout":raise Error("script directive must be a layout directive")
             else:raise Error("invalid script AST node")
             if not isinstance(text,str) or not text or len(text)>65536 or "\r" in text or "\n" in text or "\0" in text:raise Error("invalid script AST text")
-            out.append(SourceLine(text,ln.file,ln.line,ln.trace+(f"{lang} expansion",)))
+            out.append(replace(ln,text=text,trace=ln.trace+(f"{lang} expansion",)))
         return out
     def emit(self,line,out):
         self.total+=1;self.bytes+=len(line.text.encode())
         if self.total>100000 or self.bytes>4*1024*1024:raise Error("expanded assembly limit")
         out.append(line)
-    def expand(self,source,name):
-        lines=[SourceLine(s,name,i) for i,s in enumerate(source.splitlines(),1)]
+    def expand(self,source,name,origins=None):
+        lines=[SourceLine(s,name,i,position=origins[i-1] if origins is not None else None)
+               for i,s in enumerate(source.splitlines(),1)]
         out=[];self._walk(lines,out,0,())
         return out
     def _walk(self,lines,out,depth,params):
@@ -133,8 +143,9 @@ class Expander:
                             return unique[key]
                         def param(match):
                             return binding.get(match[1],match[0])
-                        body=[SourceLine(re.sub(r"\\([A-Za-z_][A-Za-z0-9_]*)",param,re.sub(r"%%([A-Za-z_][A-Za-z0-9_]*)",label,x.text)),
-                              x.file,x.line,ln.trace+(f"{m[1]} at {ln.location()}",)) for x in macro.body]
+                        body=[replace(x,text=re.sub(r"\\([A-Za-z_][A-Za-z0-9_]*)",param,
+                              re.sub(r"%%([A-Za-z_][A-Za-z0-9_]*)",label,x.text)),
+                              trace=ln.trace+(f"{m[1]} at {ln.location()}",)) for x in macro.body]
                     self._walk(body,out,depth+1,args);continue
-                self.emit(SourceLine(raw,ln.file,ln.line,ln.trace),out)
+                self.emit(replace(ln,text=raw),out)
             except Error as exc:raise Error(f"{ln.location()}: {exc}") from exc

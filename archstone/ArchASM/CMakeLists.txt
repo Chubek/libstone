@@ -122,7 +122,7 @@ if(ARCHASM_BUILD_TESTS)
     list(APPEND test_env "ARCHASM_EXTENS1BL_LIBRARY=$<TARGET_FILE:Tourchstone::extens1bl>")
   endif()
   add_test(NAME archasm.integration COMMAND "${CMAKE_COMMAND}" -E env ${test_env}
-    "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_archasm.py")
+    "${Python3_EXECUTABLE}" -B -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py")
   if(ARCHASM_BUILD_EMBED)
     add_executable(archasm_embed_test tests/embed.cpp)
     target_compile_features(archasm_embed_test PRIVATE cxx_std_20)
