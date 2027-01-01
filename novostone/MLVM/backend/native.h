@@ -14,8 +14,9 @@ extern "C" {
 
    With Sandstone support, bekern.codegen.binary_encoding/build_binary also
    accepts assembly, target (amd64, aarch64, riscv64), and the optional format
-   (bin by default, or elf for a relocatable object). The owned result.value
-   contains bytes and hex. Pass trusted assembly: Sandstone preprocessing
+   (bin by default, or elf for a relocatable object) and syntax (the target
+   default when omitted, e.g. "att" on AMD64). The owned result.value contains
+   bytes and hex. Pass trusted assembly: Sandstone preprocessing
    supports the directives enabled in the separately configured assembler.
 
    For codegen.calling_convention, abi "amd64-sysv" selects the integer/SSE

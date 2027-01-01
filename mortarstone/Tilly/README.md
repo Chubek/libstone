@@ -61,6 +61,51 @@ a project's Tilly entrypoint. Marble reads TOML, YAML, or JSON manifests. See
    Diagnostics go to standard error. Invalid programs and failed runs exit 1;
    invalid CLI usage exits 2.
 
+## Native ahead-of-time compilation
+
+On Linux AMD64, configure Tilly with `-DTILLY_WITH_MLVM_AOT=ON` to enable
+`tilly compile`. This build also needs Python 3.9 or later and zlib development
+files for Sandstone. The compiler uses
+[MLVM's BEKERN backend](../../novostone/MLVM/TARGETS.md) and Sandstone to
+produce an ELF relocatable object. The object exports `tilly_aot_entry` using
+the System V AMD64 C ABI and has no Tilly or Lua runtime dependency.
+
+```text
+G:Declare(Program, type: CLI, specs: YAML) {
+  $schema: "CLISpecs.schema.json@v1"
+  name: "NativeExample"
+};
+Proc:Define(name: answer) {
+  Proc:Returns(type: Number);
+  Proc:Return { Expr:Eval{6 * (8 - 1)}; };
+};
+```
+
+Save this as `Native.tly` and compile and link it:
+
+```sh
+build/tilly compile Native.tly answer -o answer.o
+cat > caller.c <<'EOF'
+#include <stdint.h>
+extern int64_t tilly_aot_entry(void);
+int main(void) { return tilly_aot_entry() == 42 ? 0 : 1; }
+EOF
+cc caller.c answer.o -o answer
+./answer
+```
+
+The compiler accepts numeric procedures with up to six `Number` parameters
+and a `Number` return. For the native ABI these are signed 64-bit integers
+in declaration order. A procedure can bind an integer expression with
+`Proc:Let`, return a parameter or local binding, or return an inline
+`Expr:Eval`. The supported expression syntax is infix decimal integers,
+parentheses, unary signs, and `+`, `-`, and `*`, with 64-bit wraparound.
+`Expr:Eval` takes literal operands, as it does under `tilly run`. Floating
+point, procedure calls, host operations, and executable top-level forms are
+outside this subset and are rejected during compilation. Multiple procedure
+definitions may share a file; each must fit the subset, and the object exports
+only the procedure selected on the command line.
+
 ## SDK and embedding
 
 The C ABI under `include/tilly/` turns a Tilly program into a sequence of

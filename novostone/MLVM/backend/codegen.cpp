@@ -344,6 +344,10 @@ Value assemble_binary(const mlvm_k_value *payload, const mlvm_k_value *assembly)
     const auto format = requested_format ? text(requested_format) : "bin";
     if (format != "bin" && format != "elf")
         throw std::invalid_argument("assembly format must be bin or elf");
+    const auto *requested_syntax = get(payload, "syntax");
+    const auto syntax = text(requested_syntax);
+    if (requested_syntax && syntax.empty())
+        throw std::invalid_argument("assembly syntax must be a nonempty string");
 #ifndef MLVM_HAVE_SANDSTONE
     throw mlvm::ilkern::detail::Unavailable("Sandstone assembler support is unavailable in this MLVM build");
 #else
@@ -356,6 +360,8 @@ Value assemble_binary(const mlvm_k_value *payload, const mlvm_k_value *assembly)
         if (status != 0)
             throw std::runtime_error(std::string("Sandstone: ") + sandstone_asm_error(context));
     };
+    if (requested_syntax)
+        check(sandstone_asm_set_syntax(context, syntax.data()));
 
     auto bytes = array();
     std::string hex;

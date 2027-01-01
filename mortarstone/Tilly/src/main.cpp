@@ -12,6 +12,17 @@
 #include <string>
 #include <vector>
 
+#if TILLY_WITH_MLVM_AOT
+#include "aot.hpp"
+
+#include <cerrno>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <system_error>
+#include <unistd.h>
+#endif
+
 namespace {
 
 std::string read_file(const char *path) {
@@ -42,10 +53,79 @@ void print_diagnostics(const tilly_sdk_t *sdk) {
     tilly_owned_string_destroy(&rendered);
 }
 
+#if TILLY_WITH_MLVM_AOT
+void write_object(const std::filesystem::path &path, const std::vector<unsigned char> &bytes) {
+    const auto status = std::filesystem::symlink_status(path);
+    if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status))
+        throw std::runtime_error("refusing to overwrite " + path.string());
+
+    // Publish the object only after a complete write, even on a failed rebuild.
+    std::string temporary = (path.parent_path() / ".tilly-object-XXXXXX").string();
+    const int fd = ::mkstemp(temporary.data());
+    if (fd < 0)
+        throw std::system_error(errno, std::generic_category(), path.string());
+    std::size_t written = 0;
+    int error = 0;
+    while (written < bytes.size()) {
+        const auto count = ::write(fd, bytes.data() + written, bytes.size() - written);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) {
+            error = count < 0 ? errno : EIO;
+            break;
+        }
+        written += static_cast<std::size_t>(count);
+    }
+    if (::close(fd) != 0 && !error) error = errno;
+    if (!error && ::rename(temporary.c_str(), path.c_str()) != 0) error = errno;
+    if (error) {
+        ::unlink(temporary.c_str());
+        throw std::system_error(error, std::generic_category(), path.string());
+    }
+}
+
+int compile_object(const char *path, const char *procedure, const char *output) {
+    try {
+        std::string source = read_file(path);
+        if (source.find('\0') != std::string::npos) throw std::runtime_error("NUL in source");
+        const std::string manifest = extract_manifest(source);
+        if (manifest.empty()) throw std::runtime_error("Program requires a YAML manifest");
+        if (validate_manifest(manifest).sandbox_requested)
+            throw std::runtime_error("native compilation of a program with a declared sandbox is unsupported");
+        if (std::filesystem::exists(output) && std::filesystem::equivalent(path, output))
+            throw std::runtime_error("output path would overwrite the source");
+
+        const std::unique_ptr<tilly_diagnostics_t, decltype(&tilly_diagnostics_destroy)>
+            diagnostics(tilly_diagnostics_create(), tilly_diagnostics_destroy);
+        if (!diagnostics) throw std::bad_alloc();
+        const std::unique_ptr<tilly_frontend_t, decltype(&tilly_frontend_destroy)>
+            frontend(tilly_frontend_create(diagnostics.get()), tilly_frontend_destroy);
+        if (!frontend) throw std::bad_alloc();
+
+        const tilly_forms_t *forms = nullptr;
+        const auto status = tilly_frontend_parse(frontend.get(), span(source), path, &forms);
+        if (status != TILLY_OK) {
+            tilly_owned_string_t rendered{};
+            if (tilly_diagnostics_render(diagnostics.get(), &rendered) == TILLY_OK && rendered.size)
+                std::cerr.write(rendered.data, rendered.size);
+            else
+                std::cerr << path << ": " << tilly_status_name(status) << '\n';
+            tilly_owned_string_destroy(&rendered);
+            return 1;
+        }
+        write_object(output, tilly_aot::emit_object(tilly_aot::lower(forms, procedure)));
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << path << ": " << error.what() << '\n';
+        return 1;
+    }
+}
+#endif
+
 int usage() {
     std::cerr << "usage: tilly check PROGRAM\n"
                  "       tilly inspect PROGRAM\n"
                  "       tilly run PROGRAM [PROCEDURE [ARG...]]\n"
+                 "       tilly compile PROGRAM PROCEDURE -o OUTPUT.o\n"
                  "       tilly daemon PROGRAM LOGFILE\n"
                  "       tilly marble COMMAND [ARG...]\n"
                  "       tilly version\n";
@@ -59,6 +139,15 @@ int run_cli(int argc, char **argv, const tilly_marble::Execution *project) {
     if (!std::strcmp(argv[1], "version")) {
         std::cout << tilly_sdk_version_string() << '\n';
         return 0;
+    }
+    if (!std::strcmp(argv[1], "compile")) {
+        if (argc != 6 || std::strcmp(argv[4], "-o")) return usage();
+#if TILLY_WITH_MLVM_AOT
+        return compile_object(argv[2], argv[3], argv[5]);
+#else
+        std::cerr << "native compilation requires a build with TILLY_WITH_MLVM_AOT=ON\n";
+        return 1;
+#endif
     }
 
     tilly_executor_mode_t mode;
