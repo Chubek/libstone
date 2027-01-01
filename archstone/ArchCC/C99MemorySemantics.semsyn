@@ -1,0 +1,139 @@
+; ISO C99 bounded memory semantics: one pointer addition, typed access, and
+; the effect of one scalar assignment. A standalone scalar is modeled as a
+; one-element array for pointer arithmetic (6.5.6p7).
+;
+; Index and length are unsigned BV3, with actual array lengths 1..3.
+; Displacement is a signed BV3 encoding of an element count (-4..3), not a
+; claim about C integer or pointer representations. For valid source indices
+; the mathematical sum is in -4..6. Negative sums encode as 4..7, so no sum
+; outside 0..length can wrap into an admitted position.
+;
+; Array IDs denote distinct object instances, not addresses. live refers to
+; the selected object's lifetime (6.2.4); live_owner also requires the
+; pointer to belong to that array. A dead object's pointer value can become
+; indeterminate; the checker does not give it a usable dangling value.
+;
+; Cells contain nonvolatile _Bool values, not bytes or object representations.
+; access_type_ok is an input: the lvalue is of a compatible, possibly
+; qualified type (6.5p6-p7); other permitted access types are out of scope.
+; Pointers into live arrays are assumed correctly aligned. writable requires
+; a modifiable lvalue and an object not defined with const-qualified type
+; (6.5.16p2, 6.7.3p5); assigned has already been converted to _Bool.
+;
+; A false guard denies a modeled operation. Out-of-array arithmetic and
+; evaluated one-past indirection are undefined; assignment constraint
+; violations are distinct. A read with no known initialized value has no
+; result here: indeterminate values may be unspecified values or trap
+; representations (3.17.2, 6.2.6.1p5, 6.7.8p10). Implementation-defined
+; pointer/integer conversions (6.3.2.3p5-p6), allocation, sequencing,
+; volatile access, and the C11 concurrency model are out of scope.
+(set-logic BV)
+
+(synth-fun add_index ((base (_ BitVec 3)) (step (_ BitVec 3))) (_ BitVec 3)
+  ((Index (_ BitVec 3) (base (bvadd Base Step) (bvsub Base Step)))
+   (Base (_ BitVec 3) (base))
+   (Step (_ BitVec 3) (step))))
+
+(synth-fun pointer_position ((live_owner Bool) (at (_ BitVec 3)) (size (_ BitVec 3))) Bool
+  ((Position Bool ((and Live Range)))
+   (Live Bool (live_owner))
+   (Range Bool ((bvult At Size) (bvule At Size)))
+   (At (_ BitVec 3) (at))
+   (Size (_ BitVec 3) (size))))
+
+(synth-fun element_access ((live_owner Bool) (at (_ BitVec 3)) (size (_ BitVec 3))) Bool
+  ((Element Bool ((and Live Range)))
+   (Live Bool (live_owner))
+   (Range Bool ((bvult At Size) (bvule At Size)))
+   (At (_ BitVec 3) (at))
+   (Size (_ BitVec 3) (size))))
+
+(synth-fun read_known ((element Bool) (access_type_ok Bool) (initialized Bool)) Bool
+  ((Readable Bool (initialized (and Access Init)))
+   (Access Bool ((and Element TypeOK) (or Element TypeOK)))
+   (Element Bool (element))
+   (TypeOK Bool (access_type_ok))
+   (Init Bool (initialized))))
+
+(synth-fun store_allowed ((element Bool) (access_type_ok Bool) (writable Bool)) Bool
+  ((Storable Bool (writable (and Access Writable)))
+   (Access Bool ((and Element TypeOK) (or Element TypeOK)))
+   (Element Bool (element))
+   (TypeOK Bool (access_type_ok))
+   (Writable Bool (writable))))
+
+; Here and Elsewhere are complementary at each actual store. The same
+; selection updates the stored value and its initialization bit.
+(synth-fun cell_after_store ((here Bool) (elsewhere Bool) (prior Bool) (assigned Bool)) Bool
+  ((Cell Bool (prior assigned (or Put Keep) (and Put Keep)))
+   (Put Bool ((and Here Assigned)))
+   (Keep Bool ((and Elsewhere Prior)))
+   (Here Bool (here))
+   (Elsewhere Bool (elsewhere))
+   (Assigned Bool (assigned))
+   (Prior Bool (prior))))
+
+(declare-var live Bool)
+(declare-var owner (_ BitVec 2))
+(declare-var source_owner (_ BitVec 2))
+(declare-var observed_owner (_ BitVec 2))
+(declare-var index (_ BitVec 3))
+(declare-var observed_index (_ BitVec 3))
+(declare-var length (_ BitVec 3))
+(declare-var displacement (_ BitVec 3))
+(declare-var access_type_ok Bool)
+(declare-var initialized Bool)
+(declare-var writable Bool)
+(declare-var prior Bool)
+(declare-var assigned Bool)
+(declare-var here Bool)
+
+; C99 6.5.6p8: both source and result must be in the same live array or
+; one-past it. Test the signed displacement against the available distance
+; in either direction, independently of the synthesized modular sum.
+(constraint (= (add_index index displacement) (bvadd index displacement)))
+(constraint (= (pointer_position live index length) (and live (bvule index length))))
+(constraint
+  (=> (and (bvult #b000 length) (bvule length #b011))
+      (= (pointer_position
+           (pointer_position (and live (= source_owner owner)) index length)
+           (add_index index displacement) length)
+         (and live (= source_owner owner) (bvule index length)
+              (ite (bvult displacement #b100)
+                   (bvule displacement (bvsub length index))
+                   (bvule (bvneg displacement) index))))))
+
+; Evaluated indirection needs an element, not the one-past position
+; (6.5.3.2p4, 6.5.6p8). A known scalar read also needs an admitted lvalue
+; type and an initialized cell (6.3.2.1p2, 6.5p7).
+(constraint (= (element_access live index length) (and live (bvult index length))))
+(constraint
+  (= (read_known (element_access live index length) access_type_ok initialized)
+     (and live (bvult index length) access_type_ok initialized)))
+(constraint
+  (=> (and (bvult #b000 length) (bvule length #b011))
+      (= (read_known
+           (element_access
+             (pointer_position (and live (= source_owner owner)) index length)
+             (add_index index displacement) length)
+           access_type_ok initialized)
+         (and live (= source_owner owner) (bvule index length)
+              (bvult (bvadd index displacement) length) access_type_ok initialized))))
+
+; Only defined assignments have a modeled state effect (6.5.16p3,
+; 6.5.16.1p2). "Here" denotes the same array ID AND element index as the
+; store target. Every other cell retains both its value and initialization;
+; a successful assignment makes its target readable.
+(constraint
+  (= (store_allowed (element_access live index length) access_type_ok writable)
+     (and live (bvult index length) access_type_ok writable)))
+(constraint
+  (=> (and (store_allowed (element_access live index length) access_type_ok writable)
+           (= here (and (= owner observed_owner) (= index observed_index))))
+      (and (= (cell_after_store here (not here) prior assigned)
+              (ite here assigned prior))
+           (= (cell_after_store here (not here) initialized true) (or here initialized))
+           (read_known (element_access live index length) access_type_ok
+                       (cell_after_store true false initialized true)))))
+
+(check-synth)

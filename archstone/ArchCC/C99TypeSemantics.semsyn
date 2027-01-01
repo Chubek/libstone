@@ -1,0 +1,114 @@
+; Bounded C99 type semantics: standard integer promotions (6.3.1.1)
+; and the integer case of the usual arithmetic conversions (6.3.1.8).
+;
+; Model: CHAR_BIT is 8, plain char is signed, and integer types have
+; no padding or traps; signed types use two's complement. The two example
+; profiles use these representation widths (including any sign bit):
+;                         char  short  int  long  long long
+;   P16                      8     16   16    32         64
+;   P32                      8     16   32    32         64
+; Precision is the number of value bits (6.2.6.2): width minus one for
+; signed types, width for unsigned types, and one for _Bool. Under this
+; model signed int covers the source range iff its precision is at least
+; the source precision. A signed type covers an unsigned type by the same
+; comparison. BV7 encodes these counts, not C integer values.
+;
+; C99 conversion ranks use the following ordered BV5 labels. A signed
+; integer type and its unsigned counterpart share a rank; plain char also
+; has the char rank. Equal representation widths do not imply equal rank.
+;   #b00000 _Bool             #b00111 int
+;   #b00001 char              #b01111 long
+;   #b00011 short             #b11111 long long
+;
+; Promoting an operand: its new rank is integer_max_rank(rank, int rank).
+; Below int rank, the new type is unsigned int iff promote_to_unsigned_int
+; returns true, otherwise int. At int rank and above the type is unchanged.
+; To find the common type, first promote both operands and order them by
+; rank (either operand can be first at equal rank). The result has rank
+; integer_max_rank of the promoted ranks. common_type_is_unsigned gives its
+; signedness; lower_exceeds_higher matters only when the higher-ranked type
+; is signed and the lower-ranked type is unsigned, and then means the lower
+; type has strictly more value bits. At equal mixed rank this is true if
+; the signed type was put first, so either order gives the unsigned type.
+;
+; Scope: standard integer types only. No bit-fields, enums, extended
+; integers, floating/complex types, pointers, value conversion, or evaluation
+; of C operators. The obligations quantify over all valid encoded ranks,
+; all BV7 precision inputs, and all Boolean feature combinations. The
+; precision and Boolean obligations include abstract cases beyond P16/P32.
+
+(set-logic BV)
+
+(synth-fun integer_max_rank ((lhs (_ BitVec 5)) (rhs (_ BitVec 5))) (_ BitVec 5)
+  ((Rank (_ BitVec 5) (lhs rhs (bvand Left Right) (bvor Left Right) (bvxor Left Right)))
+   (Left (_ BitVec 5) (lhs))
+   (Right (_ BitVec 5) (rhs))))
+
+(synth-fun promote_to_unsigned_int
+  ((source_rank (_ BitVec 5)) (source_precision (_ BitVec 7)) (int_precision (_ BitVec 7))) Bool
+  ((Choice Bool (false true (and RankTest PrecisionTest) (or RankTest PrecisionTest)))
+   (RankTest Bool ((bvult SourceRank IntRank) (bvule SourceRank IntRank)))
+   (PrecisionTest Bool ((bvult IntPrecision SourcePrecision) (bvule IntPrecision SourcePrecision)))
+   (SourceRank (_ BitVec 5) (source_rank))
+   (IntRank (_ BitVec 5) (#b00111))
+   (IntPrecision (_ BitVec 7) (int_precision))
+   (SourcePrecision (_ BitVec 7) (source_precision))))
+
+(synth-fun common_type_is_unsigned
+  ((higher_unsigned Bool) (lower_unsigned Bool) (lower_exceeds_higher Bool)) Bool
+  ((Choice Bool (higher_unsigned lower_unsigned (or Higher Other) (and Higher Other)))
+   (Other Bool (lower_unsigned lower_exceeds_higher (and Lower Exceeds) (or Lower Exceeds)))
+   (Higher Bool (higher_unsigned))
+   (Lower Bool (lower_unsigned))
+   (Exceeds Bool (lower_exceeds_higher))))
+
+(declare-var a_rank (_ BitVec 5))
+(declare-var b_rank (_ BitVec 5))
+(declare-var src_bits (_ BitVec 7))
+(declare-var int_bits (_ BitVec 7))
+(declare-var hi_unsigned Bool)
+(declare-var lo_unsigned Bool)
+(declare-var lo_exceeds_hi Bool)
+
+(assume (or (= a_rank #b00000) (= a_rank #b00001) (= a_rank #b00011)
+            (= a_rank #b00111) (= a_rank #b01111) (= a_rank #b11111)))
+(assume (or (= b_rank #b00000) (= b_rank #b00001) (= b_rank #b00011)
+            (= b_rank #b00111) (= b_rank #b01111) (= b_rank #b11111)))
+
+; In every integer case the final rank is the maximum of the two promoted
+; ranks. This operation is also used to raise a promotable rank to int rank.
+(constraint (=> (bvule a_rank b_rank) (= (integer_max_rank a_rank b_rank) b_rank)))
+(constraint (=> (bvule b_rank a_rank) (= (integer_max_rank a_rank b_rank) a_rank)))
+
+; The promotion to unsigned int happens only below int rank and only if
+; int cannot represent every source value.
+(constraint (= (promote_to_unsigned_int a_rank src_bits int_bits)
+               (and (bvult a_rank #b00111) (bvult int_bits src_bits))))
+
+; After promotion, if the higher-ranked type is unsigned it wins (including
+; equal mixed rank). If both types are signed, the result stays signed.
+(constraint (=> hi_unsigned (common_type_is_unsigned hi_unsigned lo_unsigned lo_exceeds_hi)))
+(constraint (=> (and (not hi_unsigned) (not lo_unsigned))
+                (not (common_type_is_unsigned hi_unsigned lo_unsigned lo_exceeds_hi))))
+
+; A higher-ranked signed type paired with an unsigned type wins if it
+; covers the entire unsigned range; otherwise choose its unsigned counterpart.
+(constraint (=> (and (not hi_unsigned) lo_unsigned)
+                (= (common_type_is_unsigned hi_unsigned lo_unsigned lo_exceeds_hi)
+                   lo_exceeds_hi)))
+
+; Joint checks: unsigned short plus int is unsigned int in P16 but int
+; in P32. The unsignedness of the promoted short flows into the common type.
+(constraint (= (integer_max_rank #b00011 #b00111) #b00111))
+(constraint (common_type_is_unsigned false
+              (promote_to_unsigned_int #b00011 #b0010000 #b0001111) true))
+(constraint (not (common_type_is_unsigned false
+                   (promote_to_unsigned_int #b00011 #b0010000 #b0011111) false)))
+
+; Unsigned int plus long is long in P16 and unsigned long in P32:
+; long outranks int in both, but has the same width as int in P32.
+(constraint (= (integer_max_rank #b00111 #b01111) #b01111))
+(constraint (not (common_type_is_unsigned false true (bvult #b0011111 #b0010000))))
+(constraint (common_type_is_unsigned false true (bvult #b0011111 #b0100000)))
+
+(check-synth)
