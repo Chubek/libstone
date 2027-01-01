@@ -1,0 +1,11 @@
+%start main
+%skip /[ \t\r\n]*/
+%token PROFILE /profile(?![A-Za-z0-9_])/
+%token FORM /form(?![A-Za-z0-9_])/
+%token IDENT /[A-Za-z_][A-Za-z0-9_.-]*/
+%token JSON /\{[^\r\n;]*\}/
+%token SEMI /;/
+main: PROFILE IDENT.name IDENT.target JSON.options SEMI = { <profile|> name <|> target <|> options * } emit goto(loop);
+loop: row/done emit goto(loop);
+done: eof;
+row: FORM IDENT.mnemonic JSON.body SEMI = { <form|> mnemonic <|> body * };

@@ -1,0 +1,5 @@
+profile aarch64 AArch64 {"register_prefix":"","immediate_prefix":"#","fallback":true};
+form add {"tokens":["REG",",","REG",",","REG"],"render":"add $1, $3, $5"};
+form sub {"tokens":["REG",",","REG",",","REG"],"render":"sub $1, $3, $5"};
+form and {"tokens":["REG",",","REG",",","REG"],"render":"and $1, $3, $5"};
+form orr {"tokens":["REG",",","REG",",","REG"],"render":"orr $1, $3, $5"};

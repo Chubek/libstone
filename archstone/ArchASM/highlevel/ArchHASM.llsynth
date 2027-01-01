@@ -1,0 +1,106 @@
+.language "ArchHASM"
+.import "std.Sequences" as Seq
+.import "std.Integer" as Integer
+.skip /[ \t\r\n]+/
+.token ID: String = /[A-Za-z_][A-Za-z_0-9]*/
+.token INT: Int = /-?[0-9]+/
+.token QTEXT: String = /"(?:\\.|[^"\\\r\n])*"/
+
+.prodtype %Entry
+Kind: String
+Name: String
+Type: String
+Number: Int
+Text: String
+Children: Vec<%Entry>
+.end
+
+.exception !Extent "invalid high-level extent"
+
+.rule Start
+'syntax: rows:Top+ EOF
+'semantics: return $rows;
+.end
+
+.rule Top
+'syntax: row:Global | row:Struct | row:Routine | row:Coroutine | row:Statement
+'semantics: return $row;
+.end
+
+.rule Global
+'syntax: "global" name:ID ":" ty:ID "=" value:INT ";"
+'semantics: return %Entry("global",$name,$ty,$value,"",[]);
+.end
+
+.rule Struct
+'syntax: "type" name:ID "{" fields:Field+ "}"
+'semantics: return %Entry("struct",$name,"",0,"",$fields);
+.end
+
+.rule Field
+'syntax: row:ArrayField | row:ScalarField
+'semantics: return $row;
+.end
+.rule ArrayField
+'syntax: name:ID ":" ty:ID "[" count:INT "]" ";"
+'semantics:
+    require $count > 0 && $count <= 1024 else Throw(!Extent);
+    return %Entry("field",$name,$ty,$count,"",[]);
+.end
+.rule ScalarField
+'syntax: name:ID ":" ty:ID ";"
+'semantics: return %Entry("field",$name,$ty,1,"",[]);
+.end
+
+.rule Routine
+'syntax: "routine" name:ID "{" rows:Statement* "}"
+'semantics: return %Entry("routine",$name,"",0,"",$rows);
+.end
+
+.rule Coroutine
+'syntax: "coroutine" name:ID "{" states:State+ "}"
+'semantics: return %Entry("coroutine",$name,"",0,"",$states);
+.end
+
+.rule State
+'syntax: "state" name:ID "{" rows:Statement* "}"
+'semantics: return %Entry("state",$name,"",0,"",$rows);
+.end
+
+.rule Statement
+'syntax: row:Insn | row:Label | row:Repeat | row:Data | row:Alignment
+'semantics: return $row;
+.end
+
+.rule Insn
+'syntax: "insn" text:QTEXT ";"
+'semantics: return %Entry("insn","","",0,$text,[]);
+.end
+
+.rule Label
+'syntax: "label" name:ID ";"
+'semantics: return %Entry("label",$name,"",0,"",[]);
+.end
+
+.rule Repeat
+'syntax: "repeat" count:INT "{" rows:Statement* "}"
+'semantics:
+    require $count >= 0 && $count <= 1024 else Throw(!Extent);
+    let output: Vec<%Entry> = [];
+    for i in Seq:range(0,$count) {
+        for row in $rows { push(output,row); }
+    }
+    return %Entry("sequence","","",$count,"",output);
+.end
+
+.rule Data
+'syntax: "data" ty:ID value:INT ";"
+'semantics: return %Entry("data","",$ty,$value,"",[]);
+.end
+
+.rule Alignment
+'syntax: "alignbits" bits:INT ";"
+'semantics:
+    require $bits > 0 && $bits <= 8388608 && Integer:modulo($bits,8)==0 else Throw(!Extent);
+    return %Entry("align","","",Integer:ceilDiv($bits,8),"",[]);
+.end

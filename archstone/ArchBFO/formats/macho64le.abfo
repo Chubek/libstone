@@ -41,4 +41,6 @@ format macho64le {
     external=(r.info>>27)&1; pcrel=(r.info>>24)&1;
     tlv_reference=(r.address>>31)==0 && ((machine==0x1000007 && r.info>>28==9) || (machine==0x100000c && (r.info>>28==8 || r.info>>28==9)));
  }
+ reloc X86_64_RELOC_UNSIGNED machine 0x01000007 id 0 encoding unsigned u64 expression S + A;
+ reloc ARM64_RELOC_UNSIGNED machine 0x0100000c id 0 encoding unsigned u64 expression S + A;
 }

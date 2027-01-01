@@ -8,11 +8,11 @@ from archml.api import ArchMLError, compile_file, load_database
 from archml import api as ml
 from .core import Engine
 
-_IRGEN_ASSEMBLERS = ("gas", "nasm", "fasm", "llvm", "sandstone", "archml")
+_IRGEN_ASSEMBLERS = ("gas", "nasm", "fasm", "llvm", "sandstone", "archml", "archasm")
 _IRGEN_LINKERS = ("gnu", "gold", "mold", "lld", "objchain")
 _IRGEN_TOOL_OPTIONS = (
     "assembler", "assembler_program", "assembler_format", "llvm_triple", "llvm_mattr",
-    "sandstone_bank", "sandstone_archml", "sandstone_syntax",
+    "sandstone_bank", "sandstone_archml", "sandstone_syntax", "archasm_syntax",
     "linker", "linker_program", "linker_script", "lto", "lto_driver",
 )
 _IRGEN_TOOL_INPUTS = ("linker_script", "sandstone_bank", "sandstone_archml")
@@ -206,6 +206,10 @@ def register_legacy_commands(commands):
     irgen.add_argument(
         "--sandstone-syntax", metavar="NAME",
         help="syntax from the selected SymAS bank",
+    )
+    irgen.add_argument(
+        "--archasm-syntax", metavar="NAME",
+        help="named ArchASM syntax profile",
     )
     irgen.add_argument(
         "--linker", choices=_IRGEN_LINKERS,

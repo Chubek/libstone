@@ -1,0 +1,10 @@
+type Counter { value:u64; tag:u32; reserved:u32; }
+global initial:u64 = 10;
+routine transform {
+    insn "mov rax, rbx";
+    repeat 2 { insn "not rax"; }
+}
+coroutine work {
+    state enter { insn "mov rax, rbx"; }
+    state resume { insn "bswap rax"; }
+}

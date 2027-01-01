@@ -473,6 +473,45 @@ class Target:
             raise ArchMLError("assembly input must be a single line of text")
         return self._assemble_line(text)
 
+    def assembly_candidates(self, text: str) -> tuple[dict, ...]:
+        """Match native syntax, preserving symbolic immediate operands.
+
+        Used by relocatable assemblers to determine candidate instruction
+        extents before layout. Register indices and numeric fields are
+        checked here; unresolved immediates must be checked by encode()
+        after symbol resolution. No instruction form is selected on ambiguity.
+        """
+        if not isinstance(text, str) or not _assembly_line(text) or len(text) > 65536:
+            raise ArchMLError("invalid assembly line")
+        result = []
+        last_error = None
+        for inst in self._instructions.values():
+            match = inst.program_pattern.fullmatch(text.strip(" \t"))
+            if match is None:
+                continue
+            values = {}
+            try:
+                for key, raw in zip(inst.placeholders, match.groups()):
+                    operand = inst.operands[key]
+                    if operand.kind == "imm" and _SYMBOL_PARTS.fullmatch(raw):
+                        values[key] = raw
+                        continue
+                    value = self._parse_operand(operand, raw, None, 0)
+                    if operand.register_range is not None:
+                        lo, hi = operand.register_range
+                        if not lo <= value <= hi:
+                            raise ArchMLError(f"{inst.name} operand {key} outside register class")
+                    if not _fits(value, operand.width, operand.signed):
+                        raise ArchMLError(f"{inst.name} operand {key} outside encoded width")
+                    values[key] = value
+            except ArchMLError as exc:
+                last_error = exc
+                continue
+            result.append({"name": inst.name, "size": inst.size, "operands": values})
+        if not result and last_error is not None:
+            raise last_error
+        return tuple(result)
+
     def _assemble_line(self, text, *, labels=None, address=0):
         if not self._instructions:
             raise ArchMLError("target has no enabled instructions")

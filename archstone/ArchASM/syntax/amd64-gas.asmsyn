@@ -1,0 +1,5 @@
+profile amd64-gas AMD64 {"register_prefix":"%","immediate_prefix":"$","fallback":false};
+form movq {"tokens":["REG",",","REG"],"render":"mov $3, $1"};
+form notq {"tokens":["REG"],"render":"not $1"};
+form bswapq {"tokens":["REG"],"render":"bswap $1"};
+form xchgq {"tokens":["REG",",","REG"],"render":"xchg $3, $1"};

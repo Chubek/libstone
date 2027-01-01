@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import os,sys
+root=Path(__file__).resolve().parent
+@ARCHASM_LAUNCH_SETUP@
+from archasm.__main__ import main
+raise SystemExit(main())

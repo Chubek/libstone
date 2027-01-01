@@ -1,0 +1,72 @@
+name: ArchASM native validation
+on:
+  push:
+    paths:
+      - 'archstone/ArchASM/**'
+      - 'archstone/ArchML/archml/**'
+      - 'archstone/ArchBE/archbe/irgen/assembler_script.py'
+      - 'archstone/ArchBFO/formats/**'
+      - 'yellowstone/qdwarf/include/**'
+      - '.github/workflows/archasm.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            archstone/ArchASM
+            archstone/ArchML
+            archstone/ArchBE
+            archstone/ArchBFO
+            cornerstone/NeoTMG
+            cornerstone/LLSynth/scripts
+            cornerstone/LLSynth/stdlib
+            cornerstone/Tria
+            moonstone/qmr
+            yellowstone/qdwarf
+            yellowstone/qbfd
+            firestone
+            tourchstone/extens1bl
+            headstone/CCAMR/include
+            headstone/Lazuli/include
+            headstone/Xtl
+            leadstone/LibGLR/third_party/PCRE2
+            third_party/lua
+            third_party/kaguya/include
+            third_party/libtommath
+            third_party/metatk/DSLtk
+            third_party/metatk/third_party/PDF-Writer/Zlib
+            third_party/utf8proc
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build python3-dev perl binutils spirv-tools
+      - name: Build full assembler and three real scripting providers
+        run: |
+          cmake -S archstone/ArchASM -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEXTENS1BL_WITH_XTL=ON -DXTL_USE_DYNAMO=OFF
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure -V
+          build/archasm asm -t SPIRV -f spirv --spirv-bound 5 archstone/ArchASM/examples/spirv.asm -o "$RUNNER_TEMP/sample.spv"
+          spirv-val "$RUNNER_TEMP/sample.spv"
+      - name: Original ArchML integration regressions
+        run: |
+          cd archstone/ArchML
+          python3 -B -m unittest discover -s tests -p test_target_ir.py
+          python3 -B -m unittest discover -s tests -p test_irgen_assembler_script.py
+      - name: Relocate install and check native examples
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/aa"
+          mv "$RUNNER_TEMP/aa" "$RUNNER_TEMP/aa-relocated"
+          cli="$RUNNER_TEMP/aa-relocated/bin/archasm"
+          "$cli" asm -t AMD64 -D count=2 -g -f elf archstone/ArchASM/examples/native.asm -o "$RUNNER_TEMP/native.o"
+          "$cli" asm -t AMD64 --scripts archstone/ArchASM/examples/macros.asm -o "$RUNNER_TEMP/macros.bin"
+          "$cli" asm -t AMD64 --high-level -f elf archstone/ArchASM/examples/highlevel.hasm -o "$RUNNER_TEMP/high.o"
+          ld -e exchange -o "$RUNNER_TEMP/native" "$RUNNER_TEMP/native.o"
+          readelf --debug-dump=decodedline "$RUNNER_TEMP/native"
+      - name: Sanitized native bridge
+        run: |
+          cmake -S archstone/ArchASM -B san -G Ninja -DCMAKE_BUILD_TYPE=Debug -DARCHASM_SANITIZE=ON -DARCHASM_BUILD_EMBED=OFF -DARCHASM_WITH_EXTENS1BL=OFF
+          cmake --build san --target archasm_native_test --parallel 2
+          ASAN_OPTIONS=detect_leaks=0 ctest --test-dir san --output-on-failure -R '^archasm.native$'

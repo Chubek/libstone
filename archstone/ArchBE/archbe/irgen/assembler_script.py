@@ -17,10 +17,12 @@ _FORMATS = {
     "llvm": ("obj",),
     "sandstone": ("bin", "obj"),
     "archml": ("bin",),
+    "archasm": ("bin", "obj", "elf", "coff", "macho", "tir", "text"),
 }
 _PROVIDER_OPTIONS = {
     "llvm": {"llvm_triple", "llvm_mattr"},
     "sandstone": {"sandstone_bank", "sandstone_archml", "sandstone_syntax"},
+    "archasm": {"archasm_syntax"},
 }
 _TRIPLE = re.compile(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_.]+){0,4}")
 _MATTR = re.compile(r"[+-][A-Za-z0-9][A-Za-z0-9_.-]*(?:,[+-][A-Za-z0-9][A-Za-z0-9_.-]*)*")
@@ -150,7 +152,7 @@ def emit(context) -> dict[str, str]:
         "# Use trusted tools and assembly inputs. Source syntax remains provider-native.\n"
         + _ARGUMENTS
     )
-    if provider in ("llvm", "nasm", "fasm"):
+    if provider in ("llvm", "nasm", "fasm", "archasm"):
         script += f'[ "$#" -eq 1 ] || fail "{provider} accepts exactly one assembly input"\n'
     outputs = {}
     args = []
@@ -217,6 +219,19 @@ def emit(context) -> dict[str, str]:
             _RISCV64_ASM_OPT if arch == "riscv64" and bank and syntax == "default" else _IDENTITY_ASM_OPT
         )
         invocation = '--asm-opt "$script_dir/AsmOPT.lua" -o "$staged" -- "$@"'
+    elif provider == "archasm":
+        if db is None:
+            raise ArchMLError("ArchASM assembler requires a selected ArchDB")
+        from archml.api import dump_database
+        outputs["ArchASM.archdb"] = dump_database(db)
+        program = program or "archasm"
+        args.extend(("assemble", "-f", "elf" if output_format == "obj" else output_format))
+        syntax = _option(options, "archasm_syntax", pattern=_SYNTAX)
+        if syntax is not None:
+            args.extend(("--syntax", syntax))
+        script += _ADJACENT
+        script += 'protect_output "$script_dir/ArchASM.archdb" "target database"\n'
+        invocation = '--target "$script_dir/ArchASM.archdb" -o "$staged" -- "$1"'
     else:  # archml
         program = program or "python3"
         outputs.update(_archml_runtime(db))

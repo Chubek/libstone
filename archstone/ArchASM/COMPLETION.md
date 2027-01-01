@@ -1,0 +1,105 @@
+# ArchASM completion and next implementation steps
+
+## Implemented and tested
+
+- The assembler consumes the actual ArchML API and ArchBE TargetIR. Structured
+  .op admits all 886 declared operations in the 18 supplied architecture
+  profiles; 871 have binary encoding paths. Unknown or invalid operand forms
+  fail closed. Native syntax uses ArchML's actual patterns and codec, and
+  extensions never bypass admission.
+- Two-pass section layout with checked labels, affine expressions, alignment,
+  data, raw and relocatable symbol references, structure offsets, reserve and
+  explicit relocation directives. ArchBFO Layout constructs ELF32/64, COFF64
+  and Mach-O64, then decodes and verifies the result. The latter two support
+  only reviewed AMD64/AArch64 object identities and available relocation
+  descriptors. ELF target identities are reviewed for AMD64, AArch64, RISC-V
+  and MIPS32; explicit machine identity is available for other ArchDBs.
+- Genuine QMR preprocessor, NeoTMG directive DSL with all default directive
+  declarations, NeoTMG .asmsyn syntax profile DSL with actual LibLR LALR
+  parser generation, script-defined macros and templates via Extens1bl,
+  native macro recursion/size limits and explicit hygiene, trusted Python
+  directive/action SDK.
+- LLSynth-generated ArchHASM with real std.Sequences and std.Integer:
+  global instructions, globals, scalar data, records, routines, repetition,
+  coroutine state entries and relocation-bearing state tables.
+- Yellowstone DWARF32 v4 line writer with exact section-relative fixups,
+  optional ELF -g; linked results independently inspect with readelf and
+  Yellowstone qdwarf.
+- CLI, Python API, native C11 object bridge, CPython embedding C ABI and C++
+  wrapper, installed CMake SDK, ArchBE-generated launcher provider.
+
+## Remaining architecture substrate
+
+ArchASM can only encode operations represented by its input ArchDB. ArchML
+currently has bounded instruction subsets, especially AMD64 memory/REX forms,
+structured VM control, LEB128 immediates, DEX payloads, and full shader
+modules. Expand ArchML and EDIR/GED when new ISA source data is available
+rather than inventing assembler-specific encodings. Add variable-length
+instruction operand encodings, aliases and semantic constraints, multi-register
+classes, compressed and relaxed forms, and complete machine-specific relocation
+descriptions: scaled and split immediate fields, signed PC biases, call/branch,
+GOT/PLT, TLS and paired relocations. Current instruction symbolic references
+resolve only when a single admitted instruction size and final concrete
+operands are known; no external instruction relocation type is guessed.
+Raw local @label follows ArchML's byte-address-relative convention, not a
+general per-ISA branch scaling rule. Add a declarative relocation syntax
+binding to the ArchML grammar and independently check each lowered field.
+
+## Layout and object ecosystem
+
+Extend ArchBFO's reviewed object-emission contracts for full COFF and Mach-O
+symbol classes, auxiliary records, section groups, COMDAT, weak semantics,
+TLS, architecture-specific relocation kinds, dynamic sections and other
+binary/record containers. Present ELF/COFF/Mach-O emitters handle simple
+relocatable sections and admitted data relocations; COFF/Mach-O do not
+preserve every ELF symbol property. Other formats require explicit supported
+providers. Add integration fixtures with ArchLLD on all native targets and
+cross-format object linking only where ABI/relocation rules are proved.
+Native LLVM/SPIR-V/DXIL/PTX/Wasm/JVM/CLR/DEX module validation remains distinct
+from instruction encoding. SPIR-V emits a record envelope with a declared
+bound and version; adding module validation and full grammar is necessary
+before claiming arbitrary valid shaders. Do not silently call host assemblers.
+
+## Frontend, extensibility and high-level assembly
+
+- Expand syntax profile grammar to richer addressing modes, operand modifiers,
+  dialect-specific lexical tokens, statement grammar and diagnostic recovery.
+  Current .asmsyn forms are finite token patterns with checked captures;
+  canonical syntax remains governed by ArchML. Add more shipped profiles.
+- Add a richer declarative directive action language with typed nested
+  expressions, custom block forms, composable primitive actions, inspection
+  and lifecycle contracts; current NeoTMG grammar declares one primitive/SDK
+  action per directive. QMR source-map support covers its own diagnostics;
+  the assembly listing currently records rendered source coordinates and
+  explicit macro expansion traces. Full template-to-original multi-file
+  provenance is not attached automatically.
+- Add native SDK callbacks for directives, arbitrary structured extension
+  providers, shared-library registration/versioning, and per-plugin authority
+  policies. Python SDK callbacks are trusted; Extens1bl script returns typed
+  rows and are checked by the ordinary assembler.
+- Extend ArchHASM with nested structures, explicit ABI-aware routine
+  parameters/returns, typed operand expressions, global instruction
+  declarations, control-flow verification, lowering of automatic frames
+  and register allocation using ArchBE, and real stackless coroutine dispatch,
+  suspension, resume state and frame lifetime. Current state entry points and
+  state-address tables are tangible object artifacts, not automatic native
+  coroutine execution or scheduling. Require target-specific instruction and
+  ABI evidence for this expansion.
+
+## Debugging and verification
+
+DWARF v4 line rows and relocations are implemented in Yellowstone. Complete
+DIE/.debug_abbrev/.debug_info type and variable descriptors, frame unwind,
+CFI, split debug, DWARF v5, richer inline/macro locations, COFF/Mach-O DWARF,
+and disassembly/source correlation. Expand coverage with independently
+decoded object files and linked images on AArch64, RISC-V, big endian, and
+Windows/macOS target toolchains. Host build/SDK validation is currently
+Linux AMD64; portable runtime support outside that host is not asserted.
+Add differential testing against external assemblers for every expanded ISA,
+malformed descriptor/property tests, randomized macro expansion, fuzzing,
+large-output/performance checks and binary layout round-trip verification. Keep
+the direct native sanitizer target and installed SDK check.
+
+No new third-party vendor is required. The in-tree libraries and licenses
+are retained; host tools for this build are Python, Perl, a C/C++ toolchain
+and optional independent binutils/SPIR-V validation tools.

@@ -1,0 +1,5 @@
+profile amd64-intel AMD64 {"register_prefix":"","immediate_prefix":"","fallback":true};
+form mov {"tokens":["REG",",","REG"],"render":"mov $1, $3"};
+form not {"tokens":["REG"],"render":"not $1"};
+form bswap {"tokens":["REG"],"render":"bswap $1"};
+form xchg {"tokens":["REG",",","REG"],"render":"xchg $1, $3"};

@@ -1,0 +1,5 @@
+include(CMakeFindDependencyMacro)
+if(@ARCHASM_BUILD_EMBED@)
+  find_dependency(Python3 3.10 COMPONENTS Development.Embed)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/ArchASMTargets.cmake")

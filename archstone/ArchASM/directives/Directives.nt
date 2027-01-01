@@ -1,0 +1,11 @@
+%start main
+%skip /[ \t\r\n]*/
+%token DIRECTIVE /directive(?![A-Za-z0-9_])/
+%token IDENT /[A-Za-z_][A-Za-z0-9_]*/
+%token NUMBER /[0-9]+/
+%token JSON /\[[^\r\n;]*\]/
+%token SEMI /;/
+main: goto(loop);
+loop: row/done emit goto(loop);
+done: eof;
+row: DIRECTIVE IDENT.name IDENT.phase NUMBER.minimum NUMBER.maximum IDENT.action JSON.args SEMI = { name <|> phase <|> minimum <|> maximum <|> action <|> args * };

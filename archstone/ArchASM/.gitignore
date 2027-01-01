@@ -1,0 +1,7 @@
+/build/
+/san/
+__pycache__/
+*.pyc
+*.o
+*.obj
+*.bin
