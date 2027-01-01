@@ -1,28 +1,26 @@
 #include "yass/sdk.hpp"
+#include "JobPhases.hpp"
+#include "extensions.hpp"
+#include "io.hpp"
 #include <Algorithms/Synthesis/JointSygus.hpp>
 #include <Algorithms/Synthesis/GeneralWire.hpp>
+#include <ChickenML/Host.hpp>
 #include <BottomUpEnumeration.hpp>
 #include <smtlib2/session.hpp>
-#include "mulib-process.h"
-#include "mulib-atomicfile.h"
-#include "mulib-sha.h"
 #include "mulib-hex.h"
 #include "mulib-strbuf.h"
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <iostream>
 #include <charconv>
-#include <chrono>
-#include <thread>
-#include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
-#include <span>
 #include <stdexcept>
-#include <unistd.h>
+#include <vector>
 namespace yass {
 namespace fs=std::filesystem;
 namespace p=Firestone::proof;
@@ -31,68 +29,6 @@ namespace g=henpeck::algorithms::synthesis::general;
 namespace s=libstone::firestone::synth;
 using Word=std::uint64_t;
 static void require(bool ok, std::string msg){if(!ok)throw std::runtime_error(std::move(msg));}
-std::string home(){
-    if(auto* dir=std::getenv("YASS_HOME"))return fs::absolute(dir).string();
-    return YASS_HOME;
-}
-std::string read_text(const std::string& path, size_t max){
-    std::ifstream f(path,std::ios::binary);require(bool(f),"cannot open "+path);
-    std::string data;char b[8192];
-    while(f){f.read(b,sizeof b);auto n=static_cast<size_t>(f.gcount());require(n<=max-data.size(),"input exceeds limit: "+path);data.append(b,n);}
-    require(f.eof(),"read failed: "+path);return data;
-}
-static void write(const fs::path& path,std::string_view bytes){
-    require(mulib_atomicfile_write(path.c_str(),bytes.data(),bytes.size())!=0,"cannot write "+path.string());
-}
-static std::string sha(std::string_view data){
-    unsigned char hash[32];char hex[65];
-    require(mulib_sha256(data.data(),data.size(),hash)!=0,"SHA-256 failed");
-    require(mulib_hex_encode(hash,sizeof hash,hex,sizeof hex)==64,"hex failed");
-    return hex;
-}
-struct TempFile {
-    FILE* f=std::tmpfile();
-    TempFile(){require(f!=nullptr,"tmpfile failed");}
-    ~TempFile(){std::fclose(f);}
-    TempFile(const TempFile&)=delete;
-    TempFile& operator=(const TempFile&)=delete;
-    int fd() const {return fileno(f);}
-    void load(std::string_view data){require(fwrite(data.data(),1,data.size(),f)==data.size()&&fflush(f)==0&&fseek(f,0,SEEK_SET)==0,"temporary input failed");}
-    std::string read(size_t max){
-        require(fseek(f,0,SEEK_SET)==0,"temporary output seek failed");
-        std::string out;char b[8192];size_t n;
-        while((n=fread(b,1,sizeof b,f))!=0){require(n<=max-out.size(),"child output exceeds limit");out.append(b,n);}
-        require(!ferror(f),"child output failed");return out;
-    }
-};
-// No shell or user-controlled command interpolation. Bound both elapsed time
-// and retained output. The invoked tools are trusted local executables.
-static std::string process(const std::vector<std::string>& argv,std::string_view input={},size_t max=16*1024*1024,int seconds=60){
-    TempFile in,out;in.load(input);std::vector<const char*> args;
-    for(const auto& a:argv)args.push_back(a.c_str());
-    mulib_process_t child;mulib_process_init(&child);
-    mulib_process_io_t io{in.fd(),out.fd(),-1};
-    require(mulib_process_spawn(&child,args.front(),args.data(),args.size(),&io)==MULIB_PROCESS_OK,"cannot spawn "+argv.front());
-    mulib_process_status_t status{};
-    auto end=std::chrono::steady_clock::now()+std::chrono::seconds(seconds);
-    for(;;){
-        int rc=mulib_process_wait(&child,&status,1);
-        if(rc==MULIB_PROCESS_OK)break;
-        if(rc!=MULIB_PROCESS_RUNNING||std::chrono::steady_clock::now()>=end){
-            if(child.pid)mulib_process_terminate(&child,&status);
-            throw std::runtime_error("child failed or timed out: "+argv.front());
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    require(status.exited&&status.exit_code==0,"child rejected input: "+argv.front());
-    return out.read(max);
-}
-static std::string frontend(const char* grammar,std::string_view source){
-    require(source.size()<=65536&&source.find('\0')==std::string_view::npos,"invalid or oversized source");
-    auto root=fs::path(home());
-    return process({(root/"../NeoTMG/bin/neotmg").string(),"translate","--full","--steps","1000000",
-        (root/"grammar"/grammar).string()},source,65536);
-}
 static bool ident(std::string_view x){
     auto alpha=[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';};
     if(x.empty()||x.size()>64||!alpha(x[0]))return false;
@@ -115,13 +51,15 @@ static constexpr Operator ops[]={
     {"add",p::Op::Add,"bvadd","+",2},{"sub",p::Op::Sub,"bvsub","-",2},
     {"mul",p::Op::Mul,"bvmul","*",2},{"and",p::Op::BvAnd,"bvand","&",2},
     {"or",p::Op::BvOr,"bvor","|",2},{"xor",p::Op::BvXor,"bvxor","^",2},
-    {"not",p::Op::BvNot,"bvnot","~",1},{"neg",p::Op::Neg,"bvneg","-",1}
+    {"not",p::Op::BvNot,"bvnot","~",1},{"neg",p::Op::Neg,"bvneg","-",1},
+    {"shl",p::Op::BvShl,"bvshl","<<",2},{"lshr",p::Op::BvLShr,"bvlshr",">>",2}
 };
 static const Operator& op(std::string_view name){for(auto& x:ops)if(name==x.name)return x;throw std::runtime_error("unknown operator: "+std::string(name));}
 static const Operator& op(p::Op k){for(auto& x:ops)if(k==x.op)return x;throw std::runtime_error("unsupported word term");}
 struct Profile {
     std::string name,arch,domain="cli_word",seed;unsigned width=0,arity=0,height=0,limit=0;
     std::vector<std::string> operators;std::vector<Word> constants;
+    extensions::Declarations extensions;
     Word mask() const{return (Word{1}<<width)-1;}
     p::Type type()const{return p::Type::bits(width);}
     p::Term lit(Word w)const{return p::Term::number(p::Integer(static_cast<int64_t>(w)),type());}
@@ -130,11 +68,13 @@ struct Profile {
         std::ostringstream o;o<<"synthesizer "<<name<<"\ndomain "<<domain<<"\n";
         if(domain=="joint_sygus"){
             o<<"height "<<height<<"\nlimit "<<limit<<"\narch "<<arch<<"\n";
+            extensions.write_requirements(o);
             std::istringstream lines(seed);std::string line;
             while(std::getline(lines,line))o<<"sygus "<<line<<"\n";
             o<<"end\n";return o.str();
         }
         o<<"width "<<width<<"\narity "<<arity<<"\nheight "<<height<<"\nlimit "<<limit<<"\narch "<<arch<<"\n";
+        extensions.write_requirements(o);
         for(auto& x:operators)o<<"operator "<<x<<"\n";
         for(auto x:constants)o<<"constant "<<x<<"\n";
         o<<"end\n";return o.str();
@@ -149,6 +89,7 @@ static Profile profile(std::string_view text){
         a.height=number(val(2,"height"),3);a.limit=number(val(3,"limit"),20000);a.arch=val(4,"arch");
         require(a.height&&a.limit&&a.arch=="portable","joint_sygus requires positive bounds and portable arch");
         for(size_t i=5;i+1<r.size();++i){
+            if(a.extensions.consume(r[i]))continue;
             require(r[i].size()>=2&&r[i][0]=="sygus","expected SyGuS declaration");
             for(size_t k=1;k<r[i].size();++k){if(k>1)a.seed+=' ';a.seed+=r[i][k];}
             a.seed+='\n';
@@ -163,6 +104,7 @@ static Profile profile(std::string_view text){
     a.arch=val(6,"arch");require(a.arch=="portable"||a.arch=="amd64"||a.arch=="aarch64"||a.arch=="riscv64","unsupported ArchML profile");
     std::set<std::string> seen;std::set<Word> nums;
     for(size_t i=7;i+1<r.size();++i){
+        if(a.extensions.consume(r[i]))continue;
         require(r[i].size()==2,"invalid production");
         if(r[i][0]=="operator"){op(r[i][1]);require(seen.insert(r[i][1]).second,"duplicate operator");a.operators.push_back(r[i][1]);}
         else if(r[i][0]=="constant"){auto v=number(r[i][1],a.mask());require(nums.insert(v).second,"duplicate constant");a.constants.push_back(v);}
@@ -171,13 +113,57 @@ static Profile profile(std::string_view text){
     require(r.back()==Row{"end"}&&a.constants.size()<=16,"invalid end or too many constants");return a;
 }
 static bool proof_sort(const p::Type& t){return t.kind()==p::Sort::Bool||(t.kind()==p::Sort::BitVector&&t.width()<=32);}
+static void proof_term(const p::Term& term,p::Budget& budget){
+    budget.tick();
+    budget.depth(term.depth());
+    require(proof_sort(term.type()),"joint_sygus supports Bool and bitvectors up to 32 bits");
+    for(const auto& child:term.args())proof_term(child,budget);
+}
 static void proof_domain(const g::Domain& d){
     require(!d.targets.empty()&&d.targets.size()<=8,"joint target count limit");
-    for(auto& t:d.targets){
+    p::Budget budget;
+    for(const auto& t:d.targets){
         require(t.formals.size()<=8,"joint parameter limit");
-        for(auto& f:t.formals)require(proof_sort(f.type()),"joint_sygus supports Bool and bitvectors up to 32 bits");
-        for(auto& c:t.categories)require(proof_sort(c.type),"unsupported joint category sort");
+        for(const auto& f:t.formals)proof_term(f,budget);
+        for(const auto& c:t.categories){
+            require(proof_sort(c.type),"unsupported joint category sort");
+            for(const auto& r:c.rules)proof_term(r.semantics,budget);
+        }
     }
+}
+static void proof_problem(const g::Plan& plan,const g::Problem& task){
+    p::Budget budget;
+    plan.validate_problem(task,budget);
+    for(const auto& v:task.inputs)proof_term(v,budget);
+    for(const auto& call:task.calls)
+        for(const auto& arg:call.arguments)proof_term(arg,budget);
+    for(const auto& assumption:task.specification.assumptions)proof_term(assumption,budget);
+    proof_term(task.specification.conclusion,budget);
+}
+// HGP1 records ordered grammar declarations and canonical LibProof terms,
+// not the derived frontier. The dynamic query supplies neither height nor theory.
+static bool same_domain(const g::Domain& frozen,const g::Domain& requested){
+    if(frozen.targets.size()!=requested.targets.size())return false;
+    for(size_t i=0;i<frozen.targets.size();++i){
+        const auto& a=frozen.targets[i];
+        const auto& b=requested.targets[i];
+        if(a.name!=b.name||a.start!=b.start||a.formals!=b.formals||
+           a.categories.size()!=b.categories.size())return false;
+        for(size_t j=0;j<a.categories.size();++j){
+            const auto& x=a.categories[j];
+            const auto& y=b.categories[j];
+            if(x.name!=y.name||x.type!=y.type||x.rules.size()!=y.rules.size())return false;
+            for(size_t k=0;k<x.rules.size();++k){
+                const auto& r=x.rules[k];
+                const auto& s=y.rules[k];
+                if(r.semantics!=s.semantics||r.holes.size()!=s.holes.size())return false;
+                for(size_t l=0;l<r.holes.size();++l)
+                    if(r.holes[l].variable!=s.holes[l].variable||
+                       r.holes[l].nonterminal!=s.holes[l].nonterminal)return false;
+            }
+        }
+    }
+    return true;
 }
 static void check_product(const g::Plan& plan,size_t limit){
     size_t product=1;
@@ -190,7 +176,7 @@ static g::Plan plan_for(const Profile& a){
     if(a.domain=="joint_sygus"){
         auto parsed=g::parse_joint_sygus(a.seed);proof_domain(parsed.domain);
         g::Plan plan(p::Theory{},std::move(parsed.domain),a.height);
-        p::Budget budget;plan.validate_problem(parsed.problem,budget);
+        proof_problem(plan,parsed.problem);
         check_product(plan,a.limit);return plan;
     }
     auto formals=a.formals();h::Nonterminal nt{"W",a.type(),{}};
@@ -247,6 +233,8 @@ static Word eval(const p::Term& t,const Profile& a,const std::vector<Word>& args
         case p::Op::Add:v=x+y;break;case p::Op::Sub:v=x-y;break;case p::Op::Mul:v=x*y;break;
         case p::Op::BvAnd:v=x&y;break;case p::Op::BvOr:v=x|y;break;case p::Op::BvXor:v=x^y;break;
         case p::Op::BvNot:v=~x;break;case p::Op::Neg:v=Word{0}-x;break;
+        case p::Op::BvShl:v=y<a.width?x<<y:0;break;
+        case p::Op::BvLShr:v=y<a.width?x>>y:0;break;
         default:throw std::runtime_error("invalid evaluator term");
     }
     return v&a.mask();
@@ -276,7 +264,6 @@ static std::string smt(const p::Term& t,const std::map<p::Term,std::string>& nam
         case p::Op::Equal:symbol="=";break;case p::Op::And:symbol="and";break;
         case p::Op::Or:symbol="or";break;case p::Op::Not:symbol="not";break;
         case p::Op::Imp:symbol="=>";break;
-        case p::Op::BvShl:symbol="bvshl";break;case p::Op::BvLShr:symbol="bvlshr";break;
         case p::Op::BvUlt:symbol="bvult";break;case p::Op::BvUle:symbol="bvule";break;
         default:symbol=op(t.op()).smt;break;
     }
@@ -324,18 +311,38 @@ static g::Evidence search(const Profile& a,const g::Plan& plan,const Utility& u,
 // independently by SMTLIB2 and the proof kernel. No domain-specific C emitter
 // is used in this profile.
 static g::Evidence search_joint(const Profile& a,const g::Plan& plan,const g::Problem& task){
-    for(auto& v:task.inputs)require(proof_sort(v.type()),"unsupported joint input sort");
     std::vector<g::Candidate> seeds;p::Budget budget;
     g::tuples(plan,budget,[&](const g::Candidate& c){require(seeds.size()<a.limit,"candidate tuple limit");seeds.push_back(c);});
     require(!seeds.empty(),"empty joint frontier");
     require(verdict(smt_script(plan,task,seeds.front(),false))=="sat","joint assumptions unsatisfiable or unknown");
     std::optional<g::Evidence> answer;unsigned checks=0;
+    const auto* chicken_parser=std::getenv("YASS_CHICKENML_PARSER");
+    bool try_chicken=chicken_parser&&*chicken_parser;
     auto accepted=[&](const g::Candidate& c){
         if(++checks>512)throw std::runtime_error("joint solver attempt limit");
         if(!unsat(smt_script(plan,task,c)))return false;
         p::Budget b;auto goal=plan.goal(task,c,b);
-        auto proof=h::default_verifier()(plan.theory(),goal,{},p::Limits{});
-        if(!proof||!g::verify(plan,task,c,*proof))return false;
+        std::optional<p::Certificate> proof;
+        if(try_chicken){
+            // At most one supervised process per query, after independent SMT.
+            try_chicken=false;
+            Henpeck::ChickenML::Module module;
+            module.runtime=(fs::path(home())/"../Henpeck/ChickenML/chickenml.py").string();
+            module.parser=chicken_parser;
+            module.source=(fs::path(home())/"henpeck/joint_tactic.sml").string();
+            module.timeout_ms=2000;
+            module.fuel=10000;
+            try{
+                proof=Henpeck::ChickenML::module_tactic(std::move(module))(plan.theory(),goal,{},p::Limits{});
+                if(proof&&!g::verify(plan,task,c,*proof))proof.reset();
+            }catch(const p::Error&){
+                // The native portfolio remains available if the optional host fails.
+            }
+        }
+        if(!proof){
+            proof=h::default_verifier()(plan.theory(),goal,{},p::Limits{});
+            if(!proof||!g::verify(plan,task,c,*proof))return false;
+        }
         g::Evidence e;e.candidate=c;e.proof=std::move(proof);answer=std::move(e);return true;
     };
     auto found=s::enumeration::first<g::Candidate>(seeds,[](const g::Candidate& c){
@@ -354,6 +361,11 @@ static std::string c_expr(const p::Term& t){
     if(t.op()==p::Op::Free)return t.symbol();
     if(t.op()==p::Op::Number)return "UINT64_C("+t.symbol()+")";
     auto& x=op(t.op());
+    if(t.op()==p::Op::BvShl||t.op()==p::Op::BvLShr){
+        const auto count=c_expr(t.args()[1]);
+        return "("+count+" < "+std::to_string(t.type().width())+" ? (("+
+            c_expr(t.args()[0])+" "+x.c+" "+count+") & MASK) : UINT64_C(0))";
+    }
     return "(("+std::string(x.arity==1?x.c:"")+c_expr(t.args()[0])+
         (x.arity==2?std::string(" ")+x.c+" "+c_expr(t.args()[1]):"")+") & MASK)";
 }
@@ -383,16 +395,11 @@ static std::string cpp_bytes(std::string_view data){
         std::string out(b.data,b.length);mulib_strbuf_free(&b);return out;
     } catch(...){mulib_strbuf_free(&b);throw;}
 }
-struct Bundle {
-    fs::path path;bool committed=false;
-    explicit Bundle(const std::string& p):path(fs::absolute(p)){require(fs::create_directory(path),"output directory exists or cannot be created");}
-    ~Bundle(){if(!committed){std::error_code e;fs::remove_all(path,e);}}
-    void add(std::string_view name,std::string_view bytes){write(path/std::string(name),bytes);}
-    void manifest(const std::vector<std::string>& files){
-        std::string m;for(auto& f:files)m+=sha(read_text((path/f).string()))+"  "+f+"\n";
-        add("SHA256SUMS",m);committed=true;
-    }
-};
+static void check_executable_name(std::string_view name){
+    // Both names precede Makefile in GNU Make's default makefile search order.
+    require(name!="GNUmakefile"&&name!="makefile"&&name!="Makefile"&&
+            name!="SHA256SUMS"&&name!="all","reserved executable name: "+std::string(name));
+}
 static std::string archdb(const Profile& a){
     if(a.arch=="portable")return {};
     const auto root=fs::path(home())/"../../archstone/ArchML";
@@ -401,10 +408,12 @@ static std::string archdb(const Profile& a){
 }
 struct Job::Impl {
     std::string mode,input,output,embedded_profile,embedded_plan,raw,canonical;
-    unsigned stage=0;std::optional<Profile> a;std::optional<g::Plan> plan;
+    std::optional<std::string> ccamr_profile;
+    yass_phase stage=YASS_PHASE_PARSE;std::optional<Profile> a;std::optional<g::Plan> plan;
     std::optional<Utility> u;std::optional<g::Problem> task;std::optional<g::Evidence> proof;
     std::string serialized,arch;
-    void next(unsigned expected){require(stage==expected,"invalid job phase");}
+    void expect(yass_phase expected) const {require(stage==expected,"invalid job phase");}
+    void advance(){stage=yass_phase_after(stage);}
 };
 Job::Job(std::string mode,std::string input,std::string output,std::string_view profile,std::string_view plan):
     p_(std::make_unique<Impl>()){
@@ -412,34 +421,46 @@ Job::Job(std::string mode,std::string input,std::string output,std::string_view 
     require(p_->mode=="generate"||p_->mode=="utility"||p_->mode=="replay","unsupported job mode");
 }
 Job::~Job()=default;Job::Job(Job&&) noexcept=default;Job& Job::operator=(Job&&) noexcept=default;
+void Job::set_ccamr_profile(std::string path){
+    auto& j=*p_;j.expect(YASS_PHASE_PARSE);
+    require(j.mode=="generate"&&!j.ccamr_profile,"CCAMR profile script is generation-only and may be specified once");
+    j.ccamr_profile=std::move(path);
+}
 void Job::parse(){
-    auto& j=*p_;j.next(0);j.raw=read_text(j.input,65536);
-    if(j.mode=="generate"){j.canonical=frontend("Yass.nt",j.raw);j.a=profile(j.canonical);}
+    auto& j=*p_;j.expect(YASS_PHASE_PARSE);j.raw=read_text(j.input,65536);
+    require(j.raw.find('\0')==std::string::npos,"source contains a NUL byte");
+    if(j.mode=="generate"){
+        j.canonical=frontend("Yass.nt",j.raw);j.a=profile(j.canonical);
+        std::optional<std::string_view> script;
+        if(j.ccamr_profile)script=*j.ccamr_profile;
+        j.a->seed=j.a->extensions.expand_seed(j.a->domain,j.a->seed,script);
+    }
     else{j.a=profile(j.embedded_profile);
+        j.a->extensions.require_frozen();
         if(j.a->domain=="cli_word"){j.canonical=frontend("Utility.nt",j.raw);j.u=utility(j.canonical,*j.a);}
         else j.canonical=j.raw;}
-    j.stage=1;
+    j.advance();
 }
 void Job::synthesize(){
-    auto& j=*p_;j.next(1);j.plan=plan_for(*j.a);j.serialized=g::serialize_plan(*j.plan);
+    auto& j=*p_;j.expect(YASS_PHASE_SYNTHESIZE);j.plan=plan_for(*j.a);j.serialized=g::serialize_plan(*j.plan);
     if(j.mode=="generate"){j.arch=archdb(*j.a);}
     else{
         require(j.serialized==j.embedded_plan,"embedded plan/profile mismatch");
         if(j.a->domain=="cli_word")j.task=problem(*j.a,*j.u);
         else{
-            auto parsed=g::parse_joint_sygus(j.canonical);proof_domain(parsed.domain);
-            g::Plan requested(p::Theory{},std::move(parsed.domain),j.a->height);
-            require(g::serialize_plan(requested)==j.serialized,"dynamic SyGuS grammar differs from frozen plan");
+            auto parsed=g::parse_joint_sygus(j.canonical);
+            require(same_domain(j.plan->domain(),parsed.domain),"dynamic SyGuS grammar differs from frozen plan");
+            proof_problem(*j.plan,parsed.problem);
             j.task=std::move(parsed.problem);
         }
         if(j.mode=="replay")j.proof=g::deserialize_evidence(read_text((fs::path(j.output)/"evidence.hge").string()));
         else if(j.u)j.proof=search(*j.a,*j.plan,*j.u,*j.task);
         else j.proof=search_joint(*j.a,*j.plan,*j.task);
     }
-    j.stage=2;
+    j.advance();
 }
 void Job::verify(){
-    auto& j=*p_;j.next(2);
+    auto& j=*p_;j.expect(YASS_PHASE_VERIFY);
     if(j.mode=="generate"){
         auto reloaded=g::deserialize_plan(j.serialized);
         require(g::serialize_plan(reloaded)==j.serialized,"plan replay mismatch");
@@ -451,6 +472,8 @@ void Job::verify(){
         require(unsat(smt_script(*j.plan,*j.task,*j.proof->candidate)),"SMTLIB2 replay did not yield unsat");
         if(j.mode=="replay"){
             auto dir=fs::path(j.output);
+            auto input=dir/(j.u?"input.util":"input.sl");
+            require(read_text(input.string(),65536)==j.canonical,"input artifact mismatch");
             if(j.u)require(read_text((dir/"utility.c").string())==c_source(*j.a,*j.u,j.proof->candidate->front()),"C source does not match checked candidate");
             auto candidate=j.u?p::print(j.proof->candidate->front())+"\n":joint_text(*j.plan,*j.proof->candidate);
             require(read_text((dir/"candidate.txt").string())==candidate,"candidate display mismatch");
@@ -459,60 +482,88 @@ void Job::verify(){
             require(read_text((dir/"check.smt2").string())==smt_script(*j.plan,*j.task,*j.proof->candidate),"SMT script mismatch");
         }
     }
-    j.stage=3;
+    j.advance();
 }
 void Job::emit(){
-    auto& j=*p_;j.next(3);
-    if(j.mode=="replay"){j.stage=4;return;}
+    auto& j=*p_;j.expect(YASS_PHASE_EMIT);
+    if(j.mode=="replay"){j.advance();return;}
+    if(j.mode=="generate")check_executable_name(j.a->name);
+    else if(j.u)check_executable_name(j.u->name);
     Bundle b(j.output);
     if(j.mode=="generate"){
         auto profile=j.a->canonical();
         b.add("profile.yass",profile);b.add("plan.hgp",j.serialized);
         b.add("factory.hpp",g::emit_cpp(*j.plan,j.a->name));
-        std::string cpp="#include <yass/sdk.hpp>\nint main(int argc,char** argv){\nreturn yass::generated_main("+cpp_bytes(profile)+","+cpp_bytes(j.serialized)+",argc,argv);\n}\n";
+        std::string cpp="#include <yass/sdk.hpp>\n"
+            "static constexpr char profile[] = "+cpp_bytes(profile)+";\n"
+            "static constexpr char plan[] = "+cpp_bytes(j.serialized)+";\n"
+            "int main(int argc,char** argv){\n"
+            "    return yass::generated_main({profile,sizeof(profile)-1},{plan,sizeof(plan)-1},argc,argv);\n"
+            "}\n";
         b.add("generator.cpp",cpp);
-        b.add("Makefile","CXX = c++\nYASS_ROOT ?= ../../..\nCXXFLAGS = -O2 -std=c++20\nall: "+j.a->name+"\n"+j.a->name+": generator.cpp\n\t$(CXX) $(CXXFLAGS) -I\"$(YASS_ROOT)/include\" generator.cpp \"$(YASS_ROOT)/build/libyass.a\" -pthread -o $@\n");
-        std::vector<std::string> files{"profile.yass","plan.hgp","factory.hpp","generator.cpp","Makefile"};
-        if(!j.arch.empty()){b.add("target.archdb.json",j.arch);files.push_back("target.archdb.json");}
+        b.add("Makefile","CXX = c++\nYASS_ROOT ?= ../..\nexport YASS_ROOT\nCXXFLAGS = -O2 -std=c++20\n"
+            ".PHONY: all\nall: "+j.a->name+"\n"+j.a->name+": generator.cpp\n"
+            "\t$(CXX) $(CXXFLAGS) -I\"$${YASS_ROOT}/include\" generator.cpp \"$${YASS_ROOT}/build/libyass.a\" -pthread -o $@\n");
+        if(!j.arch.empty())b.add("target.archdb.json",j.arch);
         // Compile the actual specialized synthesizer using the already built SDK.
-        process({"make","-C",b.path.string(),"YASS_ROOT="+home()}, {}, 1024*1024,120);
-        files.push_back(j.a->name);b.manifest(files);
+        b.require_unused(j.a->name);
+        std::string make_root="YASS_ROOT=";
+        for(char c:home()){
+            if(c=='$')make_root+='$';
+            make_root+=c;
+        }
+        process({"make","-C",b.directory().string(),"-f","Makefile",make_root,"--","all"}, {}, 1024*1024,120);
+        b.add_executable(j.a->name);
     }else if(!j.u){
         b.add("candidate.txt",joint_text(*j.plan,*j.proof->candidate));
         b.add("evidence.hge",g::serialize_evidence(*j.proof));b.add("candidate.fsp",p::serialize(*j.proof->proof));
         b.add("check.smt2",smt_script(*j.plan,*j.task,*j.proof->candidate));b.add("input.sl",j.canonical);
         b.add("plan.sha256",sha(j.serialized)+"\n");
-        b.manifest({"candidate.txt","evidence.hge","candidate.fsp","check.smt2","input.sl","plan.sha256"});
     }else{
         auto& term=j.proof->candidate->front();
         b.add("utility.c",c_source(*j.a,*j.u,term));b.add("candidate.txt",p::print(term)+"\n");
         b.add("evidence.hge",g::serialize_evidence(*j.proof));b.add("candidate.fsp",p::serialize(*j.proof->proof));
         b.add("check.smt2",smt_script(*j.plan,*j.task,{term}));b.add("input.util",j.canonical);
         b.add("plan.sha256",sha(j.serialized)+"\n");
-        b.add("Makefile","CC = cc\nCFLAGS = -std=c11 -O2 -Wall -Wextra\nall: "+j.u->name+"\n"+j.u->name+": utility.c\n\t$(CC) $(CFLAGS) utility.c -o $@\n");
-        process({"make","-C",b.path.string()}, {}, 1024*1024,60);
+        b.add("Makefile","CC = cc\nCFLAGS = -std=c11 -O2 -Wall -Wextra\n"
+            ".PHONY: all\nall: "+j.u->name+"\n"+j.u->name+": utility.c\n\t$(CC) $(CFLAGS) utility.c -o $@\n");
+        b.require_unused(j.u->name);
+        process({"make","-C",b.directory().string(),"-f","Makefile","--","all"}, {}, 1024*1024,60);
+        b.add_executable(j.u->name);
         for(const auto& e:j.u->examples){
-            std::vector<std::string> argv{(b.path/j.u->name).string()};
+            std::vector<std::string> argv{(b.directory()/j.u->name).string()};
             for(auto arg:e.args)argv.push_back(std::to_string(arg));
             require(process(argv,{},128,10)==std::to_string(e.result)+"\n","compiled utility failed example replay");
         }
-        b.manifest({"utility.c","candidate.txt","evidence.hge","candidate.fsp","check.smt2","input.util","plan.sha256","Makefile",j.u->name});
     }
-    j.stage=4;
+    b.publish();
+    j.advance();
 }
 void Job::run(){parse();synthesize();verify();emit();}
-int generated_main(std::string_view profile,std::string_view plan,int argc,char** argv){
+int generated_main(std::string_view profile_text,std::string_view plan,int argc,char** argv){
     try{
-        if(argc!=4||(std::string_view(argv[1])!="synthesize"&&std::string_view(argv[1])!="replay")){
-            std::cerr<<"usage: "<<argv[0]<<" synthesize|replay INPUT.util OUTPUT_DIR\n";return 2;
+        if(argc==2&&std::string_view(argv[1])=="requirements"){
+            profile(profile_text).extensions.write_requirements(std::cout);
+            return std::cout?0:1;
         }
-        Job job(std::string_view(argv[1])=="replay"?"replay":"utility",argv[2],argv[3],profile,plan);job.run();
+        if(argc!=4||(std::string_view(argv[1])!="synthesize"&&std::string_view(argv[1])!="replay")){
+            std::cerr<<"usage: "<<argv[0]<<" synthesize|replay INPUT OUTPUT_DIR\n"
+                <<"       "<<argv[0]<<" requirements\n";return 2;
+        }
+        Job job(std::string_view(argv[1])=="replay"?"replay":"utility",argv[2],argv[3],profile_text,plan);job.run();
         std::cout<<"checked "<<argv[3]<<"\n";return 0;
     }catch(const std::exception& e){std::cerr<<"YASS: "<<e.what()<<"\n";return 1;}
 }
 int native_main(int argc,char** argv){
-    if(argc!=4||std::string_view(argv[1])!="generate"){std::cerr<<"usage: yass-native generate INPUT.yass OUTPUT_DIR\n";return 2;}
-    try {Job job("generate",argv[2],argv[3]);job.run();return 0;}
+    if((argc!=4&&(argc!=6||std::string_view(argv[4])!="--ccamr-profile"))||
+       std::string_view(argv[1])!="generate"){
+        std::cerr<<"usage: yass-native generate INPUT.yass OUTPUT_DIR [--ccamr-profile FILE]\n";return 2;
+    }
+    try {
+        Job job("generate",argv[2],argv[3]);
+        if(argc==6)job.set_ccamr_profile(argv[5]);
+        job.run();return 0;
+    }
     catch(const std::exception& e){std::cerr<<"YASS: "<<e.what()<<"\n";return 1;}
 }
 }

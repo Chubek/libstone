@@ -96,8 +96,10 @@ std::int64_t evaluate_integer(ex1_registry* registry,const std::string& code) {
         return v.as.i64;
     });
 }
-void generate(const char* input, const char* output, const std::string& path) {
+void generate(const char* input, const char* output, const std::string& path,
+              const char* ccamr_profile) {
     yass::Job job("generate", input, output);
+    if (ccamr_profile) job.set_ccamr_profile(ccamr_profile);
     Pipeline pipeline{job};
     Phase phases[] = {{pipeline, 0, &yass::Job::parse},
         {pipeline, 1, &yass::Job::synthesize}, {pipeline, 2, &yass::Job::verify},
@@ -114,7 +116,7 @@ void generate(const char* input, const char* output, const std::string& path) {
     job.emit();
 }
 void usage() {
-    std::cerr << "usage: yass generate INPUT.yass OUTPUT_DIR [--pipeline PROGRAM.tly]\n"
+    std::cerr << "usage: yass generate INPUT.yass OUTPUT_DIR [--pipeline PROGRAM.tly] [--ccamr-profile FILE]\n"
                  "       yass kernel PROGRAM.tly [--result i64|f64|string|bool|nil]\n";
 }
 }
@@ -143,9 +145,17 @@ int main(int argc, char** argv) {
             });
             return 0;
         }
-        if ((argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--pipeline")) &&
-            std::string_view(argv[1]) == "generate") {
-            generate(argv[2], argv[3], argc == 6 ? argv[5] : yass::home() + "/tilly/Pipeline.tly");
+        if (argc>=4 && argc<=8 && argc%2==0 && std::string_view(argv[1])=="generate") {
+            const char* pipeline = nullptr;
+            const char* ccamr_profile = nullptr;
+            for (int i=4; i<argc; i+=2) {
+                const std::string_view flag(argv[i]);
+                if (flag=="--pipeline" && !pipeline) pipeline=argv[i+1];
+                else if (flag=="--ccamr-profile" && !ccamr_profile) ccamr_profile=argv[i+1];
+                else { usage(); return 2; }
+            }
+            generate(argv[2], argv[3], pipeline ? pipeline : yass::home() + "/tilly/Pipeline.tly",
+                     ccamr_profile);
             return 0;
         }
         usage();

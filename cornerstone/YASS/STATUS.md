@@ -1,4 +1,22 @@
-# Verification — YASS extended KernCC integration
+# YASS verification
+
+## Profile extensions and artifact lifecycle
+
+Tested on Linux x86-64 with GCC 16.2.1 using the repository builds of
+Extens1bl, Tilly, KernCC, and DynLOAD, and the repository's CCAMR headers.
+
+| Check | Observed result |
+|---|---|
+| `make check-core` | Passed native generation and replay, logical shift boundaries, SDK/Tourchstone pins, CCAMR expansion and rejection cases, and staged publication under a concurrent destination create. |
+| `make check` | Passed the Tilly host pipeline and real KernCC catalog integration alongside generation, extension and replay checks. |
+| `make check-amalgam8 AMALGAM8=…` | Passed byte-for-byte regeneration of `JobPhases.hpp`. |
+| `tests/check_henpeck_adapter.py` with the Shiba30 Standard ML parser | Passed ChickenML invocation, a distinct replayable certificate, native fallback, and frozen grammar rejection. |
+
+Replay checks evidence and source consistency. The artifact manifest
+records file digests; it does not authenticate the producer. The optional
+language adapters retain the existing Bool/BV and finite search bounds.
+
+## Earlier extended KernCC integration
 
 Baseline: libstone master at `7f1b8565e84564e0a654662f9ee9eaf35663d990`.
 Tested on Linux x86-64 with GCC 14.2, CMake 4.5.2, libyaml and libffi,

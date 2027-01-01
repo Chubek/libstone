@@ -5,7 +5,7 @@ specialized synthesizer. A generated synthesizer accepts subsequent problem
 specifications, finds a candidate in its frozen grammar, independently
 checks it with SMTLIB2, and admits it only after Henpeck/LibProof replay.
 
-This initial implementation has two real domains:
+YASS currently provides two domains:
 
 * **cli_word** — synthesize arithmetic and bitwise command-line utilities.
   CLIUtilGen compiles each selected candidate into standalone portable C11
@@ -83,10 +83,20 @@ build/yass-native generate profiles/CLIUtilGen.yass build/CLIUtilGen
 
 The native route requires C11/C++20 compilers, GNU Make, POSIX process
 facilities, Perl for NeoTMG and Python 3 for ArchML/test scripts. It does not
-require an external SMT solver. The Makefile embeds the source directory;
+require an external SMT solver. The bundle destination filesystem needs
+atomic no-replace directory rename support. The Makefile embeds the source directory;
 set `YASS_HOME` to an alternate full YASS checkout when relocating a binary.
 `EX1_LIB`, `EX1_INCLUDE`, and `TILLY` can be overridden on the make command
 line. Generated projects link `build/libyass.a` under `YASS_ROOT`.
+
+The SDK uses an Amalgam8-generated phase transition header checked into
+`amalgam8/`. Ordinary builds consume that snapshot. To check its provenance,
+run `make check-amalgam8 AMALGAM8=/path/to/amalgam8` with an Amalgam8 binary
+built from this checkout.
+
+Profiles can declare SDK and Tourchstone interface versions for deployment.
+A joint profile can optionally use CCAMR to expand its concrete grammar at
+generation time. See [profile extensions](docs/extensions.md).
 
 ## KernCC and programmable Tilly pipelines
 
@@ -221,13 +231,20 @@ underlying solver and checker bounds; unknown and unsupported results fail
 closed. There is intentionally no automatic C emitter for arbitrary joint
 protocols or RTOS state machines.
 
+[ChickenML](henpeck/README.md) can optionally guide proof tactics for joint
+problems. The produced certificate is admitted and replayed by the same
+Henpeck kernel path.
+
+[SemaSynth](../../flintstone/SemaSynth/) is an end-to-end example using a
+joint profile for formal-language and software-language semantics.
+
 ## Produced artifacts
 
 Generator bundle:
 
 | Artifact | Meaning |
 |---|---|
-| `profile.yass` | normalized original generator specification |
+| `profile.yass` | normalized generator specification with any expansion frozen |
 | `plan.hgp` | canonical Henpeck HGP1 plan; deserialization rebuilds the frontier |
 | `factory.hpp` | public Henpeck C++ plan factory |
 | `generator.cpp` | specialized executable source embedding the profile and plan |
@@ -239,10 +256,11 @@ Utility/proof bundle contains `candidate.txt`, `candidate.fsp` (checked
 LibProof certificate), `evidence.hge` (Henpeck HGE1), `check.smt2`
 (counterexample query), the original dynamic specification and plan digest.
 For cli_word it also contains `utility.c`, the Makefile and compiled
-utility. Replay reconstructs the original plan and goal, checks the exact
-candidate and proof, independently reruns SMTLIB2, and reconstructs and
-compares the generated C source. The hash list is a reproducibility/integrity
-aid, not a signature.
+utility. Replay reconstructs the original plan and goal, compares the
+stored input to the supplied specification, checks the exact candidate and
+proof, independently reruns SMTLIB2, and reconstructs and compares the
+generated C source. The hash list is a reproducibility/integrity aid, not
+a signature.
 
 ## Architecture and scope
 

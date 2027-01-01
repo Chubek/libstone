@@ -1,0 +1,16 @@
+; The native SDK moves along this chain only after a phase succeeds.
+(library YASSJobPhases
+  (enum yass_phase
+    (YASS_PHASE_PARSE
+     YASS_PHASE_SYNTHESIZE
+     YASS_PHASE_VERIFY
+     YASS_PHASE_EMIT
+     YASS_PHASE_COMPLETE))
+
+  (fn yass_phase yass_phase_after ((yass_phase phase))
+    (block
+      (if (== phase YASS_PHASE_PARSE) (return YASS_PHASE_SYNTHESIZE))
+      (if (== phase YASS_PHASE_SYNTHESIZE) (return YASS_PHASE_VERIFY))
+      (if (== phase YASS_PHASE_VERIFY) (return YASS_PHASE_EMIT))
+      (if (== phase YASS_PHASE_EMIT) (return YASS_PHASE_COMPLETE))
+      (return phase))))

@@ -14,6 +14,8 @@ public:
     ~Job();
     Job(Job&&) noexcept;
     Job& operator=(Job&&) noexcept;
+    // Select a trusted local script before parsing a generation profile.
+    void set_ccamr_profile(std::string path);
     void parse();
     void synthesize();
     void verify();

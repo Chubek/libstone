@@ -76,6 +76,23 @@ with tempfile.TemporaryDirectory(prefix='yass-check-') as tmp:
     run(wide/'WideGen','synthesize',wide_spec,wide_out)
     run(wide_out/'wideadd',4294967295,4294967295,stdout='4294967294\n')
     run(wide/'WideGen','replay',wide_spec,wide_out)
+    # Unsigned shifts agree with SMT bitvector semantics beyond the word width.
+    shift_profile=tmp/'shift.yass'
+    shift_profile.write_text(wide_profile.read_text().replace('WideGen', 'ShiftGen')
+                             .replace('operator add', 'operator shl\noperator lshr'))
+    shift_gen=tmp/'shift-gen'
+    run(yass,'generate',shift_profile,shift_gen)
+    for operation, example, result in [('shl', '3 2 12', '0\n'),
+                                       ('lshr', '2147483648 31 1', '1\n')]:
+        shift_spec=tmp/f'{operation}.util'
+        shift_spec.write_text(f'utility shift\nexample {example}\n'
+                              f'contract x0 x1 {operation}\nend\n')
+        shift_out=tmp/operation
+        run(shift_gen/'ShiftGen','synthesize',shift_spec,shift_out)
+        run(shift_out/'shift',2147483648,31,stdout=result)
+        for count in (32,64,4294967295):
+            run(shift_out/'shift',4294967295,count,stdout='0\n')
+        run(shift_gen/'ShiftGen','replay',shift_spec,shift_out)
     # A second generator with a different signature and grammar.
     unary=tmp/'unary'
     run(yass,'generate',root/'profiles/UnaryGen.yass',unary)
@@ -108,6 +125,9 @@ with tempfile.TemporaryDirectory(prefix='yass-check-') as tmp:
     assert not (tmp/'vacuous-out').exists()
     changed=tmp/'changed.sl'
     changed.write_text(spec.read_text().replace('(a false (not B))','(a true (not B))'))
+    run(protocol/'ProtocolGen','synthesize',changed,tmp/'changed-out',ok=False)
+    assert not (tmp/'changed-out').exists()
+    changed.write_bytes(spec.read_bytes() + b'; hidden byte \0\n')
     run(protocol/'ProtocolGen','synthesize',changed,tmp/'changed-out',ok=False)
     assert not (tmp/'changed-out').exists()
     # Contradictory semantic constraints, unsupported domain, trailing tokens,

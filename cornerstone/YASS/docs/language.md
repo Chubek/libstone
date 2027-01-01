@@ -10,12 +10,14 @@ semantic layer. The source cap is 64 KiB.
 profile = "synthesizer" identifier newline (word | joint) ;
 word = "domain" "cli_word" newline
        "width" nat newline "arity" nat newline
-       bounds architecture { production } "end" newline ;
+       bounds architecture { production | requirement } "end" newline ;
 joint = "domain" "joint_sygus" newline
-        bounds architecture { "sygus" sygus-line newline } "end" newline ;
+        bounds architecture { "sygus" sygus-line newline | requirement | expansion } "end" newline ;
 bounds = "height" nat newline "limit" nat newline ;
 architecture = "arch" identifier newline ;
 production = ("operator" identifier | "constant" nat) newline ;
+requirement = "requires" ("sdk" | "tourchstone" component) name version newline ;
+expansion = "expand" "ccamr" newline ;
 utility = "utility" identifier newline
           example { example } [ contract ] "end" newline ;
 example = "example" nat { nat } newline ;
@@ -24,7 +26,7 @@ contract = "contract" token { token } newline ;
 
 Identifier begins with an ASCII alphabetic character or underscore,
 followed by at most 63 alphanumeric/underscore characters. `all`,
-`Makefile`, and `SHA256SUMS` are reserved artifact names.
+`GNUmakefile`, `makefile`, `Makefile`, and `SHA256SUMS` are reserved artifact names.
 Numeric tokens are unsigned decimal; extra characters or out-of-range
 values are errors.
 
@@ -52,8 +54,11 @@ Operators for cli_word:
 | xor | 2 | bitwise xor |
 | not | 1 | bitwise complement |
 | neg | 1 | modular negation |
+| shl | 2 | logical left shift, truncated to the word width |
+| lshr | 2 | logical right shift, zero-filled |
 
-Contracts may use all eight word operations, including operations excluded
+Both shifts return zero when the unsigned shift count is at least the word
+width. Contracts may use all word operations, including operations excluded
 from the synthesis grammar. This separation allows teaching a desired
 operation through a restricted basis. A contract is a relation of the
 form `forall args. candidate(args) = postfix-expression(args)` under
@@ -67,6 +72,9 @@ and declared inputs while retaining exactly the frozen domain. Only the
 Bool/QF_BV fragment that both the Henpeck and SMTLIB2 implementations
 accept is supported; assumptions must be satisfiable. See Henpeck's
 Algorithms/Synthesis documentation for grammar form and typed operators.
+
+See [profile extensions](extensions.md) for SDK and Tourchstone version pins
+and CCAMR expansion.
 
 ## Negative cases and limits
 

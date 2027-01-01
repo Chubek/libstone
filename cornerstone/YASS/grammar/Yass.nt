@@ -11,8 +11,10 @@
 %token ARCH /arch[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\r?\n/
 %token OP /operator[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\r?\n/
 %token CONST /constant[ \t]+[0-9]+[ \t]*\r?\n/
+%token REQUIRES /requires[ \t]+[^\r\n]+\r?\n/
+%token EXPAND /expand[ \t]+[^\r\n]+\r?\n/
 %token END /end[ \t]*\r?\n/
 main: HEADER.h domain.d eof = { h d } emit;
 domain: DOMAIN.d WIDTH.w ARITY.a HEIGHT.b LIMIT.l ARCH.r body.x = { d w a b l r x } | JOINT.j HEIGHT.b LIMIT.l ARCH.r jointbody.x = { j b l r x };
-jointbody: SYGUS.s jointbody.b = { s b } | END.e = { e };
-body: OP.o body.b = { o b } | CONST.c body.b = { c b } | END.e = { e };
+jointbody: SYGUS.s jointbody.b = { s b } | REQUIRES.r jointbody.b = { r b } | EXPAND.x jointbody.b = { x b } | END.e = { e };
+body: OP.o body.b = { o b } | CONST.c body.b = { c b } | REQUIRES.r body.b = { r b } | EXPAND.x body.b = { x b } | END.e = { e };
