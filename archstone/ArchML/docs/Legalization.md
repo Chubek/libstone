@@ -80,18 +80,23 @@ traps on signed division overflow or a zero divisor. Checked signed addition
 (`ADD_CHECKED_S`), subtraction (`SUB_CHECKED_S`), and multiplication
 (`MUL_CHECKED_S`) trap on signed overflow.
 
-RV64IM implements all of these integer operations. RV64I lowers modular `MUL` to a
-bounded shift-and-add sequence, but rejects `DIV_S`, `DIV_U`, `REM_S`, `REM_U`,
-`DIV_CHECKED_S`, and `MUL_CHECKED_S` at verification with
-`ARCHML_BACKEND_UNSUPPORTED`. No helper runtime is linked implicitly.
+RV64IM implements all of these integer operations using the M extension.
+RV64I lowers modular `MUL` to a bounded shift-and-add sequence and `DIV_S`,
+`DIV_U`, `REM_S`, `REM_U` to a 64-round restoring divider. The divider tracks
+carry out of the partial remainder, preserves the total zero-divisor and
+signed-overflow results, and corrects signed quotient/remainder signs.
+`DIV_CHECKED_S` guards zero divisors and signed overflow; `MUL_CHECKED_S`
+checks the signed quotient of the wrapped product, with explicit zero and
+minus-one cases. These sequences use only base-I operations, no helper runtime,
+and support assembly, physical inspection and raw machine-code sinks.
 
-RV64IM additionally accepts `f32`, `f64`, and `f128` in signatures and SSA
+Both RV64I and RV64IM additionally accept `f32`, `f64`, and `f128` in signatures and SSA
 values. The checked subset includes bit-pattern transport, `FLOAD`/`FSTORE`
 for `f32` or `f64`, bitwise `FNEG`, and ordered `FEQ`/`FLT`/`FLE`. `F128_PACK`
 and `F128_LOW`/`F128_HIGH` build and extract the 128-bit payload using `i64`
 words. FP arithmetic and format/integer conversions require explicit typed
 helper calls. `RV64_VA_START` requires a `ptr` operand and at least one named
-parameter, and is likewise RV64IM-only. See the [ABI guide](ABI.md).
+parameter, on both RV64 profiles. See the [ABI guide](ABI.md).
 
 Wrong types, unexpected fields, invalid widths or frame indices, and unaligned
 displacements are invalid MIR. Unknown opcodes and aligned memory displacements

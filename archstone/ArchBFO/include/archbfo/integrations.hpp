@@ -4,6 +4,7 @@
 #include <Weighstone/CCINT/BigInt.hpp>
 namespace archbfo {
 inline U checked_relocation(const Reloc& r,U symbol,I addend,U place){
+    require(r.field==RelocField::plain&&!r.bias,"encoded relocation requires native bitfield evaluator");
     using namespace weighstone::ccint;
     BigInt value=BigInt(r.s)*symbol+BigInt(r.a)*addend+BigInt(r.p)*place;
     unsigned bits=8*r.width;

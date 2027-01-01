@@ -1,7 +1,7 @@
 # RV64 native register allocation
 
 `an_allocate` operates on verified MachineIR. A one-word SSA value gets a
-home in `t4`–`t6` (`x29`–`x31`) or in an 8-byte stack slot; an RV64IM `f128`
+home in `t4`–`t6` (`x29`–`x31`) or in an 8-byte stack slot; an RV64 LP64 `f128`
 value has the same choice for its low word and a private stack slot for its
 high word. `t0`–`t2` are operation temporaries; `t3` is reserved for
 frame-address and control-transfer expansion. Frame lowering handles loads,

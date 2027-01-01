@@ -37,20 +37,34 @@
 
 ## Remaining architecture substrate
 
-ArchASM can only encode operations represented by its input ArchDB. ArchML
-currently has bounded instruction subsets, especially AMD64 memory/REX forms,
+The primary codec can only encode operations represented by its input ArchDB.
+Reviewed native GAS supplements now admit scalar and relocation-bearing
+forms under exact stock architecture/syntax fingerprints. 203 independent
+GNU vectors cover these scalar supplements; generated ArchBE C scalar/MIR
+objects execute via ArchLLD on AMD64 and external cross-link/QEMU on AArch64,
+RV64I and RV64IM. ArchML still has bounded instruction subsets, especially
+comprehensive AMD64 memory/REX forms,
 structured VM control, LEB128 immediates, DEX payloads, and full shader
 modules. Expand ArchML and EDIR/GED when new ISA source data is available
 rather than inventing assembler-specific encodings. Add variable-length
 instruction operand encodings, aliases and semantic constraints, multi-register
 classes, compressed and relaxed forms, and complete machine-specific relocation
-descriptions: scaled and split immediate fields, signed PC biases, call/branch,
-GOT/PLT, TLS and paired relocations. Current instruction symbolic references
-resolve only when a single admitted instruction size and final concrete
-operands are known; no external instruction relocation type is guessed.
-Raw local @label follows ArchML's byte-address-relative convention, not a
-general per-ISA branch scaling rule. Add a declarative relocation syntax
-binding to the ArchML grammar and independently check each lowered field.
+descriptions: complete scaled and split immediate fields, signed PC biases, call/branch,
+GOT/PLT, TLS and paired relocations. Current instruction symbolic references in the original ArchML codec still require
+admitted size and concrete operands. The reviewed supplementary native
+relocation provider now covers AMD64 REL32/PLT32 and RIP-relative data
+addressing; AArch64 ELF branches, literal loads, ADR/ADRP/ADD-low12 and
+COFF/Mach-O supported variants; RV32/RV64 branch, JAL, CALL_PLT, PCREL_HI20
+and paired LO12 relocations (including numeric local label anchors). ArchBFO
+validates scaled/split fields, preserves opcode bits, and rejects invalid
+ranges/alignment and unmatched RISC-V anchors. The provider is admitted by
+exact reviewed ArchDB fingerprints and stock syntax. Native GNU AMD64
+executable and cross GNU AArch64/RV64 linker byte comparisons passed; LLVM
+lld-link and ld64.lld linked AMD64/AArch64 objects. Remaining work includes
+GOT/TLS, relaxation and veneers, other machine families, additional native
+admission forms, nonzero ARM64 implicit addends and rich Mach-O paired
+relocations. Move supplementary encodings into ArchML once its field
+expression model describes them faithfully.
 
 ## Layout and object ecosystem
 
@@ -58,7 +72,7 @@ Extend ArchBFO's reviewed object-emission contracts for full COFF and Mach-O
 symbol classes, auxiliary records, section groups, COMDAT, weak semantics,
 TLS, architecture-specific relocation kinds, dynamic sections and other
 binary/record containers. Present ELF/COFF/Mach-O emitters handle simple
-relocatable sections and admitted data relocations; COFF/Mach-O do not
+relocatable sections and admitted data and native instruction relocations; COFF/Mach-O do not
 preserve every ELF symbol property. Other formats require explicit supported
 providers. An AMD64 ELF64 fixture verifies static linking and link proofs with
 ArchLLD; an AMD64 COFF fixture links with GNU ld and verifies that ArchLLD can

@@ -58,6 +58,21 @@ int main(int argc,char** argv){
     reject([&]{(void)relocation_value(relocation(*d,62,2),UINT64_MAX,0,0);});
     reject([&]{(void)relocation_value(relocation(*d,62,1),0,-1,0);});
     auto patched=apply_relocation(*d,Bytes(8),0,62,1,0x123456,2,0);check(read(patched,0,8,Endian::little)==0x123458);
+    check(encode_bfoir(*d).at(5)==2);
+    check(decode_bfoir(encode_bfoir(*d)).relocations.size()==d->relocations.size());
+    auto legacy=compile("format v1 { endian little; address_width 64; fallback; reloc abs machine 62 id 1 encoding unsigned u64 expression S + A; }");
+    check(encode_bfoir(legacy).at(5)==1&&decode_bfoir(encode_bfoir(legacy)).relocations[0].field==RelocField::plain);
+    auto a64=Bytes{0,0,0,0x94};
+    check(apply_relocation(*d,a64,0,183,283,0x100c,0,0x1000)==Bytes({3,0,0,0x94}));
+    check(apply_relocation(*d,a64,0,183,283,0x0ffc,0,0x1000)==Bytes({255,255,255,0x97}));
+    reject([&]{(void)apply_relocation(*d,a64,0,183,283,0x1001,0,0x1000);});
+    reject([&]{(void)apply_relocation(*d,Bytes(4),0,183,283,0x1004,0,0x1000);});
+    auto high=relocation(*d,243,23),low=relocation(*d,243,24);
+    check(relocation_value(high,0x2800,0,0x1000)==0x2000);
+    check(paired_relocation_value(low,high,0x2800,0,0x1000)==0x80000000);
+    reject([&]{(void)relocation_value(low,0x2800,0,0x1000);});
+    auto coff=registry.get("coff64");check(relocation_value(relocation(*coff,0x8664,4),0x1008,2,0x1000)==6);
+    reject([&]{(void)compile("format malformed { address_width 64; fallback; reloc bad machine 183 id 1 encoding signed u64 expression S+A-P field a64_branch26; }");});
     std::map<std::string,Bytes,std::less<>> blobs{{"text",Bytes{1,2,3,4}},{"names",Bytes{0,'.','t','e','x','t',0,'.','s','h','s','t','r','t','a','b',0}}};
     for(auto& name:registry.formats())if(name.starts_with("elf")){
         auto generated=build(registry.get(name),"relocatable_text",blobs,{{"machine",62}});

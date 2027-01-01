@@ -48,6 +48,11 @@ int aa_preprocess(const char *source,size_t size,const char *name,const char *in
                   const aa_define *defines,size_t count,aa_buffer *out);
 int aa_relocation_type(const char *descriptor,unsigned machine,unsigned width,
                        int relative,int sign,unsigned *type);
+/* For resolved native instructions: patches only the descriptor's field.
+ * For RISC-V low12, paired_type identifies HI20 and place is the HI20 site.
+ * A zero paired_type requests an ordinary single-record relocation. */
+int aa_relocate_word(const char *descriptor,unsigned machine,unsigned type,unsigned paired_type,
+                     uint64_t word,uint64_t symbol,int64_t addend,uint64_t place,uint64_t *result);
 int aa_emit_elf(const char *descriptor,const aa_object_plan *,aa_buffer *out);
 int aa_emit_coff(const char *descriptor,const aa_object_plan *,aa_buffer *out);
 int aa_emit_macho(const char *descriptor,const aa_object_plan *,aa_buffer *out);

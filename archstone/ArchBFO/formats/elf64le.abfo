@@ -66,6 +66,22 @@ format elf64le {
  reloc R_AARCH64_PREL32 machine 183 id 261 encoding signed u32 expression S + A - P;
  reloc R_RISCV_32 machine 243 id 1 encoding unsigned u32 expression S + A;
  reloc R_RISCV_64 machine 243 id 2 encoding unsigned u64 expression S + A;
+ reloc R_RISCV_BRANCH machine 243 id 16 encoding signed u32 expression S + A - P field rv_branch;
+ reloc R_RISCV_JAL machine 243 id 17 encoding signed u32 expression S + A - P field rv_jal;
+ reloc R_RISCV_CALL machine 243 id 18 encoding signed u64 expression S + A - P field rv_call;
+ reloc R_RISCV_CALL_PLT machine 243 id 19 encoding signed u64 expression S + A - P field rv_call;
+ reloc R_RISCV_PCREL_HI20 machine 243 id 23 encoding signed u32 expression S + A - P field rv_hi20;
+ reloc R_RISCV_PCREL_LO12_I machine 243 id 24 encoding signed u32 expression S + A - P field rv_lo12i;
+ reloc R_RISCV_PCREL_LO12_S machine 243 id 25 encoding signed u32 expression S + A - P field rv_lo12s;
+ reloc R_X86_64_PLT32 machine 62 id 4 encoding signed u32 expression S + A - P instruction;
+ reloc R_AARCH64_LD_PREL_LO19 machine 183 id 273 encoding signed u32 expression S + A - P field a64_imm19;
+ reloc R_AARCH64_ADR_PREL_LO21 machine 183 id 274 encoding signed u32 expression S + A - P field a64_adr21;
+ reloc R_AARCH64_ADR_PREL_PG_HI21 machine 183 id 275 encoding signed u32 expression S + A - P field a64_page21;
+ reloc R_AARCH64_ADD_ABS_LO12_NC machine 183 id 277 encoding unsigned u32 expression S + A field a64_lo12;
+ reloc R_AARCH64_TSTBR14 machine 183 id 279 encoding signed u32 expression S + A - P field a64_imm14;
+ reloc R_AARCH64_CONDBR19 machine 183 id 280 encoding signed u32 expression S + A - P field a64_imm19;
+ reloc R_AARCH64_JUMP26 machine 183 id 282 encoding signed u32 expression S + A - P field a64_branch26;
+ reloc R_AARCH64_CALL26 machine 183 id 283 encoding signed u32 expression S + A - P field a64_branch26;
  layout relocatable_text {
   reserve header size 64 align 1;
   blob text align 16;

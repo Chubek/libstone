@@ -80,7 +80,7 @@ ISA conformance.
 
 | Standard spec | Native profile | Coverage and remaining gaps |
 | --- | --- | --- |
-| `riscv/rv64i.arch` | `RISCV64/LP64` (RV64I) | GAS (default/PIC), physical inspection, local raw code. Modular `mul` uses a bounded shift-and-add loop. Division, remainder, `div_checked_s` and `mul_checked_s` are rejected on the input instruction. |
+| `riscv/rv64i.arch` | `RISCV64/LP64` (RV64I) | GAS (default/PIC), physical inspection, local raw code. Modular `mul` uses bounded shift-and-add; signed/unsigned division and remainder use base-I restoring division. Checked signed multiply/divide trap on overflow (and checked division on zero). No M opcode or runtime helper is emitted. |
 | `riscv/rv64im.arch` | `RISCV64IM/LP64` (RV64IM) | Same outputs, with M instructions and checked multiply/divide expansions. |
 | `riscv/rv32i.arch` | None | ILP32 needs 32-bit pointers, frame slots and call layout; the native MIR's `i64` needs multiword or restricted lowering. |
 | `aarch64/root.arch` | [`AArch64/AAPCS64`](../../docs/NativeScalarGAS.md) | Default or PIC scalar GAS; no raw encoding or physical inspection. |

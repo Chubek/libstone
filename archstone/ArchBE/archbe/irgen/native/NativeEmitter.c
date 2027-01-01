@@ -299,6 +299,15 @@ int an_asm_globals(ANContext *ctx, ANOut *out, const ArchMLMIRModule *module)
 {
     size_t i, j;
 
+    /* ELF assembly consumers need the same import information as MIR.
+     * Keep the existing physical-record format unchanged. */
+    if (!out->machine_code && !out->physical) {
+        for (i = 0; i < module->import_count && out->status == ARCHML_BACKEND_OK; ++i) {
+            if (!an_continue(ctx) || !valid_symbol(out, module->imports[i].name))
+                return 0;
+            append(out, 0, "\t.extern %s\n", module->imports[i].name);
+        }
+    }
     for (i = 0; i < module->global_count && out->status == ARCHML_BACKEND_OK; ++i) {
         const ArchMLMIRGlobal *global = &module->globals[i];
         const char *name = global->name;

@@ -38,7 +38,12 @@ uint64_t string_add(Bytes& table,const std::string& value) {
     table.insert(table.end(),value.begin(),value.end());table.push_back(0);return n;
 }
 struct Sec { std::string name;U type=0,flags=0,off=0,size=0,link=0,info=0,alignment=0,entsize=0; };
-U implicit_addend(const aa_relocation& r){
+U implicit_addend(const aa_relocation& r,const Reloc& spec){
+    if(spec.field!=RelocField::plain){
+        require(r.addend==0,"encoded COFF/Mach-O relocation currently requires zero implicit addend");
+        return 0;
+    }
+    if(spec.instruction&&spec.sign)return fit_relocation(r.addend,r.width*8,true);
     if(r.width==8)return static_cast<U>(r.addend);
     auto bits=r.width*8;require(bits&&bits<64&&r.addend>=-(I(1)<<(bits-1))&&(r.addend<0||U(r.addend)<(U(1)<<bits)),"implicit addend overflow");
     return U(r.addend)&((U(1)<<bits)-1);
@@ -49,7 +54,10 @@ std::vector<std::vector<const aa_relocation*>> object_relocs(const Descriptor& d
         auto& r=p.relocations[i];require(r.section<p.section_count&&r.symbol<p.symbol_count,"relocation index");
         auto& s=p.sections[r.section];auto& spec=relocation(d,p.machine,r.type);
         require(!s.nobits&&r.width==spec.width&&r.offset<=s.size&&r.width<=s.size-r.offset,"relocation extent");
-        require(std::all_of(s.data+r.offset,s.data+r.offset+r.width,[](auto x){return x==0;}),"nonzero relocation placeholder");
+        require(s.data&&s.data_size==s.size,"missing relocation section bytes");
+        auto old=read(View(s.data,s.data_size),r.offset,r.width,d.endian);
+        validate_relocation_template(spec,old);
+        require(!(old&relocation_mask(spec)),"nonzero relocation field placeholder");
         rows[r.section].push_back(&r);
     }
     for(auto& row:rows){std::sort(row.begin(),row.end(),[](auto a,auto b){return a->offset<b->offset;});
@@ -121,7 +129,9 @@ Bytes elf(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p) {
                 info=(remap[r.symbol]<<8)|r.type;
             }
             if(implicit){
-                l.field(sections[i+1].off+r.offset,r.width,implicit_addend(r));
+                auto& spec=relocation(*d,p.machine,r.type);
+                auto old=read(View(p.sections[i].data,p.sections[i].data_size),r.offset,r.width,d->endian);
+                l.field(sections[i+1].off+r.offset,r.width,(old&~relocation_mask(spec))|implicit_addend(r,spec));
                 l.record(off+j*rel.size,rel,{{"offset",r.offset},{"info",info}});
             }else{
                 require(p.bits==64||(r.addend>=INT32_MIN&&r.addend<=INT32_MAX),"ELF32 relocation overflow");
@@ -145,7 +155,7 @@ Bytes elf(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p) {
     l.field(4,1,p.bits==64?2:1);l.field(5,1,p.big_endian?2:1);l.field(6,1,1);l.field(20,4,1);
     l.field(p.bits==64?48:36,4,p.flags);
     l.record(0,header,{{"type",1},{"machine",p.machine},{"shoff",table},{"ehsize",header.size},
-        {"phentsize",p.bits==64?56u:32u},{"shentsize",sh.size},{"shnum",sections.size()},{"shstr",shstridx}});
+        {"phentsize",0},{"shentsize",sh.size},{"shnum",sections.size()},{"shstr",shstridx}});
     auto result=l.finish(d);
     require(result.metadata.at("machine")==p.machine&&result.metadata.at("type")==1,"ELF metadata roundtrip mismatch");
     require(result.select(Role::section).size()==sections.size()&&result.select(Role::symbol).size()==p.symbol_count+1&&result.select(Role::relocation).size()==p.relocation_count,"ELF entity roundtrip mismatch");
@@ -156,7 +166,8 @@ Bytes elf(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p) {
         U cursor=0;
         if(implicit)for(auto* r:relocations[i]){
             require(std::equal(raw.begin()+cursor,raw.begin()+r->offset,s.data+cursor)&&
-                read(raw,r->offset,r->width,endian)==implicit_addend(*r),"ELF REL payload roundtrip mismatch");
+                read(raw,r->offset,r->width,endian)==
+                    ((read(View(s.data,s.data_size),r->offset,r->width,endian)&~relocation_mask(relocation(*d,p.machine,r->type)))|implicit_addend(*r,relocation(*d,p.machine,r->type))),"ELF REL payload roundtrip mismatch");
             cursor=r->offset+r->width;
         }
         require(std::equal(raw.begin()+cursor,raw.end(),s.data+cursor),"ELF payload roundtrip mismatch");
@@ -221,7 +232,9 @@ Bytes coff(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p){
         U data=s.nobits?0:l.append(View(s.data,s.data_size),s.alignment);
         U ro=rows[i].empty()?0:l.reserve(rows[i].size()*rr.size,4);
         for(size_t j=0;j<rows[i].size();++j){
-            auto& r=*rows[i][j];l.field(data+r.offset,r.width,implicit_addend(r));
+            auto& r=*rows[i][j];auto& spec=relocation(*d,p.machine,r.type);
+            auto old=read(View(s.data,s.data_size),r.offset,r.width,d->endian);
+            l.field(data+r.offset,r.width,(old&~relocation_mask(spec))|implicit_addend(r,spec));
             l.record(ro+j*rr.size,rr,{{"offset",r.offset},{"symbol",first_symbol+r.symbol},{"type",r.type}});
         }
         if(!s.nobits)checksums[i]=coff_section_checksum(slice(l.bytes(),data,s.size));
@@ -301,12 +314,14 @@ Bytes macho(const std::shared_ptr<const Descriptor>& d,const aa_object_plan& p){
     for(size_t i=0;i<p.section_count;++i){
         if(rows[i].empty())continue;
         U ro=l.reserve(rr.size*rows[i].size(),4);
-        // Mach-O external UNSIGNED relocation records; descending address order.
+        // Mach-O symbolic relocation records; descending address order.
         std::reverse(rows[i].begin(),rows[i].end());
         for(size_t j=0;j<rows[i].size();++j){
-            auto& r=*rows[i][j];require(r.type==0&&r.width==8&&r.offset<=INT32_MAX&&r.symbol<0x1000000,"unsupported Mach-O relocation");
-            l.field(offsets[i]+r.offset,8,implicit_addend(r));
-            U info=U(remap[r.symbol])|(U(3)<<25)|(U(1)<<27);
+            auto& r=*rows[i][j];auto& spec=relocation(*d,p.machine,r.type);
+            require(r.type<16&&r.offset<=INT32_MAX&&remap[r.symbol]<0x1000000,"unsupported Mach-O relocation");
+            auto old=read(View(p.sections[i].data,p.sections[i].data_size),r.offset,r.width,d->endian);
+            l.field(offsets[i]+r.offset,r.width,(old&~relocation_mask(spec))|implicit_addend(r,spec));
+            U info=U(remap[r.symbol])|(U(spec.p==-1)<<24)|(U(std::countr_zero(r.width))<<25)|(U(1)<<27)|(U(r.type)<<28);
             l.record(ro+j*rr.size,rr,{{"address",r.offset},{"info",info}});
         }
         l.record(32+seg.size+i*sh.size,sh,{{"reloc",ro},{"nreloc",rows[i].size()}});
@@ -423,10 +438,19 @@ int aa_relocation_type(const char* path,unsigned machine,unsigned width,int rela
     return guard([&]{
         require(out&&(relative==0||relative==1)&&(sign==0||sign==1),"invalid relocation query");auto d=descriptor(path);
         const Reloc* selected=nullptr;
-        for(auto& r:d->relocations)if(r.machine==machine&&r.width==width&&r.sign==bool(sign)&&r.s==1&&r.a==1&&r.p==(relative?-1:0)){
+        for(auto& r:d->relocations)if(!r.instruction&&r.machine==machine&&r.width==width&&r.sign==bool(sign)&&r.s==1&&r.a==1&&r.p==(relative?-1:0)){
             require(!selected,"ambiguous relocation policy");selected=&r;
         }
         require(selected&&selected->id<=UINT32_MAX,"no compatible ArchBFO relocation policy");*out=unsigned(selected->id);
+    });
+}
+int aa_relocate_word(const char* path,unsigned machine,unsigned type,unsigned paired_type,U word,U symbol,I addend,U place,U* result){
+    return guard([&]{require(result,"missing relocation output");auto d=descriptor(path);auto& spec=relocation(*d,machine,type);
+        require(spec.width==8||word<(U(1)<<(spec.width*8)),"relocation word extent");
+        validate_relocation_template(spec,word);
+        U encoded=paired_type?paired_relocation_value(spec,relocation(*d,machine,paired_type),symbol,addend,place):relocation_value(spec,symbol,addend,place);
+        require(!(encoded&~relocation_mask(spec)),"relocation value outside field");
+        *result=(word&~relocation_mask(spec))|encoded;
     });
 }
 int aa_emit_elf(const char* path,const aa_object_plan* plan,aa_buffer* out){return guard([&]{require(plan&&out,"missing object plan");auto bytes=elf(descriptor(path),*plan);output(bytes,out);});}

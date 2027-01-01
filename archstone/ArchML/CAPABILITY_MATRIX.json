@@ -111,9 +111,9 @@
       "legalization": {
         "status": "PARTIAL",
         "phase": "generic SSA",
-        "implementation": "Typed i64/data/function-pointer legality, exact data- or function-pointer/i64 casts, narrow-width conversions in i64, signed checked add/subtract on both profiles; signed checked multiply/divide and selected software FP transport, loads/stores, negation and comparisons on RV64IM",
+        "implementation": "Typed i64/data/function-pointer legality, exact data- or function-pointer/i64 casts, narrow-width conversions in i64, signed checked arithmetic and selected software FP transport, loads/stores, negation and comparisons on both RV64 profiles",
         "evidence": ["test_native_legalizer", "test_irgen_native", "test_native_rv64i"],
-        "unsupported": ["RV64I division, remainder, signed checked multiply and FP types", "Implicit FP arithmetic and format/integer conversion helpers", "Vectors", "General rewrite rules"]
+        "unsupported": ["Direct FP arithmetic and format/integer conversion without explicit typed helpers", "Vectors", "General rewrite rules"]
       },
       "instruction_selection": {
         "status": "PARTIAL",

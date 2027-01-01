@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from random import Random
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
@@ -200,10 +201,11 @@ int test_main(void) {
         self.assertEqual((manifest["target"], manifest["isa"], manifest["abi"]),
                          ("RISCV64", "RV64I", "LP64"))
         self.assertEqual(manifest["isa_features"], ["I"])
-        self.assertEqual(manifest["floating_point"]["formats"], [])
-        self.assertIn("mul", manifest["expanded_mir"])
-        self.assertEqual(set(manifest["unsupported_mir"]),
-                         {"div_s", "div_u", "rem_s", "rem_u", "div_checked_s", "mul_checked_s"})
+        self.assertEqual(manifest["floating_point"]["formats"], ["binary32", "binary64"])
+        self.assertEqual(set(manifest["expanded_mir"]),
+                         {"mul", "div_s", "div_u", "rem_s", "rem_u", "div_checked_s", "mul_checked_s"})
+        self.assertEqual(manifest["unsupported_integer_mir"], [])
+        self.assertIn("fadd", manifest["unsupported_mir"])
         for stem in ("MUL", "DIV", "REM", "DIVU", "REMU"):
             self.assertNotIn(stem, manifest["instruction_evidence"])
             self.assertNotIn(f"[AN_{stem}]", self.files["NativeEncodingData.c"])
@@ -215,17 +217,78 @@ int test_main(void) {
             generate_ir("gated", [self.db],
                         options={"profile": "native", "abi": "ILP32", "oracle": False})
 
-    def test_unsupported_operations_are_input_errors_for_every_sink(self):
+    def test_base_i_software_arithmetic_in_every_sink(self):
         for opcode in (b"div_s", b"div_u", b"rem_s", b"rem_u", b"div_checked_s", b"mul_checked_s"):
-            for verb, flags in (("--verify-input", ()), ("--input", ()),
-                                ("--input", ("--emit-code",)), ("--input", ("--emit-physical",))):
-                with self.subTest(opcode=opcode, verb=verb, flags=flags):
-                    result = subprocess.run([self.driver, verb, "-", *flags],
-                                            input=MIR.replace(b"mul", opcode),
-                                            capture_output=True, timeout=10)
-                    self.assertEqual((result.returncode, result.stdout), (1, b""))
-                    self.assertIn(b"function 0, block 0, instruction 0", result.stderr)
-                    self.assertIn(opcode + b" is unsupported without M (RV64I)", result.stderr)
+            mir = MIR.replace(b"mul", opcode)
+            self.run_ok(self.driver, "--verify-input", "-", data=mir)
+            for flags in ((), ("--schedule-pure",)):
+                assembly = self.run_ok(self.driver, "--input", "-", *flags, data=mir)
+                self.assertIn(b"jalr x0, 0(x1)", assembly)
+                raw = self.run_ok(self.driver, "--input", "-", "--emit-code", *flags, data=mir)
+                for (word,) in struct.iter_unpack("<I", raw):
+                    self.assertFalse((word & 0x7f) in (0x33, 0x3b) and word >> 25 == 1)
+                self.assertTrue(self.run_ok(self.driver, "--input", "-", "--emit-physical", *flags, data=mir))
+
+    def test_software_division_and_checked_multiply_under_qemu(self):
+        assembler = self.tool("riscv64-linux-gnu-as")
+        linker = self.tool("riscv64-linux-gnu-ld")
+        qemu = os.environ.get("ARCHML_QEMU_RISCV64") or self.tool("qemu-riscv64")
+        objects = []
+        operations = ("div_u", "rem_u", "div_s", "rem_s", "div_checked_s", "mul_checked_s")
+        for op in operations:
+            mir = MIR.replace(b"mul", op.encode()).replace(b"product", op.encode())
+            asm, binary, obj, rawobj = (self.root / (op + ext) for ext in (".s", ".bin", ".o", ".raw.o"))
+            asm.write_bytes(self.run_ok(self.driver, "--input", "-", data=mir))
+            binary.write_bytes(self.run_ok(self.driver, "--input", "-", "--emit-code", data=mir))
+            self.run_ok(assembler, "-march=rv64i", "-mabi=lp64", "-o", obj, asm)
+            asm.write_text(f'.text\n.p2align 2\n.globl raw_{op}\nraw_{op}:\n.incbin "{binary}"\n')
+            self.run_ok(assembler, "-march=rv64i", "-mabi=lp64", "-o", rawobj, asm)
+            objects.extend((obj, rawobj))
+        mask = (1 << 64) - 1
+        sign = lambda a: a - (1 << 64) if a >> 63 else a
+        rng = Random(951)
+        boundary = (0, 1, 2, 3, 0x7fffffff, 0x80000000, 1 << 63, (1 << 63) - 1, mask, mask - 1)
+        pairs = [(a, b) for a in boundary for b in boundary]
+        pairs += [(rng.getrandbits(64), rng.getrandbits(64)) for _ in range(500)]
+        rows = []
+        for a, b in pairs:
+            sa, sb = sign(a), sign(b)
+            uq, ur = divmod(a, b) if b else (mask, a)
+            sq = (abs(sa) // abs(sb)) * (-1 if (sa < 0) != (sb < 0) else 1) if b else -1
+            sr = sa - sq * sb if b else sa
+            rows.append((a, b, uq, ur, sq & mask, sr & mask))
+        checked = [(sa & mask, sb & mask, (sa * sb) & mask, (abs(sa) // abs(sb) * (-1 if (sa < 0) != (sb < 0) else 1)) & mask)
+                   for sa in (-2147483648, -12345, -1, 0, 1, 42, 2147483647, -(1 << 63), (1 << 63)-1)
+                   for sb in (-7, -1, 1, 3, 1000000000) if -(1 << 63) <= sa * sb < 1 << 63 and not (sa == -(1 << 63) and sb == -1)]
+        checked += [(a & mask, b & mask, a * b & mask, (abs(a) // abs(b) * (-1 if (a < 0) != (b < 0) else 1)) & mask)
+                    for a, b in ((rng.randrange(-(1 << 31), 1 << 31), rng.randrange(1, 1 << 30)) for _ in range(100))]
+        def table(name, data):
+            return name + ":\n" + "\n".join(".quad " + ", ".join(hex(v) for v in row) for row in data) + "\n"
+        harness = [".text", ".globl _start", "_start:", "la s0, vectors", f"li s1, {len(rows)}", "check_total:"]
+        for j, op in enumerate(operations[:4]):
+            for name in (op, "raw_" + op):
+                harness.extend(("ld a0, 0(s0)", "ld a1, 8(s0)", "call " + name,
+                                f"ld t0, {16 + j*8}(s0)", "bne a0,t0,failed"))
+        harness.extend(("addi s0,s0,48", "addi s1,s1,-1", "bnez s1,check_total", "la s0,checked_vectors", f"li s1,{len(checked)}", "check_checked:"))
+        for j, op in enumerate(("mul_checked_s", "div_checked_s")):
+            for name in (op, "raw_" + op):
+                harness.extend(("ld a0,0(s0)", "ld a1,8(s0)", "call " + name,
+                                f"ld t0,{16+j*8}(s0)", "bne a0,t0,failed"))
+        harness.extend(("addi s0,s0,32", "addi s1,s1,-1", "bnez s1,check_checked", "li a0,0", "j exit", "failed:", "li a0,1", "exit:", "li a7,93", "ecall", ".section .rodata", ".p2align 3"))
+        asm = self.root / "arith_harness.s"
+        obj, exe = self.root / "arith_harness.o", self.root / "arith_test.elf"
+        asm.write_text("\n".join(harness) + "\n" + table("vectors", rows) + table("checked_vectors", checked))
+        self.run_ok(assembler, "-march=rv64i", "-mabi=lp64", "-o", obj, asm)
+        self.run_ok(linker, "-m", "elf64lriscv", "--no-relax", "-static", "-e", "_start", "-o", exe, obj, *objects)
+        self.run_ok(qemu, "-cpu", "rv64,m=false", exe)
+        for op, a, b in (("div_checked_s", 4, 0), ("div_checked_s", 1 << 63, mask),
+                         ("mul_checked_s", 1 << 63, mask), ("mul_checked_s", (1 << 63)-1, 2),
+                         ("mul_checked_s", 1 << 63, 2), ("mul_checked_s", 1 << 62, 4)):
+            asm.write_text(f".text\n.globl _start\n_start:\nli a0,{a:#x}\nli a1,{b:#x}\ncall {op}\nli a0,0\nli a7,93\necall\n")
+            self.run_ok(assembler, "-march=rv64i", "-mabi=lp64", "-o", obj, asm)
+            self.run_ok(linker, "-m", "elf64lriscv", "--no-relax", "-static", "-e", "_start", "-o", exe, obj, *objects)
+            result = subprocess.run([qemu, "-cpu", "rv64,m=false", exe], capture_output=True, timeout=10)
+            self.assertIn(result.returncode, (-signal.SIGTRAP, 128 + signal.SIGTRAP), (op, a, b, result.stderr))
 
     def test_known_bits_select_base_shift_without_overriding_legality(self):
         source = self.root / "fact_select.c"
@@ -289,42 +352,87 @@ int main(int argc, char **argv)
                              self.run_ok(driver, "absent", mode, data=stale))
             self.assertEqual(self.run_ok(driver, "exact", mode, data=MIR),
                              self.run_ok(driver, "absent", mode, data=MIR))
-            rejected = subprocess.run([driver, "exact", mode],
-                                      input=mir.replace(b"mul ", b"mul_checked_s "),
-                                      capture_output=True, timeout=10)
-            self.assertEqual((rejected.returncode, rejected.stdout), (2, b""))
-            self.assertIn(b"mul_checked_s is unsupported without M", rejected.stderr)
+            checked = mir.replace(b"mul ", b"mul_checked_s ")
+            # Even a proved one-hot constant must not replace the trapping
+            # checked multiply with the unchecked wrapping shift.
+            self.assertEqual(self.run_ok(driver, "exact", mode, data=checked),
+                             self.run_ok(driver, "absent", mode, data=checked))
 
-    def test_soft_float_abi_does_not_accept_fp_parameters(self):
-        floating = b"""archml-mir 1
+    def test_soft_float_and_variadic_prologue_on_base_i(self):
+        fp = b"""archml-mir 1
 module 1 0 0
-function fp_argument void 1 1 1 0
-types f32
-block 0 0
-params
-ret -
-end
-"""
-        result = subprocess.run([self.driver, "--verify-input", "-"],
-                                input=floating, capture_output=True, timeout=10)
-        self.assertEqual((result.returncode, result.stdout), (1, b""))
-        self.assertIn(b"RV64 LP64 is soft-float", result.stderr)
-
-    def test_variadic_prologue_requires_rv64im(self):
-        variadic = b"""archml-mir 1
-module 1 0 0
-function cursor void 1 1 1 0
-types ptr
+function fp_argument i64 2 3 1 0
+types f64 f64 i64
 block 0 1
 params
-rv64_va_start 0
-ret -
+flt 2 0 1
+ret 2
 end
 """
-        result = subprocess.run([self.driver, "--verify-input", "-"],
-                                input=variadic, capture_output=True, timeout=10)
-        self.assertEqual((result.returncode, result.stdout), (1, b""))
-        self.assertIn(b"RV64_VA_START requires RV64IM LP64", result.stderr)
+        va = b"""archml-mir 1
+module 1 0 0
+function va_probe i64 1 4 1 1
+types i64 ptr ptr i64
+local 8 8
+block 0 4
+params
+frame_addr 1 0
+rv64_va_start 1
+load_ptr 2 1 0
+load 3 2 0
+ret 3
+end
+"""
+        for mir in (fp, va):
+            self.run_ok(self.driver, "--verify-input", "-", data=mir)
+            raw = self.run_ok(self.driver, "--input", "-", "--emit-code", data=mir)
+            self.assertTrue(raw)
+            for (word,) in struct.iter_unpack("<I",raw):
+                self.assertNotIn(word & 0x7f, (0x07,0x27,0x53,0x43,0x47,0x4b,0x4f))
+        illegal = fp.replace(b"function fp_argument i64", b"function fp_argument f64").replace(b"f64 f64 i64",b"f64 f64 f64").replace(b"flt 2",b"fadd 2")
+        result = subprocess.run([self.driver,"--verify-input","-"],input=illegal,capture_output=True,timeout=10)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(b"without explicit helper calls",result.stderr)
+        assembler = self.tool("riscv64-linux-gnu-as"); linker = self.tool("riscv64-linux-gnu-ld")
+        qemu = os.environ.get("ARCHML_QEMU_RISCV64") or self.tool("qemu-riscv64")
+        objs=[]
+        for name, mir in (("fp",fp),("va",va)):
+            asm,obj=self.root/(name+".s"), self.root/(name+".o")
+            asm.write_bytes(self.run_ok(self.driver,"--input","-",data=mir))
+            self.run_ok(assembler,"-march=rv64i","-mabi=lp64","-o",obj,asm); objs.append(obj)
+        harness=self.root/"fp_va_harness.s"; obj=self.root/"fp_va_harness.o"; exe=self.root/"fp_va.elf"
+        harness.write_text(""".text
+.globl _start
+_start:
+li a0,0xbff0000000000000
+li a1,0x3ff0000000000000
+call fp_argument
+li t0,1
+bne a0,t0,failed
+li a0,0x7ff8000000000001
+li a1,0x3ff0000000000000
+call fp_argument
+bnez a0,failed
+li a0,17
+li a1,0xfedcba9876543210
+call va_probe
+li t0,0xfedcba9876543210
+bne a0,t0,failed
+li a0,0
+j done
+failed:
+li a0,1
+done:
+li a7,93
+ecall
+""")
+        self.run_ok(assembler,"-march=rv64i","-mabi=lp64","-o",obj,harness)
+        self.run_ok(linker,"--no-relax","-static","-e","_start","-o",exe,obj,*objs)
+        result=subprocess.run([qemu,"-cpu","rv64,m=false,f=false,d=false",exe],capture_output=True,timeout=10)
+        if result.returncode and b"Zfa extension requires F" in result.stderr:
+            self.run_ok(qemu,"-cpu","rv64,m=false,f=false,d=false,zfa=false",exe)
+        else:
+            self.assertEqual(result.returncode,0,result.stderr)
 
     def test_large_fixed_frame_probes_without_unrolling(self):
         mir = b"""archml-mir 1

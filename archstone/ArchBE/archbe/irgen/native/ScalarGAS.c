@@ -634,6 +634,12 @@ int an_compile_module(ANContext *ctx, const ArchMLMIRModule *module, ANOut *out)
             "scalar GAS provider supports only non-PIC assembly in input order");
 #endif
     an_gas_print(&gas, "\t.text\n");
+    /* Preserve verified import declarations for non-delegating assemblers. */
+    for (i = 0; i < module->import_count; ++i) {
+        if (!an_continue(ctx))
+            return 0;
+        an_gas_print(&gas, "\t.extern %s\n", module->imports[i].name);
+    }
     for (i = 0; i < module->function_count; ++i) {
         ANProvenBits *proved;
         int ok;
@@ -653,8 +659,12 @@ int an_compile_module(ANContext *ctx, const ArchMLMIRModule *module, ANOut *out)
     ctx->function = ctx->block = ctx->instruction = SIZE_MAX;
     for (i = 0; i < module->global_count; ++i) {
         const ArchMLMIRGlobal *g = &module->globals[i];
-        if (!g->word_count)
+        if (!g->word_count) {
+            if (!an_continue(ctx))
+                return 0;
+            an_gas_print(&gas, "\t.extern %s\n", g->name);
             continue;
+        }
         if (!an_continue(ctx))
             return 0;
         an_gas_print(&gas, "\t.%s\n\t.p2align 3\n\t.globl %s\n\t.type %s, %%object\n%s:\n",

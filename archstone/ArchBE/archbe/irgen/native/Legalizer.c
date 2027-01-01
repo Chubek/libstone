@@ -121,7 +121,7 @@ int an_target_type(ANContext *ctx, ArchMLMIRType type)
 {
 #if !defined(AN_GENERIC_MIR_VERIFY) && !defined(AN_AAPCS64) && !defined(AN_RV64_SOFT_FP_TRANSPORT)
     if (type == ARCHML_MIR_F128)
-        return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "f128 MIR requires AAPCS64 or RV64IM LP64");
+        return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "f128 MIR requires AAPCS64 or RV64 LP64");
 #endif
 #if !defined(AN_GENERIC_MIR_VERIFY) && !defined(AN_SYSV_AMD64)
     if (type == ARCHML_MIR_F80)
@@ -159,7 +159,7 @@ static int legal_fp_arithmetic_or_conversion(ANContext *ctx)
 {
 #ifdef AN_RV64_SOFT_FP_TRANSPORT
     return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED,
-                    "runtime floating-point arithmetic and conversions are not supported on RV64IM LP64");
+                    "runtime floating-point arithmetic and conversions are not supported on RV64 LP64 without explicit helper calls");
 #else
     (void)ctx;
     return 1;
@@ -206,29 +206,10 @@ static int is_memory(ArchMLMIROpcode op)
 
 static int legal_integer_operation(ANContext *ctx, ArchMLMIROpcode op)
 {
-#if !defined(AN_SCALAR_GAS) && !defined(AN_GENERIC_MIR_VERIFY)
-    if (!AN_RV64_HAS_M) {
-        switch (op) {
-        case ARCHML_MIR_DIV_S:
-            return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "div_s is unsupported without M (RV64I)");
-        case ARCHML_MIR_REM_S:
-            return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "rem_s is unsupported without M (RV64I)");
-        case ARCHML_MIR_DIV_U:
-            return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "div_u is unsupported without M (RV64I)");
-        case ARCHML_MIR_REM_U:
-            return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "rem_u is unsupported without M (RV64I)");
-        case ARCHML_MIR_DIV_CHECKED_S:
-            return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "div_checked_s is unsupported without M (RV64I)");
-        case ARCHML_MIR_MUL_CHECKED_S:
-            return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "mul_checked_s is unsupported without M (RV64I)");
-        default:
-            break;
-        }
-    }
-#else
+    /* Runtime providers now all lower scalar i64 operations, including
+     * RV64I software multiply/divide and their checked signed variants. */
     (void)ctx;
     (void)op;
-#endif
     return 1;
 }
 
@@ -337,7 +318,7 @@ int an_legal(ANContext *ctx, const ArchMLMIRFunction *fn, const ArchMLMIRInst *i
                             "RV64_VA_START requires a list pointer and named parameters");
         return 1;
 #else
-        return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "RV64_VA_START requires RV64IM LP64");
+        return an_error(ctx, ARCHML_BACKEND_UNSUPPORTED, "RV64_VA_START requires RV64 LP64");
 #endif
     case ARCHML_MIR_CONST:
         if (dst != ARCHML_MIR_I64)

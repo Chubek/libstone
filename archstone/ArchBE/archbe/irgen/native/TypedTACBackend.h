@@ -39,6 +39,43 @@ ArchMLBackendStatus archml_typed_tac_backend_compile_ex(
     const ArchMLBackendOptions *options, unsigned flags, ArchMLBackendArtifact *artifact,
     ArchMLBackendDiagnostic *diagnostic);
 
+/* Extended C scalar ABI profile. Signatures are declarations supplied by the
+ * frontend, not guessed from a call. Locals/globals use native MIR storage
+ * descriptors. Every borrowed table remains immutable for the call.
+ *
+ * Integers are modular bitvectors internally (1..64 bits; signedness selects
+ * comparisons, division, and conversions). ABI parameters/results/arguments
+ * are _Bool, 8/16/32/64-bit integers, 64-bit addresses and binary32/binary64.
+ * Memory admits 8/16/32/64-bit integers, 64-bit addresses and the two floats.
+ * Boolean objects use byte storage. RV64 LP64 FP arithmetic and format/integer
+ * conversions require exact declarations of standard soft-float runtime
+ * helpers in the environment. The compiler does not implicitly link helpers.
+ * Shifts/division require defined C operands;
+ * this interface does not define the result for out-of-range shift counts,
+ * zero divisors, or signed division overflow. No general aggregate/variadic
+ * ABI classification is implied. Explicit effect-token chains (domain zero)
+ * serialize memory/calls across control-flow edges. See ArchBE documentation.
+ */
+typedef struct {
+    const char *name;
+    IR_Type result;
+    const IR_Type *params;
+    size_t param_count;
+} ArchMLTACImport;
+typedef struct {
+    const ArchMLTACImport *imports;
+    size_t import_count;
+    const ArchMLMIRLocal *locals;
+    size_t local_count;
+    const ArchMLMIRGlobal *globals;
+    size_t global_count;
+} ArchMLTACEnvironment;
+ArchMLBackendStatus archml_typed_tac_backend_compile_c_scalar(
+    const IR_Program *program, const char *symbol,
+    const ArchMLTACEnvironment *environment,
+    const ArchMLBackendOptions *options, unsigned flags,
+    ArchMLBackendArtifact *artifact, ArchMLBackendDiagnostic *diagnostic);
+
 #ifdef __cplusplus
 }
 #endif

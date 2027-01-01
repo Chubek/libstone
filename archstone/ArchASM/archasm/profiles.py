@@ -130,6 +130,8 @@ class SyntaxProfile:
         if type(punctuation) is not list or any(type(c) is not str or len(c)!=1 or c not in "+-*{}!:=" for c in punctuation) or len(set(punctuation))!=len(punctuation):
             raise Error("invalid syntax profile punctuation")
         self.options=options;self.db=db
+        builtin={"amd64-gas","amd64-intel","aarch64","riscv64im-gas","riscv64-gas","riscv32-gas"}
+        self.stock=(self.name in builtin and source==(BASE/"syntax"/(self.name+".asmsyn")).read_text(encoding="utf-8"))
         delimiters=",()[]"+"".join(punctuation)
         chars=re.escape(delimiters)
         self.token_pattern=re.compile(r"\s*(["+chars+r"]|[^\s"+chars+r"]+)")

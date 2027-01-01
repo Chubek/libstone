@@ -14,9 +14,10 @@ before ABI and CFG lowering emit physical instructions. Large RV64 fixed frames
 and dynamic allocations probe stack growth.
 Selection uses explicit RV64 mappings, with synthesized compare and trap
 sequences for checked operations rather than assigning wrapping instructions
-to trapping generic operations. RV64I expands modular multiply and rejects
-divide, remainder and checked multiply where the implementation needs M.
-RV64IM also supports soft-float transport, ordered scalar FP comparisons,
+to trapping generic operations. RV64I expands modular multiply, signed/unsigned
+divide/remainder and checked signed multiply/divide using base-I instructions,
+without linking any arithmetic helper runtime.
+Both RV64I and RV64IM also support soft-float transport, ordered scalar FP comparisons,
 and negation through integer instructions. The native backend bypasses the
 legacy e-graph selector.
 The bounded assembly sink rejects invalid operands and only publishes on
@@ -30,7 +31,7 @@ The [AMD64 and AArch64 providers](NativeScalarGAS.md) share the generic MIR
 verifier and public C ABI. They use fixed stack homes and explicit target
 instruction sequences to emit GAS. They support scalar hardware FP, with x87
 operations and `f80` transport on AMD64 and `f128` transport on AArch64. Their
-target-specific variadic prologues initialize `va_list` storage; RV64IM has a
+target-specific variadic prologues initialize `va_list` storage; RV64I and RV64IM share a
 separate LP64 implementation.
 
 ## Schema and retargeting
@@ -82,8 +83,8 @@ synthesize ABI facts or proof claims during migration.
 1. Add editable selected and allocated MachineIR views beyond the current
    inspection stream. Extend scheduling with resource usage and real latency
    facts.
-2. Extend the checked Gated SSA and Typed TAC adapters beyond their exact
-   scalar subsets, and add runtime adapters for the other six representations.
+2. Extend the Gated SSA adapter and Typed TAC C scalar bridge toward aggregates,
+   variadics, atomic operations, additional ABI types and the other representations.
 3. Extend provider coverage with declarative ABI classification,
    split encodings, layout, and lowering records. ABI metadata alone does not
    enable native lowering for another ISA or ABI.

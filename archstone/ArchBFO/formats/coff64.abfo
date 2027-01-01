@@ -29,4 +29,11 @@ format coff64 {
  reloc IMAGE_REL_AMD64_ADDR32 machine 0x8664 id 2 encoding unsigned u32 expression S + A;
  reloc IMAGE_REL_ARM64_ADDR64 machine 0xaa64 id 14 encoding unsigned u64 expression S + A;
  reloc IMAGE_REL_ARM64_ADDR32 machine 0xaa64 id 1 encoding unsigned u32 expression S + A;
+ reloc IMAGE_REL_AMD64_REL32 machine 0x8664 id 4 encoding signed u32 expression S + A - P bias 4 instruction;
+ reloc IMAGE_REL_ARM64_BRANCH26 machine 0xaa64 id 3 encoding signed u32 expression S + A - P field a64_branch26;
+ reloc IMAGE_REL_ARM64_PAGEBASE_REL21 machine 0xaa64 id 4 encoding signed u32 expression S + A - P field a64_page21;
+ reloc IMAGE_REL_ARM64_REL21 machine 0xaa64 id 5 encoding signed u32 expression S + A - P field a64_adr21;
+ reloc IMAGE_REL_ARM64_PAGEOFFSET_12A machine 0xaa64 id 6 encoding unsigned u32 expression S + A field a64_lo12;
+ reloc IMAGE_REL_ARM64_BRANCH19 machine 0xaa64 id 15 encoding signed u32 expression S + A - P field a64_imm19;
+ reloc IMAGE_REL_ARM64_BRANCH14 machine 0xaa64 id 16 encoding signed u32 expression S + A - P field a64_imm14;
 }

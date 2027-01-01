@@ -49,7 +49,7 @@ See **[DSL and SDK](docs/DSL.md)** and **[coverage](docs/COVERAGE.md)**.
 ## Three forms of the same descriptor
 
 1. Source: parse source at runtime into a typed immutable program.
-2. BFOIR: compile once into binary version 1 (little-endian framing);
+2. BFOIR: compile once into binary version 1 (scalar-only descriptors) or 2 (extended relocation fields/bias; little-endian framing);
    deserialize and structurally validate, without reparsing text.
 3. Native: generate C++ initialization code for the typed program and compile
    with the application's C++ compiler. No source parsing or BFOIR reader is

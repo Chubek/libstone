@@ -176,3 +176,24 @@ literal and children. The body contains format flags, probes, checks,
 variables, records, tables, layouts and relocation rules. The decoder
 validates arities, shapes, bounds, counts, depth and trailing data. BFOIR
 does not authenticate the descriptor or certify it against an ABI standard.
+
+## Encoded instruction relocations (BFOIR v2)
+
+In addition to the original whole-field `S + A - P`, a relocation can declare
+`field a64_branch26`, `field a64_imm19`, `field a64_imm14`,
+`field a64_adr21`, `field a64_page21`, `field a64_lo12`, `field rv_branch`,
+`field rv_jal`, `field rv_hi20`, `field rv_lo12i`, `field rv_lo12s`, or
+`field rv_call`. The width declares the containing instruction word(s), not
+the number of payload bits. The evaluator preserves opcode and register bits,
+validates the template, checks signed range/alignment, and scatters the value
+into the encoding. `bias 4 instruction` declares a whole-width instruction
+field with the additional PC bias (e.g. COFF x86-64 REL32). `instruction` says
+that the entry is not a generic data-relocation lookup candidate.
+
+`relocation_value()` returns the encoded field bits. `apply_relocation()`
+merges them into the existing checked instruction word. For RV PCREL_LO12,
+the relocation's symbol refers to the AUIPC anchor; use
+`paired_relocation_value(low, high, target, high_addend, high_place)` only
+with validated pairing context. Isolated low12 evaluation fails. RISC-V CALL
+validates an 8-byte AUIPC/JALR pair. Descriptor decoding accepts legacy BFOIR
+v1 and extended v2; v1 is still emitted for descriptors without extensions.

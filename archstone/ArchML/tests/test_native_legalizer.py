@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 
-NATIVE = Path(__file__).resolve().parents[1] / "archml" / "irgen" / "native"
+NATIVE = Path(__file__).resolve().parents[2] / "ArchBE" / "archbe" / "irgen" / "native"
 
 CLIENT = r"""
 #include "NativeInternal.h"

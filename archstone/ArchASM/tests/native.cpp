@@ -32,6 +32,24 @@ int main(int argc,char** argv){
     CHECK(aa_verify_object(cp.c_str(),coff.b.data,coff.b.size)==0);
     plan.machine=0x01000007;reloc.type=0;auto mp=root+"/macho64le.abfo";CHECK(aa_emit_macho(mp.c_str(),&plan,&macho.b)==0);
     CHECK(aa_verify_object(mp.c_str(),macho.b.data,macho.b.size)==0);
+    // Native relocation patching changes only the split/whole immediate field.
+    uint64_t word=0;
+    CHECK(aa_relocate_word(ep.c_str(),183,283,0,0x94000000,0x1008,0,0x1000,&word)==0&&word==0x94000002);
+    CHECK(aa_relocate_word(ep.c_str(),183,283,0,0x94000000,0x0ffc,0,0x1000,&word)==0&&word==0x97ffffff);
+    CHECK(aa_relocate_word(ep.c_str(),183,283,0,0,0x1008,0,0x1000,&word)!=0); // invalid opcode
+    CHECK(aa_relocate_word(ep.c_str(),183,283,0,0x94000000,0x1002,0,0x1000,&word)!=0); // alignment
+    CHECK(aa_relocate_word(ep.c_str(),183,283,0,0x94000000,0x8001000,0,0x1000,&word)!=0); // range
+    CHECK(aa_relocate_word(ep.c_str(),243,23,0,0x00000497,0x2800,0,0x1000,&word)==0&&word==0x00002497);
+    CHECK(aa_relocate_word(ep.c_str(),243,24,23,0x00048493,0x2800,0,0x1000,&word)==0&&word==0x80048493);
+    CHECK(aa_relocate_word(ep.c_str(),243,24,0,0x00048493,0x2800,0,0x1000,&word)!=0); // missing HI20 context
+    // ELF RELA stores addend separately, so a valid instruction template
+    // may contain nonzero opcode bits but not nonzero relocated field bits.
+    uint8_t bl[]={0,0,0,0x94};aa_section as[]={ {".text",bl,4,4,4,6,0} };
+    aa_symbol undef[]={ {"target",-1,0,0,1,2,0} };aa_relocation ar{0,0,283,4,0,0};
+    aa_object_plan ap{1,64,0,183,0,as,1,undef,1,&ar,1};Owned arm;
+    CHECK(aa_emit_elf(ep.c_str(),&ap,&arm.b)==0&&aa_verify_object(ep.c_str(),arm.b.data,arm.b.size)==0);
+    bl[0]=1;Owned badfield;CHECK(aa_emit_elf(ep.c_str(),&ap,&badfield.b)!=0&&!badfield.b.data);
+    bl[0]=0;bl[3]=0x14;Owned badopcode;CHECK(aa_emit_elf(ep.c_str(),&ap,&badopcode.b)!=0&&!badopcode.b.data);
     // Exercise short input spans and descriptor mismatches under the native sanitizers.
     for(size_t size=0;size<20;++size){
         CHECK(aa_verify_object(ep.c_str(),elf.b.data,size)!=0);

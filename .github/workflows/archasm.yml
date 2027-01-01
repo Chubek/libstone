@@ -4,7 +4,9 @@ on:
     paths:
       - 'archstone/ArchASM/**'
       - 'archstone/ArchML/archml/**'
-      - 'archstone/ArchBE/archbe/irgen/assembler_script.py'
+      - 'archstone/ArchBE/**'
+      - 'archstone/ArchLLD/**'
+      - 'archstone/ArchBFO/include/**'
       - 'archstone/ArchBFO/formats/**'
       - 'yellowstone/qdwarf/include/**'
       - '.github/workflows/archasm.yml'
@@ -23,7 +25,15 @@ jobs:
             archstone/ArchML
             archstone/ArchBE
             archstone/ArchBFO
+            archstone/ArchLLD
+            cornerstone/Henpeck
+            leadstone/ZethaDB/include
+            leadstone/ZethaDB/third_party/klyspec/IPCtk
+            leadstone/Grafitt/include
+            third_party/sfsexp
             cornerstone/NeoTMG
+            cornerstone/ASDL/scripts
+            cornerstone/Aurocks/scripts
             cornerstone/LLSynth/scripts
             cornerstone/LLSynth/stdlib
             cornerstone/Tria
@@ -42,7 +52,7 @@ jobs:
             third_party/metatk/DSLtk
             third_party/metatk/third_party/PDF-Writer/Zlib
             third_party/utf8proc
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build python3-dev perl binutils spirv-tools
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build python3-dev perl binutils spirv-tools binutils-aarch64-linux-gnu binutils-riscv64-linux-gnu qemu-user libssl-dev clang lld llvm
       - name: Build full assembler and three real scripting providers
         run: |
           cmake -S archstone/ArchASM -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEXTENS1BL_WITH_XTL=ON -DXTL_USE_DYNAMO=OFF
@@ -50,6 +60,15 @@ jobs:
           ctest --test-dir build --output-on-failure -V
           build/archasm asm -t SPIRV -f spirv --spirv-bound 5 archstone/ArchASM/examples/spirv.asm -o "$RUNNER_TEMP/sample.spv"
           spirv-val "$RUNNER_TEMP/sample.spv"
+      - name: Native Cephyr backend integration (four ABI providers)
+        run: |
+          cmake -S archstone/ArchLLD -B build-archlld -G Ninja -DCMAKE_BUILD_TYPE=Release -DARCHLLD_WITH_EXTENS1BL=OFF -DARCHLLD_WITH_IPCTK=OFF -DARCHLLD_WITH_YELLOWSTONE=OFF -DARCHLLD_SIMDETTE=OFF -DBUILD_TESTING=OFF
+          cmake --build build-archlld --target archlld_cli --parallel 2
+          export ARCHBE_TEST_ARCHASM="$PWD/build/archasm" ARCHBE_TEST_ARCHLLD="$PWD/build-archlld/archlld"
+          export ARCHBE_REQUIRE_CROSS=1 PYTHONPATH="$PWD/archstone/ArchBE:$PWD/archstone/ArchML"
+          python3 -B -m unittest discover -s archstone/ArchBE/tests -p test_cephyr_backend_pipeline.py -v
+          python3 -B -m unittest discover -s archstone/ArchBE/tests -p test_c_scalar_native.py -v
+          python3 -B -m unittest discover -s archstone/ArchML/tests -p test_native_rv64i.py -v
       - name: Original ArchML integration regressions
         run: |
           cd archstone/ArchML

@@ -190,12 +190,13 @@ def _emit_rv64(facts, archdb_version):
             "physical instruction inspection text v1",
             f"raw {isa} machine code (one function, no imports or globals)",
         ],
-        "floating_point": ({
+        "floating_point": {
             "formats": ["binary32", "binary64"],
             "abi": "LP64 soft-float: integer registers and stack",
             "mir": ["fconst", "fload", "fstore", "fneg", "feq", "flt", "fle"],
-            "limits": "no runtime arithmetic other than negation, conversions, or FP environment",
-        } if has_m else {"formats": [], "abi": "LP64 soft-float; FP MIR is unsupported"}),
+            "f128_transport": "two aligned XLEN word slots; pack/low/high, no arithmetic",
+            "limits": "no direct runtime FP arithmetic/conversion except negation and comparison; explicit typed helpers required",
+        },
         "address_width": 64,
         "endian": "little",
         "schedule": ["input order (default)", "verified pure-region ordering; no latency model"],
@@ -203,16 +204,25 @@ def _emit_rv64(facts, archdb_version):
         "optimizer": "none",
         "oracle": False,
     }
-    if has_m:
-        manifest["variadic"] = {
-            "mir": ["rv64_va_start"],
-            "abi": "LP64 scalar XLEN slots with a contiguous integer-register save area",
+    manifest["variadic"] = {
+        "mir": ["rv64_va_start"],
+        "abi": "LP64 scalar XLEN slots with a contiguous integer-register save area",
+    }
+    if not has_m:
+        manifest["expanded_mir"] = {
+            "mul": "RV64I shift-and-add modulo 2^64",
+            "div_s": "RV64I restoring division, signed total semantics",
+            "rem_s": "RV64I restoring division, signed total semantics",
+            "div_u": "RV64I restoring division, unsigned total semantics",
+            "rem_u": "RV64I restoring division, unsigned total semantics",
+            "div_checked_s": "RV64I checked restoring division",
+            "mul_checked_s": "RV64I shift-and-add with checked quotient",
         }
-    else:
-        manifest["expanded_mir"] = {"mul": "RV64I shift-and-add modulo 2^64"}
-        manifest["unsupported_mir"] = [
-            "div_s", "rem_s", "div_u", "rem_u", "div_checked_s", "mul_checked_s",
-        ]
+    manifest["unsupported_integer_mir"] = []
+    manifest["unsupported_mir"] = [
+        "fadd", "fsub", "fmul", "fdiv", "fcast", "sitofp", "uitofp", "fptosi", "fptoui",
+        "amd64_va_start", "aarch64_va_start", "amd64_x87_*",
+    ]
     files = {name: (_SOURCE_DIR / name).read_text(encoding="utf-8")
               for name in (*_RV64_SOURCES, "NativeDriver.c", "NativeInternal.h", "Backend.h")}
     files["NativeABIData.c"] = _render_abi(facts["abi_facts"])
@@ -222,7 +232,7 @@ def _emit_rv64(facts, archdb_version):
         f'#define AN_TARGET_NAME "{target}/{abi}"\n'
         f'#define AN_TARGET_SHA256 "{fingerprint}"\n'
         f"#define AN_RV64_HAS_M {int(has_m)}\n"
-        + ("#define AN_RV64_SOFT_FP_TRANSPORT 1\n#define AN_RV64_STDARG 1\n" if has_m else "")
+        + "#define AN_RV64_SOFT_FP_TRANSPORT 1\n#define AN_RV64_STDARG 1\n"
         + "\n".join(definitions) + "\n#endif\n"
     )
     files["CMakeLists.txt"] = _render_backend_cmake(
@@ -353,6 +363,15 @@ def emit(context):
 
         files.update(emit_typed_tac_adapter(context))
         files["CMakeLists.txt"] += _render_adapter_cmake("typed_tac", "TypedTAC")
-        manifest["input"].append("in-memory Typed TAC scalar control-flow adapter")
+        manifest["input"].extend(["in-memory Typed TAC scalar control-flow adapter",
+                                  "in-memory Typed TAC C scalar ABI and effect-SSA adapter"])
+        manifest["typed_tac_c_scalar"] = {
+            "entry": "archml_typed_tac_backend_compile_c_scalar",
+            "abi": "bool, 8/16/32/64-bit integers, LP64 addresses, supported floating scalars",
+            "features": ["modular 1..64-bit integer SSA", "typed conversion", "pointer byte offsets",
+                         "verified single-domain effect SSA", "scalar memory", "frame/global addresses",
+                         "declared direct calls", "CFG and simultaneous phi transfer"],
+            "target_constraints": "native provider legality still applies; RV64 FP arithmetic/conversions require typed standard soft-float runtime declarations",
+        }
     files["BackendManifest.json"] = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     return files

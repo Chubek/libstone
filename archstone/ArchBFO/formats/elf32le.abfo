@@ -61,6 +61,13 @@ format elf32le {
  reloc R_MIPS_32 machine 8 id 2 encoding unsigned u32 expression S + A;
  reloc R_ARM_ABS32 machine 40 id 2 encoding unsigned u32 expression S + A;
  reloc R_RISCV_32 machine 243 id 1 encoding unsigned u32 expression S + A;
+ reloc R_RISCV_BRANCH machine 243 id 16 encoding signed u32 expression S + A - P field rv_branch;
+ reloc R_RISCV_JAL machine 243 id 17 encoding signed u32 expression S + A - P field rv_jal;
+ reloc R_RISCV_CALL machine 243 id 18 encoding signed u64 expression S + A - P field rv_call;
+ reloc R_RISCV_CALL_PLT machine 243 id 19 encoding signed u64 expression S + A - P field rv_call;
+ reloc R_RISCV_PCREL_HI20 machine 243 id 23 encoding signed u32 expression S + A - P field rv_hi20;
+ reloc R_RISCV_PCREL_LO12_I machine 243 id 24 encoding signed u32 expression S + A - P field rv_lo12i;
+ reloc R_RISCV_PCREL_LO12_S machine 243 id 25 encoding signed u32 expression S + A - P field rv_lo12s;
  layout relocatable_text {
   reserve header size 52 align 1;
   blob text align 16;

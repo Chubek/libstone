@@ -1,4 +1,4 @@
-"""Shell-free optional ELF bridge; not part of the generated C runtime."""
+"""Shell-free object/link bridge with explicit ArchASM and ArchLLD providers."""
 
 import os
 from pathlib import Path
@@ -21,6 +21,21 @@ _SHT_STRTAB, _SHT_NOBITS = 3, 8
 _SHF_ALLOC = 2
 _MAX_LINK_OBJECTS = 256
 _MAX_ELF_BYTES = 256 * 1024 * 1024
+# Exact handle names and reviewed ELF identities. This route never guesses an
+# ABI from host architecture or substitutes an external tool for ArchASM.
+_TARGETS = {
+    "RISCV64IM": (243, "LP64", "riscv64im-gas", 4, "elf64lriscv"),
+    "RISCV64": (243, "LP64", "riscv64-gas", 4, "elf64lriscv"),
+    "AMD64": (62, "SysVAMD64", "amd64-gas", 1, "elf_x86_64"),
+    "AArch64": (183, "AAPCS64", "aarch64", 4, "aarch64linux"),
+}
+
+
+def _target(name):
+    if not isinstance(name, str) or name not in _TARGETS:
+        raise ArchMLError(f"unsupported native ELF target {name!r}")
+    return _TARGETS[name]
+
 
 
 def _tool(name):
@@ -41,11 +56,12 @@ def _run(argv, stage, *, stdout=None, stdin=None):
         raise ArchMLError(f"cannot invoke native {stage}: {exc}") from exc
 
 
-def _check_elf(path, role, expected_kind, *, original=None):
+def _check_elf(path, role, expected_kind, *, original=None, target="RISCV64IM"):
+    expected_machine, abi, _, entry_align, _ = _target(target)
     kind_name = "relocatable ELF (ET_REL)" if expected_kind == _ET_REL else "executable ELF (ET_EXEC)"
 
     def invalid(reason):
-        raise ArchMLError(f"{role} {str(original or path)!r}: expected little-endian RV64IM LP64 "
+        raise ArchMLError(f"{role} {str(original or path)!r}: expected little-endian {'RV64IM' if target == 'RISCV64IM' else target} {abi} "
                           f"{kind_name}: {reason}")
 
     try:
@@ -66,13 +82,13 @@ def _check_elf(path, role, expected_kind, *, original=None):
                 invalid("unsupported ELF OS ABI or ABI version")
             if kind != expected_kind:
                 invalid(f"wrong ELF type ({kind})")
-            if machine != _EM_RISCV:
+            if machine != expected_machine:
                 invalid(f"wrong ELF machine ({machine})")
             if version != 1 or ehsize != _ELF64_HEADER.size:
                 invalid("invalid ELF header version or size")
             # Soft-float LP64, without RVC, RVE or other e_flags extensions.
             if flags:
-                invalid(f"unsupported RISC-V ELF flags ({flags:#x}; expected zero)")
+                invalid(f"unsupported {'RISC-V' if machine == _EM_RISCV else target} ELF flags ({flags:#x}; expected zero)")
 
             if shnum or expected_kind == _ET_REL:
                 # Extended section counts and indices are outside this bridge.
@@ -92,7 +108,7 @@ def _check_elf(path, role, expected_kind, *, original=None):
                         and phoff >= ehsize and phoff % 8 == 0
                         and phoff + phsize * phnum <= length):
                     invalid("invalid program header table")
-                _check_load_segments(file, phoff, phnum, entry, length, invalid)
+                _check_load_segments(file, phoff, phnum, entry, length, invalid, entry_align=entry_align)
     except OSError as exc:
         invalid(f"could not read file: {exc}")
 
@@ -126,9 +142,9 @@ def _check_section_ranges(file, shoff, shnum, shstrndx, length, invalid):
             invalid(f"section {index} size is not a multiple of its entry size")
 
 
-def _check_load_segments(file, phoff, phnum, entry, length, invalid):
-    if not entry or entry % 4:
-        invalid("entry point must be nonzero and 4-byte aligned")
+def _check_load_segments(file, phoff, phnum, entry, length, invalid, *, entry_align=4):
+    if not entry or entry % entry_align:
+        invalid(f"entry point must be nonzero and {entry_align}-byte aligned")
     file.seek(phoff)
     load_end = 0
     mapped_bytes = 0
@@ -157,7 +173,7 @@ def _check_load_segments(file, phoff, phnum, entry, length, invalid):
             if mapped_bytes > _MAX_ELF_BYTES:
                 invalid("native load segments exceed memory size limit")
             load_end = addr + memsz
-        if flags & _PF_X and addr <= entry and entry + 4 <= addr + filesz:
+        if flags & _PF_X and addr <= entry and entry + entry_align <= addr + filesz:
             entry_is_loaded = True
     if not entry_is_loaded:
         invalid("entry point is not in file-backed executable load bytes")
@@ -168,8 +184,9 @@ def _same_file(left, right):
             or (left.exists() and right.exists() and left.samefile(right)))
 
 
-def _snapshot_objects(inputs, root):
+def _snapshot_objects(inputs, root, *, target="RISCV64IM"):
     """Link exactly the private copies that were validated, not reopened input paths."""
+    target_name = target
     remaining = _MAX_ELF_BYTES
     staged = []
     for i, original in enumerate(inputs):
@@ -193,15 +210,93 @@ def _snapshot_objects(inputs, root):
             raise ArchMLError(f"link input {str(original)!r}: not a regular file or does not exist") from None
         except OSError as exc:
             raise ArchMLError(f"could not snapshot link input {str(original)!r}: {exc}") from exc
-        _check_elf(target, "link input", _ET_REL, original=original)
+        _check_elf(target, "link input", _ET_REL, original=original, target=target_name)
         staged.append(target)
     return staged
 
 
-def assemble_object(backend, assembler, flavor, source, output):
+def _archasm_source(source, target):
+    """Normalize only fixed administrative constructs emitted by ArchBE.
+
+    This is not a generic GAS assembler translator. Actual instruction
+    operands, labels, symbol declarations and data reach ArchASM unchanged.
+    The admitted RV backend options select the exact non-compressed,
+    non-relaxing ISA already selected by the native provider.
+    """
+    if len(source) > 16 * 1024 * 1024 or "\0" in source:
+        raise ArchMLError("native assembly input exceeds size/NUL limit")
+    depth = 0
+    rows = []
+    for line in source.splitlines():
+        value = line.strip()
+        if re.fullmatch(r'\.section\s+\.note\.GNU-stack,\s*"",\s*[@%]progbits', value):
+            rows.append('.section .note.GNU-stack,"",1,progbits')
+        elif value.startswith((".option", ".attribute")):
+            if target not in ("RISCV64", "RISCV64IM"):
+                raise ArchMLError("unexpected target-specific assembler option")
+            if value == ".option push":
+                depth += 1
+                if depth > 16: raise ArchMLError("native option stack limit")
+            elif value == ".option pop":
+                depth -= 1
+                if depth < 0: raise ArchMLError("unbalanced native assembler options")
+            elif value in (".option norvc", ".option norelax"):
+                pass
+            elif target == "RISCV64" and value in ('.attribute arch, "rv64i2p1"', ".option arch, rv64i"):
+                pass
+            else:
+                raise ArchMLError(f"unsupported native assembler option {value!r}")
+        else:
+            rows.append(line)
+    if depth:
+        raise ArchMLError("unbalanced native assembler options")
+    return "\n".join(rows) + "\n"
+
+
+def _run_archasm(assembler, assembly, obj, target):
+    _, _, syntax, _, _ = _target(target)
+    if assembly.stat().st_size > 16 * 1024 * 1024:
+        raise ArchMLError("native assembly input exceeds size limit")
+    normalized = assembly.with_name("module.archasm.s")
+    normalized.write_text(_archasm_source(assembly.read_text(encoding="utf-8"), target), encoding="utf-8")
+    _run([assembler, "asm", "-t", target, "--syntax", syntax, "--no-qmr", "-f", "elf",
+          str(normalized), "-o", str(obj)], "ArchASM", stdin=subprocess.DEVNULL)
+    _check_elf(obj, "ArchASM output", _ET_REL, target=target)
+
+
+def assemble_gas(assembler, source, output, *, target="AMD64"):
+    """Assemble an ArchBE SDK's emitted GAS source with the native ArchASM provider."""
+    _target(target)
+    assembler = _tool(assembler)
+    source, dest = Path(source).absolute(), Path(output).absolute()
+    if os.fspath(output) == "-" or not source.is_file() or source.stat().st_size > 16 * 1024 * 1024:
+        raise ArchMLError("native assembly requires bounded regular file input and file output")
+    if any(_same_file(dest, p) for p in (source, Path(assembler))):
+        raise ArchMLError("native object destination must differ from source and tools")
+    if dest.exists() and not dest.is_file():
+        raise ArchMLError("native object destination must be a regular file")
+    with tempfile.TemporaryDirectory(prefix=".archml-native-", dir=dest.parent) as raw:
+        root = Path(raw)
+        asm, obj = root / "module.s", root / "module.o"
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(source, flags), "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                raise ArchMLError("native assembly input is not a regular file")
+            data = file.read(16 * 1024 * 1024 + 1)
+        if len(data) > 16 * 1024 * 1024:
+            raise ArchMLError("native assembly input exceeds size limit")
+        asm.write_bytes(data)
+        _run_archasm(assembler, asm, obj, target)
+        os.replace(obj, dest)
+
+
+def assemble_object(backend, assembler, flavor, source, output, *, target="RISCV64IM"):
     """Build and atomically publish one object without modifying the source."""
-    if flavor not in {"clang", "gnu"}:
+    if flavor not in {"clang", "gnu", "archasm"}:
         raise ArchMLError("unknown native assembler flavor")
+    _, abi, _, _, _ = _target(target)
+    if flavor != "archasm" and target != "RISCV64IM":
+        raise ArchMLError("legacy external object bridge is RV64IM-only; choose ArchASM explicitly")
     if os.fspath(output) == "-":
         raise ArchMLError("native ELF output requires a file destination")
     backend, assembler = _tool(backend), _tool(assembler)
@@ -212,24 +307,38 @@ def assemble_object(backend, assembler, flavor, source, output):
             raise ArchMLError("native object destination must differ from source and tools")
     if dest.exists() and not dest.is_file():
         raise ArchMLError("native object destination must be a regular file")
-
+    if flavor == "archasm":
+        cap = _run([backend, "--list-capabilities"], "backend target check",
+                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout
+        if not cap.startswith(f"{target}/{abi}: canonical-mir-v1 -> ".encode("ascii")):
+            raise ArchMLError("generated backend target/ABI does not match ArchASM selection")
     with tempfile.TemporaryDirectory(prefix=".archml-native-", dir=dest.parent) as raw:
         staging = Path(raw)
         assembly, obj = staging / "module.s", staging / "module.o"
         with assembly.open("wb") as sink:
             _run([backend, "--input", source], "backend", stdout=sink)
-        if flavor == "clang":
-            argv = [assembler, "--target=riscv64-linux-gnu", "-march=rv64im",
-                    "-mabi=lp64", "-x", "assembler", "-c", str(assembly), "-o", str(obj)]
+        if flavor == "archasm":
+            _run_archasm(assembler, assembly, obj, target)
         else:
-            argv = [assembler, "-march=rv64im", "-mabi=lp64", "-o", str(obj), str(assembly)]
-        _run(argv, "assembler", stdin=subprocess.DEVNULL)
-        _check_elf(obj, "assembler output", _ET_REL)
+            if flavor == "clang":
+                argv = [assembler, "--target=riscv64-linux-gnu", "-march=rv64im",
+                        "-mabi=lp64", "-x", "assembler", "-c", str(assembly), "-o", str(obj)]
+            else:
+                argv = [assembler, "-march=rv64im", "-mabi=lp64", "-o", str(obj), str(assembly)]
+            _run(argv, "assembler", stdin=subprocess.DEVNULL)
+            _check_elf(obj, "assembler output", _ET_REL, target=target)
         os.replace(obj, dest)
 
 
-def link_executable(linker, objects, entry, output):
-    """Link already-produced RV64IM LP64 ELF objects using explicit LLVM LLD."""
+def link_executable(linker, objects, entry, output, *, target="RISCV64IM", flavor="lld", formats=None):
+    """Static ELF link: reviewed legacy LLD or native proof-checked ArchLLD."""
+    _, _, _, _, emulation = _target(target)
+    if flavor not in ("lld", "archlld"):
+        raise ArchMLError("unknown native linker flavor")
+    if flavor == "archlld" and target != "AMD64":
+        raise ArchMLError("ArchLLD native executable linker currently supports AMD64 ELF64")
+    if formats is not None and flavor != "archlld":
+        raise ArchMLError("format descriptors require ArchLLD")
     if os.fspath(output) == "-":
         raise ArchMLError("native ELF output requires a file destination")
     # In particular, exclude numeric addresses (LLD also accepts them as entries).
@@ -251,17 +360,24 @@ def link_executable(linker, objects, entry, output):
         raise ArchMLError("native executable destination must be a regular file")
     with tempfile.TemporaryDirectory(prefix=".archml-native-", dir=dest.parent) as raw:
         root = Path(raw)
-        staged_inputs = _snapshot_objects(inputs, root)
-        version = _run([linker, "--version"], "linker version check",
-                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout
-        if re.search(rb"\bLLD\s+\d", version) is None:
-            raise ArchMLError("unsupported native linker: use LLVM ld.lld (GNU ld is not supported)")
+        staged_inputs = _snapshot_objects(inputs, root, target=target)
         exe = root / "program.elf"
         # Private absolute paths cannot be reopened with changed input bytes or
         # interpreted as options or @response files.
-        _run([linker, "-m", "elf64lriscv", "-static", "--no-pie", "--no-relax",
-              "--no-undefined", "--no-dependent-libraries", "--fatal-warnings",
-              f"--entry={entry}", "-o", str(exe),
-              *map(str, staged_inputs)], "linker", stdin=subprocess.DEVNULL)
-        _check_elf(exe, "linker output", _ET_EXEC)
+        if flavor == "archlld":
+            argv = [linker] + (["--formats", str(Path(formats).absolute())] if formats else [])
+            proof = root / "program.llxproof"
+            _run([*argv, "link", "-o", str(exe), "--entry", entry, "--proof", str(proof),
+                  *map(str, staged_inputs)], "ArchLLD", stdin=subprocess.DEVNULL)
+            _run([*argv, "verify", str(exe), str(proof)], "ArchLLD proof replay", stdin=subprocess.DEVNULL)
+        else:
+            version = _run([linker, "--version"], "linker version check",
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout
+            if re.search(rb"\bLLD\s+\d", version) is None:
+                raise ArchMLError("unsupported native linker: use LLVM ld.lld (GNU ld is not supported)")
+            _run([linker, "-m", emulation, "-static", "--no-pie", "--no-relax",
+                  "--no-undefined", "--no-dependent-libraries", "--fatal-warnings",
+                  f"--entry={entry}", "-o", str(exe),
+                  *map(str, staged_inputs)], "linker", stdin=subprocess.DEVNULL)
+        _check_elf(exe, "linker output", _ET_EXEC, target=target)
         os.replace(exe, dest)

@@ -103,13 +103,19 @@ def _native_object(args):
     from .irgen.objectwriter import assemble_object
 
     assemble_object(args.backend, args.assembler, args.assembler_flavor,
-                    args.source, args.output)
+                    args.source, args.output, target=args.target)
+
+
+def _native_assemble(args):
+    from .irgen.objectwriter import assemble_gas
+    assemble_gas(args.assembler, args.source, args.output, target=args.target)
 
 
 def _native_link(args):
     from .irgen.objectwriter import link_executable
 
-    link_executable(args.linker, args.objects, args.entry, args.output)
+    link_executable(args.linker, args.objects, args.entry, args.output,
+                    target=args.target, flavor=args.linker_flavor, formats=args.formats)
 
 
 def register_legacy_commands(commands):
@@ -255,20 +261,31 @@ def register_legacy_commands(commands):
 
 
     native_obj = commands.add_parser(
-        "native-object", help="compile runtime MachineIR to an RV64IM ELF object using an external assembler",
+        "native-object", help="compile runtime MachineIR through a selected native ELF assembler",
     )
     native_obj.add_argument("source", help="runtime MachineIR text path (or '-' for stdin)")
     native_obj.add_argument("--backend", required=True, help="generated archml-backend executable")
-    native_obj.add_argument("--assembler", required=True, help="configured Clang or RISC-V GNU assembler")
-    native_obj.add_argument("--assembler-flavor", choices=("clang", "gnu"), default="clang")
+    native_obj.add_argument("--assembler", required=True, help="configured ArchASM or legacy external assembler")
+    native_obj.add_argument("--assembler-flavor", choices=("clang", "gnu", "archasm"), default="clang")
+    native_obj.add_argument("--target", choices=("AMD64", "AArch64", "RISCV64IM", "RISCV64"), default="RISCV64IM")
     native_obj.add_argument("-o", "--output", required=True, help="destination ELF object file")
     native_obj.set_defaults(handler=_native_object)
 
+    gas = commands.add_parser("native-assemble", help="assemble ArchBE SDK GAS output using ArchASM")
+    gas.add_argument("source", help="emitted assembly path")
+    gas.add_argument("--assembler", required=True, help="ArchASM executable")
+    gas.add_argument("--target", choices=("AMD64", "AArch64", "RISCV64IM", "RISCV64"), required=True)
+    gas.add_argument("-o", "--output", required=True, help="destination ELF object file")
+    gas.set_defaults(handler=_native_assemble)
+
     native_link = commands.add_parser(
-        "native-link", help="link RV64IM ELF objects into a static executable using a configured linker",
+        "native-link", help="link reviewed ELF objects into a static executable",
     )
-    native_link.add_argument("objects", nargs="+", help="RV64IM LP64 relocatable ELF objects")
-    native_link.add_argument("--linker", required=True, help="configured ld.lld executable")
+    native_link.add_argument("objects", nargs="+", help="relocatable ELF objects")
+    native_link.add_argument("--linker", required=True, help="configured ArchLLD or ld.lld executable")
+    native_link.add_argument("--linker-flavor", choices=("lld", "archlld"), default="lld")
+    native_link.add_argument("--target", choices=("AMD64", "AArch64", "RISCV64IM", "RISCV64"), default="RISCV64IM")
+    native_link.add_argument("--formats", help="ArchBFO format descriptor directory for ArchLLD")
     native_link.add_argument("--entry", default="_start", help="entry symbol (default: _start)")
     native_link.add_argument("-o", "--output", required=True, help="destination ELF executable")
     native_link.set_defaults(handler=_native_link)

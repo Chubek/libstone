@@ -5,7 +5,7 @@ frame or `s0` when the function uses dynamic stack operations. In order:
 
 1. Outgoing stack argument words, starting at offset zero.
 2. Spill and other stack-home words, starting at `slots_base`, followed
-   by a private high-word slot for each `f128` value on RV64IM.
+   by a private high-word slot for each `f128` value on RV64 LP64.
 3. Temporary words for parallel edge copies, starting at `phi_base`;
    `f128` edge arguments use two words.
 4. Local objects in declaration order, each padded to its own alignment.

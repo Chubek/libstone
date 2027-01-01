@@ -306,3 +306,98 @@ through the ArchBE engine and ArchML public API. CCLog emits a sorted LLSynth fr
 and a typed lowering manifest for the closed-expression typed TAC adapter.
 See [integration guide](../../cornerstone/LLSynth/docs/archirgen.md) for
 the generator block, CLI, embedding API and assurance boundaries.
+
+## C scalar native profile
+
+The generated `typed-tac` native backend now provides an additive,
+C-facing scalar adapter alongside the legacy word-only Typed TAC entry
+points. The C99 embedding function is
+`archml_typed_tac_backend_compile_c_scalar` in `TypedTACBackend.h`. It
+accepts a frontend-constructed, verified `IR_Program` and an
+`ArchMLTACEnvironment` of exact external signatures, frame storage and global
+declarations. It lowers into the existing generic MachineIR verifier,
+legalizer, register allocation and target-specific lowerers, not a second
+compiler or external C compiler fallback.
+
+| Feature | C scalar native contract |
+| --- | --- |
+| Internal integers | Modular bitpatterns of 1–64 bits; result normalization, signed/unsigned comparison, division, remainder, shifts and conversions |
+| Scalar ABI | `_Bool`, 8/16/32/64-bit integers, LP64 data pointers; IEEE binary32/binary64 on supporting native providers |
+| Address operations | Explicit byte-offset pointer addition and integer/pointer casts; native frame/global declarations |
+| Memory | Width-aware loads/stores of 8/16/32/64-bit integers, byte booleans, pointers and supported floats |
+| Control flow | Blocks, conditionals, loops and simultaneous value-phi transfers |
+| Effects | Single domain-zero effect chain; entry start, exactly one effect phi per non-entry block, exact predecessor and final token validation |
+| Calls | Fixed-arity direct calls with exact frontend-supplied result and parameter types, including recursion; undeclared callees and inconsistent signatures rejected |
+
+Narrow values are canonical low-bit patterns in MachineIR, converted to
+signed values only for signed operations; entry parameters and call results
+are normalized, and RV64 LP64's special sign extension for 32-bit outgoing
+integers is applied. Explicit conversions and binary operations are appended to
+the Typed TAC operation/type enums, preserving old serialized values. Memory
+and calls remain ordered by the native backend; dropping effect tokens is
+allowed only after a separate chain/phi verifier checks the whole function.
+`ir_verify` and the existing native verifier still enforce their structural
+and SSA/dominance contracts. The original word-only adapter remains
+source- and behavior-compatible.
+
+Generate once for each reviewed native target, for example:
+
+```sh
+archstone/ArchML/tools/archmlc archstone/ArchML/stdspec/amd64/root.arch -o /tmp/amd64.archdb
+archstone/ArchBE/tools/archbe generate typed-tac /tmp/amd64.archdb --profile native -o /tmp/cephyr-backend
+cmake -S /tmp/cephyr-backend -B /tmp/cephyr-backend/build
+cmake --build /tmp/cephyr-backend/build
+cc -std=c99 -I/tmp/cephyr-backend archstone/ArchBE/examples/c_scalar_native.c \
+  /tmp/cephyr-backend/build/libarchml_typed_tac_backend.a \
+  /tmp/cephyr-backend/build/libarchml_typed_tac_ir.a \
+  /tmp/cephyr-backend/build/libarchml_backend.a -o /tmp/c-scalar-demo
+/tmp/c-scalar-demo > /tmp/compile_store_call.s
+```
+
+The example emits a genuine function calling a declared `increment(int32_t)`
+and writing its converted result through a pointer. The generated library can
+be installed and consumed via `find_package(ArchMLBackend CONFIG REQUIRED)`
+and `ArchML::TypedTACBackend`.
+
+### Base RV64 native arithmetic
+
+Both RV64I and RV64IM native providers now lower every existing integer
+MachineIR opcode. RV64I uses base-I shift-and-add and a bounded 64-round
+restoring divider (including total zero-divisor semantics and signed quotient
+and remainder signs). Signed checked multiplication verifies the quotient of
+the wrapped product, with zero and minus-one cases; checked division guards
+zero and `INT64_MIN/-1`. The emitted sequences contain no M instructions, use
+no external arithmetic helpers, and work in GAS, physical inspection and raw
+code sinks. Live operands remain safe in native allocator homes.
+
+### C scalar boundaries
+
+This admits only scalar LP64 data and reviewed ABIs on AMD64 SysV, AArch64
+AAPCS64, RV64I and RV64IM. Both RV64I and RV64IM transport and compare IEEE floating scalars with base-I
+instructions. Arithmetic and floating format/integer conversions in the C scalar
+profile require exact declarations of the corresponding standard runtime helpers
+(`__adddf3`, `__floatdidf`, `__extendsfdf2`, etc.); the linker must resolve them
+against a soft LP64 runtime supplied by the compiler client. No runtime is
+implicitly linked. The helper is trusted to implement the declared scalar
+operation; the profile does not model FP environment effects. Native MachineIR
+also supplies the same base-I variadic prologue on both RV64 profiles. Aggregate
+ABI classification, C varargs, function pointers and atomics are not added
+to this Typed TAC adapter (some are available directly in MachineIR).
+Invalid C shift counts, division by zero and signed division overflow are
+outside the C scalar contract; the frontend must enforce its language
+semantics before lowering. Modular arithmetic is not proof of absence of C
+signed overflow. The caller must provide valid, aligned pointers and typed
+external function and storage definitions. An ArchML profile still needs a
+reviewed native instruction selection and ABI provider before it can lower
+arbitrary SSA; existing TargetIR coverage for other architectures is unchanged.
+
+Regression tests (`tests/test_c_scalar_native.py`) generate native provider
+SDKs as strict C99, reject bad call/effect/type inputs, execute an independent
+AMD64 C harness, and optionally assemble/link/run freestanding AArch64 and
+RV64I/RV64IM tests through QEMU. `ArchML/tests/test_native_rv64i.py` independently
+checks total/checked arithmetic, raw-code equality of behavior, and traps under
+an emulator with M disabled.
+
+The [Cephyr backend integration guide](CEPHYR-BACKEND.md) describes the direct
+ArchBE → ArchASM → ArchLLD path, generated SDK assembly, and cross-target
+execution fixture.

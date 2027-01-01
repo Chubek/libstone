@@ -430,7 +430,8 @@ static LinkResult run_link(const Registry& registry,const std::vector<Input>& in
             require(rel->get("explicit_addend")==1,"implicit-addend AMD64 relocation unsupported");
             require(!rel->get("tls_reloc"),"TLS relocations unsupported");
             // In a closed static image PLT32 resolves directly using S+A-P.
-            auto& recipe=relocation(*p.object.format,62,type==4?2:type);
+            auto& recipe=relocation(*p.object.format,62,type);
+            require(recipe.field==RelocField::plain&&!recipe.bias,"encoded instruction relocation requires a target-native linker");
             const auto& section=out.sections[target->second];
             U off=rel->get("offset");
             require(off<=section.size&&recipe.width<=section.size-off,"relocation crosses section");

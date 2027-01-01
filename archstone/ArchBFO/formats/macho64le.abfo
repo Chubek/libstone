@@ -44,4 +44,9 @@ format macho64le {
  }
  reloc X86_64_RELOC_UNSIGNED machine 0x01000007 id 0 encoding unsigned u64 expression S + A;
  reloc ARM64_RELOC_UNSIGNED machine 0x0100000c id 0 encoding unsigned u64 expression S + A;
+ reloc X86_64_RELOC_SIGNED machine 0x01000007 id 1 encoding signed u32 expression S + A - P bias 4 instruction;
+ reloc X86_64_RELOC_BRANCH machine 0x01000007 id 2 encoding signed u32 expression S + A - P bias 4 instruction;
+ reloc ARM64_RELOC_BRANCH26 machine 0x0100000c id 2 encoding signed u32 expression S + A - P field a64_branch26;
+ reloc ARM64_RELOC_PAGE21 machine 0x0100000c id 3 encoding signed u32 expression S + A - P field a64_page21;
+ reloc ARM64_RELOC_PAGEOFF12 machine 0x0100000c id 4 encoding unsigned u32 expression S + A field a64_lo12;
 }

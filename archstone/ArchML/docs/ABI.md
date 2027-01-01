@@ -1,9 +1,8 @@
 # RV64 LP64 calling convention
 
 The native RV64I and RV64IM profiles share the little-endian LP64 integer calling
-convention. Both support `I64`, `PTR`, and `FUNC_PTR` as one 64-bit word. RV64IM
-also transports `F32`, `F64`, and `F128` using the integer calling convention;
-RV64I rejects these types. Global words are laid out consecutively
+convention. Both support `I64`, `PTR`, and `FUNC_PTR` as one 64-bit word and
+transport `F32`, `F64`, and `F128` using the integer calling convention. Global words are laid out consecutively
 in declaration order within each array, least-significant byte first. Defined
 arrays with initializers are placed in `.data`; zero-initialized arrays are in
 `.bss`. An array declaration with zero words refers to external data. A `VOID`
@@ -58,7 +57,7 @@ frame reserves and preserves `s0` as its fixed base.
 
 ## Variadic callees
 
-On RV64IM, `rv64_va_start LIST` stores the cursor for the first unnamed
+On RV64I and RV64IM, `rv64_va_start LIST` stores the cursor for the first unnamed
 argument to the 8-byte `va_list` object addressed by `LIST`. If named
 arguments leave integer argument registers unused, the prologue saves the
 remaining registers in a contiguous area immediately below the incoming

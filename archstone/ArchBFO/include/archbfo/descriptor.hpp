@@ -10,9 +10,12 @@ struct Table {
     bool until=false;std::vector<Expr> checks;
     Role role=Role::none;std::vector<Mapping> maps;
 };
+enum class RelocField : unsigned { plain, a64_branch26, a64_imm19, a64_imm14, a64_adr21, a64_page21, a64_lo12, rv_branch, rv_jal, rv_hi20, rv_lo12i, rv_lo12s, rv_call };
+inline constexpr std::string_view reloc_field_names[] = {"plain", "a64_branch26", "a64_imm19", "a64_imm14", "a64_adr21", "a64_page21", "a64_lo12", "rv_branch", "rv_jal", "rv_hi20", "rv_lo12i", "rv_lo12s", "rv_call"};
 struct Reloc {
     U machine=0,id=0;std::string name;
     unsigned width=0;bool sign=false;int s=0,a=0,p=0;
+    RelocField field=RelocField::plain;unsigned bias=0;bool instruction=false;
 };
 struct LayoutStep {
     enum class Kind { reserve, blob, field };
@@ -86,7 +89,14 @@ inline void validate(const Descriptor& d) {
         }
     }
     std::set<std::pair<U,U>> ids;
-    for(auto& r:d.relocations)require(ids.emplace(r.machine,r.id).second&&(r.width==1||r.width==2||r.width==4||r.width==8)&&r.s>=-1&&r.s<=1&&r.a>=-1&&r.a<=1&&r.p>=-1&&r.p<=1,"bad relocation");
+    for(auto& r:d.relocations){
+        require(ids.emplace(r.machine,r.id).second&&(r.width==1||r.width==2||r.width==4||r.width==8)&&r.s>=-1&&r.s<=1&&r.a>=-1&&r.a<=1&&r.p>=-1&&r.p<=1,"bad relocation");
+        require(unsigned(r.field)<std::size(reloc_field_names)&&r.bias<=16&&(!r.bias||r.p==-1),"bad relocation field/bias");
+        if(r.field!=RelocField::plain){
+            require(r.instruction&&r.width==(r.field==RelocField::rv_call?8u:4u)&&!r.bias,"encoded relocation requires an instruction field");
+            require(r.s==1&&r.a==1&&r.p==(r.field==RelocField::a64_lo12?0:-1),"unsupported encoded relocation expression");
+        }
+    }
 }
 class DescriptorParser:public Parser {
     void block_expr(std::vector<Expr>& out){expect("{");while(!accept("}")){out.push_back(expression());expect(";");}}
@@ -127,7 +137,15 @@ class DescriptorParser:public Parser {
         std::set<std::string> seen;
         for(;;){auto key=id();require(seen.insert(key).second,"repeated relocation term");if(key=="S")r.s=sign;else if(key=="A")r.a=sign;else if(key=="P")r.p=sign;else throw Error("unknown relocation term");
             if(accept("+"))sign=1;else if(accept("-"))sign=-1;else break;
-        }expect(";");return r;
+        }
+        if(accept("field")){
+            auto name=id();unsigned n=0;
+            while(n<std::size(reloc_field_names)&&name!=reloc_field_names[n])++n;
+            require(n<std::size(reloc_field_names),"unknown relocation field");r.field=RelocField(n);r.instruction=true;
+        }
+        if(accept("bias")){auto n=integer();require(n<=16,"relocation bias limit");r.bias=unsigned(n);}
+        if(accept("instruction"))r.instruction=true;
+        expect(";");return r;
     }
 public:
     using Parser::Parser;

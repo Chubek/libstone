@@ -50,7 +50,8 @@ enum IR_TypeKind {
     IR_TYPE_UINT,
     IR_TYPE_SINT,
     IR_TYPE_ADDRESS,
-    IR_TYPE_EFFECT
+    IR_TYPE_EFFECT,
+    IR_TYPE_FLOAT /* IEEE binary32/binary64 bit patterns */
 };
 
 typedef struct IR_Type {
@@ -81,7 +82,10 @@ enum IR_OpKind {
     IR_OP_STORE,
     IR_OP_BRANCH,
     IR_OP_COND_BRANCH,
-    IR_OP_RETURN
+    IR_OP_RETURN,
+    /* Appended; previous serialized enum values are unchanged. */
+    IR_OP_CONVERT, IR_OP_PTR_ADD, IR_OP_DIV, IR_OP_REM, IR_OP_FNEG,
+    IR_OP_FRAME_ADDR, IR_OP_GLOBAL_ADDR
 };
 
 typedef struct IR_Input {
@@ -157,6 +161,9 @@ IR_Temp ir_build_unary(IR_Program *program, IR_Block block, enum IR_OpKind kind,
                        IR_Type type, IR_Temp value);
 IR_Temp ir_build_binary(IR_Program *program, IR_Block block, enum IR_OpKind kind,
                         IR_Type type, IR_Temp left, IR_Temp right);
+/* Frame/global indices are declared by the C scalar native environment. */
+IR_Temp ir_build_frame_addr(IR_Program *program, IR_Block block, uint32_t local_index);
+IR_Temp ir_build_global_addr(IR_Program *program, IR_Block block, const char *symbol);
 IR_Temp ir_build_phi(IR_Program *program, IR_Block block, IR_Type type,
                      const IR_PhiInput *inputs, size_t input_count);
 IR_Temp ir_build_call(IR_Program *program, IR_Block block, const char *callee,
@@ -267,7 +274,7 @@ int ir_type_equal(IR_Type left, IR_Type right) {
 
 const char *ir_type_name(enum IR_TypeKind kind) {
     static const char *const names[] = {
-        "void", "bool", "bits", "uint", "sint", "address", "effect"
+        "void", "bool", "bits", "uint", "sint", "address", "effect", "float"
     };
     return (unsigned)kind < sizeof names / sizeof names[0] ? names[kind] : "invalid";
 }
@@ -276,7 +283,8 @@ const char *ir_op_name(enum IR_OpKind kind) {
     static const char *const names[] = {
         "parameter", "effect.start", "constant", "copy", "add", "sub", "mul",
         "and", "or", "xor", "shl", "lshr", "ashr", "eq", "lt", "phi", "call",
-        "load", "store", "branch", "cond_branch", "return"
+        "load", "store", "branch", "cond_branch", "return",
+        "convert", "ptr_add", "div", "rem", "fneg", "frame_addr", "global_addr"
     };
     return (unsigned)kind < sizeof names / sizeof names[0] ? names[kind] : "invalid";
 }
@@ -298,12 +306,14 @@ void ir_program_destroy(IR_Program *program) {
 }
 
 static int ir_valid_type(IR_Type type) {
-    if ((unsigned)type.kind > IR_TYPE_EFFECT)
+    if ((unsigned)type.kind > IR_TYPE_FLOAT)
         return 0;
     if (type.kind == IR_TYPE_VOID)
         return type.width == 0 && type.domain == 0;
     if (type.kind == IR_TYPE_EFFECT)
         return type.width == 0;
+    if (type.kind == IR_TYPE_FLOAT)
+        return (type.width == 32 || type.width == 64) && type.domain == 0;
     if (type.kind == IR_TYPE_BOOL)
         return type.width == 1 && type.domain == 0;
     return type.width != 0 && type.domain == 0;
@@ -357,7 +367,7 @@ static IR_Operation *ir_new_operation(IR_Program *program, IR_Block block,
     IR_Operation *operation;
     IR_BasicBlock *basic_block;
     if (!program || program->failed || block >= program->block_count ||
-            (unsigned)kind > IR_OP_RETURN)
+            (unsigned)kind > IR_OP_GLOBAL_ADDR)
         goto fail;
     basic_block = &program->blocks[block];
     if (!basic_block->operation_count)
@@ -460,7 +470,7 @@ IR_Temp ir_build_unary(IR_Program *program, IR_Block block, enum IR_OpKind kind,
                        IR_Type type, IR_Temp value) {
     IR_Operation *operation;
     IR_Temp result;
-    if (kind != IR_OP_COPY)
+    if (kind != IR_OP_COPY && kind != IR_OP_CONVERT && kind != IR_OP_FNEG)
         goto fail;
     operation = ir_new_operation(program, block, kind);
     if (!operation || !ir_append_inputs(program, operation, &value, 1))
@@ -476,7 +486,8 @@ fail:
 }
 
 static int ir_binary_kind(enum IR_OpKind kind) {
-    return kind >= IR_OP_ADD && kind <= IR_OP_LT;
+    return (kind >= IR_OP_ADD && kind <= IR_OP_LT) ||
+        kind == IR_OP_PTR_ADD || kind == IR_OP_DIV || kind == IR_OP_REM;
 }
 
 IR_Temp ir_build_binary(IR_Program *program, IR_Block block, enum IR_OpKind kind,
@@ -498,6 +509,34 @@ fail:
     if (program)
         program->failed = 1;
     return IR_TEMP_NONE;
+}
+
+static IR_Temp ir_address(IR_Program *program, IR_Block block,
+                           enum IR_OpKind kind, uint32_t index, const char *symbol) {
+    IR_Operation *operation = ir_new_operation(program, block, kind);
+    IR_Type type = ir_type(IR_TYPE_ADDRESS, 64, 0);
+    IR_Temp result;
+    if (!operation)
+        return IR_TEMP_NONE;
+    result = ir_new_temp(program, type, block, program->operation_count - 1u, "");
+    operation->result = result;
+    operation->type = type;
+    operation->immediate = index;
+    if (symbol)
+        operation->text_offset = ir_string(program, symbol);
+    return result;
+}
+
+IR_Temp ir_build_frame_addr(IR_Program *program, IR_Block block, uint32_t local_index) {
+    return ir_address(program, block, IR_OP_FRAME_ADDR, local_index, NULL);
+}
+
+IR_Temp ir_build_global_addr(IR_Program *program, IR_Block block, const char *symbol) {
+    if (!symbol || !*symbol) {
+        if (program) program->failed = 1;
+        return IR_TEMP_NONE;
+    }
+    return ir_address(program, block, IR_OP_GLOBAL_ADDR, 0, symbol);
 }
 
 IR_Temp ir_build_phi(IR_Program *program, IR_Block block, IR_Type type,
@@ -719,7 +758,7 @@ int ir_verify(const IR_Program *program, IR_Diagnostic *diagnostic) {
         return ir_bad(diagnostic, IR_NO_OPERATION, "unowned operation");
     for (i = 0; i < program->operation_count; ++i) {
         const IR_Operation *operation = &program->operations[i];
-        if ((unsigned)operation->kind > IR_OP_RETURN ||
+        if ((unsigned)operation->kind > IR_OP_GLOBAL_ADDR ||
                 !ir_valid_type(operation->type) ||
                 !ir_valid_string(program, operation->text_offset))
             return ir_bad(diagnostic, i, "operation has invalid metadata");
@@ -756,7 +795,8 @@ int ir_verify(const IR_Program *program, IR_Diagnostic *diagnostic) {
         }
         if (operation->kind == IR_OP_PARAMETER ||
                 operation->kind == IR_OP_EFFECT_START ||
-                operation->kind == IR_OP_CONSTANT) {
+                operation->kind == IR_OP_CONSTANT ||
+                operation->kind == IR_OP_FRAME_ADDR || operation->kind == IR_OP_GLOBAL_ADDR) {
             if (operation->input_count != 0 || operation->result == IR_TEMP_NONE)
                 return ir_bad(diagnostic, i,
                               "leaf operation has invalid operands or result");
@@ -770,6 +810,21 @@ int ir_verify(const IR_Program *program, IR_Diagnostic *diagnostic) {
                     return ir_bad(diagnostic, i,
                                   "constant does not fit its result type");
             }
+            if ((operation->kind == IR_OP_FRAME_ADDR || operation->kind == IR_OP_GLOBAL_ADDR) &&
+                    (operation->type.kind != IR_TYPE_ADDRESS || operation->type.width != 64 ||
+                     (operation->kind == IR_OP_FRAME_ADDR && operation->immediate > UINT32_MAX) ||
+                     (operation->kind == IR_OP_GLOBAL_ADDR && (operation->immediate ||
+                      !program->strings[operation->text_offset]))))
+                return ir_bad(diagnostic, i, "invalid address operation");
+        } else if (operation->kind == IR_OP_CONVERT || operation->kind == IR_OP_FNEG) {
+            IR_Type source;
+            if (operation->input_count != 1 || operation->result == IR_TEMP_NONE)
+                return ir_bad(diagnostic, i, "conversion needs one operand");
+            source = program->temporaries[program->inputs[operation->first_input].temp].type;
+            if (source.kind == IR_TYPE_EFFECT || operation->type.kind == IR_TYPE_EFFECT ||
+                (operation->kind == IR_OP_FNEG && (source.kind != IR_TYPE_FLOAT ||
+                 !ir_type_equal(source, operation->type))))
+                return ir_bad(diagnostic, i, "ill-typed conversion or floating negation");
         } else if (operation->kind == IR_OP_COPY) {
             IR_Temp value;
             if (operation->input_count != 1 ||
@@ -787,16 +842,25 @@ int ir_verify(const IR_Program *program, IR_Diagnostic *diagnostic) {
                 return ir_bad(diagnostic, i, "binary operation needs two operands");
             left = program->inputs[operation->first_input].temp;
             right = program->inputs[operation->first_input + 1u].temp;
-            if (program->temporaries[left].type.kind == IR_TYPE_EFFECT ||
-                    !ir_type_equal(program->temporaries[left].type,
-                               program->temporaries[right].type))
-                return ir_bad(diagnostic, i, "binary operand types differ");
-            if (operation->kind == IR_OP_EQ || operation->kind == IR_OP_LT) {
-                if (operation->type.kind != IR_TYPE_BOOL)
-                    return ir_bad(diagnostic, i, "comparison result must be bool");
-            } else if (!ir_type_equal(program->temporaries[left].type,
-                                      operation->type))
-                return ir_bad(diagnostic, i, "binary result type differs");
+            if (operation->kind == IR_OP_PTR_ADD) {
+                IR_Type lhs = program->temporaries[left].type;
+                IR_Type rhs = program->temporaries[right].type;
+                if (lhs.kind != IR_TYPE_ADDRESS || lhs.width != 64 ||
+                    !ir_type_equal(lhs, operation->type) || rhs.width > 64 ||
+                    (rhs.kind != IR_TYPE_SINT && rhs.kind != IR_TYPE_UINT && rhs.kind != IR_TYPE_BITS))
+                    return ir_bad(diagnostic, i, "ptr_add requires address and byte offset");
+            } else {
+                if (program->temporaries[left].type.kind == IR_TYPE_EFFECT ||
+                        !ir_type_equal(program->temporaries[left].type,
+                                       program->temporaries[right].type))
+                    return ir_bad(diagnostic, i, "binary operand types differ");
+                if (operation->kind == IR_OP_EQ || operation->kind == IR_OP_LT) {
+                    if (operation->type.kind != IR_TYPE_BOOL)
+                        return ir_bad(diagnostic, i, "comparison result must be bool");
+                } else if (!ir_type_equal(program->temporaries[left].type,
+                                          operation->type))
+                    return ir_bad(diagnostic, i, "binary result type differs");
+            }
         } else if (operation->kind == IR_OP_PHI) {
             if (!operation->input_count || operation->result == IR_TEMP_NONE)
                 return ir_bad(diagnostic, i, "phi has no incoming values");
@@ -961,11 +1025,11 @@ int ir_print(const IR_Program *program, FILE *output) {
             }
             if (fprintf(output, "%s", ir_op_name(operation->kind)) < 0)
                 return 0;
-            if (operation->kind == IR_OP_CONSTANT) {
+            if (operation->kind == IR_OP_CONSTANT || operation->kind == IR_OP_FRAME_ADDR) {
                 if (fprintf(output, " 0x%llx",
                             (unsigned long long)operation->immediate) < 0)
                     return 0;
-            } else if (operation->kind == IR_OP_CALL) {
+            } else if (operation->kind == IR_OP_CALL || operation->kind == IR_OP_GLOBAL_ADDR) {
                 if (fprintf(output, " %s", ir_get_string(
                             program, operation->text_offset)) < 0)
                     return 0;
@@ -1093,7 +1157,7 @@ static int ir_decode_operation(
     IR_Temp created;
     uint32_t effect_domain = 0;
     if (index != program->operation_count || block >= program->block_count ||
-            (unsigned)kind > IR_OP_RETURN || !ir_valid_type(type))
+            (unsigned)kind > IR_OP_GLOBAL_ADDR || !ir_valid_type(type))
         return 0;
     operation = ir_new_operation(program, block, kind);
     if (!operation)

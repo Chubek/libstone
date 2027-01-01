@@ -2,7 +2,10 @@
 
 ArchASM is a specification-driven, programmable assembler for **any operation
 ArchML can describe**, not a bank of hard-coded architecture assemblers. The
-implemented scope is the exact instruction/IR coverage of a validated ArchDB.
+primary instruction/IR coverage is the exact content of a validated ArchDB.
+Reviewed native supplements, admitted only by exact stock ArchDB and syntax
+fingerprints, cover the scalar and symbolic forms needed to connect ArchBE to
+ArchASM. Those supplemental forms are not fabricated TargetIR operations.
 It does not pretend that ArchML's currently incomplete ISA descriptions are
 complete hardware manuals.
 
@@ -26,6 +29,65 @@ QMR, NeoTMG, LLSynth, LibLR, Extens1bl, ArchML, ArchBE, ArchBFO and Yellowstone
 are actual repository implementations. There is no host assembler fallback.
 The CLI never executes assembled instructions or links binaries. Use ArchLLD
 or a platform linker for object composition.
+
+## Native compiler assembly
+
+The checked `amd64-gas`, `aarch64`, `riscv32-gas`, `riscv64-gas` and
+`riscv64im-gas` profiles include reviewed scalar forms not yet represented by
+ArchML's original fixed-field codec: AMD64 integer/stack/memory and scalar SSE,
+A64 integer/stack/memory and scalar FP, and RV32I/RV64I[M] scalar operations
+including split-store encodings. M-extension operations are feature-gated.
+Supplemental forms cannot bypass a custom profile or masquerade as TargetIR.
+`tests/native_gas_vectors.json` contains 203 independently assembled GNU
+binutils 2.44 golden vectors. The ArchBE C-facing SDK and canonical MIR CLI
+execute end-to-end using these profiles; see [native compiler integration](../ArchBE/CEPHYR-BACKEND.md).
+
+## Native instruction relocations
+
+The reviewed AMD64, AArch64, RV32I, RV64I and RV64IM ArchDB fingerprints
+also admit a checked native instruction-relocation provider for forms not
+represented by the original contiguous-field ArchML v1 encodings. It emits
+real object relocation records through ArchBFO, or resolves local labels in
+raw images. No external assembler participates. Example:
+
+```asm
+.extern target
+call target        # AMD64 rel32 / PLT32 in ELF
+```
+
+```asm
+.extern data
+adrp x9, data      # AArch64 page-relative relocation
+add x9,x9,:lo12:data
+```
+
+```asm
+.extern data
+1: auipc x9,%pcrel_hi(data)
+addi x9,x9,%pcrel_lo(1b)
+lla x10,data       # RISC-V paired AUIPC/ADDI with synthesized anchor
+```
+
+Native labels may be written as `name`, `@name` or a numeric local `1f`/`1b`;
+add a constant with `name+N`. Numeric branch operands mean byte displacement
+from the next instruction on AMD64 and current instruction on AArch64/RISC-V.
+RIP-relative load/store and LEA use Intel `[rip+symbol]` or GAS
+`symbol(%rip)` spelling. AMD64 REL32/PLT32 include the exact -4 ELF addend
+bias, unlike COFF and Mach-O implicit addends. AArch64 branches, conditional
+and register/test-bit branches, literal loads, ADR, ADRP and ADD-low12 use
+scaled/split immediate fields. RV BRANCH/JAL/CALL (two-word AUIPC/JALR),
+PCREL_HI20 and paired LO12-I/S are supported without relaxation.
+
+ELF supports these forms on all reviewed CPU profiles. COFF supports AMD64
+REL32 and AArch64 branch26/19/14, ADR/ADRP/ADD-low12. Mach-O supports AMD64
+BRANCH/SIGNED and ARM64 BRANCH26/PAGE21/PAGEOFF12. Nonzero ARM64 implicit
+instruction addends in COFF/Mach-O are rejected until the requisite format
+policies (including Mach-O paired ADDEND records) are implemented. Unsupported
+GOT/TLS forms and branch range overflows are rejected, not guessed.
+The supplementary forms are visible in listings as `native_form`; they cannot
+be exported as ArchML TargetIR until equivalent ArchML operations exist.
+Stock syntax profiles are `amd64-gas`, `amd64-intel`, `aarch64`, `riscv32-gas`,
+`riscv64-gas` and `riscv64im-gas`.
 
 ## Build and installation
 

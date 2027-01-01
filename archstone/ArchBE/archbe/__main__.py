@@ -39,7 +39,7 @@ def main(argv=None, *, prog="archbe", allow_irgen=True):
         # Retain exactly the original ArchML CLI grammar and options.
         from .cli import main as backend_cli
         return backend_cli(["irgen",*argv[1:]])
-    if allow_irgen and argv and argv[0] in ("ir-lift","ir-emit","native-object","native-link"):
+    if allow_irgen and argv and argv[0] in ("ir-lift","ir-emit","native-object","native-assemble","native-link"):
         from .cli import main as backend_cli
         return backend_cli(argv)
     families = {g.name.casefold(): g.name for g in Engine().generators()} if allow_irgen else {}

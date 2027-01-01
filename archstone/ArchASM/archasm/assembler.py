@@ -1,6 +1,6 @@
 """Specification-driven assembly with checked layout, references and artifacts."""
 from __future__ import annotations
-from dataclasses import dataclass,field
+from dataclasses import dataclass,field,replace
 import hashlib
 import json
 import re
@@ -16,10 +16,15 @@ from .expressions import Affine,expression,integer,IDENT,split_args,literal_stri
 from .expand import Expander,parse_directive,SourceLine
 from .scripts import Scripts
 from .debug import DebugSection,Fixup,compile_unit,scalar_type
+from . import instruction_reloc as irfx
+# These broader non-relocation native GAS providers are separate from the
+# instruction-relocation surface; only a reviewed stock syntax may use them.
+from importlib import import_module
 
 MAX=16<<20
 BASE=Path(__file__).resolve().parents[1]
-LABEL=re.compile(r"([A-Za-z_.$][A-Za-z0-9_.$]*):\s*")
+LABEL=re.compile(r"([A-Za-z_.$][A-Za-z0-9_.$]*|[0-9]{1,9}):\s*")
+NUMREF=re.compile(r"(?<![A-Za-z_.$0-9])([0-9]{1,9})([fb])(?![A-Za-z_.$0-9])")
 # Reviewed format identities, not an instruction catalogue. Custom targets
 # can emit raw/TIR or explicitly supply their ELF identity.
 ELF={
@@ -129,6 +134,7 @@ class _Assembly:
         self.object=fmt in {"elf","coff","macho"}
         self.sections={};self.symbols={};self.constants={};self.structures={}
         self.items=[];self.records=[];self.relocs=[];self.listing=[]
+        self.rv_high_sites={};self.numeric_labels={};self.numeric_cursor=0;self.line_index=0
         self.current=self.select(".text","ax",16,"progbits")
         self.bound=bound;self.spirv_version=version;self.debug=debug;self.debug_file=None;self.debug_line=None;self.debug_rows=[]
         self.debug_types={}
@@ -153,7 +159,11 @@ class _Assembly:
             self.descriptor=self.a.formats/("coff64.abfo" if fmt=="coff" else "macho64le.abfo")
             if debug:raise Error("DWARF line emission currently requires ELF")
     def select(self,name,flags=None,alignment=None,kind=None):
-        name=check_name(name)
+        # ELF section names need not be assembler identifiers. Preserve the
+        # GNU non-executable-stack marker (and safe hyphenated section names)
+        # without admitting a hyphen to expressions or ordinary symbols.
+        if not isinstance(name,str) or len(name)>256 or name=="." or not re.fullmatch(r"[A-Za-z_.$][A-Za-z0-9_.$-]*",name):
+            raise Error(f"invalid section name {name!r}")
         if name in self.sections:
             s=self.sections[name]
             if flags is not None and self.flagbits(flags)!=s.flags or kind is not None and (kind=="nobits")!=s.nobits:raise Error("conflicting section declaration")
@@ -219,7 +229,7 @@ class _Assembly:
         return self.simplify(self.affine(text,section,off)).absolute()
     def reserve(self,kind,payload,size,ln):
         if type(size) is not int or size<0 or size>MAX or self.current.size+size>MAX or len(self.items)>=100000:raise Error("assembly layout limit")
-        if self.debug and kind in ("instruction","record") and size and self.current.flags&4:
+        if self.debug and kind in ("instruction","record","native_instruction") and size and self.current.flags&4:
             origin=ln.position
             line,col=self.debug_line or ((origin.line,origin.column) if origin else (ln.line,0))
             file=self.debug_file or (origin.file if origin else ln.file)
@@ -379,24 +389,87 @@ class _Assembly:
                 if pos==len(toks):results.append(self.target.record(op["name"],args))
             except (Error,am.ArchMLError):pass
         return results
+    def numeric_reference(self,expr):
+        def resolve(m):
+            rows=self.numeric_labels.get(m[1],())
+            candidates=[(i,n) for i,n in rows if (i<=self.line_index if m[2]=="b" else i>self.line_index)]
+            if not candidates:raise Error(f"undefined numeric local label {m[0]}")
+            return (candidates[-1] if m[2]=="b" else candidates[0])[1]
+        return NUMREF.sub(resolve,expr)
+    def native_instruction(self,line,ln,*,gas_only=False):
+        if self.a.syntax and not self.a.syntax.stock:return False
+        syntax=self.a.syntax.name if self.a.syntax else None
+        ins=None if gas_only else irfx.instruction(self.db,self.target.fingerprint,line,syntax)
+        if gas_only and irfx.reviewed(self.db,self.target.fingerprint):
+            names={"amd64-gas":"amd64_gas","aarch64":"aarch64_gas","riscv64im-gas":"riscv_gas","riscv64-gas":"riscv_gas","riscv32-gas":"riscv_gas"}
+            module=names.get(syntax)
+            if module:
+                # During standalone packaging a narrower build can omit one
+                # supplementary provider; errors inside a present module are
+                # never swallowed.
+                try:encoder=import_module("."+module,__package__)
+                except ModuleNotFoundError as e:
+                    if e.name!=__package__+"."+module:raise
+                else:
+                    data=encoder.encode_gas(line,xlen=self.bits,has_m="M" in self.db.get("features",())) if module=="riscv_gas" else encoder.encode_gas(line)
+                    if data is not None:ins=irfx.Instruction(line.split()[0],data)
+        if ins is None:return False
+        if self.format not in ("bin","elf","coff","macho"):raise Error("supplemental native instruction has no ArchML TargetIR record")
+        if self.db["architecture"]!="AMD64":
+            if self.current.size%4:raise Error("native instruction requires four-byte alignment")
+            self.current.alignment=max(self.current.alignment,4)
+        fixes=[]
+        anchor=None
+        if any(f.anchor for f in ins.fixups):
+            anchor=f"__aa_instruction_pair_{len(self.items)}"
+            self.label(anchor)
+        for f in ins.fixups:
+            expr=anchor if f.anchor else self.numeric_reference(f.expression)
+            f=replace(f,expression=expr,anchor=False);fixes.append(f)
+            if f.mode=="rvhigh":
+                self.rv_high_sites[(self.current.name,self.current.size+f.offset)]=(f,self.current.size,ins.data)
+        self.reserve("native_instruction",replace(ins,fixups=tuple(fixes)),len(ins.data),ln)
+        return True
     def instruction(self,line,ln):
-        if self.a.syntax:line=self.a.syntax.normalize(line)
         if self.current.nobits:raise Error("instruction in NOBITS section")
-        matches=self.target.codec.assembly_candidates(line)
+        if self.native_instruction(line,ln):return
+        raw=line
+        try:
+            if self.a.syntax:line=self.a.syntax.normalize(line)
+            matches=self.target.codec.assembly_candidates(line)
+        except (Error,am.ArchMLError):
+            if self.native_instruction(raw,ln,gas_only=True):return
+            raise
         if matches:
             sizes={m["size"] for m in matches}
             if len(sizes)!=1:raise Error("ambiguous encoded instruction extent")
             self.reserve("instruction",[{"op":self.target.fixed[m["name"]],"operands":m["operands"],"size":m["size"]} for m in matches],sizes.pop(),ln)
             return
         candidates=self._text_record(line) or self._positional(line)
-        if len(candidates)!=1:raise Error("ambiguous or unknown target instruction")
+        if len(candidates)!=1:
+            if not candidates and self.native_instruction(raw,ln,gas_only=True):return
+            raise Error("ambiguous or unknown target instruction")
         self.record(candidates[0]["op"],candidates[0]["operands"],ln)
     def parse(self,lines):
-        for ln in lines:
+        # GAS numeric local labels are reusable. Index before layout so f/b
+        # references use source order, not whatever section is emitted first.
+        number=0
+        for i,ln in enumerate(lines):
+            text=ln.text
+            while (m:=LABEL.match(text)):
+                if m[1].isdigit():
+                    name=f"__aa_numeric_label_{number}";number+=1
+                    self.numeric_labels.setdefault(m[1],[]).append((i,name))
+                text=text[m.end():]
+        for i,ln in enumerate(lines):
+            self.line_index=i
             try:
                 text=ln.text
                 while (m:=LABEL.match(text)):
-                    self.label(m[1]);text=text[m.end():]
+                    name=m[1]
+                    if name.isdigit():
+                        name=f"__aa_numeric_label_{self.numeric_cursor}";self.numeric_cursor+=1
+                    self.label(name);text=text[m.end():]
                 if not text:continue
                 d=parse_directive(text)
                 if d:
@@ -463,6 +536,71 @@ class _Assembly:
             except (Error,am.ArchMLError) as exc:errors.append(str(exc))
         if len(matches)!=1:raise Error("ambiguous instruction" if matches else (errors[0] if errors else "no valid encoding"))
         return matches[0]
+    def encode_native_instruction(self,item):
+        ins=item.payload;data=bytearray(ins.data);machine=irfx.MACHINE[self.db["architecture"]]
+        descriptor=self.a.formats/f"elf{self.bits}le.abfo"
+        if self.object and self.format=="elf" and self.machine!=machine:raise Error("instruction relocation target identity mismatch")
+        for f in ins.fixups:
+            site=item.offset+f.offset;old=int.from_bytes(data[f.offset:f.offset+f.width],"little")
+            expr=self.affine(f.expression,item.section,item.offset)
+            # Paired low relocations refer to a local AUIPC anchor, not to
+            # the high relocation's actual symbol. Validate that relationship
+            # and the instruction's base register before emitting a record.
+            if f.mode=="rvlow":
+                if len(expr.terms)!=1 or expr.terms[0][1]!=1 or expr.value:raise Error("RISC-V low12 requires a single AUIPC anchor label")
+                anchor=self.symbols.get(expr.terms[0][0])
+                if not anchor or not anchor.defined or anchor.binding!=0 or anchor.section!=item.section:
+                    raise Error("RISC-V low12 anchor must be local and in the current section")
+                high=self.rv_high_sites.get((anchor.section,anchor.value))
+                if not high:raise Error("RISC-V low12 anchor has no matching %pcrel_hi instruction")
+                h,instoff,hdata=high
+                highword=int.from_bytes(hdata[h.offset:h.offset+4],"little")
+                if (highword>>7)&31!=(old>>15)&31:raise Error("RISC-V low12 base register differs from AUIPC destination")
+                if self.object:
+                    self.relocs.append(Relocation(item.section,anchor.name,f.kind(self.format),f.width,site,0));continue
+                target=self.simplify(self.affine(h.expression,item.section,instoff),raw=True).absolute()
+                if not 0<=target<1<<self.bits:raise Error("RISC-V paired relocation target address overflow")
+                patched=self.a.native.relocate_word(descriptor,machine,f.elf,old,target,0,
+                    self.sections[item.section].base+anchor.value,paired_type=h.elf)
+            elif not expr.terms:
+                # Numeric operands explicitly denote byte displacements,
+                # except the tagged low12 address forms. A page displacement
+                # must itself be page-aligned. Symbolic operands are targets.
+                if f.mode=="rvhigh":raise Error("RISC-V %pcrel_hi requires a symbolic target")
+                if f.mode=="page":
+                    if expr.value%4096:raise Error("ADRP displacement must be page-aligned")
+                    place=1<<32;value=place+expr.value
+                    if not 0<=value<1<<64:raise Error("ADRP displacement overflow")
+                    patched=self.a.native.relocate_word(descriptor,machine,f.elf,old,value,0,place)
+                elif f.mode=="lo12":
+                    if not 0<=expr.value<4096:raise Error("numeric low12 value outside unsigned 12-bit range")
+                    patched=self.a.native.relocate_word(descriptor,machine,f.elf,old,expr.value,0,0)
+                else:
+                    # PC-relative numeric operand means the encoded
+                    # displacement from next PC (AMD64) or current PC.
+                    patched=self.a.native.relocate_word(descriptor,machine,f.elf,old,0,expr.value,0)
+            elif not self.object:
+                target=self.simplify(expr,raw=True).absolute();place=self.sections[item.section].base+site
+                if not 0<=target<1<<self.bits:raise Error("instruction relocation target address overflow")
+                patched=self.a.native.relocate_word(descriptor,machine,f.elf,old,target,-f.bias,place)
+            else:
+                # A nonlocal symbol may be interposed; keep its reference
+                # even if currently defined in the same section. Page and
+                # low12 references depend on final section addresses as well.
+                delta=self.simplify(expr.add(Affine(site,(("@section:"+item.section,1),)),-1))
+                local=not delta.terms and not any(n in self.symbols and self.symbols[n].binding!=0 for n,_ in expr.terms)
+                if f.mode=="pc" and local:
+                    patched=self.a.native.relocate_word(descriptor,machine,f.elf,old,0,delta.value-f.bias,0)
+                else:
+                    if len(expr.terms)!=1 or expr.terms[0][1]!=1 or expr.terms[0][0].startswith("@section:"):
+                        raise Error("instruction relocation requires a single symbol plus addend")
+                    name=expr.terms[0][0];sym=self.symbols.get(name)
+                    if not sym or not (sym.defined or sym.external):raise Error(f"undeclared external {name}")
+                    typ=f.kind(self.format);addend=expr.value-(f.bias if self.format=="elf" else 0)
+                    if not -(1<<63)<=addend<1<<63:raise Error("instruction relocation addend overflow")
+                    self.relocs.append(Relocation(item.section,name,typ,f.width,site,addend));continue
+            data[f.offset:f.offset+f.width]=patched.to_bytes(f.width,"little")
+        return bytes(data)
     def debug_variables(self):
         variables=[]
         for name,(type_name,origin) in self.debug_types.items():
@@ -557,6 +695,7 @@ class _Assembly:
             try:
                 k=item.kind;rec=None
                 if k=="instruction":rec,data=self.encode_instruction(item)
+                elif k=="native_instruction":data=self.encode_native_instruction(item)
                 elif k=="record":
                     rec=item.payload;op=self.target.operations[rec["op"]]
                     if not op["wire"] and self.format not in {"tir","text"}:raise Error("textual target operation has no binary codec")
@@ -577,6 +716,7 @@ class _Assembly:
                 if rec:self.records.append(rec)
                 self.listing.append({"section":item.section,"offset":item.offset,"size":item.size,"bytes":data.hex(),
                     "source":item.origin.text,"file":item.origin.file,"line":item.origin.line,"trace":list(item.origin.trace),"record":rec})
+                if k=="native_instruction":self.listing[-1]["native_form"]=item.payload.name
                 if item.origin.position:self.listing[-1]["origin"]=vars(item.origin.position).copy()
             except (Error,am.ArchMLError,ValueError,TypeError) as exc:raise Error(f"{item.origin.location()}: {exc}") from exc
         for s in self.sections.values():s.data=bytes(buffers[s.name])

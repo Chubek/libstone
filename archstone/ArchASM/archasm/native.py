@@ -50,6 +50,7 @@ class Native:
             ("aa_buffer_free",None,[C.POINTER(Buffer)]),
             ("aa_preprocess",C.c_int,[C.c_char_p,C.c_size_t,C.c_char_p,C.c_char_p,C.POINTER(Define),C.c_size_t,C.POINTER(Buffer)]),
             ("aa_relocation_type",C.c_int,[C.c_char_p,C.c_uint,C.c_uint,C.c_int,C.c_int,C.POINTER(C.c_uint)]),
+            ("aa_relocate_word",C.c_int,[C.c_char_p,C.c_uint,C.c_uint,C.c_uint,C.c_uint64,C.c_uint64,C.c_int64,C.c_uint64,C.POINTER(C.c_uint64)]),
             ("aa_emit_elf",C.c_int,[C.c_char_p,C.POINTER(Plan),C.POINTER(Buffer)]),
             ("aa_emit_coff",C.c_int,[C.c_char_p,C.POINTER(Plan),C.POINTER(Buffer)]),
             ("aa_emit_macho",C.c_int,[C.c_char_p,C.POINTER(Plan),C.POINTER(Buffer)]),
@@ -84,6 +85,12 @@ class Native:
     def relocation_type(self,descriptor,machine,width,relative,sign):
         result=C.c_uint()
         self.check(self.lib.aa_relocation_type(_cstring(str(descriptor)),machine,width,relative,sign,C.byref(result)))
+        return result.value
+    def relocate_word(self,descriptor,machine,typ,word,symbol,addend,place,paired_type=0):
+        if not (0<=word<1<<64 and 0<=symbol<1<<64 and -(1<<63)<=addend<1<<63 and 0<=place<1<<64):
+            raise Error("instruction relocation value overflow")
+        result=C.c_uint64()
+        self.check(self.lib.aa_relocate_word(_cstring(str(descriptor)),machine,typ,paired_type,word,symbol,addend,place,C.byref(result)))
         return result.value
     def object(self,kind,descriptor,bits,big,machine,flags,sections,symbols,relocs):
         keep=[]

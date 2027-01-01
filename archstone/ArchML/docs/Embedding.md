@@ -126,7 +126,7 @@ build/archml-backend --input function.mir --emit-code >function.bin
 
 For the base RV64I profile, compile `stdspec/riscv/rv64i.arch` and select
 `--target RISCV64` instead. The ABI stays LP64; `BackendManifest.json` records
-the qualified ISA, and lists the runtime MIR operations unavailable on RV64I.
+the qualified ISA, and lists base-I expanded arithmetic operations.
 See [native profile coverage](../stdspec/riscv/README.md#rv64-native-profiles).
 For AMD64 and AArch64, see the [scalar GAS profiles](NativeScalarGAS.md).
 
@@ -167,8 +167,14 @@ for the verified single-block scalar adapter with an explicit return value.
 Typed TAC generation provides `TypedTACBackend.h` and `ArchML::TypedTACBackend`
 for its bounded scalar control-flow adapter, including branches and phi inputs
 on loop backedges. It accepts 64-bit word parameters and word or void returns,
-plus internal booleans. It does not lower calls, memory, or effects. Both
-adapters have `_compile_ex` entry points taking the native flags. Other
+plus internal booleans. The legacy `archml_typed_tac_backend_compile[_ex]`
+entry points do not lower calls, memory, or effects. The additive
+`archml_typed_tac_backend_compile_c_scalar` entry point accepts typed narrow
+integers, bool, addresses, binary32/binary64 as supported by its provider,
+explicit scalar external signatures, frame/global addresses, integer and
+floating conversions, direct calls and verified effect-SSA memory chains.
+See [ArchBE native C scalar profile](../../ArchBE/README.md#c-scalar-native-profile).
+Both legacy adapters have `_compile_ex` entry points taking the native flags. Other
 representations retain their existing interfaces. Use a separate install
 prefix for each generated configuration; the package name and `IR.h` install
 path are shared, but the `IR.h` content is representation-specific.

@@ -22,7 +22,7 @@ from .llsynth import generate_artifacts as generate_llsynth_artifacts, lower_ccl
 from .native_target import resolve_native_target
 from .target_ir import (TargetIR, target_ir_catalogue, target_ir_program,
                         target_ir_lift, target_ir_encode, target_ir_render)
-from .objectwriter import assemble_object, link_executable
+from .objectwriter import assemble_gas, assemble_object, link_executable
 from .targetfacts import normalize as normalize_target_facts
 from .tool_templates.proof_engine import solve as solve_smt
 
@@ -71,7 +71,7 @@ _EXPORTS = {
             available_representations, get_representation, pipeline_stages, emit_stage,
             build_context, generate_ir, write_generated_directory,
             standard_spec_entry_points, compile_standard_architectures,
-            resolve_native_target, assemble_object, link_executable,
+            resolve_native_target, assemble_gas, assemble_object, link_executable,
         )
     },
 }
